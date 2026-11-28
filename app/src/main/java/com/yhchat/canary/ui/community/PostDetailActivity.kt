@@ -1171,7 +1171,7 @@ fun CommentItem(
 
             if (replyLoading) {
                 Box(
-                    modifier = Modifier.fillMaxWidth().padding(start = 72.dp, vertical = 8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(start = 72.dp, top = 8.dp, bottom = 8.dp),
                     contentAlignment = Alignment.CenterStart
                 ) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)

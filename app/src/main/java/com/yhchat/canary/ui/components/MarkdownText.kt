@@ -47,6 +47,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -120,7 +122,10 @@ fun MarkdownText(
     enableHtmlRendering: Boolean = true,
     highlightKeyword: String = "",
     enableTextSelection: Boolean = true,
-    persistRenderState: Boolean = true
+    persistRenderState: Boolean = true,
+    enableMdx: Boolean = true,
+    enableVuePress: Boolean = true,
+    enableEmojiShortcodes: Boolean = true
 ) {
     val context = LocalContext.current
     var previewImageUrl by remember { mutableStateOf<String?>(null) }
@@ -131,9 +136,29 @@ fun MarkdownText(
         rememberStreamingMarkdown(markdown)
     }
 
-    val normalizedMarkdown = MarkdownRendererCache.getNormalizedMarkdown(displayMarkdown)
+    val emojiMap = remember(context, enableEmojiShortcodes) {
+        if (enableEmojiShortcodes) loadEmojiShortcodes(context) else emptyMap()
+    }
+    val emojiMarkdown = remember(displayMarkdown, emojiMap) {
+        if (emojiMap.isEmpty()) displayMarkdown else replaceEmojiShortcodes(displayMarkdown, emojiMap)
+    }
+    val vuePressMarkdown = remember(emojiMarkdown, enableVuePress) {
+        if (enableVuePress) normalizeVuePressMarkdown(emojiMarkdown) else emojiMarkdown
+    }
+    val compatibleMarkdown = if (enableMdx) MarkdownRendererCache.getMdxMarkdown(vuePressMarkdown) else vuePressMarkdown
+    val normalizedMarkdown = MarkdownRendererCache.getNormalizedMarkdown(compatibleMarkdown)
+    val inheritedAnchors = LocalMarkdownAnchors.current
+    val ownAnchors = remember(normalizedMarkdown) { MarkdownAnchorRegistry(normalizedMarkdown) }
+    val anchors = inheritedAnchors ?: ownAnchors
+    val anchorScope = rememberCoroutineScope()
+    val openLink: (String) -> Unit = { url ->
+        if (url.startsWith('#')) anchorScope.launch { anchors.scrollTo(url) }
+        else openMarkdownLink(context, url)
+    }
+    val inheritedTabSelections = LocalMarkdownTabSelections.current
+    val tabSelections = inheritedTabSelections ?: remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
     val segments = MarkdownRendererCache.getSegments(normalizedMarkdown)
-    val latexConfig = remember(textColor, context) {
+    val latexConfig = remember(textColor, context, anchors) {
         LatexConfig(
             fontSize = 16.sp,
             theme = com.hrm.latex.renderer.model.LatexTheme.auto(
@@ -143,7 +168,7 @@ fun MarkdownText(
             accessibilityEnabled = true,
             onHyperlinkClick = { url ->
                 try {
-                    openMarkdownLink(context, url)
+                    openLink(url)
                 } catch (_: Exception) {
                 }
             }
@@ -151,6 +176,8 @@ fun MarkdownText(
     }
 
     CompositionLocalProvider(
+        LocalMarkdownTabSelections provides tabSelections,
+        LocalMarkdownAnchors provides anchors,
         LocalMarkdownBodyColor provides textColor,
         LocalMarkdownSearchQuery provides highlightKeyword.trim()
     ) {
@@ -182,7 +209,7 @@ fun MarkdownText(
                                                         enableTextSelection = enableTextSelection,
                                                         onLinkClicked = { url ->
                                                             try {
-                                                                openMarkdownLink(context, url)
+                                                                openLink(url)
                                                             } catch (_: Exception) {
                                                             }
                                                         }
@@ -220,7 +247,7 @@ fun MarkdownText(
                                                         enableTextSelection = enableTextSelection,
                                                         onLinkClicked = { url ->
                                                             try {
-                                                                openMarkdownLink(context, url)
+                                                                openLink(url)
                                                             } catch (_: Exception) {
                                                             }
                                                         }
@@ -243,7 +270,7 @@ fun MarkdownText(
                         imageReferer = imageReferer,
                         onClick = { url ->
                             if (segment.link != null) {
-                                runCatching { openMarkdownLink(context, segment.link) }
+                                runCatching { openLink(segment.link) }
                                     .onFailure { Toast.makeText(context, "无法打开图片链接", Toast.LENGTH_SHORT).show() }
                             } else {
                                 onImageClick?.invoke(url) ?: run { previewImageUrl = url }
@@ -266,7 +293,7 @@ fun MarkdownText(
                             },
                             onUriClick = { url ->
                                 try {
-                                    openMarkdownLink(context, url)
+                                    openLink(url)
                                 } catch (_: Exception) {
                                 }
                             },
@@ -299,7 +326,7 @@ fun MarkdownText(
                             },
                             onUriClick = { url ->
                                 try {
-                                    openMarkdownLink(context, url)
+                                    openLink(url)
                                 } catch (_: Exception) {
                                 }
                             },
@@ -318,8 +345,20 @@ fun MarkdownText(
                     }
                 }
                 
+                is MarkdownSegment.Tabs -> MarkdownTabsContent(segment.group) { body ->
+                    MarkdownText(
+                        markdown = body, textColor = textColor, backgroundColor = backgroundColor,
+                        onImageClick = onImageClick, imageReferer = imageReferer,
+                        enableHtmlRendering = enableHtmlRendering, highlightKeyword = highlightKeyword,
+                        enableTextSelection = enableTextSelection, persistRenderState = persistRenderState,
+                        enableMdx = false, enableVuePress = false, enableEmojiShortcodes = false
+                    )
+                }
                 is MarkdownSegment.CodeBlock -> {
-                    CodeBlockComponent(
+                    val chartLanguage = parseMarkdownCodeOptions(segment.language).language.orEmpty()
+                    if (isMarkdownChartLanguage(chartLanguage)) {
+                        MarkdownChart(chartLanguage, segment.code)
+                    } else CodeBlockComponent(
                         code = segment.code,
                         language = segment.language,
                         enableTextSelection = enableTextSelection
@@ -553,24 +592,37 @@ private fun MikepenzMarkdownText(
         uriHandler = uriHandler,
         highlightSpanStyle = SpanStyle(background = MaterialTheme.colorScheme.tertiaryContainer)
     )
+    var revealSpoilers by remember(markdown) { mutableStateOf(false) }
+    val styleRanges = remember(markdown) { markdownStyleRanges(markdown) }
     val searchQuery = LocalMarkdownSearchQuery.current
     val highlightColor = MaterialTheme.colorScheme.tertiaryContainer
     val annotator = com.mikepenz.markdown.model.markdownAnnotator(
         config = com.mikepenz.markdown.model.markdownAnnotatorConfig(eolAsNewLine = true),
         annotate = { source, child ->
             val strong = child.type == MarkdownElementTypes.STRONG
-            if (strong || (searchQuery.isNotBlank() && child.type == org.intellij.markdown.MarkdownTokenTypes.TEXT)) {
+            val prose = child.type == org.intellij.markdown.MarkdownTokenTypes.TEXT ||
+                child.type == org.intellij.markdown.MarkdownTokenTypes.WHITE_SPACE
+            if (strong || prose) {
                 val start = length
                 if (strong) {
                     val rendered = buildAnnotatedString {
                         buildMarkdownAnnotatedString(source, child, defaultAnnotationSettings)
                     }
-                    append(rendered)
+                    val containsInnerStyle = styleRanges.any { it.start >= child.startOffset && it.end <= child.endOffset }
+                    val rawStrong = source.substring(child.startOffset, child.endOffset)
+                    append(if (containsInnerStyle && '`' !in rawStrong) {
+                        stylizeMarkdownText(rendered, highlightColor, revealSpoilers)
+                    } else rendered)
                     addStyle(SpanStyle(
                         fontWeight = FontWeight.Bold,
                         fontSynthesis = androidx.compose.ui.text.font.FontSynthesis.All
                     ), start, length)
+                } else if (styleRanges.any { it.start < child.endOffset && it.end > child.startOffset }) {
+                    append(markdownStyledSlice(source, child.startOffset, child.endOffset, styleRanges, highlightColor, revealSpoilers))
                 } else append(child.getUnescapedTextInNode(source))
+                styleRanges.filter { it.innerStart <= child.startOffset && it.innerEnd >= child.endOffset }.forEach {
+                    if (length > start) addStyle(markdownRangeStyle(it, highlightColor, revealSpoilers), start, length)
+                }
                 // Search rendered text, never link destinations or Markdown delimiters.
                 val visible = toAnnotatedString().text
                 var from = (start - searchQuery.length + 1).coerceAtLeast(0)
@@ -584,7 +636,16 @@ private fun MikepenzMarkdownText(
             } else false
         }
     )
+    val defaults = com.mikepenz.markdown.compose.components.CurrentComponentsBridge
     val components = markdownComponents(
+        heading1 = { MarkdownAnchorHeading(it, defaults.heading1) },
+        heading2 = { MarkdownAnchorHeading(it, defaults.heading2) },
+        heading3 = { MarkdownAnchorHeading(it, defaults.heading3) },
+        heading4 = { MarkdownAnchorHeading(it, defaults.heading4) },
+        heading5 = { MarkdownAnchorHeading(it, defaults.heading5) },
+        heading6 = { MarkdownAnchorHeading(it, defaults.heading6) },
+        setextHeading1 = { MarkdownAnchorHeading(it, defaults.setextHeading1) },
+        setextHeading2 = { MarkdownAnchorHeading(it, defaults.setextHeading2) },
         table = { model ->
             com.mikepenz.markdown.compose.elements.MarkdownTable(
                 content = model.content,
@@ -608,6 +669,11 @@ private fun MikepenzMarkdownText(
         }
     )
     val flavour = remember { GFMFlavourDescriptor() }
+    if (markdown.contains("!!")) {
+        androidx.compose.material3.TextButton(onClick = { revealSpoilers = !revealSpoilers }) {
+            Text(if (revealSpoilers) "隐藏剧透" else "显示剧透")
+        }
+    }
     val parser = remember(flavour) { MarkdownParser(flavour) }
     CompositionLocalProvider(
         LocalUriHandler provides uriHandler
@@ -872,9 +938,11 @@ private fun CodeBlockComponent(
     LaunchedEffect(copied) {
         if (copied) { delay(1800); copied = false }
     }
-    val languageLabel = remember(language) {
-        language?.trim()?.substringBefore(' ')?.takeIf { it.isNotBlank() } ?: "代码"
-    }
+    val codeOptions = remember(language) { parseMarkdownCodeOptions(language) }
+    val codeLines = remember(code) { markdownCodeLines(code) }
+    var expanded by remember(code, language) { mutableStateOf(false) }
+    val visibleLines = if (!expanded && codeOptions.collapsedLines != null) codeLines.take(codeOptions.collapsedLines) else codeLines
+    val languageLabel = codeOptions.title ?: codeOptions.language ?: "代码"
     val lineCount = remember(code) { if (code.isEmpty()) 0 else code.count { it == '\n' } + 1 }
     val shape = RoundedCornerShape(16.dp)
     Column(
@@ -926,10 +994,35 @@ private fun CodeBlockComponent(
         androidx.compose.material3.HorizontalDivider(
             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
         )
+        val lineHighlightColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
+        val errorColor = MaterialTheme.colorScheme.errorContainer
+        val textColor = MaterialTheme.colorScheme.onSurface
+        val annotatedCode = remember(visibleLines, codeOptions, lineHighlightColor, errorColor, textColor) {
+            androidx.compose.ui.text.buildAnnotatedString {
+                val focus = codeLines.any { "focus" in it.notation }
+                visibleLines.forEachIndexed { index, line ->
+                    if (index > 0) append('\n')
+                    val start = length
+                    if (codeOptions.lineNumbers) append("${index + codeOptions.lineStart}  ")
+                    append(line.text)
+                    val background = when {
+                        "error" in line.notation || "--" in line.notation -> errorColor
+                        "warning" in line.notation -> Color(0xFFFFE0A0)
+                        "++" in line.notation -> Color(0xFFB9E8C4)
+                        "highlight" in line.notation || codeOptions.highlights(index + 1) -> lineHighlightColor
+                        else -> Color.Unspecified
+                    }
+                    if (length > start) addStyle(SpanStyle(
+                        background = background,
+                        color = if (focus && "focus" !in line.notation) textColor.copy(alpha = 0.4f) else Color.Unspecified
+                    ), start, length)
+                }
+            }
+        }
         val codeText: @Composable () -> Unit = {
             Text(
                 text = highlightRenderedText(
-                    androidx.compose.ui.text.AnnotatedString(code),
+                    annotatedCode,
                     LocalMarkdownSearchQuery.current,
                     MaterialTheme.colorScheme.tertiaryContainer
                 ),
@@ -948,6 +1041,11 @@ private fun CodeBlockComponent(
             )
         }
         if (enableTextSelection) SelectionContainer { codeText() } else codeText()
+        if (codeOptions.collapsedLines != null && codeLines.size > codeOptions.collapsedLines) {
+            androidx.compose.material3.TextButton(onClick = { expanded = !expanded }) {
+                Text(if (expanded) "收起代码" else "展开全部 ${codeLines.size} 行")
+            }
+        }
         if (scrollState.maxValue > 0) {
             // Position indicator remains outside the selectable code and never enters copied text.
             androidx.compose.foundation.Canvas(
@@ -972,6 +1070,7 @@ private fun CodeBlockComponent(
 }
 
 private sealed interface MarkdownSegment {
+    data class Tabs(val group: MarkdownTabs) : MarkdownSegment
     data class Text(val content: String) : MarkdownSegment
     data class Image(val url: String, val alt: String?, val link: String? = null) : MarkdownSegment
     data class HtmlTable(val content: String) : MarkdownSegment
@@ -996,6 +1095,7 @@ private object MarkdownRendererCache {
     private const val MARKDOWN_STATE_CACHE_SIZE = 128
     private const val MARKDOWN_RENDER_BLOCK_CACHE_SIZE = 256
 
+    private val mdxMarkdownCache = createLruCache<String, String>(64)
     private val normalizedMarkdownCache = createLruCache<String, String>(NORMALIZED_MARKDOWN_CACHE_SIZE)
     private val segmentCache = createLruCache<String, List<MarkdownSegment>>(SEGMENT_CACHE_SIZE)
     private val inlineSegmentsCache = createLruCache<String, List<MarkdownSegment>>(INLINE_SEGMENT_CACHE_SIZE)
@@ -1005,8 +1105,14 @@ private object MarkdownRendererCache {
     private val markdownStateCache = createLruCache<String, MarkdownState>(MARKDOWN_STATE_CACHE_SIZE)
     private val markdownRenderBlockCache = createLruCache<String, List<String>>(MARKDOWN_RENDER_BLOCK_CACHE_SIZE)
 
+    fun getMdxMarkdown(markdown: String): String = mdxMarkdownCache.cached(markdown) {
+        normalizeMdx(markdown)
+    }
+
     fun getNormalizedMarkdown(markdown: String): String = normalizedMarkdownCache.cached(markdown) {
-        processTaskLists(normalizeLoosePipeTables(normalizeHeadingSpacing(normalizeSingleTildeStrikethrough(markdown))))
+        normalizeOutsideCodeFences(markdown) { text ->
+            processTaskLists(normalizeLoosePipeTables(normalizeHeadingSpacing(text)))
+        }
     }
 
     fun getSegments(markdown: String): List<MarkdownSegment> = segmentCache.cached(markdown) {
@@ -1108,20 +1214,74 @@ private inline fun <K, V> MutableMap<K, V>.cached(key: K, valueProvider: () -> V
     return computed
 }
 
+private data class MarkdownFence(val marker: Char, val length: Int, val info: String) {
+    fun closes(line: String): Boolean {
+        val trimmed = line.trimStart(' ')
+        if (line.length - trimmed.length > 3) return false
+        val count = trimmed.takeWhile { it == marker }.length
+        return count >= length && trimmed.substring(count).isBlank()
+    }
+}
+
+private fun markdownFence(line: String): MarkdownFence? {
+    val trimmed = line.trimStart(' ')
+    if (line.length - trimmed.length > 3) return null
+    val marker = trimmed.firstOrNull()?.takeIf { it == '`' || it == '~' } ?: return null
+    val length = trimmed.takeWhile { it == marker }.length
+    if (length < 3) return null
+    val info = trimmed.substring(length).trim()
+    if (marker == '`' && '`' in info) return null
+    return MarkdownFence(marker, length, info)
+}
+
+private fun normalizeOutsideCodeFences(markdown: String, transform: (String) -> String): String {
+    val output = mutableListOf<String>()
+    val prose = mutableListOf<String>()
+    var fence: MarkdownFence? = null
+    fun flush() {
+        if (prose.isNotEmpty()) {
+            output += transform(prose.joinToString("\n"))
+            prose.clear()
+        }
+    }
+    markdown.split('\n').forEach { line ->
+        val active = fence
+        if (active != null) {
+            output += line
+            if (active.closes(line)) fence = null
+        } else {
+            val opening = markdownFence(line)
+            if (opening == null) prose += line else {
+                flush()
+                output += line
+                fence = opening
+            }
+        }
+    }
+    flush()
+    return output.joinToString("\n")
+}
+
 private fun parseMarkdownSegments(markdown: String): List<MarkdownSegment> {
     val segments = mutableListOf<MarkdownSegment>()
     val lines = markdown.lines()
     var i = 0
     
     while (i < lines.size) {
-        if (lines[i].trim().startsWith("```")) {
-            val firstLine = lines[i].trim()
-            val language = firstLine.substring(3).trim().ifBlank { null }
+        val tabs = parseMarkdownTabs(lines, i)
+        if (tabs != null) {
+            segments += MarkdownSegment.Tabs(tabs)
+            i = tabs.nextLine
+            continue
+        }
+        val fence = markdownFence(lines[i])
+        if (fence != null) {
+            val language = fence.info.ifBlank { null }
             i++ // 跳过开始标记
             
             // 找到代码块的结束
             val codeLines = mutableListOf<String>()
-            while (i < lines.size && !lines[i].trim().startsWith("```")) {
+            while (i < lines.size && !fence.closes(lines[i])) {
                 codeLines.add(lines[i])
                 i++
             }
@@ -1178,7 +1338,8 @@ private fun parseMarkdownSegments(markdown: String): List<MarkdownSegment> {
 
             val contentStart = i
             while (i < lines.size &&
-                   !lines[i].trim().startsWith("```") &&
+                   parseMarkdownTabs(lines, i) == null &&
+                   markdownFence(lines[i]) == null &&
                    extractDetailsBlock(lines, i) == null &&
                    extractHtmlTableBlock(lines, i) == null &&
                    extractHtmlDivBlock(lines, i) == null) {
@@ -1254,6 +1415,10 @@ private fun MarkdownDetailsBlock(
             Box(modifier = Modifier.padding(top = 10.dp)) {
                 MarkdownText(
                     markdown = contentMarkdown,
+                    // The outer document has already applied (or disabled) MDX conversion.
+                    enableMdx = false,
+                    enableVuePress = false,
+                    enableEmojiShortcodes = false,
                     modifier = Modifier.fillMaxWidth(),
                     textColor = textColor,
                     backgroundColor = Color.Transparent,

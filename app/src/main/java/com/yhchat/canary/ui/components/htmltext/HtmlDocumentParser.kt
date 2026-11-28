@@ -36,7 +36,7 @@ internal fun parseNativeHtmlDocument(html: String): ParsedHtmlDocument {
             "HTML tree limit exceeded"
         }
         val element = node as? Element
-        if (active && element != null && node !== document) elements += element
+        if (active && element != null && node !== document) elements.add(element)
         val childrenActive = active && !(element?.normalName() == "template" &&
             element.tag().namespace() == Parser.NamespaceHtml)
         for (index in node.childNodeSize() - 1 downTo 0) {

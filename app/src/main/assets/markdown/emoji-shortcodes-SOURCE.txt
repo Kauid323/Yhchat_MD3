@@ -1,0 +1,20 @@
+Emoji shortcode mapping
+=======================
+
+Source: markdown-it/markdown-it-emoji, version 3.0.0
+https://github.com/markdown-it/markdown-it-emoji/tree/3.0.0
+https://raw.githubusercontent.com/markdown-it/markdown-it-emoji/3.0.0/lib/data/full.mjs
+
+The local emoji-shortcodes.json is the complete JSON object from full.mjs,
+with only the JavaScript comment and export-default wrapper removed.
+The mapping is bundled locally; the application does not request emoji data
+or images from the network at render time.
+
+License: MIT; full notice in emoji-shortcodes-LICENSE.txt in this directory.
+
+Compatibility reference requested by the user:
+https://github.com/ikatyang/emoji-cheat-sheet
+
+Unicode shortcodes and aliases are rendered as Unicode text. Unknown names
+and GitHub custom image-only emoji (such as :octocat:) remain literal.
+Actual glyph availability depends on the device's emoji/font support.
