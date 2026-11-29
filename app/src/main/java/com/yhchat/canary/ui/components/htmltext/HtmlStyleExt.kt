@@ -57,6 +57,7 @@ internal fun CssStyle.mergeWith(override: CssStyle): CssStyle = CssStyle(
     maxWidth = override.maxWidth ?: maxWidth,
     minWidth = override.minWidth ?: minWidth,
     height = override.height ?: height,
+    maxHeight = override.maxHeight ?: maxHeight,
     minHeight = override.minHeight ?: minHeight,
     widthPercent = override.widthPercent ?: widthPercent,
     heightPercent = override.heightPercent ?: heightPercent,
@@ -187,8 +188,9 @@ internal fun Modifier.htmlBoxModel(style: CssStyle): Modifier {
         modifier = modifier.widthIn(min = minWidth, max = maxWidth)
     }
     val minHeight = (style.minHeight ?: 0.dp).coerceAtLeast(0.dp)
-    if (style.height != null) modifier = modifier.height(style.height.coerceAtLeast(minHeight))
-    else if (style.minHeight != null) modifier = modifier.heightIn(min = minHeight)
+    val maxHeight = (style.maxHeight ?: Dp.Infinity).coerceAtLeast(minHeight)
+    if (style.height != null) modifier = modifier.height(style.height.coerceIn(minHeight, maxHeight))
+    else if (style.minHeight != null || style.maxHeight != null) modifier = modifier.heightIn(min = minHeight, max = maxHeight)
 
     if (shape != null) modifier = modifier.clip(shape)
     if (style.backgroundColor != null) modifier = modifier.background(style.backgroundColor)

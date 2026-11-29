@@ -194,7 +194,8 @@ internal fun buildHtmlSvgAsset(
     fun finiteLimit(value: Dp?): Double? = value?.value?.takeIf { it.isFinite() && it >= 0f }?.toDouble()
     val widthLimit = minOf(MAX_SVG_DIMENSION.toDouble(), finiteLimit(containerWidth) ?: Double.POSITIVE_INFINITY,
         finiteLimit(node.style.maxWidth) ?: Double.POSITIVE_INFINITY)
-    val heightLimit = minOf(MAX_SVG_DIMENSION.toDouble(), finiteLimit(containerHeight) ?: Double.POSITIVE_INFINITY)
+    val heightLimit = minOf(MAX_SVG_DIMENSION.toDouble(), finiteLimit(containerHeight) ?: Double.POSITIVE_INFINITY,
+        finiteLimit(node.style.maxHeight) ?: Double.POSITIVE_INFINITY)
     if (widthLimit == 0.0 || heightLimit == 0.0) return null
     // Scale the pair together: independent caps would distort authored dimensions
     // and can leave a huge placeholder even when only one axis is constrained.

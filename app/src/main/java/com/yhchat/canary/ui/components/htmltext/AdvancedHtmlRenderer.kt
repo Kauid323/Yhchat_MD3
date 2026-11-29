@@ -77,11 +77,11 @@ private sealed interface HtmlRenderSource {
  *  - 节点数量过多的 HTML；
  *  - 嵌套层数过深的 HTML。
  */
-private fun prepareHtmlRenderSource(html: String, externalStylesheets: Map<String, String>, darkTheme: Boolean): HtmlRenderSource {
+private fun prepareHtmlRenderSource(html: String, externalStylesheets: Map<String, String>, darkTheme: Boolean, viewportWidthDp: Float): HtmlRenderSource {
     if (html.length > MAX_HTML_INPUT_LENGTH) {
         return HtmlRenderSource.PlainText(buildPlainTextFallback(html))
     }
-    val root = runCatching { parseHtmlTree(html, externalStylesheets, darkTheme) }.getOrNull()
+    val root = runCatching { parseHtmlTree(html, externalStylesheets, darkTheme, viewportWidthDp) }.getOrNull()
         ?: return HtmlRenderSource.PlainText(buildPlainTextFallback(html))
     if (isHtmlTreeTooComplex(root)) {
         return HtmlRenderSource.PlainText(buildPlainTextFallback(html))
@@ -116,7 +116,8 @@ fun AdvancedHtmlRenderer(
         externalStylesheets = loadExternalStylesheets(html, baseUrl)
     }
     val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    when (val source = remember(html, externalStylesheets, darkTheme) { prepareHtmlRenderSource(html, externalStylesheets, darkTheme) }) {
+    val viewportWidthDp = LocalConfiguration.current.screenWidthDp.toFloat()
+    when (val source = remember(html, externalStylesheets, darkTheme, viewportWidthDp) { prepareHtmlRenderSource(html, externalStylesheets, darkTheme, viewportWidthDp) }) {
         is HtmlRenderSource.PlainText -> {
             Text(
                 text = source.text,
@@ -132,9 +133,10 @@ fun AdvancedHtmlRenderer(
                 fontWeight = style.fontWeight,
                 color = color.takeIf { it != Color.Unspecified } ?: MaterialTheme.colorScheme.onSurface
             )
-            Column(modifier = modifier) {
-                // Adjacent inline nodes belong to one paragraph, including nodes at the document root.
-                RenderInlineFlow(source.root.children, defaultText, onImageClick, onLinkClick)
+            androidx.compose.runtime.CompositionLocalProvider(LocalHtmlMediaBaseUrl provides (baseUrl ?: LocalHtmlMediaBaseUrl.current)) {
+                Column(modifier = modifier) {
+                    RenderInlineFlow(source.root.children, defaultText, onImageClick, onLinkClick)
+                }
             }
         }
     }
@@ -294,7 +296,10 @@ internal fun htmlFlexItems(children: List<HtmlNode>, whiteSpace: String?): List<
 }
 private val NON_CONTENT_TAGS = setOf("head", "meta", "title", "script", "style", "link", "template", "base")
 
-internal fun HtmlNode.Element.isHiddenHtmlNode(): Boolean = tag in NON_CONTENT_TAGS || attrs.containsKey("hidden") || style.display?.trim()?.equals("none", ignoreCase = true) == true
+internal fun HtmlNode.Element.isHiddenHtmlNode(): Boolean = tag in NON_CONTENT_TAGS ||
+    tag in setOf("source", "track", "map", "area", "datalist", "param") ||
+    (tag == "input" && attrs["type"].equals("hidden", true)) ||
+    (tag == "dialog" && "open" !in attrs) || attrs.containsKey("hidden") || style.display?.trim()?.equals("none", ignoreCase = true) == true
 
 @Composable
 private fun RenderHtmlNode(
@@ -342,6 +347,7 @@ private fun RenderHtmlNode(
 
             when (themeAdjustedNode.tag) {
                 "hr" -> androidx.compose.material3.HorizontalDivider(Modifier.fillMaxWidth().padding(vertical = 8.dp))
+                "picture", "object", "embed", "canvas", "video", "audio", "iframe" -> HtmlMediaCompatNode(themeAdjustedNode, normalizedInheritedText, onImageClick, onLinkClick)
                 "img" -> HtmlImageNode(themeAdjustedNode, onImageClick)
                 "svg" -> HtmlSvgNode(themeAdjustedNode, normalizedInheritedText)
                 "details" -> HtmlDetailsNode(themeAdjustedNode, normalizedInheritedText, onImageClick, onLinkClick)
@@ -373,7 +379,7 @@ private fun HtmlGenericNode(
         "pre" -> CssStyle(fontFamily = "monospace", whiteSpace = "pre", padding = 12.dp, marginBottom = 8.dp)
         else -> CssStyle()
     }
-    val effectiveStyle = headingStyle.mergeWith(node.style)
+    val effectiveStyle = headingStyle.mergeWith(htmlPresentationStyle(node))
     val merged = effectiveStyle.mergeText(inheritedText)
     if (node.tag == "pre") {
         val preserveLineWidth = merged.whiteSpace?.lowercase() in setOf("pre", "nowrap")
@@ -481,7 +487,7 @@ private fun RenderInlineFlow(
 }
 
 private fun shouldRenderInline(node: HtmlNode.Element): Boolean {
-    if (node.tag == "img") return false
+    if (node.tag in setOf("img", "picture", "object", "embed", "canvas", "video", "audio", "iframe")) return false
     if (node.style.display != null) {
         when (node.style.display.lowercase()) {
             "block", "flex", "table", "table-row", "table-cell", "list-item" -> return false
@@ -602,6 +608,7 @@ internal fun buildHtmlInlineText(
             is HtmlNode.Element -> {
                 if (node.isHiddenHtmlNode()) return
                 if (node.tag == "br") { append("\n"); return }
+                if (node.tag == "wbr") { append('\u200b'); return }
                 val defaults = when (node.tag) {
                     "strong", "b" -> CssStyle(fontWeight = FontWeight.Bold)
                     "em", "i" -> CssStyle(fontStyle = FontStyle.Italic)
@@ -609,9 +616,11 @@ internal fun buildHtmlInlineText(
                     "u", "ins" -> CssStyle(textDecoration = TextDecoration.Underline)
                     "code", "kbd", "samp" -> CssStyle(fontFamily = "monospace")
                     "small" -> CssStyle(fontSize = (parent.fontSize ?: 14.sp) * 0.8f)
+                    "big" -> CssStyle(fontSize = (parent.fontSize ?: 14.sp) * 1.2f)
+                    "sub", "sup", "rt" -> CssStyle(fontSize = (parent.fontSize ?: 14.sp) * 0.75f)
                     else -> CssStyle()
                 }
-                var resolved = defaults.mergeWith(node.style).mergeText(parent)
+                var resolved = defaults.mergeWith(htmlPresentationStyle(node)).mergeText(parent)
                 val href = node.attrs["href"]?.takeIf { it.isNotBlank() && node.tag == "a" }
                 if (href != null) {
                     // Check authored values before inheritance; otherwise every link appears to
@@ -631,7 +640,7 @@ internal fun buildHtmlInlineText(
                     return
                 }
                 val span = resolved.toComposeTextStyle().toSpanStyle().copy(
-                    background = node.style.backgroundColor ?: Color.Unspecified,
+                    background = htmlPresentationStyle(node).backgroundColor ?: Color.Unspecified,
                     baselineShift = when (node.tag) {
                         "sup" -> androidx.compose.ui.text.style.BaselineShift.Superscript
                         "sub" -> androidx.compose.ui.text.style.BaselineShift.Subscript
@@ -639,7 +648,15 @@ internal fun buildHtmlInlineText(
                     }
                 )
                 if (href != null) pushStringAnnotation("URL", href)
-                withStyle(span) { node.children.forEach { appendNode(it, resolved) } }
+                withStyle(span) {
+                    if (node.tag == "q") append('「')
+                    if (node.tag == "bdi") append('\u2068')
+                    if (node.tag == "bdo") append(if (node.attrs["dir"].equals("rtl", true)) '\u202e' else '\u202d')
+                    node.children.forEach { appendNode(it, resolved) }
+                    if (node.tag == "bdi") append('\u2069')
+                    if (node.tag == "bdo") append('\u202c')
+                    if (node.tag == "q") append('」')
+                }
                 if (href != null) pop()
             }
         }
@@ -686,15 +703,24 @@ private fun buildLinkSpanStyle(
 }
 
 @Composable
-private fun HtmlImageNode(
+internal fun HtmlImageNode(
     node: HtmlNode.Element,
     onImageClick: ((String) -> Unit)?
 ) {
-    val src = node.attrs["src"].orEmpty()
-    if (src.isEmpty()) return
+    val rawSrc = node.attrs["src"].orEmpty()
+    val src = resolveHtmlMediaUrl(rawSrc, LocalHtmlMediaBaseUrl.current) ?: return
     val context = LocalContext.current
+    val data = remember(src) { htmlImageData(src) }
+    if (data == null) {
+        Text(node.attrs["alt"].orEmpty().ifBlank { "图片格式无效或过大" })
+        return
+    }
     val model = com.yhchat.canary.ui.components.ImageUtils.createImageRequest(context, src)
         .newBuilder(context)
+        .apply {
+            if (src.startsWith("data:", ignoreCase = true) &&
+                !com.yhchat.canary.ui.components.ImageUtils.isDataSaverEnabled(context)) data(data)
+        }
         .decoderFactory(SvgDecoder.Factory())
         .build()
 
@@ -730,7 +756,8 @@ private fun HtmlImageNode(
     BoxWithConstraints {
         val modifier = Modifier
             .then(if (onImageClick != null) Modifier.clickable { onImageClick(src) } else Modifier)
-            .htmlMediaBoxModel(effectiveStyle, maxWidth.takeIf { it > 0.dp && it < Dp.Infinity })
+            .htmlMediaBoxModel(effectiveStyle, maxWidth.takeIf { it > 0.dp && it < Dp.Infinity },
+                maxHeight.takeIf { it > 0.dp && it < Dp.Infinity })
             // 没有显式尺寸的图片才给兜底最小尺寸；
             // 有尺寸（比如 36px 头像）时再套 minWidth=120dp 会把头像撑成一块大方图
             .then(

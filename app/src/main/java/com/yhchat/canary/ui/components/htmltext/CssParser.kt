@@ -27,6 +27,7 @@ data class CssStyle(
     val minWidth: Dp? = null,
     val height: Dp? = null,
     val minHeight: Dp? = null,
+    val maxHeight: Dp? = null,
     /**
      * 百分比宽高。
      *
@@ -99,16 +100,16 @@ object CssParser {
         val bottom: Dp? = null,
         val left: Dp? = null
     )
-    
+
     /**
      * 解析 style 属性字符串
      */
-    fun parseStyle(styleString: String): CssStyle {
+    fun parseStyle(styleString: String, darkTheme: Boolean = false): CssStyle {
         val properties = mutableMapOf<String, String>()
-        
+
         // 分割 CSS 属性
         val importantProperties = mutableSetOf<String>()
-        readCssDeclarations(styleString).forEach { (property, rawValue) ->
+        readCssDeclarations(styleString).flatMap { (name, value) -> expandLogicalDeclaration(name, value) }.forEach { (property, rawValue) ->
             val important = Regex("(?i)\\s*!important\\s*$").containsMatchIn(rawValue)
             val value = rawValue.replace(Regex("(?i)\\s*!important\\s*$"), "").trim()
             if (important || property !in importantProperties) {
@@ -124,14 +125,13 @@ object CssParser {
         val listStyleType = properties["list-style-type"]
             ?: properties["list-style"]?.let { parseListStyleType(it) }
         val backgroundShorthand = properties["background"]
-        val resolvedBackgroundColor = properties["background-color"]?.let { parseColor(it) }
-            ?: backgroundShorthand?.let { parseBackgroundColor(it) }
+        val resolvedBackgroundColor = properties["background-color"]?.let { parseColor(it, darkTheme) }
+            ?: backgroundShorthand?.let { parseBackgroundColor(it, darkTheme) }
         val radiusRaw = properties["border-radius"]
-        val marginRaw = properties["margin"]
         val colorRaw = properties["color"]?.trim()
 
         return CssStyle(
-            color = colorRaw?.let { parseColor(it) },
+            color = colorRaw?.let { parseColor(it, darkTheme) },
             // color:inherit 单独记下来：它要求"跟随父级"，不能当作"没设置"
             colorInherit = colorRaw?.equals("inherit", ignoreCase = true) == true,
             backgroundColor = resolvedBackgroundColor,
@@ -144,6 +144,7 @@ object CssParser {
             maxWidth = properties["max-width"]?.let { parseDimension(it) },
             minWidth = properties["min-width"]?.let { parseDimension(it) },
             height = properties["height"]?.let { parseDimension(it) },
+            maxHeight = properties["max-height"]?.let { parseDimension(it) },
             minHeight = properties["min-height"]?.let { parseDimension(it) },
             widthPercent = properties["width"]?.let { parsePercent(it) },
             heightPercent = properties["height"]?.let { parsePercent(it) },
@@ -154,7 +155,8 @@ object CssParser {
             marginLeft = properties["margin-left"]?.let { parseDimension(it) } ?: marginBox.left,
             // margin:0 auto 是块级居中的写法，Android 上没有 auto 的概念，
             // 记一个标记让渲染层用 CenterHorizontally 代替
-            marginAuto = marginRaw?.let { isAutoHorizontalMargin(it) } == true,
+            marginAuto = properties["margin-left"]?.equals("auto", true) == true &&
+                properties["margin-right"]?.equals("auto", true) == true,
             padding = properties["padding"]?.let { parseSingleDimension(it) },
             paddingTop = properties["padding-top"]?.let { parseDimension(it) } ?: paddingBox.top,
             paddingRight = properties["padding-right"]?.let { parseDimension(it) } ?: paddingBox.right,
@@ -172,8 +174,8 @@ object CssParser {
             lineHeight = parsedLineHeight?.first,
             lineHeightMultiplier = parsedLineHeight?.second,
             fontFamily = properties["font-family"],
-            backgroundGradient = properties["background"]?.let { parseGradient(it) } 
-                ?: properties["background-image"]?.let { parseGradient(it) },
+            backgroundGradient = properties["background"]?.let { parseGradient(it, darkTheme) }
+                ?: properties["background-image"]?.let { parseGradient(it, darkTheme) },
             display = properties["display"],
             flexDirection = properties["flex-direction"],
             alignItems = properties["align-items"],
@@ -194,7 +196,45 @@ object CssParser {
         )
     }
 
-    private fun parseBackgroundColor(value: String): Color? {
+    /** Horizontal writing mode, LTR. Expand before priority resolution so aliases share a cascade. */
+    private fun expandLogicalDeclaration(name: String, raw: String): List<Pair<String, String>> {
+        val important = Regex("(?i)\\s*!important\\s*$").find(raw)
+        val value = if (important == null) raw else raw.substring(0, important.range.first).trim()
+        val suffix = if (important == null) "" else " !important"
+        fun pairs(names: List<String>, values: List<String>) = names.mapIndexed { index, key -> key to (values[index] + suffix) }
+        val mapped = when (name) {
+            "inline-size" -> "width"; "block-size" -> "height"
+            "min-inline-size" -> "min-width"; "max-inline-size" -> "max-width"
+            "min-block-size" -> "min-height"; "max-block-size" -> "max-height"
+            else -> name.replace("inline-start", "left").replace("inline-end", "right")
+                .replace("block-start", "top").replace("block-end", "bottom")
+        }
+        val tokens = value.trim().split(Regex("\\s+"))
+        for (kind in listOf("margin", "padding")) {
+            if (name == kind && tokens.size in 1..4) {
+                val sides = when (tokens.size) {
+                    1 -> List(4) { tokens[0] }
+                    2 -> listOf(tokens[0],tokens[1],tokens[0],tokens[1])
+                    3 -> listOf(tokens[0],tokens[1],tokens[2],tokens[1])
+                    else -> tokens
+                }
+                return pairs(listOf("$kind-top","$kind-right","$kind-bottom","$kind-left"),sides)
+            }
+            if ((name == "$kind-inline" || name == "$kind-block") && tokens.size in 1..2) {
+                val ends = if(name.endsWith("inline")) listOf("left","right") else listOf("top","bottom")
+                return pairs(ends.map { "$kind-$it" },listOf(tokens[0],tokens.getOrElse(1) { tokens[0] }))
+            }
+        }
+        if (name == "border") return pairs(listOf("border-top","border-right","border-bottom","border-left"),List(4) { value })
+        if (name == "border-inline" || name == "border-block") {
+            val ends=if(name.endsWith("inline")) listOf("left","right") else listOf("top","bottom")
+            return pairs(ends.map { "border-$it" },List(2) { value })
+        }
+        return listOf(mapped to raw)
+    }
+
+    private fun parseBackgroundColor(value: String, darkTheme: Boolean): Color? {
+        parseColor(value, darkTheme)?.let { return it }
         val normalized = value.trim().lowercase()
         if (normalized.isEmpty()) return null
         if (normalized.contains("gradient(")) return null
@@ -210,7 +250,7 @@ object CssParser {
             }
             ?: return null
 
-        return parseColor(token)
+        return parseColor(token, darkTheme)
     }
 
     private fun parseBoxValues(value: String?): BoxValues {
@@ -277,84 +317,39 @@ object CssParser {
             else -> null
         }
     }
-    
+
     /**
      * 解析渐变背景
      */
-    private fun parseGradient(value: String): List<Color>? {
-        if (!value.contains("linear-gradient")) return null
-        return try {
-            val colors = mutableListOf<Color>()
-            val regex = "#[0-9a-fA-F]{3,8}|rgba?\\([^)]+\\)|[a-z]+".toRegex()
-            regex.findAll(value).forEach { match ->
-                val color = parseColor(match.value)
-                if (color != null) colors.add(color)
+    private fun parseGradient(value: String, darkTheme: Boolean): List<Color>? {
+        val source = value.trim()
+        if (!source.startsWith("linear-gradient(", true) || !source.endsWith(')')) return null
+        val stops = splitCssTopLevel(source.substringAfter('(').dropLast(1), ',')
+        val colors = stops.mapNotNull { stop ->
+            val token = stop.trim()
+            parseColor(token, darkTheme) ?: run {
+                // Stop positions follow a complete color function, never split its spaces.
+                var depth = 0
+                var end = token.length
+                for (index in token.indices) {
+                    when (token[index]) {
+                        '(' -> depth++
+                        ')' -> depth--
+                        ' ', '\t' -> if (depth == 0) { end = index; break }
+                    }
+                }
+                parseColor(token.substring(0, end), darkTheme)
             }
-            if (colors.size >= 2) colors else null
-        } catch (e: Exception) {
-            null
         }
+        return colors.takeIf { it.size >= 2 }
     }
-    
+
     /**
      * 解析颜色值
      */
-    fun parseColor(colorString: String): Color? {
-        return try {
-            val color = colorString.trim().lowercase()
-            when {
-                color.startsWith("#") -> {
-                    // 十六进制颜色
-                    val hex = color.substring(1)
-                    when (hex.length) {
-                        3 -> {
-                            // #RGB -> #RRGGBB
-                            val r = hex[0].toString().repeat(2)
-                            val g = hex[1].toString().repeat(2)
-                            val b = hex[2].toString().repeat(2)
-                            Color(android.graphics.Color.parseColor("#$r$g$b"))
-                        }
-                        6 -> {
-                            // #RRGGBB
-                            Color(android.graphics.Color.parseColor(color))
-                        }
-                        8 -> {
-                            // #AARRGGBB
-                            Color(android.graphics.Color.parseColor(color))
-                        }
-                        else -> null
-                    }
-                }
-                color.startsWith("rgb(") && color.endsWith(")") -> {
-                    // rgb(r, g, b)
-                    val values = color.substring(4, color.length - 1)
-                        .split(",")
-                        .map { it.trim().toIntOrNull() ?: 0 }
-                    if (values.size >= 3) {
-                        Color(values[0], values[1], values[2])
-                    } else null
-                }
-                color.startsWith("rgba(") && color.endsWith(")") -> {
-                    // rgba(r, g, b, a)
-                    val values = color.substring(5, color.length - 1).split(",")
-                    if (values.size >= 4) {
-                        val r = values[0].trim().toIntOrNull() ?: 0
-                        val g = values[1].trim().toIntOrNull() ?: 0
-                        val b = values[2].trim().toIntOrNull() ?: 0
-                        val a = (values[3].trim().toFloatOrNull() ?: 1f) * 255
-                        Color(r, g, b, a.toInt())
-                    } else null
-                }
-                else -> {
-                    // 命名颜色
-                    parseNamedColor(color)
-                }
-            }
-        } catch (e: Exception) {
-            null
-        }
-    }
-    
+    fun parseColor(colorString: String, darkTheme: Boolean = false): Color? =
+        parseCssColorValue(colorString, darkTheme)
+
     /**
      * 解析命名颜色
      */
@@ -373,7 +368,7 @@ object CssParser {
             else -> null
         }
     }
-    
+
     /**
      * 解析字体大小
      */
@@ -389,6 +384,8 @@ object CssParser {
                     val value = size.substring(0, size.length - 2).toFloatOrNull()
                     value?.sp
                 }
+                size.endsWith("pt") -> size.dropLast(2).toFloatOrNull()?.takeIf { it.isFinite() }?.let { (it * 4f / 3f).sp }
+                size.endsWith("rem") -> size.dropLast(3).toFloatOrNull()?.takeIf { it.isFinite() }?.let { (it * 16).sp }
                 size.endsWith("em") -> {
                     val value = size.substring(0, size.length - 2).toFloatOrNull()
                     value?.let { (it * 16).sp } // 假设基础字体大小为 16sp
@@ -407,7 +404,7 @@ object CssParser {
             null
         }
     }
-    
+
     /**
      * 解析字体粗细
      */
@@ -429,7 +426,7 @@ object CssParser {
             else -> null
         }
     }
-    
+
     /**
      * 解析字体样式
      */
@@ -441,7 +438,7 @@ object CssParser {
             else -> null
         }
     }
-    
+
     /**
      * 解析文本装饰
      */
@@ -453,7 +450,7 @@ object CssParser {
             else -> null
         }
     }
-    
+
     /**
      * 解析文本对齐
      */
@@ -466,7 +463,7 @@ object CssParser {
             else -> null
         }
     }
-    
+
     /**
      * 解析尺寸值（px、dp、sp、em等）
      */
@@ -509,6 +506,8 @@ object CssParser {
                     val value = dimension.substring(0, dimension.length - 2).toFloatOrNull()
                     value?.dp // 转换为 dp，虽然不完全准确但可用
                 }
+                dimension.endsWith("pt") -> dimension.dropLast(2).toFloatOrNull()?.takeIf { it.isFinite() }?.let { (it * 4f / 3f).dp }
+                dimension.endsWith("rem") -> dimension.dropLast(3).toFloatOrNull()?.takeIf { it.isFinite() }?.let { (it * 16).dp }
                 dimension.endsWith("em") -> {
                     val value = dimension.substring(0, dimension.length - 2).toFloatOrNull()
                     value?.let { (it * 16).dp } // 假设基础字体大小为 16dp
@@ -523,7 +522,7 @@ object CssParser {
             null
         }
     }
-    
+
     /**
      * 将 CSS 样式转换为 Compose SpanStyle
      */

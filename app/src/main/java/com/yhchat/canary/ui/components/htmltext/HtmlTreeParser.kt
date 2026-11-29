@@ -16,13 +16,26 @@ private data class SelectorPart(
     val classes: Set<String>,
     val attrPresence: Set<String>,
     val attrEquals: Map<String, String>,
-    val pseudoClasses: List<String>
+    val pseudoClasses: List<String>,
+    val alternatives: List<SelectorAlternatives> = emptyList()
 )
+
+private data class SelectorAlternatives(val parts: List<SelectorPart>, val zeroSpecificity: Boolean)
+private data class CssSpecificity(val ids: Int = 0, val classes: Int = 0, val tags: Int = 0) : Comparable<CssSpecificity> {
+    override fun compareTo(other: CssSpecificity): Int = compareValuesBy(this, other, { it.ids }, { it.classes }, { it.tags })
+    operator fun plus(other: CssSpecificity) = CssSpecificity(ids + other.ids, classes + other.classes, tags + other.tags)
+}
+private fun SelectorPart.specificity(): CssSpecificity = alternatives.fold(
+    CssSpecificity(ids.size, classes.size + attrPresence.size + pseudoClasses.size, if (tag == null) 0 else 1)
+) { total, group -> total + if (group.zeroSpecificity) CssSpecificity() else group.parts.maxOf { it.specificity() } }
 
 private data class CssRule(
     val selectorRaw: String,
     val parts: List<SelectorPart>,
-    val declaration: String
+    val declaration: String,
+    val layer: List<Int>,
+    val important: Boolean,
+    val specificity: CssSpecificity = parts.fold(CssSpecificity()) { total, part -> total + part.specificity() }
 )
 
 private data class NodeContext(
@@ -55,10 +68,11 @@ private val cssAttrRegex = Regex("""\[\s*([\w-]+)\s*(?:=\s*(?:"([^"]*)"|'([^']*)
 internal fun parseHtmlTree(
     html: String,
     externalStylesheets: Map<String, String> = emptyMap(),
-    darkTheme: Boolean = false
+    darkTheme: Boolean = false,
+    viewportWidthDp: Float? = null
 ): HtmlNode.Element {
     val source = parseNativeHtmlDocument(html)
-    val cssRules = parseCssRules(extractStyleBlocks(source, externalStylesheets))
+    val cssRules = parseCssRules(extractStyleBlocks(source, externalStylesheets), darkTheme, viewportWidthDp)
 
     fun convert(node: Node, ancestors: List<NodeContext>, inheritedVariables: Map<String, String>): HtmlNode? = when (node) {
         is TextNode -> HtmlNode.Text(node.wholeText)
@@ -89,7 +103,7 @@ internal fun parseHtmlTree(
             }
             val result = HtmlNode.Element(
                 tag = tag,
-                style = CssParser.parseStyle(effectiveDeclarations),
+                style = CssParser.parseStyle(effectiveDeclarations, darkTheme),
                 attrs = attrs.toMap()
             )
             // Keep metadata elements for selector ancestry, but never expose their source as text.
@@ -132,28 +146,36 @@ private fun extractStyleBlocks(
                             }
                         }
                     }
-                    if (css.isNotBlank()) add(css)
+                    if (css.isNotBlank()) add(wrapStylesheetMedia(css, element.attr("media")))
                 }
             }
             "link" -> if (element.tag().namespace() == Parser.NamespaceHtml &&
                 isStylesheetLink(element.htmlAttributes())) {
-                externalStylesheets[element.attr("href")]?.takeIf { it.isNotBlank() }?.let(::add)
+                externalStylesheets[element.attr("href")]?.takeIf { it.isNotBlank() }?.let {
+                    add(wrapStylesheetMedia(it, element.attr("media")))
+                }
             }
         }
     }
 }
 
-private fun parseCssRules(styleBlocks: List<String>): List<CssRule> {
+private fun wrapStylesheetMedia(css: String, media: String): String = when {
+    media.isBlank() -> css
+    // Do not let an HTML attribute escape the synthetic conditional block.
+    media.any { it in "{};\\\"'" } -> ""
+    else -> "@media $media {$css}"
+}
+
+private fun parseCssRules(styleBlocks: List<String>, darkTheme: Boolean, viewportWidthDp: Float?): List<CssRule> {
     val rules = mutableListOf<CssRule>()
-    styleBlocks.forEach { block ->
-        readCssBlocks(block).forEach { rule ->
+    readCssStylesheets(styleBlocks, darkTheme, viewportWidthDp).forEach ruleLoop@ { rule ->
             val selectorGroup = rule.selector
             val declaration = rule.declarations.trim()
-            if (selectorGroup.isBlank() || declaration.isBlank()) return@forEach
+            if (selectorGroup.isBlank() || declaration.isBlank()) return@ruleLoop
 
-            splitCssTopLevel(selectorGroup, ',').forEach { rawSelector ->
+            splitCssTopLevel(selectorGroup, ',').take(256).forEach selectorLoop@ { rawSelector ->
                 val normalizedSelector = rawSelector.trim()
-                if (normalizedSelector.isBlank()) return@forEach
+                if (normalizedSelector.isBlank() || normalizedSelector.length > 4096 || rules.size >= 8192) return@selectorLoop
 
                 val selectorTokens = tokenizeCssSelector(normalizedSelector)
                 val parts = mutableListOf<SelectorPart>()
@@ -170,31 +192,85 @@ private fun parseCssRules(styleBlocks: List<String>): List<CssRule> {
                         directParent = false
                     }
                 }
-                if (!valid || directParent || parts.isEmpty()) return@forEach
-                rules.add(
-                    CssRule(
+                if (!valid || directParent || parts.isEmpty() || parts.size > 40) return@selectorLoop
+                // Normal and important declarations have opposite layer ordering. Keep
+                // their source order internally; inline styles are appended after both.
+                readCssDeclarations(declaration).take(4096).groupBy { cssDeclarationImportant(it.second) }.forEach { (important, declarations) ->
+                    rules.add(CssRule(
                         selectorRaw = normalizedSelector.lowercase(),
                         parts = parts,
-                        declaration = declaration
-                    )
-                )
+                        declaration = declarations.joinToString(";") { (name, value) -> "$name:$value" },
+                        layer = rule.layer,
+                        important = important
+                    ))
+                }
             }
-        }
     }
     return rules
 }
 
-private fun parseSelectorPart(rawPart: String): SelectorPart? {
+private fun parseSelectorPart(rawPart: String, nesting: Int = 0): SelectorPart? {
+    if (nesting > 4) return null
+    val alternatives = mutableListOf<SelectorAlternatives>()
+    val base = StringBuilder()
+    var cursor = 0
+    var quote: Char? = null
+    var square = 0
+    while (cursor < rawPart.length) {
+        val char = rawPart[cursor]
+        if (char == '\\') return null // Escaped selector identifiers are outside this subset.
+        if (quote != null) {
+            base.append(char)
+            if (char == quote) quote = null
+            cursor++
+            continue
+        }
+        if (char == '\'' || char == '"') { quote = char; base.append(char); cursor++; continue }
+        if (char == '[') square++ else if (char == ']') square--
+        val name = if (square == 0 && char == ':') Regex(":(where|is)\\(", RegexOption.IGNORE_CASE).find(rawPart, cursor)
+            ?.takeIf { it.range.first == cursor } else null
+        if (name == null) { base.append(char); cursor++; continue }
+        val bodyStart = name.range.last + 1
+        var end = bodyStart
+        var depth = 1
+        var innerQuote: Char? = null
+        while (end < rawPart.length && depth > 0) {
+            val c = rawPart[end]
+            if (c == '\\') { end += 2; continue }
+            if (innerQuote != null) { if (c == innerQuote) innerQuote = null }
+            else if (c == '\'' || c == '"') innerQuote = c
+            else if (c == '(') depth++ else if (c == ')') depth--
+            if (depth > 0) end++
+        }
+        if (depth != 0 || end >= rawPart.length) return null
+        val options = splitCssTopLevel(rawPart.substring(bodyStart, end), ',')
+        if (options.size > 64) return null
+        // Compound-selector arguments only. Do not guess a result/specificity for
+        // unsupported complex branches, pseudo-elements, :has(), :not(), etc.
+        val zeroSpecificity = name.groupValues[1].equals("where", true)
+        val parsed = options.mapNotNull { option ->
+            val tokens = tokenizeCssSelector(option.trim())
+            val part = if (tokens.size == 1) parseSelectorPart(tokens[0], nesting + 1) else null
+            // :where() is a forgiving selector list and always zero specificity;
+            // omitted pseudo-element branches cannot match our element-only tree.
+            if (part == null && !zeroSpecificity) return null
+            part
+        }
+        if (parsed.isEmpty()) return null
+        alternatives.add(SelectorAlternatives(parsed, zeroSpecificity))
+        cursor = end + 1
+    }
+    val basic = base.toString()
     val attrPresence = linkedSetOf<String>()
     val attrEquals = linkedMapOf<String, String>()
-    cssAttrRegex.findAll(rawPart).forEach { match ->
+    cssAttrRegex.findAll(basic).forEach { match ->
         val key = match.groupValues[1].trim().lowercase()
         attrPresence.add(key)
         if (match.value.contains('=')) {
             attrEquals[key] = match.groups[2]?.value ?: match.groups[3]?.value ?: match.groupValues[4]
         }
     }
-    val withoutAttrs = rawPart.replace(cssAttrRegex, "")
+    val withoutAttrs = basic.replace(cssAttrRegex, "")
     val pseudos = cssPseudoRegex.findAll(withoutAttrs).map { it.groupValues[1].lowercase() }.toList()
     if (pseudos.any { it !in supportedStructuralPseudos }) return null
     val simple = withoutAttrs.replace(cssPseudoRegex, "")
@@ -203,12 +279,20 @@ private fun parseSelectorPart(rawPart: String): SelectorPart? {
     val tag = Regex("^[A-Za-z][\\w-]*").find(simple)?.value?.lowercase()
     val classes = Regex("\\.([\\w-]+)").findAll(simple).map { it.groupValues[1] }.toSet()
     val ids = Regex("#([\\w-]+)").findAll(simple).map { it.groupValues[1] }.toSet()
-    if (simple.isEmpty() && attrPresence.isEmpty() && pseudos.isEmpty()) return null
+    if (simple.isEmpty() && attrPresence.isEmpty() && pseudos.isEmpty() && alternatives.isEmpty()) return null
     return SelectorPart(
         tag = tag, ids = ids, classes = classes, attrPresence = attrPresence,
-        attrEquals = attrEquals, pseudoClasses = pseudos
+        attrEquals = attrEquals, pseudoClasses = pseudos, alternatives = alternatives
     )
 }
+private val cssRuleCascadeOrder = Comparator<CssRule> { left, right ->
+    val importance = left.important.compareTo(right.important)
+    if (importance != 0) importance else {
+        val layer = compareCssLayers(left.layer, right.layer, left.important)
+        if (layer != 0) layer else left.specificity.compareTo(right.specificity)
+    }
+}
+
 private fun resolveMatchedDeclarations(
     current: NodeContext,
     ancestors: List<NodeContext>,
@@ -217,9 +301,7 @@ private fun resolveMatchedDeclarations(
     val ancestorChain = ancestors.filter { it.tag != "#root" }
     return rules
         .filter { it.matches(ancestorChain, current) }
-        .sortedWith(compareBy<CssRule> { rule -> rule.parts.sumOf { it.ids.size } }
-            .thenBy { rule -> rule.parts.sumOf { it.classes.size + it.attrPresence.size + it.pseudoClasses.size } }
-            .thenBy { rule -> rule.parts.count { it.tag != null } })
+        .sortedWith(cssRuleCascadeOrder)
         .map { it.declaration }
 }
 
@@ -245,6 +327,7 @@ private fun CssRule.matches(ancestors: List<NodeContext>, current: NodeContext):
     return matchPrevious(parts.lastIndex - 1, ancestors.lastIndex)
 }
 private fun SelectorPart.matches(node: NodeContext): Boolean {
+    if (alternatives.any { group -> group.parts.none { it.matches(node) } }) return false
     if (tag != null && tag != node.tag.lowercase()) return false
     if (ids.any { it != node.attrs["id"] }) return false
     if (!pseudoClasses.all { pseudo ->
@@ -288,16 +371,12 @@ private fun buildRawStyle(declarations: List<String>, inlineStyle: String): Stri
     }
 }
 
-private fun buildCssStyle(declarations: List<String>, inlineStyle: String): CssStyle {
-    val stylePayload = buildRawStyle(declarations, inlineStyle)
-    return if (stylePayload.isBlank()) CssStyle() else CssParser.parseStyle(stylePayload)
-}
-
 private fun resolveDetailsOpenDeclaration(tag: String, rules: List<CssRule>): String {
     if (tag != "details") return ""
     return rules
         .asSequence()
         .filter { it.selectorRaw == "details[open]" }
+        .sortedWith(cssRuleCascadeOrder)
         .map { it.declaration.trim().removeSuffix(";") }
         .filter { it.isNotBlank() }
         .joinToString(";")
