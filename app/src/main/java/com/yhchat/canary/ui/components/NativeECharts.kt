@@ -119,17 +119,23 @@ private fun NativeCartesian(option: KoalaEChartsOption, foreground: Color) {
     val padding = ((high - low) * .08f).coerceAtLeast(1f)
     val xAxis = remember(xMin, xMax) { FloatLinearAxisModel(if (xMax > xMin) xMin..xMax else xMin..(xMin + 1f)) }
     val yAxis = remember(low, high) { FloatLinearAxisModel((low - padding)..(high + padding)) }
-    XYGraph(
+    // 0.10.4 also has (Float) -> String label overloads. Typed composable
+    // callbacks select the UI-label overload and preserve the XYGraphScope receiver.
+    val xLabels: @Composable (Float) -> Unit = { tick ->
+        val index = tick.roundToInt()
+        val label = if (option.categories.isNotEmpty()) {
+            if (abs(tick - index) < .001f) option.categories.getOrNull(index).orEmpty() else ""
+        } else numberLabel(tick)
+        Text(label, color = foreground, style = MaterialTheme.typography.labelSmall)
+    }
+    val yLabels: @Composable (Float) -> Unit = { tick ->
+        Text(numberLabel(tick), color = foreground, style = MaterialTheme.typography.labelSmall)
+    }
+    XYGraph<Float, Float>(
         xAxisModel = xAxis,
         yAxisModel = yAxis,
-        xAxisLabels = { tick ->
-            val index = tick.roundToInt()
-            val label = if (option.categories.isNotEmpty()) {
-                if (abs(tick - index) < .001f) option.categories.getOrNull(index).orEmpty() else ""
-            } else numberLabel(tick)
-            Text(label, color = foreground, style = MaterialTheme.typography.labelSmall)
-        },
-        yAxisLabels = { Text(numberLabel(it), color = foreground, style = MaterialTheme.typography.labelSmall) },
+        xAxisLabels = xLabels,
+        yAxisLabels = yLabels,
         modifier = Modifier.fillMaxWidth().height(320.dp)
     ) {
         option.series.forEachIndexed { index, series ->
@@ -142,7 +148,7 @@ private fun NativeCartesian(option: KoalaEChartsOption, foreground: Color) {
                 val shift = (barIndex - (barSeries.size - 1) / 2f) * width
                 VerticalBarPlot(
                     xData = series.data.map { it.x + shift }, yData = series.data.map { it.value },
-                    bar = verticalSolidBar(color), barWidth = width
+                    bar = verticalSolidBar<Float, Float>(color), barWidth = width
                 )
             }
         }
