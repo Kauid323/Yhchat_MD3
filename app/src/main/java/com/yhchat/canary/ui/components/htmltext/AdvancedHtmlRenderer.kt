@@ -77,7 +77,7 @@ private sealed interface HtmlRenderSource {
  *  - 节点数量过多的 HTML；
  *  - 嵌套层数过深的 HTML。
  */
-private fun prepareHtmlRenderSource(html: String, externalStylesheets: Map<String, String>, darkTheme: Boolean, viewportWidthDp: Float): HtmlRenderSource {
+private fun prepareHtmlRenderSource(html: String, externalStylesheets: Map<String, String>, darkTheme: Boolean, viewportWidthDp: Float, viewportHeightDp: Float): HtmlRenderSource {
     if (html.length > MAX_HTML_INPUT_LENGTH) {
         return HtmlRenderSource.PlainText(buildPlainTextFallback(html))
     }
@@ -398,6 +398,12 @@ private fun HtmlGenericNode(
 
     val displayMode = node.style.display?.trim()?.lowercase()
 
+    if (displayMode == "grid" || displayMode == "inline-grid") {
+        HtmlGridNode(node.copy(style = effectiveStyle)) { child ->
+            RenderHtmlNode(child, merged, onImageClick, onLinkClick, avoidFillMaxWidth = node.style.justifyItems in setOf("center", "end", "right"))
+        }
+        return
+    }
     if (displayMode == "flex") {
         HtmlFlexNode(node, merged, onImageClick, onLinkClick)
         return
@@ -490,7 +496,7 @@ private fun shouldRenderInline(node: HtmlNode.Element): Boolean {
     if (node.tag in setOf("img", "picture", "object", "embed", "canvas", "video", "audio", "iframe")) return false
     if (node.style.display != null) {
         when (node.style.display.lowercase()) {
-            "block", "flex", "table", "table-row", "table-cell", "list-item" -> return false
+            "block", "flex", "grid", "inline-grid", "table", "table-row", "table-cell", "list-item" -> return false
         }
     }
     if (node.tag == "svg") return true
@@ -508,7 +514,7 @@ private fun shouldRenderInline(node: HtmlNode.Element): Boolean {
 private fun shouldRenderAsBlockNode(node: HtmlNode.Element): Boolean {
     if (node.style.display != null) {
         when (node.style.display.lowercase()) {
-            "block", "flex", "table", "table-row", "table-cell", "list-item" -> return true
+            "block", "flex", "grid", "inline-grid", "table", "table-row", "table-cell", "list-item" -> return true
             "inline-block" -> return false
         }
     }
@@ -715,11 +721,12 @@ internal fun HtmlImageNode(
         Text(node.attrs["alt"].orEmpty().ifBlank { "图片格式无效或过大" })
         return
     }
-    val model = com.yhchat.canary.ui.components.ImageUtils.createImageRequest(context, src)
-        .newBuilder(context)
+    val baseRequest = com.yhchat.canary.ui.components.ImageUtils.createImageRequest(context, src)
+    val model = baseRequest.newBuilder(context)
         .apply {
-            if (src.startsWith("data:", ignoreCase = true) &&
-                !com.yhchat.canary.ui.components.ImageUtils.isDataSaverEnabled(context)) data(data)
+            // ImageUtils replaces data when data saver is active. Only decode a
+            // data URI when the original request still allows this source.
+            if (src.startsWith("data:", ignoreCase = true) && baseRequest.data == src) data(data)
         }
         .decoderFactory(SvgDecoder.Factory())
         .build()

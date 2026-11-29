@@ -69,12 +69,13 @@ internal fun parseHtmlTree(
     html: String,
     externalStylesheets: Map<String, String> = emptyMap(),
     darkTheme: Boolean = false,
-    viewportWidthDp: Float? = null
+    viewportWidthDp: Float? = null,
+    viewportHeightDp: Float? = null
 ): HtmlNode.Element {
     val source = parseNativeHtmlDocument(html)
     val cssRules = parseCssRules(extractStyleBlocks(source, externalStylesheets), darkTheme, viewportWidthDp)
 
-    fun convert(node: Node, ancestors: List<NodeContext>, inheritedVariables: Map<String, String>): HtmlNode? = when (node) {
+    fun convert(node: Node, ancestors: List<NodeContext>, inheritedVariables: Map<String, String>, inheritedFontSize: Float, rootFontSize: Float): HtmlNode? = when (node) {
         is TextNode -> HtmlNode.Text(node.wholeText)
         is DataNode -> HtmlNode.Text(node.wholeData)
         is Element -> {
@@ -103,7 +104,7 @@ internal fun parseHtmlTree(
             }
             val result = HtmlNode.Element(
                 tag = tag,
-                style = CssParser.parseStyle(effectiveDeclarations, darkTheme),
+                style = CssParser.parseStyle(effectiveDeclarations, darkTheme, viewportWidthDp, viewportHeightDp, inheritedFontSize, rootFontSize),
                 attrs = attrs.toMap()
             )
             // Keep metadata elements for selector ancestry, but never expose their source as text.
@@ -112,7 +113,8 @@ internal fun parseHtmlTree(
             if (!inert) {
                 val childAncestors = ancestors + context
                 node.childNodes().forEach { child ->
-                    convert(child, childAncestors, computed.variables)?.let(result.children::add)
+                    convert(child, childAncestors, computed.variables, result.style.fontSize?.value ?: inheritedFontSize,
+                        if (tag == "html") result.style.fontSize?.value ?: rootFontSize else rootFontSize)?.let(result.children::add)
                 }
             }
             result
@@ -122,7 +124,7 @@ internal fun parseHtmlTree(
 
     val root = HtmlNode.Element(tag = "#root")
     source.document.childNodes().forEach { node ->
-        convert(node, emptyList(), emptyMap())?.let(root.children::add)
+        convert(node, emptyList(), emptyMap(), 16f, 16f)?.let(root.children::add)
     }
     return root
 }

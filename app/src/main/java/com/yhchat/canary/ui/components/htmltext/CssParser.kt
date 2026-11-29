@@ -66,6 +66,10 @@ data class CssStyle(
     val flexDirection: String? = null,
     val alignItems: String? = null,
     val gap: Dp? = null,
+    val gridTemplateColumns: String? = null,
+    val rowGap: Dp? = null,
+    val columnGap: Dp? = null,
+    val justifyItems: String? = null,
     val flex: Float? = null,
     val flexGrow: Float? = null,
     val flexShrink: Float? = null,
@@ -104,7 +108,8 @@ object CssParser {
     /**
      * 解析 style 属性字符串
      */
-    fun parseStyle(styleString: String, darkTheme: Boolean = false): CssStyle {
+    fun parseStyle(styleString: String, darkTheme: Boolean = false, viewportWidthDp: Float? = null, viewportHeightDp: Float? = null, fontSizeDp: Float = 16f, rootFontSizeDp: Float = 16f): CssStyle {
+        val inheritedLengths = CssLengthContext(viewportWidthDp, viewportHeightDp, fontSizeDp, rootFontSizeDp)
         val properties = mutableMapOf<String, String>()
 
         // 分割 CSS 属性
@@ -118,9 +123,11 @@ object CssParser {
             }
         }
 
-        val marginBox = parseBoxValues(properties["margin"])
-        val paddingBox = parseBoxValues(properties["padding"])
-        val parsedLineHeight = properties["line-height"]?.let { parseLineHeight(it) }
+        val resolvedFontSize = properties["font-size"]?.let { parseFontSize(it, inheritedLengths) }
+        val lengths = inheritedLengths.copy(fontSizeDp = resolvedFontSize?.value ?: fontSizeDp)
+        val marginBox = parseBoxValues(properties["margin"], lengths)
+        val paddingBox = parseBoxValues(properties["padding"], lengths)
+        val parsedLineHeight = properties["line-height"]?.let { parseLineHeight(it, lengths) }
         val flexParts = properties["flex"]?.let { parseFlexShorthand(it) }
         val listStyleType = properties["list-style-type"]
             ?: properties["list-style"]?.let { parseListStyleType(it) }
@@ -135,34 +142,34 @@ object CssParser {
             // color:inherit 单独记下来：它要求"跟随父级"，不能当作"没设置"
             colorInherit = colorRaw?.equals("inherit", ignoreCase = true) == true,
             backgroundColor = resolvedBackgroundColor,
-            fontSize = properties["font-size"]?.let { parseFontSize(it) },
+            fontSize = resolvedFontSize,
             fontWeight = properties["font-weight"]?.let { parseFontWeight(it) },
             fontStyle = properties["font-style"]?.let { parseFontStyle(it) },
             textDecoration = properties["text-decoration"]?.let { parseTextDecoration(it) },
             textAlign = properties["text-align"]?.let { parseTextAlign(it) },
-            width = properties["width"]?.let { parseDimension(it) },
-            maxWidth = properties["max-width"]?.let { parseDimension(it) },
-            minWidth = properties["min-width"]?.let { parseDimension(it) },
-            height = properties["height"]?.let { parseDimension(it) },
-            maxHeight = properties["max-height"]?.let { parseDimension(it) },
-            minHeight = properties["min-height"]?.let { parseDimension(it) },
+            width = properties["width"]?.let { parseDimension(it, lengths) },
+            maxWidth = properties["max-width"]?.let { parseDimension(it, lengths) },
+            minWidth = properties["min-width"]?.let { parseDimension(it, lengths) },
+            height = properties["height"]?.let { parseDimension(it, lengths) },
+            maxHeight = properties["max-height"]?.let { parseDimension(it, lengths) },
+            minHeight = properties["min-height"]?.let { parseDimension(it, lengths) },
             widthPercent = properties["width"]?.let { parsePercent(it) },
             heightPercent = properties["height"]?.let { parsePercent(it) },
-            margin = properties["margin"]?.let { parseSingleDimension(it) },
-            marginTop = properties["margin-top"]?.let { parseDimension(it) } ?: marginBox.top,
-            marginRight = properties["margin-right"]?.let { parseDimension(it) } ?: marginBox.right,
-            marginBottom = properties["margin-bottom"]?.let { parseDimension(it) } ?: marginBox.bottom,
-            marginLeft = properties["margin-left"]?.let { parseDimension(it) } ?: marginBox.left,
+            margin = properties["margin"]?.let { parseSingleDimension(it, lengths) },
+            marginTop = properties["margin-top"]?.let { parseDimension(it, lengths) } ?: marginBox.top,
+            marginRight = properties["margin-right"]?.let { parseDimension(it, lengths) } ?: marginBox.right,
+            marginBottom = properties["margin-bottom"]?.let { parseDimension(it, lengths) } ?: marginBox.bottom,
+            marginLeft = properties["margin-left"]?.let { parseDimension(it, lengths) } ?: marginBox.left,
             // margin:0 auto 是块级居中的写法，Android 上没有 auto 的概念，
             // 记一个标记让渲染层用 CenterHorizontally 代替
             marginAuto = properties["margin-left"]?.equals("auto", true) == true &&
                 properties["margin-right"]?.equals("auto", true) == true,
-            padding = properties["padding"]?.let { parseSingleDimension(it) },
-            paddingTop = properties["padding-top"]?.let { parseDimension(it) } ?: paddingBox.top,
-            paddingRight = properties["padding-right"]?.let { parseDimension(it) } ?: paddingBox.right,
-            paddingBottom = properties["padding-bottom"]?.let { parseDimension(it) } ?: paddingBox.bottom,
-            paddingLeft = properties["padding-left"]?.let { parseDimension(it) } ?: paddingBox.left,
-            borderRadius = radiusRaw?.let { parseDimension(it) },
+            padding = properties["padding"]?.let { parseSingleDimension(it, lengths) },
+            paddingTop = properties["padding-top"]?.let { parseDimension(it, lengths) } ?: paddingBox.top,
+            paddingRight = properties["padding-right"]?.let { parseDimension(it, lengths) } ?: paddingBox.right,
+            paddingBottom = properties["padding-bottom"]?.let { parseDimension(it, lengths) } ?: paddingBox.bottom,
+            paddingLeft = properties["padding-left"]?.let { parseDimension(it, lengths) } ?: paddingBox.left,
+            borderRadius = radiusRaw?.let { parseDimension(it, lengths) },
             // border-radius:50% 换算不出 Dp（要看元素尺寸），单独标记成圆形
             borderRadiusIsCircle = radiusRaw?.let { it.contains("%") && (parsePercent(it) ?: 0f) >= 50f } == true,
             border = properties["border"],
@@ -179,7 +186,11 @@ object CssParser {
             display = properties["display"],
             flexDirection = properties["flex-direction"],
             alignItems = properties["align-items"],
-            gap = properties["gap"]?.let { parseDimension(it) },
+            justifyItems = properties["justify-items"],
+            gridTemplateColumns = properties["grid-template-columns"],
+            rowGap = properties["row-gap"]?.let { parseDimension(it, lengths) }?.takeIf { it.value >= 0f },
+            columnGap = properties["column-gap"]?.let { parseDimension(it, lengths) }?.takeIf { it.value >= 0f },
+            gap = properties["row-gap"]?.let { parseDimension(it, lengths) }?.takeIf { it.value >= 0f },
             flex = properties["flex"]?.toFloatOrNull() ?: flexParts?.first,
             flexGrow = properties["flex-grow"]?.toFloatOrNull() ?: flexParts?.first,
             flexShrink = properties["flex-shrink"]?.toFloatOrNull() ?: flexParts?.second,
@@ -189,7 +200,7 @@ object CssParser {
             wordWrap = properties["word-wrap"],
             whiteSpace = properties["white-space"],
             borderCollapse = properties["border-collapse"],
-            borderSpacing = properties["border-spacing"]?.let { parseSingleDimension(it) },
+            borderSpacing = properties["border-spacing"]?.let { parseSingleDimension(it, lengths) },
             listStyleType = listStyleType,
             transition = properties["transition"],
             outline = properties["outline"]
@@ -209,7 +220,13 @@ object CssParser {
             else -> name.replace("inline-start", "left").replace("inline-end", "right")
                 .replace("block-start", "top").replace("block-end", "bottom")
         }
-        val tokens = value.trim().split(Regex("\\s+"))
+        val tokens = splitCssLengthTokens(value)
+        if (name == "gap" && tokens.size in 1..2) {
+            return pairs(listOf("row-gap", "column-gap"), listOf(tokens[0], tokens.getOrElse(1) { tokens[0] }))
+        }
+        if (name == "place-items" && tokens.size in 1..2) {
+            return pairs(listOf("align-items", "justify-items"), listOf(tokens[0], tokens.getOrElse(1) { tokens[0] }))
+        }
         for (kind in listOf("margin", "padding")) {
             if (name == kind && tokens.size in 1..4) {
                 val sides = when (tokens.size) {
@@ -253,9 +270,11 @@ object CssParser {
         return parseColor(token, darkTheme)
     }
 
-    private fun parseBoxValues(value: String?): BoxValues {
+    private fun parseBoxValues(value: String?, lengths: CssLengthContext): BoxValues {
         if (value.isNullOrBlank()) return BoxValues()
-        val parts = value.trim().split(Regex("\\s+")).mapNotNull { parseDimension(it) }
+        val tokens = splitCssLengthTokens(value)
+        if (tokens.size !in 1..4) return BoxValues()
+        val parts = tokens.map { parseDimension(it, lengths) ?: return BoxValues() }
         if (parts.isEmpty()) return BoxValues()
         return when (parts.size) {
             1 -> BoxValues(parts[0], parts[0], parts[0], parts[0])
@@ -265,22 +284,22 @@ object CssParser {
         }
     }
 
-    private fun parseLineHeight(value: String): Pair<TextUnit?, Float?> {
+    private fun parseLineHeight(value: String, lengths: CssLengthContext): Pair<TextUnit?, Float?> {
         val trimmed = value.trim().lowercase()
         return when {
             trimmed == "normal" -> null to null
             trimmed.endsWith("px") || trimmed.endsWith("sp") || trimmed.endsWith("em") || trimmed.endsWith("pt") ->
-                parseFontSize(trimmed) to null
+                parseFontSize(trimmed, lengths) to null
             trimmed.endsWith("%") -> {
-                val percent = trimmed.removeSuffix("%").toFloatOrNull()
+                val percent = trimmed.removeSuffix("%").toFloatOrNull()?.takeIf { it.isFinite() && it >= 0f }
                 null to percent?.div(100f)
             }
             else -> {
-                val number = trimmed.toFloatOrNull()
-                if (number != null && number <= 10f) {
+                val number = trimmed.toFloatOrNull()?.takeIf { it.isFinite() && it >= 0f }
+                if (number != null) {
                     null to number
                 } else {
-                    parseFontSize(trimmed) to null
+                    parseFontSize(trimmed, lengths) to null
                 }
             }
         }
@@ -372,39 +391,18 @@ object CssParser {
     /**
      * 解析字体大小
      */
-    private fun parseFontSize(sizeString: String): TextUnit? {
-        return try {
-            val size = sizeString.trim().lowercase()
-            when {
-                size.endsWith("px") -> {
-                    val value = size.substring(0, size.length - 2).toFloatOrNull()
-                    value?.sp
-                }
-                size.endsWith("sp") -> {
-                    val value = size.substring(0, size.length - 2).toFloatOrNull()
-                    value?.sp
-                }
-                size.endsWith("pt") -> size.dropLast(2).toFloatOrNull()?.takeIf { it.isFinite() }?.let { (it * 4f / 3f).sp }
-                size.endsWith("rem") -> size.dropLast(3).toFloatOrNull()?.takeIf { it.isFinite() }?.let { (it * 16).sp }
-                size.endsWith("em") -> {
-                    val value = size.substring(0, size.length - 2).toFloatOrNull()
-                    value?.let { (it * 16).sp } // 假设基础字体大小为 16sp
-                }
-                size == "small" -> 12.sp
-                size == "medium" -> 16.sp
-                size == "large" -> 20.sp
-                size == "x-large" -> 24.sp
-                size == "xx-large" -> 32.sp
-                else -> {
-                    // 尝试解析纯数字
-                    size.toFloatOrNull()?.sp
-                }
-            }
-        } catch (e: Exception) {
-            null
+    private fun parseFontSize(sizeString: String, lengths: CssLengthContext): TextUnit? {
+        val size = sizeString.trim().lowercase()
+        val value = when (size) {
+            "xx-small" -> 9f; "x-small" -> 10f; "small" -> 12f; "medium" -> 16f
+            "large" -> 20f; "x-large" -> 24f; "xx-large" -> 32f
+            "smaller" -> lengths.fontSizeDp / 1.2f
+            "larger" -> lengths.fontSizeDp * 1.2f
+            else -> if (size.endsWith('%')) size.dropLast(1).toFloatOrNull()?.times(lengths.fontSizeDp / 100f)
+                else parseCssLengthMath(size, lengths)
         }
+        return value?.takeIf { it.isFinite() && it >= 0f }?.sp
     }
-
     /**
      * 解析字体粗细
      */
@@ -467,11 +465,10 @@ object CssParser {
     /**
      * 解析尺寸值（px、dp、sp、em等）
      */
-    private fun parseSingleDimension(dimensionString: String): Dp? {
-        if (dimensionString.trim().contains(" ")) return null
-        return parseDimension(dimensionString)
+    private fun parseSingleDimension(dimensionString: String, lengths: CssLengthContext): Dp? {
+        val tokens = splitCssLengthTokens(dimensionString)
+        return if (tokens.size == 1) parseDimension(tokens[0], lengths) else null
     }
-
     /**
      * 解析百分比，返回 0..1 的小数。
      *
@@ -490,39 +487,8 @@ object CssParser {
         return value.split(Regex("\\s+")).any { it.equals("auto", ignoreCase = true) }
     }
 
-    private fun parseDimension(dimensionString: String): Dp? {
-        return try {
-            val dimension = dimensionString.trim().lowercase()
-            when {
-                dimension.endsWith("px") -> {
-                    val value = dimension.substring(0, dimension.length - 2).toFloatOrNull()
-                    value?.dp
-                }
-                dimension.endsWith("dp") -> {
-                    val value = dimension.substring(0, dimension.length - 2).toFloatOrNull()
-                    value?.dp
-                }
-                dimension.endsWith("sp") -> {
-                    val value = dimension.substring(0, dimension.length - 2).toFloatOrNull()
-                    value?.dp // 转换为 dp，虽然不完全准确但可用
-                }
-                dimension.endsWith("pt") -> dimension.dropLast(2).toFloatOrNull()?.takeIf { it.isFinite() }?.let { (it * 4f / 3f).dp }
-                dimension.endsWith("rem") -> dimension.dropLast(3).toFloatOrNull()?.takeIf { it.isFinite() }?.let { (it * 16).dp }
-                dimension.endsWith("em") -> {
-                    val value = dimension.substring(0, dimension.length - 2).toFloatOrNull()
-                    value?.let { (it * 16).dp } // 假设基础字体大小为 16dp
-                }
-                dimension == "auto" -> null
-                else -> {
-                    // 尝试解析纯数字，默认为 px
-                    dimension.toFloatOrNull()?.dp
-                }
-            }
-        } catch (e: Exception) {
-            null
-        }
-    }
-
+    private fun parseDimension(dimensionString: String, lengths: CssLengthContext): Dp? =
+        parseCssLengthMath(dimensionString, lengths)?.dp
     /**
      * 将 CSS 样式转换为 Compose SpanStyle
      */
