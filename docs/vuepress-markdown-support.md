@@ -10,12 +10,16 @@
 
 ## VuePress
 
-- `::: tip/info/note/warning/danger 自定义标题`：标题和内容以引用展示，支持嵌套。
+- `::: tip/info/note/warning/danger 自定义标题`：原生带背景提示卡片，内容可继续渲染 Markdown、代码和图表，支持嵌套。
 - `::: details 标题`：顶层折叠块；嵌套折叠块以引用展示。
 - 完整且包含键的开头 YAML frontmatter 作为元数据隐藏。
 - `[[toc]]` / `[toc]`：生成二、三级 ATX 标题的可点击目录，与正文标题共用锚点规则。
 - `[文字](#标题锚点)`：将对应 Markdown 标题滚入可见区域，支持中文、百分号编码和重复标题编号。兼容 `(##标题)`，但标准写法始终只用一个 `#`，不随标题级别变化。
-- 跳转使用宿主 Compose 滚动容器；未展开折叠块内的标题需要先展开。重复标题按当前已渲染标题顺序编号；折叠块隐藏同名标题时，编号可能与完整目录不同。
+- 标题末尾 `{#custom-anchor}` 优先注册为显式 ID，尾缀不显示；自动 ID 从全篇 Markdown AST 预先分配。跳转使用宿主 Compose 滚动容器，未展开折叠块和未选中 tab 的标题需要先显示，找不到时给出提示。
+- Tabs 使用 Material PrimaryScrollableTabRow + Tab 横向滚动栏，支持选中指示器，不再使用 FilterChip。
+- `[^id]` / `[^id]: 定义` 与 `^[行内脚注]` 生成可跳转脚注区，定义支持两空格缩进续段；暂不支持返回引用按钮。
+- `component Badge` 代码围栏支持简单 YAML/严格 JSON 的 text/type，渲染原生 Badge；任意 Vue 组件不执行。
+- `::: v-pre` 移除容器标记并原样显示花括号表达式，内部 Markdown 正常处理。
 - 静态 `<Badge text="演示" type="tip" />`：强调文本。
 - 代码围栏 `ts{1,3-5} title="示例.ts" :line-numbers=2`：标题、指定行文本背景、起始行号。默认显示行号，`:no-line-numbers` 关闭。
 - `:collapsed-lines` / `:collapsed-lines=10` 折叠长代码，`:no-collapsed-lines` 禁用；可点击展开。
@@ -56,6 +60,10 @@ VuePress :tada:
 
 旧 Mermaid JS 运行库、自写未集成 parser 及简化 PlantUML 转换器已经移除。
 
-`echarts` 暂仍使用离线 ECharts 5.6.0 的独立受限 WebView 路径，最终由 `JSON.parse` 解析严格 JSON。已调研 KoalaPlot 等纯 Compose 替代库，但它们不直接兼容 ECharts option JSON，尚未选择并迁移。
+`echarts` 使用 `io.github.koalaplot:koalaplot-core:0.12.1`（MIT）原生 Compose 绘图，保留 ECharts JSON 输入格式，由 Kotlin 映射支持的配置。原 WebView 和 ECharts JavaScript 资产已移除。
+
+支持单系列饼图/环图、多系列折线图/分组柱状图；映射 title.text/subtext、文字颜色、backgroundColor、数据名称/数值/颜色、系列颜色、图例显示，以及饼图百分比 radius/center。饼图扇区点击可显示数值和百分比。直角坐标支持 category/value x 轴和 value y 轴。
+
+JSON 使用 Gson STRICT 模式并检查尾随内容，不执行函数；上限100000字符、40层嵌套、8个系列、2000个点。不支持的系列类型、堆叠、多坐标轴和无效数据明确报错；tooltip.formatter、阴影、平滑曲线、精确图例/标题定位等未映射配置显示提示。这不是完整 ECharts option 兼容层，布局由原生组件决定。
 
 仅做静态复核，未编译或运行测试。

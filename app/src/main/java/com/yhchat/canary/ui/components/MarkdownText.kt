@@ -142,8 +142,11 @@ fun MarkdownText(
     val emojiMarkdown = remember(displayMarkdown, emojiMap) {
         if (emojiMap.isEmpty()) displayMarkdown else replaceEmojiShortcodes(displayMarkdown, emojiMap)
     }
-    val vuePressMarkdown = remember(emojiMarkdown, enableVuePress) {
-        if (enableVuePress) normalizeVuePressMarkdown(emojiMarkdown) else emojiMarkdown
+    val footnoteMarkdown = remember(emojiMarkdown, enableVuePress) {
+        if (enableVuePress) normalizeMarkdownFootnotes(emojiMarkdown) else emojiMarkdown
+    }
+    val vuePressMarkdown = remember(footnoteMarkdown, enableVuePress) {
+        if (enableVuePress) normalizeVuePressMarkdown(footnoteMarkdown) else footnoteMarkdown
     }
     val compatibleMarkdown = if (enableMdx) MarkdownRendererCache.getMdxMarkdown(vuePressMarkdown) else vuePressMarkdown
     val normalizedMarkdown = MarkdownRendererCache.getNormalizedMarkdown(compatibleMarkdown)
@@ -152,7 +155,9 @@ fun MarkdownText(
     val anchors = inheritedAnchors ?: ownAnchors
     val anchorScope = rememberCoroutineScope()
     val openLink: (String) -> Unit = { url ->
-        if (url.startsWith('#')) anchorScope.launch { anchors.scrollTo(url) }
+        if (url.startsWith('#')) anchorScope.launch {
+            if (!anchors.scrollTo(url)) Toast.makeText(context, "未找到标题，或目标位于尚未展开的内容中", Toast.LENGTH_SHORT).show()
+        }
         else openMarkdownLink(context, url)
     }
     val inheritedTabSelections = LocalMarkdownTabSelections.current
@@ -345,6 +350,15 @@ fun MarkdownText(
                     }
                 }
                 
+                is MarkdownSegment.Hint -> MarkdownHintContent(segment.hint) { body ->
+                    MarkdownText(
+                        markdown = body, textColor = textColor, onImageClick = onImageClick,
+                        imageReferer = imageReferer, enableHtmlRendering = enableHtmlRendering,
+                        highlightKeyword = highlightKeyword, enableTextSelection = enableTextSelection,
+                        persistRenderState = persistRenderState,
+                        enableMdx = false, enableVuePress = false, enableEmojiShortcodes = false
+                    )
+                }
                 is MarkdownSegment.Tabs -> MarkdownTabsContent(segment.group) { body ->
                     MarkdownText(
                         markdown = body, textColor = textColor, backgroundColor = backgroundColor,
@@ -356,7 +370,9 @@ fun MarkdownText(
                 }
                 is MarkdownSegment.CodeBlock -> {
                     val chartLanguage = parseMarkdownCodeOptions(segment.language).language.orEmpty()
-                    if (isMarkdownChartLanguage(chartLanguage)) {
+                    if (chartLanguage == "component") {
+                        MarkdownComponentFence(segment.language.orEmpty(), segment.code)
+                    } else if (isMarkdownChartLanguage(chartLanguage)) {
                         MarkdownChart(chartLanguage, segment.code)
                     } else CodeBlockComponent(
                         code = segment.code,
@@ -593,6 +609,7 @@ private fun MikepenzMarkdownText(
         highlightSpanStyle = SpanStyle(background = MaterialTheme.colorScheme.tertiaryContainer)
     )
     var revealSpoilers by remember(markdown) { mutableStateOf(false) }
+    val headingAttributes = remember(markdown) { markdownHeadingAttributeRanges(markdown) }
     val styleRanges = remember(markdown) { markdownStyleRanges(markdown) }
     val searchQuery = LocalMarkdownSearchQuery.current
     val highlightColor = MaterialTheme.colorScheme.tertiaryContainer
@@ -602,7 +619,8 @@ private fun MikepenzMarkdownText(
             val strong = child.type == MarkdownElementTypes.STRONG
             val prose = child.type == org.intellij.markdown.MarkdownTokenTypes.TEXT ||
                 child.type == org.intellij.markdown.MarkdownTokenTypes.WHITE_SPACE
-            if (strong || prose) {
+            val hiddenHeadingAttribute = headingAttributes.any { child.startOffset >= it.first && child.endOffset <= it.last + 1 }
+            if (hiddenHeadingAttribute) true else if (strong || prose) {
                 val start = length
                 if (strong) {
                     val rendered = buildAnnotatedString {
@@ -617,6 +635,9 @@ private fun MikepenzMarkdownText(
                         fontWeight = FontWeight.Bold,
                         fontSynthesis = androidx.compose.ui.text.font.FontSynthesis.All
                     ), start, length)
+                } else if (headingAttributes.any { it.first < child.endOffset && it.last >= child.startOffset }) {
+                    val visibleEnd = headingAttributes.filter { it.first < child.endOffset && it.last >= child.startOffset }.minOf { it.first }
+                    append(source.substring(child.startOffset, maxOf(child.startOffset, visibleEnd)))
                 } else if (styleRanges.any { it.start < child.endOffset && it.end > child.startOffset }) {
                     append(markdownStyledSlice(source, child.startOffset, child.endOffset, styleRanges, highlightColor, revealSpoilers))
                 } else append(child.getUnescapedTextInNode(source))
@@ -1070,6 +1091,7 @@ private fun CodeBlockComponent(
 }
 
 private sealed interface MarkdownSegment {
+    data class Hint(val hint: MarkdownHint) : MarkdownSegment
     data class Tabs(val group: MarkdownTabs) : MarkdownSegment
     data class Text(val content: String) : MarkdownSegment
     data class Image(val url: String, val alt: String?, val link: String? = null) : MarkdownSegment
@@ -1268,6 +1290,12 @@ private fun parseMarkdownSegments(markdown: String): List<MarkdownSegment> {
     var i = 0
     
     while (i < lines.size) {
+        val hint = parseMarkdownHint(lines, i)
+        if (hint != null) {
+            segments += MarkdownSegment.Hint(hint)
+            i = hint.nextLine
+            continue
+        }
         val tabs = parseMarkdownTabs(lines, i)
         if (tabs != null) {
             segments += MarkdownSegment.Tabs(tabs)
@@ -1338,6 +1366,7 @@ private fun parseMarkdownSegments(markdown: String): List<MarkdownSegment> {
 
             val contentStart = i
             while (i < lines.size &&
+                   parseMarkdownHint(lines, i) == null &&
                    parseMarkdownTabs(lines, i) == null &&
                    markdownFence(lines[i]) == null &&
                    extractDetailsBlock(lines, i) == null &&
@@ -1433,6 +1462,10 @@ private fun MarkdownDetailsBlock(
 
 private fun openMarkdownLink(context: Context, url: String) {
     val uri = Uri.parse(url)
+    if (uri.scheme.isNullOrEmpty()) {
+        Toast.makeText(context, "当前内容没有站点地址，无法打开相对页面：$url", Toast.LENGTH_SHORT).show()
+        return
+    }
     if (uri.scheme.equals("yunhu", ignoreCase = true) && uri.host.equals("ad", ignoreCase = true)) {
         val intent = Intent(Intent.ACTION_VIEW, uri).apply {
             addCategory(Intent.CATEGORY_BROWSABLE)

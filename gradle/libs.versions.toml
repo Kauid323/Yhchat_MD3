@@ -28,6 +28,7 @@ jsoup = "1.21.2"
 mikepenzMarkdown = "0.46.0"
 latex = "1.8.0"
 diagram = "1.1.0"
+koalaplot = "0.12.1"
 desugarJdkLibs = "2.1.5"
 lottie = "6.7.1"
 documentfile = "1.1.0"
@@ -82,6 +83,7 @@ calvin-reorderable = { group = "sh.calvin.reorderable", name = "reorderable", ve
 jsoup = { group = "org.jsoup", name = "jsoup", version.ref = "jsoup" }
 ksoup-html = { group = "com.mohamedrejeb.ksoup", name = "ksoup-html", version.ref = "ksoupHtml" }
 mikepenz-markdown-m3 = { group = "com.mikepenz", name = "multiplatform-markdown-renderer-m3", version.ref = "mikepenzMarkdown" }
+koalaplot-core = { module = "io.github.koalaplot:koalaplot-core", version.ref = "koalaplot" }
 diagram-render = { module = "io.github.huarangmeng:diagram-render", version.ref = "diagram" }
 latex-base = { group = "io.github.huarangmeng", name = "latex-base", version.ref = "latex" }
 latex-parser = { group = "io.github.huarangmeng", name = "latex-parser", version.ref = "latex" }

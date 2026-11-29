@@ -78,6 +78,11 @@
 ### [flutter_widget_from_html](https://github.com/daohoangson/flutter_widget_from_html)
 ### [Chromium Blink](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/third_party/blink/)
 ### [multiplatform-markdown-renderer](https://github.com/mikepenz/multiplatform-markdown-renderer)
+### [KoalaPlot](https://github.com/KoalaPlot/koalaplot-core)
+### [digram](https://github.com/huarangmeng/diagram)
+### [mdx](https://github.com/mdx-js/mdx/)
+### [VuePress](https://github.com/vuepress)
+### [yunhu-richkobe](https://github.com/yibanm/yunhu-richkobe)
 
 以及项目里用到的所有库
 

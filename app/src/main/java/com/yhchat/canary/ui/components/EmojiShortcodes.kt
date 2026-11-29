@@ -58,7 +58,7 @@ internal fun replaceEmojiShortcodes(content: String, emoji: Map<String, String>)
             MarkdownElementTypes.CODE_BLOCK,
             MarkdownElementTypes.CODE_FENCE,
             MarkdownElementTypes.LINK_DESTINATION
-        ) || node.type.toString() in setOf(
+        ) || node.type.toString().removePrefix("Markdown:") in setOf(
             "HTML_TAG", "HTML_BLOCK", "AUTOLINK", "AUTOLINK_EMAIL", "GFM_AUTOLINK",
             "LINK_DEFINITION", "LINK_TITLE", "LINK_LABEL"
         )

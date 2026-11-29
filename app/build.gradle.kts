@@ -209,6 +209,7 @@ dependencies {
     implementation(libs.mikepenz.markdown.m3)
     implementation(libs.latex.renderer)
     implementation(libs.diagram.render)
+    implementation(libs.koalaplot.core)
 
     // .tgs渲染
     implementation(libs.lottie.compose)

@@ -473,32 +473,70 @@ class PostDetailViewModel @Inject constructor(
     }
 
     private fun findComment(commentId: Int): CommunityComment? {
-        _commentListState.value.comments.firstOrNull { it.id == commentId }?.let { return it }
-        _commentReplyStates.value.values.firstNotNullOfOrNull { state ->
-            state.replies.firstOrNull { it.id == commentId }
-        }?.let { return it }
-        return _commentListState.value.comments.firstNotNullOfOrNull { root ->
-            root.replies.orEmpty().firstOrNull { it.id == commentId }
+        val pending = ArrayDeque<Pair<CommunityComment, Int>>()
+        val seen = java.util.Collections.newSetFromMap(
+            java.util.IdentityHashMap<CommunityComment, Boolean>()
+        )
+        fun enqueue(comments: List<CommunityComment?>?, depth: Int) {
+            comments.orEmpty().forEach { comment ->
+                if (comment != null && seen.add(comment)) pending.addLast(comment to depth)
+            }
         }
+        enqueue(_commentListState.value.comments, 0)
+        _commentReplyStates.value.values.forEach { enqueue(it.replies, 0) }
+        while (pending.isNotEmpty()) {
+            val (comment, depth) = pending.removeFirst()
+            if (comment.id == commentId) return comment
+            if (depth < 32) enqueue(comment.replies, depth + 1)
+        }
+        return null
+    }
+
+    /**
+     * Gson can populate null collection entries and non-null Kotlin string fields without
+     * invoking the constructor. Normalize before copy() or publishing UI state.
+     * Track identity on the current path: data-class hashCode/equals recurse through replies.
+     */
+    private fun mapCommentTree(
+        comments: List<CommunityComment?>?,
+        transform: (CommunityComment) -> CommunityComment
+    ): List<CommunityComment> {
+        val path = java.util.Collections.newSetFromMap(
+            java.util.IdentityHashMap<CommunityComment, Boolean>()
+        )
+        fun visit(comment: CommunityComment?, depth: Int): CommunityComment? {
+            if (comment == null || !path.add(comment)) return null
+            try {
+                val replies: List<CommunityComment?>? = comment.replies
+                val safe = comment.copy(
+                    senderId = comment.senderId.orEmpty(),
+                    content = comment.content.orEmpty(),
+                    senderNickname = comment.senderNickname.orEmpty(),
+                    senderAvatar = comment.senderAvatar.orEmpty(),
+                    createTimeText = comment.createTimeText.orEmpty(),
+                    isLiked = comment.isLiked.orEmpty().ifEmpty { "0" },
+                    // Keep this comment, but cut off malformed excessively deep descendants.
+                    replies = if (depth >= 32) emptyList() else
+                        replies?.mapNotNull { visit(it, depth + 1) }
+                )
+                return transform(safe)
+            } finally {
+                path.remove(comment)
+            }
+        }
+        return comments.orEmpty().mapNotNull { visit(it, 0) }
     }
 
     /** 列表请求开始后发生的点赞，以及当时尚未完成的点赞，以本地结果为准。 */
     private fun reconcileCommentLikes(
-        comments: List<CommunityComment>,
+        comments: List<CommunityComment?>?,
         requestVersion: Long,
         pendingAtRequest: Set<Int>
-    ): List<CommunityComment> {
-        fun reconcile(comment: CommunityComment): CommunityComment {
-            val update = commentLikeUpdates[comment.id]?.takeIf {
-                it.version > requestVersion || comment.id in pendingAtRequest || comment.id in pendingCommentLikes
-            }
-            return comment.copy(
-                isLiked = update?.liked ?: comment.isLiked,
-                likeNum = update?.count ?: comment.likeNum,
-                replies = comment.replies?.map { reconcile(it) }
-            )
+    ): List<CommunityComment> = mapCommentTree(comments) { comment ->
+        val update = commentLikeUpdates[comment.id]?.takeIf {
+            it.version > requestVersion || comment.id in pendingAtRequest || comment.id in pendingCommentLikes
         }
-        return comments.map { reconcile(it) }
+        if (update == null) comment else comment.copy(isLiked = update.liked, likeNum = update.count)
     }
 
     private fun recordCommentLike(commentId: Int, liked: String, likeNum: Int) {
@@ -508,18 +546,16 @@ class PostDetailViewModel @Inject constructor(
     }
 
     private fun updateCommentLike(commentId: Int, liked: String, likeNum: Int) {
-        fun CommunityComment.withLikeState() =
-            if (id == commentId) copy(isLiked = liked, likeNum = likeNum)
-            else copy(replies = replies?.map { reply ->
-                if (reply.id == commentId) reply.copy(isLiked = liked, likeNum = likeNum) else reply
-            })
+        fun applyLikeState(comments: List<CommunityComment?>?) = mapCommentTree(comments) { comment ->
+            if (comment.id == commentId) comment.copy(isLiked = liked, likeNum = likeNum) else comment
+        }
 
         _commentListState.update { state ->
-            state.copy(comments = state.comments.map { it.withLikeState() })
+            state.copy(comments = applyLikeState(state.comments))
         }
         _commentReplyStates.update { states ->
             states.mapValues { (_, replyState) ->
-                replyState.copy(replies = replyState.replies.map { it.withLikeState() })
+                replyState.copy(replies = applyLikeState(replyState.replies))
             }
         }
     }

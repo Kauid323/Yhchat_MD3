@@ -67,8 +67,15 @@ internal fun normalizeVuePressMarkdown(content: String): String {
             if (label.isNotEmpty()) add(level to label)
         }
     }
-    val headingLabels = headings.map { markdownHeadingPlainText(it.second) }
-    val headingSlugs = markdownUniqueHeadingSlugs(headingLabels)
+    val headingLabels = headings.map { markdownHeadingPlainText(vuePressHeadingAttributes(it.second).text) }
+    val usedHeadingIds = mutableSetOf<String>()
+    val headingSlugs = headings.mapIndexed { index, (_, raw) ->
+        val base = vuePressHeadingAttributes(raw).id ?: markdownHeadingSlug(headingLabels[index])
+        var id = base
+        var suffix = 1
+        while (!usedHeadingIds.add(id)) id = "$base-${suffix++}"
+        id
+    }
     fun render(start: Int, end: Int, depth: Int): List<String> {
         val output = mutableListOf<String>()
         var index = start
@@ -88,6 +95,12 @@ internal fun normalizeVuePressMarkdown(content: String): String {
                 val rawTitle = parts.getOrNull(1).orEmpty().trim()
                 val noTitle = rawTitle.endsWith("{no-title}") && kind != "details"
                 val title = rawTitle.removeSuffix("{no-title}").trim().ifBlank { vueContainerTitles[kind].orEmpty() }
+                if (kind == "v-pre") {
+                    // Escape only expression delimiters; Markdown still renders inside v-pre.
+                    output += escapeVuePreExpressions(lines.subList(index + 1, closing).joinToString("\n")).lines()
+                    index = closing + 1
+                    continue
+                }
                 if (kind == "file-tree") {
                     val tree = vuePressFileTree(lines.subList(index + 1, closing), title)
                     if (tree != null) {
@@ -121,12 +134,12 @@ internal fun normalizeVuePressMarkdown(content: String): String {
                         output += children
                         output += ""
                         output += "</details>"
+                    } else if (kind != "details") {
+                        output += "${opening.groupValues[1]} native-hint-$kind${if (noTitle) "" else " $title"}"
+                        output += children
+                        output += opening.groupValues[1]
                     } else {
-                        // Nested details use a readable quote: the existing details extractor is not recursive.
-                        if (!noTitle) {
-                            output += "> **${vueEscapeMarkdown(title)}**"
-                            output += ">"
-                        }
+                        if (!noTitle) output += "> **${vueEscapeMarkdown(title)}**"
                         output += children.map { if (it.isEmpty()) ">" else "> $it" }
                     }
                     output += ""

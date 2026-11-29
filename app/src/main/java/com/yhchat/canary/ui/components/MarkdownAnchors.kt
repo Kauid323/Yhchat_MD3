@@ -1,13 +1,14 @@
 package com.yhchat.canary.ui.components
 
 import android.net.Uri
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -15,76 +16,172 @@ import androidx.compose.ui.layout.positionInRoot
 import com.mikepenz.markdown.compose.components.MarkdownComponent
 import com.mikepenz.markdown.compose.components.MarkdownComponentModel
 import com.mikepenz.markdown.utils.getUnescapedTextInNode
-import org.intellij.markdown.MarkdownTokenTypes
-import org.intellij.markdown.ast.findChildOfType
+import org.intellij.markdown.MarkdownElementTypes as E
+import org.intellij.markdown.MarkdownTokenTypes as T
+import org.intellij.markdown.ast.ASTNode
+import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
+import org.intellij.markdown.parser.MarkdownParser
 import org.jsoup.parser.Parser
 import java.text.Normalizer
+import java.util.Locale
 
-/** VuePress / @mdit-vue/shared slugify semantics, with a shared plain-text input for TOC. */
+private val headingTypes = setOf(E.ATX_1, E.ATX_2, E.ATX_3, E.ATX_4, E.ATX_5, E.ATX_6, E.SETEXT_1, E.SETEXT_2)
+private val headingAttribute = Regex("""\s+\{#([^\s{}]+)\}\s*$""")
+
+/** Compare token identities, never toString(): Markdown tokens print as "Markdown:TEXT". */
 internal fun markdownHeadingPlainText(text: String): String {
-    val root = org.intellij.markdown.parser.MarkdownParser(org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor())
-        .buildMarkdownTreeFromString(text)
+    val input = text.replace(headingAttribute, "")
+    val root = MarkdownParser(GFMFlavourDescriptor()).buildMarkdownTreeFromString(input)
     return buildString {
-        fun visit(node: org.intellij.markdown.ast.ASTNode) {
-            when (node.type.toString()) {
-                "LINK_DESTINATION", "LINK_TITLE", "HTML_TAG", "LINK_LABEL" -> return
-                "CODE_SPAN" -> {
-                    val raw = text.substring(node.startOffset, node.endOffset)
-                    append(raw.trim('`').trim().replace('\n', ' '))
+        fun visit(node: ASTNode) {
+            when (node.type) {
+                E.LINK_DESTINATION, E.LINK_TITLE, E.LINK_LABEL, E.LINK_DEFINITION, T.HTML_TAG -> return
+                E.CODE_SPAN -> {
+                    val raw = input.substring(node.startOffset, node.endOffset)
+                    val count = raw.takeWhile { it == '`' }.length
+                    var code = raw.drop(count).dropLast(count).replace('\n', ' ')
+                    if (code.startsWith(' ') && code.endsWith(' ') && code.any { it != ' ' }) code = code.drop(1).dropLast(1)
+                    append(code)
                     return
                 }
-                "TEXT", "WHITE_SPACE", "ESCAPED_BACKTICKS", "HTML_ENTITY" -> {
-                    append(node.getUnescapedTextInNode(text))
+                E.LINK_TEXT -> {
+                    // Brackets are syntax children; recurse so linked text retains emphasis/code handling.
+                    node.children.forEach { if (it.type != T.LBRACKET && it.type != T.RBRACKET) visit(it) }
                     return
                 }
+                T.EMPH, T.BACKTICK, T.ATX_HEADER, T.SETEXT_1, T.SETEXT_2 -> return
             }
-            node.children.forEach(::visit)
+            if (node.children.isEmpty()) {
+                if (node.type == T.EOL || node.type == T.HARD_LINE_BREAK) append(' ')
+                else append(node.getUnescapedTextInNode(input))
+            } else node.children.forEach(::visit)
         }
         visit(root)
     }.let { Parser.unescapeEntities(it, false).trim() }
 }
 
+/** Matches @mdit-vue/shared slugify, including Chinese and the ASCII numeric prefix. */
 internal fun markdownHeadingSlug(text: String): String {
-    val plain = Normalizer.normalize(text, Normalizer.Form.NFKD)
-        .replace(Regex("[\\u0300-\\u036f\\u0000-\\u001f\\u007f-\\u009f]"), "")
-        .replace(Regex("""[\s~`!@#$%^&*()\-_+=\[\]{}|\\;:"'“”‘’<>,.?/]+"""), "-")
-        .trim('-').lowercase()
-    return if (plain.firstOrNull()?.isDigit() == true) "_$plain" else plain
+    val slug = Normalizer.normalize(text, Normalizer.Form.NFKD)
+        .replace(Regex("[\\u0300-\\u036f\\u0000-\\u001f]"), "")
+        .replace(Regex("""[\s\p{Z}~`!@#$%^&*()\-_+=\[\]{}|\\;:"'“”‘’<>,.?/]+"""), "-")
+        .trim('-').lowercase(Locale.ROOT)
+    return if (slug.firstOrNull()?.let { it in '0'..'9' } == true) "_$slug" else slug
 }
 
 internal fun markdownUniqueHeadingSlugs(labels: List<String>): List<String> {
     val used = mutableSetOf<String>()
     return labels.map { label ->
         val base = markdownHeadingSlug(label)
-        var slug = base
+        var id = base
         var suffix = 1
-        while (!used.add(slug)) slug = "$base-${suffix++}"
-        slug
+        while (!used.add(id)) id = "$base-${suffix++}"
+        id
     }
 }
 
-internal class MarkdownAnchorRegistry(private val source: String) {
-    private data class Target(val label: String, val requester: BringIntoViewRequester, val sourceOffset: Int, var coordinates: LayoutCoordinates? = null)
-    private val targets = linkedMapOf<Any, Target>()
-    fun register(key: Any, label: String, requester: BringIntoViewRequester, content: String, offset: Int) {
-        val contentStart = source.indexOf(content)
-        targets[key] = Target(label, requester, if (contentStart >= 0) contentStart + offset else Int.MAX_VALUE, targets[key]?.coordinates)
-    }
-    fun unregister(key: Any) { targets.remove(key) }
-    fun position(key: Any, coordinates: LayoutCoordinates) { targets[key]?.coordinates = coordinates }
+internal data class MarkdownHeadingAnchor(
+    val startOffset: Int,
+    val contentStart: Int,
+    val contentEnd: Int,
+    val label: String,
+    val id: String,
+    val explicitId: String?,
+    val attributeRange: IntRange?
+)
 
-    suspend fun scrollTo(url: String) {
-        // A second # is accepted as a convenience; it is not a heading-level marker in URLs.
+private fun headingContent(node: ASTNode): ASTNode? {
+    if (node.type == T.ATX_CONTENT || node.type == T.SETEXT_CONTENT) return node
+    return node.children.firstNotNullOfOrNull(::headingContent)
+}
+
+/** IDs are assigned from the entire source, including headings that are not composed yet. */
+internal fun markdownHeadingIndex(source: String): List<MarkdownHeadingAnchor> {
+    val root = MarkdownParser(GFMFlavourDescriptor()).buildMarkdownTreeFromString(source)
+    val nodes = mutableListOf<ASTNode>()
+    val pending = ArrayDeque<ASTNode>()
+    pending.addLast(root)
+    while (pending.isNotEmpty()) {
+        val node = pending.removeLast()
+        if (node.type in headingTypes) nodes.add(node)
+        else if (node.type !in setOf(E.CODE_BLOCK, E.CODE_FENCE, E.HTML_BLOCK)) {
+            node.children.asReversed().forEach(pending::addLast)
+        }
+    }
+    val used = mutableSetOf<String>()
+    return nodes.sortedBy { it.startOffset }.mapNotNull { node ->
+        val content = headingContent(node) ?: return@mapNotNull null
+        val raw = source.substring(content.startOffset, content.endOffset)
+        val attr = headingAttribute.find(raw)
+        val explicit = attr?.groupValues?.get(1)
+        val label = markdownHeadingPlainText(if (attr == null) raw else raw.substring(0, attr.range.first))
+        val base = explicit ?: markdownHeadingSlug(label)
+        var id = base
+        var suffix = 1
+        while (!used.add(id)) id = "$base-${suffix++}"
+        MarkdownHeadingAnchor(node.startOffset, content.startOffset, content.endOffset, label, id, explicit,
+            attr?.let { (content.startOffset + it.range.first)..(content.startOffset + it.range.last) })
+    }
+}
+
+/** Host annotator can suppress these suffixes without shifting any AST offsets. */
+internal fun markdownHeadingAttributeRanges(source: String): List<IntRange> =
+    markdownHeadingIndex(source).mapNotNull { it.attributeRange }
+
+/** Optional precise offset for hosts that split the document into independently rendered chunks. */
+internal val LocalMarkdownSourceOffset = compositionLocalOf<Int?> { null }
+
+internal class MarkdownAnchorRegistry(private val source: String) {
+    val headings: List<MarkdownHeadingAnchor> = markdownHeadingIndex(source)
+    private data class Target(val anchor: MarkdownHeadingAnchor, val candidates: List<Int>, val requester: BringIntoViewRequester, var coordinates: LayoutCoordinates? = null)
+    private val targets = linkedMapOf<Any, Target>()
+    private val positions = mutableMapOf<Any, LayoutCoordinates>()
+
+    fun register(key: Any, anchor: MarkdownHeadingAnchor, requester: BringIntoViewRequester, content: String, sourceOffset: Int?) {
+        val candidates = if (sourceOffset != null) listOf(sourceOffset + anchor.startOffset) else buildList {
+            var from = 0
+            while (content.isNotEmpty()) {
+                val found = source.indexOf(content, from)
+                if (found < 0) break
+                add(found + anchor.startOffset)
+                from = found + 1
+            }
+        }
+        targets[key] = Target(anchor, candidates, requester, positions[key])
+    }
+    fun unregister(key: Any) { targets.remove(key); positions.remove(key) }
+    fun position(key: Any, coordinates: LayoutCoordinates) {
+        positions[key] = coordinates
+        targets[key]?.coordinates = coordinates
+    }
+
+    suspend fun scrollTo(url: String): Boolean {
         val fragment = Uri.decode(url.dropWhile { it == '#' })
-        val ordered = targets.values.filter { it.coordinates?.isAttached == true }
-            // Rendered document order also handles identical Markdown chunks: indexOf
-            // cannot distinguish multiple occurrences of the same source substring.
-            .sortedWith(compareBy<Target> { it.coordinates?.positionInRoot()?.y ?: Float.MAX_VALUE }
-                .thenBy { it.sourceOffset })
-        val slugs = markdownUniqueHeadingSlugs(ordered.map { it.label })
         val normalized = markdownHeadingSlug(fragment)
-        val index = slugs.indexOf(fragment).takeIf { it >= 0 } ?: slugs.indexOf(normalized)
-        if (index >= 0) ordered[index].requester.bringIntoView()
+        val desired = headings.firstOrNull { it.id == fragment }
+            ?: headings.firstOrNull { it.id == normalized }
+            // Compatibility for shortened section links such as #_4-提示容器 when
+            // the heading adds a parenthesized English subtitle. Never guess among duplicates.
+            ?: headings.filter { heading ->
+                heading.explicitId == null && normalized.isNotEmpty() && heading.id.startsWith(normalized) &&
+                    heading.id.getOrNull(normalized.length) in listOf('-', '（', '(')
+            }.singleOrNull()
+        // A layout frame also allows DisposableEffect registration to complete after a state change.
+        withFrameNanos { }
+        val available = targets.values.filter { it.coordinates?.isAttached == true }
+            .sortedBy { it.coordinates!!.positionInRoot().y }
+        val claimed = mutableSetOf<Int>()
+        val assignments = available.map { target ->
+            val match = headings.firstOrNull { it.startOffset in target.candidates && it.startOffset !in claimed }
+                ?: headings.firstOrNull { it.label == target.anchor.label && it.explicitId == target.anchor.explicitId && it.startOffset !in claimed }
+            if (match != null) claimed.add(match.startOffset)
+            target to match
+        }
+        val target = if (desired != null) assignments.firstOrNull { it.second?.startOffset == desired.startOffset }?.first
+        else available.firstOrNull { it.anchor.explicitId == fragment || it.anchor.id == fragment }
+        if (target == null) return false
+        target.requester.bringIntoView()
+        return true
     }
 }
 
@@ -93,20 +190,16 @@ internal val LocalMarkdownAnchors = compositionLocalOf<MarkdownAnchorRegistry?> 
 @Composable
 internal fun MarkdownAnchorHeading(model: MarkdownComponentModel, delegate: MarkdownComponent) {
     val registry = LocalMarkdownAnchors.current
-    if (registry == null) {
-        delegate(model)
-        return
+    val anchor = remember(model.content, model.node.startOffset) {
+        markdownHeadingIndex(model.content).firstOrNull { it.startOffset == model.node.startOffset }
     }
-    val child = model.node.findChildOfType(MarkdownTokenTypes.ATX_CONTENT)
-        ?: model.node.findChildOfType(MarkdownTokenTypes.SETEXT_CONTENT)
-    val label = markdownHeadingPlainText(child?.let { model.content.substring(it.startOffset, it.endOffset) }.orEmpty())
+    if (registry == null || anchor == null) { delegate(model); return }
     val requester = remember { BringIntoViewRequester() }
     val key = remember { Any() }
-    DisposableEffect(registry, key, label, model.content, model.node.startOffset) {
-        registry.register(key, label, requester, model.content, model.node.startOffset)
+    val sourceOffset = LocalMarkdownSourceOffset.current
+    DisposableEffect(registry, key, anchor, model.content, sourceOffset) {
+        registry.register(key, anchor, requester, model.content, sourceOffset)
         onDispose { registry.unregister(key) }
     }
-    Box(Modifier.bringIntoViewRequester(requester).onGloballyPositioned { registry.position(key, it) }) {
-        delegate(model)
-    }
+    Box(Modifier.bringIntoViewRequester(requester).onGloballyPositioned { registry.position(key, it) }) { delegate(model) }
 }

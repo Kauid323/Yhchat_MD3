@@ -23,7 +23,7 @@ internal fun markdownStyleRanges(source: String): List<MarkdownStyleRange> {
     pending.addLast(MarkdownParser(GFMFlavourDescriptor()).buildMarkdownTreeFromString(source))
     while (pending.isNotEmpty()) {
         val node = pending.removeLast()
-        if (node.type.toString() in setOf("CODE_SPAN", "CODE_BLOCK", "CODE_FENCE", "HTML_TAG", "HTML_BLOCK", "LINK_DESTINATION", "LINK_TITLE")) {
+        if (node.type.toString().removePrefix("Markdown:") in setOf("CODE_SPAN", "CODE_BLOCK", "CODE_FENCE", "HTML_TAG", "HTML_BLOCK", "LINK_DESTINATION", "LINK_TITLE")) {
             protected.add(node.startOffset until node.endOffset)
         } else node.children.forEach(pending::addLast)
     }
