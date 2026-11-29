@@ -6,9 +6,10 @@ plugins {
 android {
     namespace = "com.yhchat.canary.player"
     compileSdk = 37
+    compileSdkMinor = 1
 
     defaultConfig {
-        minSdk = 23
+        minSdk = 24
         consumerProguardFiles("consumer-rules.pro")
     }
 

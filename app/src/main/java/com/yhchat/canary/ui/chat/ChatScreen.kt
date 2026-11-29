@@ -1085,7 +1085,7 @@ fun ChatScreen(
                             onQuoteMessageClick = { quoteMsgId ->
                                 val existing = messages.any { it.msgId == quoteMsgId }
                                 if (!existing) {
-                                    Toast.makeText(context, "正在查找引用消息...", Toast.LENGTH_SHORT).show()
+                                    android.util.Log.d("ChatScreen", "正在查找引用消息...")
                                 }
                                 viewModel.loadMessageByIdAndScroll(quoteMsgId, targetMsgSeq = -1L)
                             },

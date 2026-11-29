@@ -1,6 +1,19 @@
 package com.yhchat.canary.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.Icon
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -39,14 +52,39 @@ internal fun parseMarkdownHint(lines: List<String>, start: Int): MarkdownHint? {
 
 @Composable
 internal fun MarkdownHintContent(hint: MarkdownHint, body: @Composable (String) -> Unit) {
-    val background = when(hint.kind) {
-        "danger", "caution" -> MaterialTheme.colorScheme.errorContainer
-        "warning" -> Color(0x22FFAB00)
-        "tip" -> Color(0x2239B66B)
-        else -> MaterialTheme.colorScheme.secondaryContainer
+    // VuePress markdown-hint: type-colored title/icon, soft fill, 0.5rem radius.
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val titleColor = when (hint.kind) {
+        "tip" -> if (dark) Color(0xFF8DD5B0) else Color(0xFF18794E)
+        "info" -> if (dark) Color(0xFFA8C7FA) else Color(0xFF245DB0)
+        "warning" -> if (dark) Color(0xFFF2D58A) else Color(0xFF8A6500)
+        "danger", "caution" -> if (dark) Color(0xFFFFB4AB) else Color(0xFFB3261E)
+        "important" -> if (dark) Color(0xFFD0BCFF) else Color(0xFF6941A5)
+        else -> if (dark) Color(0xFFC4C6CD) else Color(0xFF555B66)
     }
-    Column(Modifier.fillMaxWidth().background(background, RoundedCornerShape(10.dp)).padding(14.dp)) {
-        if (hint.title.isNotBlank()) Text(hint.title, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom=8.dp))
+    val icon = when (hint.kind) {
+        "tip" -> Icons.Filled.CheckCircle
+        "warning", "danger", "caution" -> Icons.Filled.Warning
+        "important" -> Icons.Filled.Star
+        "note" -> Icons.Filled.Edit
+        else -> Icons.Filled.Info
+    }
+    val background = titleColor.copy(alpha = if (dark) 0.13f else 0.08f)
+    Column(
+        Modifier.fillMaxWidth().background(background, RoundedCornerShape(8.dp))
+            .padding(horizontal = 16.dp, vertical = if (hint.title.isBlank()) 8.dp else 12.dp)
+    ) {
+        if (hint.title.isNotBlank()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(bottom = 10.dp)
+            ) {
+                Icon(icon, contentDescription = null, tint = titleColor, modifier = Modifier.size(20.dp))
+                Text(hint.title, color = titleColor, fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 20.sp))
+            }
+        }
         body(hint.content)
     }
 }

@@ -36,14 +36,13 @@ import io.github.koalaplot.core.util.ExperimentalKoalaPlotApi
 import io.github.koalaplot.core.xygraph.DefaultPoint
 import io.github.koalaplot.core.xygraph.FloatLinearAxisModel
 import io.github.koalaplot.core.xygraph.XYGraph
-import io.github.koalaplot.core.xygraph.rememberAxisContent
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val nativeChartPalette = listOf(Color(0xFF5470C6), Color(0xFF91CC75), Color(0xFFFAC858), Color(0xFFEE6666), Color(0xFF73C0DE), Color(0xFF3BA272), Color(0xFFFC8452), Color(0xFF9A60B4))
 private fun numberLabel(value: Float): String = if (value == value.toLong().toFloat()) value.toLong().toString() else "%.3g".format(java.util.Locale.ROOT, value)
 
-/** Native Compose only. API calls checked against koalaplot-core 0.12.1 published sources. */
+/** Native Compose only. API calls checked against koalaplot-core 0.10.4 published sources (Android minSdk 23). */
 @OptIn(ExperimentalKoalaPlotApi::class)
 @Composable
 internal fun NativeECharts(source: String, modifier: Modifier = Modifier) {
@@ -123,14 +122,14 @@ private fun NativeCartesian(option: KoalaEChartsOption, foreground: Color) {
     XYGraph(
         xAxisModel = xAxis,
         yAxisModel = yAxis,
-        xAxisContent = rememberAxisContent<Float>(labels = { tick ->
+        xAxisLabels = { tick ->
             val index = tick.roundToInt()
             val label = if (option.categories.isNotEmpty()) {
                 if (abs(tick - index) < .001f) option.categories.getOrNull(index).orEmpty() else ""
             } else numberLabel(tick)
             Text(label, color = foreground, style = MaterialTheme.typography.labelSmall)
-        }),
-        yAxisContent = rememberAxisContent<Float>(labels = { Text(numberLabel(it), color = foreground, style = MaterialTheme.typography.labelSmall) }),
+        },
+        yAxisLabels = { Text(numberLabel(it), color = foreground, style = MaterialTheme.typography.labelSmall) },
         modifier = Modifier.fillMaxWidth().height(320.dp)
     ) {
         option.series.forEachIndexed { index, series ->

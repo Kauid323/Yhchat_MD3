@@ -11,6 +11,7 @@ plugins {
 android {
     namespace = "com.yhchat.canary"
     compileSdk = 37
+    compileSdkMinor = 1
     val baseVersionName = "21.7.3"
     val ciVersionNameSuffix = providers.gradleProperty("ciVersionNameSuffix").orNull
         ?.trim()
@@ -35,7 +36,7 @@ android {
 
     defaultConfig {
         applicationId = "com.yhchat.canary"
-        minSdk = 23
+        minSdk = 24
         targetSdk = 37
         versionCode = 1
         versionName = resolvedVersionName
@@ -206,6 +207,7 @@ dependencies {
     }
     
     // Markdown 渲染
+    implementation(libs.codehigh.parser)
     implementation(libs.mikepenz.markdown.m3)
     implementation(libs.latex.renderer)
     implementation(libs.diagram.render)

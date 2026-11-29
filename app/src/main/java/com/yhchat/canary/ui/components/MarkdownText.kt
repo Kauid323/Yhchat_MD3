@@ -7,6 +7,19 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.animation.CapturedAnimatedVisibility
+import androidx.compose.runtime.computedStateOf
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,7 +49,6 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -529,7 +541,12 @@ private fun MikepenzMarkdownText(
         fontFamily = FontFamily.SansSerif,
         fontSynthesis = androidx.compose.ui.text.font.FontSynthesis.All,
         color = baseColor,
-        lineHeight = 22.sp
+        lineHeight = 22.sp,
+        lineHeightStyle = LineHeightStyle(
+            alignment = LineHeightStyle.Alignment.Proportional,
+            trim = LineHeightStyle.Trim.None,
+            mode = LineHeightStyle.Mode.PerLine
+        )
     )
     val colors = com.mikepenz.markdown.m3.markdownColor(text = baseColor)
     val typography = com.mikepenz.markdown.m3.markdownTypography(
@@ -961,6 +978,11 @@ private fun CodeBlockComponent(
     }
     val codeOptions = remember(language) { parseMarkdownCodeOptions(language) }
     val codeLines = remember(code) { markdownCodeLines(code) }
+    val darkCodeTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val syntaxCode = remember(codeLines, codeOptions.language, darkCodeTheme) {
+        highlightMarkdownCode(codeLines.joinToString("\n") { it.text }, codeOptions.language, darkCodeTheme)
+    }
+    val hasHorizontalOverflow by remember(scrollState) { computedStateOf { scrollState.maxValue > 0 } }
     var expanded by remember(code, language) { mutableStateOf(false) }
     val visibleLines = if (!expanded && codeOptions.collapsedLines != null) codeLines.take(codeOptions.collapsedLines) else codeLines
     val languageLabel = codeOptions.title ?: codeOptions.language ?: "代码"
@@ -1018,14 +1040,16 @@ private fun CodeBlockComponent(
         val lineHighlightColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
         val errorColor = MaterialTheme.colorScheme.errorContainer
         val textColor = MaterialTheme.colorScheme.onSurface
-        val annotatedCode = remember(visibleLines, codeOptions, lineHighlightColor, errorColor, textColor) {
+        val annotatedCode = remember(visibleLines, codeLines, syntaxCode, codeOptions, lineHighlightColor, errorColor, textColor) {
             androidx.compose.ui.text.buildAnnotatedString {
                 val focus = codeLines.any { "focus" in it.notation }
+                var sourceOffset = 0
                 visibleLines.forEachIndexed { index, line ->
                     if (index > 0) append('\n')
                     val start = length
                     if (codeOptions.lineNumbers) append("${index + codeOptions.lineStart}  ")
-                    append(line.text)
+                    append(syntaxCode.subSequence(sourceOffset, sourceOffset + line.text.length))
+                    sourceOffset += line.text.length + 1
                     val background = when {
                         "error" in line.notation || "--" in line.notation -> errorColor
                         "warning" in line.notation -> Color(0xFFFFE0A0)
@@ -1067,7 +1091,7 @@ private fun CodeBlockComponent(
                 Text(if (expanded) "收起代码" else "展开全部 ${codeLines.size} 行")
             }
         }
-        if (scrollState.maxValue > 0) {
+        if (hasHorizontalOverflow) {
             // Position indicator remains outside the selectable code and never enters copied text.
             androidx.compose.foundation.Canvas(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(3.dp)
@@ -1407,22 +1431,33 @@ private fun MarkdownDetailsBlock(
         mutableStateOf(MarkdownRendererCache.getDetailsExpanded(detailsCacheKey))
     }
 
+    val arrowRotation by animateFloatAsState(
+        targetValue = if (expanded) 0f else -90f,
+        animationSpec = tween(220), label = "detailsArrow"
+    )
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f))
-            .padding(12.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().clickable {
-                expanded = !expanded
-                MarkdownRendererCache.setDetailsExpanded(detailsCacheKey, expanded)
-            },
+            modifier = Modifier.fillMaxWidth()
+                .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
+                .clickable {
+                    expanded = !expanded
+                    MarkdownRendererCache.setDetailsExpanded(detailsCacheKey, expanded)
+                }
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            Icon(
+                imageVector = Icons.Filled.KeyboardArrowDown,
+                contentDescription = null,
+                tint = textColor.copy(alpha = 0.75f),
+                modifier = Modifier.size(20.dp).rotate(arrowRotation)
+            )
             Text(
                 text = highlightRenderedText(
                     androidx.compose.ui.text.AnnotatedString(summary), highlightKeyword,
@@ -1433,15 +1468,14 @@ private fun MarkdownDetailsBlock(
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.weight(1f)
             )
-            Icon(
-                imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
 
-        if (expanded && contentMarkdown.isNotBlank()) {
-            Box(modifier = Modifier.padding(top = 10.dp)) {
+        CapturedAnimatedVisibility(
+            visible = expanded && contentMarkdown.isNotBlank(),
+            enter = expandVertically(animationSpec = tween(220), expandFrom = Alignment.Top) + fadeIn(tween(160)),
+            exit = shrinkVertically(animationSpec = tween(200), shrinkTowards = Alignment.Top) + fadeOut(tween(120))
+        ) {
+            Box(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp, top = 2.dp)) {
                 MarkdownText(
                     markdown = contentMarkdown,
                     // The outer document has already applied (or disabled) MDX conversion.

@@ -4,9 +4,9 @@ Mermaid / PlantUML: io.github.huarangmeng:diagram-render:1.1.0 (MIT)
 https://github.com/huarangmeng/diagram
 https://repo.maven.apache.org/maven2/io/github/huarangmeng/diagram-render/1.1.0/diagram-render-1.1.0.pom
 
-ECharts-compatible JSON adapter: io.github.koalaplot:koalaplot-core:0.12.1 (MIT)
+ECharts-compatible JSON adapter: io.github.koalaplot:koalaplot-core:0.10.4 (MIT)
 https://github.com/KoalaPlot/koalaplot-core
-https://repo.maven.apache.org/maven2/io/github/koalaplot/koalaplot-core/0.12.1/koalaplot-core-0.12.1.pom
+https://repo.maven.apache.org/maven2/io/github/koalaplot/koalaplot-core/0.10.4/koalaplot-core-0.10.4.pom
 
 Libraries are resolved as Gradle dependencies. The Markdown chart pipeline uses
 Kotlin and Compose; no chart JavaScript assets, WebView, remote rendering or

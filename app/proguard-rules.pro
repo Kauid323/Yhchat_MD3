@@ -1,14 +1,9 @@
 # Yhchat Canary release R8 / ProGuard rules
 #
-# 减体积的思路：不是往里加 -keep，而是把「整库全保留」的宽规则收窄，
-# 再让 R8 多跑几轮优化。
-#
-# 旧版里这几条是最大的浪费，它们让对应库一个字节都删不掉：
-#     -keep class com.google.protobuf.** { *; }
-#     -keep class org.jetbrains.compose.** { *; }
-#     -keep class top.yukonga.miuix.** { *; }
-#     -keep class androidx.room.RoomDatabase_Impl
-# 下面逐条换成了「只保住真正靠反射/类名访问的那部分」。
+# 减体积依靠 release minify/shrinkResources 和精确的反射边界，不增加整库 keep。
+# R8 不使用 ProGuard 的 optimizationpasses 控制优化遍数。
+# 本文件不添加 Compose / Markdown / Diagram / KoalaPlot / CodeHigh 整包 keep。
+# 保留生产崩溃 retrace 所需元信息；mapping.txt 随 release 归档。
 #
 # 刻意没开 -repackageclasses 'c'：它能再压一点，但会把 Room 的 <DB>_Impl
 # 反射查找等一切按类名找类的地方置于风险中，而这套代码没有可自动验证的
@@ -16,17 +11,8 @@
 #     -repackageclasses 'c'
 # 然后必须完整回归：冷启动、打开数据库、进直播间、收推送、WebDAV、扫码。
 
-# ---------------------------------------------------------------------------
-# 优化强度
-#
-# optimizationpasses 默认只跑 1 遍。对 Compose + Hilt + Protobuf 这种生成代码
-# 很多的工程，1 遍远不够 —— 内联之后才暴露出来的类合并机会需要多轮才收敛。
-# 5 遍是常见收益拐点，再往上基本只有构建时间变长。
-#
-# allowAccessModification 允许 R8 放宽访问修饰符，跨类内联才生效，
-# 是这里性价比最高的一条。前提是没有反射改私有成员，本项目没有这种用法。
-# ---------------------------------------------------------------------------
--optimizationpasses 5
+# R8 optimization: allow access widening for inlining; do not use ineffective
+# ProGuard-only optimization pass counts as a size optimization claim.
 -allowaccessmodification
 
 # 行号留着（崩溃栈才有意义），原始文件名抹掉（它会进字符串常量池，也没用）
@@ -59,9 +45,9 @@
 # ---------------------------------------------------------------------------
 # Gson
 #
-# 带 @SerializedName 的字段：JSON key 由注解给定，字段名可以随便混淆。
-# 不带注解的字段：Gson 直接把字段名当 JSON key，混淆后就是一堆 null。
-# 本项目 model 全部带注解，所以不需要整包保字段名。
+# SerializedName fields keep their wire name through the annotation. Do not assume
+# every app DTO is annotated: local caches and manually serialized objects need a
+# separate schema audit before removing their name rules.
 # ---------------------------------------------------------------------------
 -keepclassmembers,allowobfuscation class * {
     @com.google.gson.annotations.SerializedName <fields>;
@@ -82,8 +68,8 @@
 # 注解处理器生成的元信息按类名索引，被改名就注入失败。
 # ---------------------------------------------------------------------------
 -keep class * extends dagger.hilt.android.HiltAndroidApp
--keep @dagger.hilt.android.lifecycle.HiltViewModel class * { *; }
--keep @dagger.hilt.android.AndroidEntryPoint class * { *; }
+-keep,allowoptimization @dagger.hilt.android.lifecycle.HiltViewModel class * { *; }
+-keep,allowoptimization @dagger.hilt.android.AndroidEntryPoint class * { *; }
 -keep @dagger.hilt.EntryPoint interface * { *; }
 -dontwarn dagger.hilt.**
 -dontwarn javax.inject.**
@@ -110,7 +96,7 @@
 # 旧规则是 -keep class com.google.protobuf.** { *; }，整个 runtime 都不压缩。
 # 实际只有 GeneratedMessageLite 体系靠反射拿字段/默认实例，其余工具类正常压缩。
 # ---------------------------------------------------------------------------
--keep class * extends com.google.protobuf.GeneratedMessageLite { *; }
+-keep,allowoptimization class * extends com.google.protobuf.GeneratedMessageLite { *; }
 -keepclassmembers class * extends com.google.protobuf.GeneratedMessageLite {
     <fields>;
 }
@@ -127,10 +113,11 @@
 }
 
 # ---------------------------------------------------------------------------
-# 加密存储：Tink 的关键表是反射加载的
+# AndroidX security-crypto is referenced directly by SecureTokenStorage. It does
+# not need an application-wide package keep. Retain Tink's conservative reflection
+# boundary, but allow code optimization without changing names or removing members.
 # ---------------------------------------------------------------------------
--keep class androidx.security.crypto.** { *; }
--keep class com.google.crypto.tink.** { *; }
+-keep,allowoptimization class com.google.crypto.tink.** { *; }
 -dontwarn androidx.security.crypto.**
 -dontwarn com.google.crypto.tink.**
 
@@ -141,8 +128,11 @@
 # 打开直播间。它在清单里、AGP 生成的规则已经保了名，这里再显式写一遍：
 # 名字一旦被改，runCatching 会把异常吞掉，表现成"点了没反应"，极难查。
 # ---------------------------------------------------------------------------
--keep class com.yhchat.canary.ui.live.LiveRoomActivity { *; }
--keepnames class com.yhchat.canary.ui.live.LiveRoomActivity
+# Only the class name and public Activity constructor are looked up dynamically.
+# Lifecycle methods remain reachable through Android's framework/manifest rules.
+-keep,allowoptimization class com.yhchat.canary.ui.live.LiveRoomActivity {
+    public <init>();
+}
 
 # ---------------------------------------------------------------------------
 # Compose Multiplatform 资源

@@ -60,7 +60,7 @@ VuePress :tada:
 
 旧 Mermaid JS 运行库、自写未集成 parser 及简化 PlantUML 转换器已经移除。
 
-`echarts` 使用 `io.github.koalaplot:koalaplot-core:0.12.1`（MIT）原生 Compose 绘图，保留 ECharts JSON 输入格式，由 Kotlin 映射支持的配置。原 WebView 和 ECharts JavaScript 资产已移除。
+`echarts` 使用 `io.github.koalaplot:koalaplot-core:0.10.4`（MIT，最后一个 Android AAR minSdk 为 23 的稳定版；0.11.0 至 0.12.1 均为 24）原生 Compose 绘图，保留 ECharts JSON 输入格式，由 Kotlin 映射支持的配置。原 WebView 和 ECharts JavaScript 资产已移除。
 
 支持单系列饼图/环图、多系列折线图/分组柱状图；映射 title.text/subtext、文字颜色、backgroundColor、数据名称/数值/颜色、系列颜色、图例显示，以及饼图百分比 radius/center。饼图扇区点击可显示数值和百分比。直角坐标支持 category/value x 轴和 value y 轴。
 
