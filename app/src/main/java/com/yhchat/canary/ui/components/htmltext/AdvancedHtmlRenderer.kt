@@ -77,11 +77,11 @@ private sealed interface HtmlRenderSource {
  *  - 节点数量过多的 HTML；
  *  - 嵌套层数过深的 HTML。
  */
-private fun prepareHtmlRenderSource(html: String, externalStylesheets: Map<String, String>): HtmlRenderSource {
+private fun prepareHtmlRenderSource(html: String, externalStylesheets: Map<String, String>, darkTheme: Boolean): HtmlRenderSource {
     if (html.length > MAX_HTML_INPUT_LENGTH) {
         return HtmlRenderSource.PlainText(buildPlainTextFallback(html))
     }
-    val root = runCatching { parseHtmlTree(html, externalStylesheets) }.getOrNull()
+    val root = runCatching { parseHtmlTree(html, externalStylesheets, darkTheme) }.getOrNull()
         ?: return HtmlRenderSource.PlainText(buildPlainTextFallback(html))
     if (isHtmlTreeTooComplex(root)) {
         return HtmlRenderSource.PlainText(buildPlainTextFallback(html))
@@ -115,7 +115,8 @@ fun AdvancedHtmlRenderer(
     LaunchedEffect(html, baseUrl) {
         externalStylesheets = loadExternalStylesheets(html, baseUrl)
     }
-    when (val source = remember(html, externalStylesheets) { prepareHtmlRenderSource(html, externalStylesheets) }) {
+    val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    when (val source = remember(html, externalStylesheets, darkTheme) { prepareHtmlRenderSource(html, externalStylesheets, darkTheme) }) {
         is HtmlRenderSource.PlainText -> {
             Text(
                 text = source.text,

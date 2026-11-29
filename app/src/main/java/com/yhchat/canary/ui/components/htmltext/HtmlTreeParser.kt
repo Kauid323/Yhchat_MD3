@@ -54,12 +54,13 @@ private val cssAttrRegex = Regex("""\[\s*([\w-]+)\s*(?:=\s*(?:"([^"]*)"|'([^']*)
 
 internal fun parseHtmlTree(
     html: String,
-    externalStylesheets: Map<String, String> = emptyMap()
+    externalStylesheets: Map<String, String> = emptyMap(),
+    darkTheme: Boolean = false
 ): HtmlNode.Element {
     val source = parseNativeHtmlDocument(html)
     val cssRules = parseCssRules(extractStyleBlocks(source, externalStylesheets))
 
-    fun convert(node: Node, ancestors: List<NodeContext>): HtmlNode? = when (node) {
+    fun convert(node: Node, ancestors: List<NodeContext>, inheritedVariables: Map<String, String>): HtmlNode? = when (node) {
         is TextNode -> HtmlNode.Text(node.wholeText)
         is DataNode -> HtmlNode.Text(node.wholeData)
         is Element -> {
@@ -68,15 +69,27 @@ internal fun parseHtmlTree(
             val context = node.selectorContext(attrs.toMap())
             val declarations = resolveMatchedDeclarations(context, ancestors, cssRules)
             val inlineStyle = attrs["style"].orEmpty()
+            val rawStyle = buildRawStyle(declarations, inlineStyle)
+            val computed = resolveCssVariables(rawStyle, inheritedVariables)
+            // Shiki exports theme tokens as custom properties rather than CSS color declarations.
+            // Apply them as a fallback, so authored color/background declarations still win.
+            val shikiTheme = if (darkTheme) "dark" else "light"
+            val ownProperties = readCssDeclarations(rawStyle).map { it.first }.toSet()
+            val shikiDefaults = buildString {
+                if ("--shiki-$shikiTheme" in ownProperties) computed.variables["--shiki-$shikiTheme"]?.let { append("color:$it;") }
+                if ("--shiki-$shikiTheme-bg" in ownProperties) computed.variables["--shiki-$shikiTheme-bg"]?.let { append("background-color:$it;") }
+                if ("--shiki-$shikiTheme-font-style" in ownProperties) computed.variables["--shiki-$shikiTheme-font-style"]?.let { append("font-style:$it;") }
+            }
+            val effectiveDeclarations = shikiDefaults + computed.declarations
             if (node.tag().namespace() == Parser.NamespaceSvg) {
-                attrs[SVG_STYLES_ATTR] = buildRawStyle(declarations, inlineStyle)
+                attrs[SVG_STYLES_ATTR] = effectiveDeclarations
             }
             resolveDetailsOpenDeclaration(tag, cssRules).takeIf { it.isNotBlank() }?.let {
                 attrs[DETAILS_OPEN_STYLE_ATTR] = it
             }
             val result = HtmlNode.Element(
                 tag = tag,
-                style = buildCssStyle(declarations, inlineStyle),
+                style = CssParser.parseStyle(effectiveDeclarations),
                 attrs = attrs.toMap()
             )
             // Keep metadata elements for selector ancestry, but never expose their source as text.
@@ -85,7 +98,7 @@ internal fun parseHtmlTree(
             if (!inert) {
                 val childAncestors = ancestors + context
                 node.childNodes().forEach { child ->
-                    convert(child, childAncestors)?.let(result.children::add)
+                    convert(child, childAncestors, computed.variables)?.let(result.children::add)
                 }
             }
             result
@@ -95,7 +108,7 @@ internal fun parseHtmlTree(
 
     val root = HtmlNode.Element(tag = "#root")
     source.document.childNodes().forEach { node ->
-        convert(node, emptyList())?.let(root.children::add)
+        convert(node, emptyList(), emptyMap())?.let(root.children::add)
     }
     return root
 }

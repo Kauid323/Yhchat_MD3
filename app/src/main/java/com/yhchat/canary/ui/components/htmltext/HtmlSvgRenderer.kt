@@ -153,7 +153,8 @@ internal fun buildHtmlSvgAsset(
     textColor: Color?,
     fontSize: Dp,
     containerWidth: Dp? = null,
-    containerHeight: Dp? = null
+    containerHeight: Dp? = null,
+    inline: Boolean = true
 ): HtmlSvgAsset? {
     val declarations = node.svgDeclarations()
     val viewBox = node.attrs["viewbox"]?.trim()?.split(svgViewBoxSeparator)
@@ -170,16 +171,36 @@ internal fun buildHtmlSvgAsset(
             value.endsWith("pt") -> value.dropLast(2).toFloatOrNull()?.times(4f / 3f)
             else -> value.toFloatOrNull()
         }
-        return number?.takeIf { it.isFinite() && it >= 0f }?.coerceAtMost(MAX_SVG_DIMENSION)?.dp
+        return number?.takeIf { it.isFinite() && it >= 0f }?.dp
     }
     val width = if ("width" in declarations) dimension(declarations["width"], containerWidth) else
         node.style.width ?: dimension(node.attrs["width"], containerWidth)
     val height = if ("height" in declarations) dimension(declarations["height"], containerHeight) else
         node.style.height ?: dimension(node.attrs["height"], containerHeight)
-    val resolvedWidth = (width ?: height?.let { it * ratio } ?: viewBox?.get(2)?.dp ?: fontSize)
-        .value.takeIf { it.isFinite() && it > 0f }?.coerceAtMost(MAX_SVG_DIMENSION)?.dp ?: return null
-    val resolvedHeight = (height ?: (resolvedWidth / ratio))
-        .value.takeIf { it.isFinite() && it > 0f }?.coerceAtMost(MAX_SVG_DIMENSION)?.dp ?: return null
+    val em = fontSize.value.takeIf { it.isFinite() && it > 0f } ?: 14f
+    val icon = node.attrs["class"].orEmpty().split(Regex("\\s+")).any {
+        val name = it.lowercase()
+        name == "icon" || name.startsWith("icon-") || name.endsWith("-icon")
+    }
+    // viewBox is a user-coordinate system, not an intrinsic size in dp. For a
+    // dimensionless inline/icon SVG use a 1em-high viewport; keep its aspect ratio.
+    // A block illustration gets a bounded default viewport instead of 1024dp, etc.
+    val defaultHeight = if (inline || icon) em else 150f
+    val requestedWidth = width?.value?.toDouble()
+        ?: height?.value?.toDouble()?.times(ratio.toDouble())
+        ?: if (inline || icon) em.toDouble() * ratio else minOf(300.0, defaultHeight.toDouble() * ratio)
+    val requestedHeight = height?.value?.toDouble() ?: requestedWidth / ratio
+    if (!requestedWidth.isFinite() || !requestedHeight.isFinite() || requestedWidth <= 0 || requestedHeight <= 0) return null
+    fun finiteLimit(value: Dp?): Double? = value?.value?.takeIf { it.isFinite() && it >= 0f }?.toDouble()
+    val widthLimit = minOf(MAX_SVG_DIMENSION.toDouble(), finiteLimit(containerWidth) ?: Double.POSITIVE_INFINITY,
+        finiteLimit(node.style.maxWidth) ?: Double.POSITIVE_INFINITY)
+    val heightLimit = minOf(MAX_SVG_DIMENSION.toDouble(), finiteLimit(containerHeight) ?: Double.POSITIVE_INFINITY)
+    if (widthLimit == 0.0 || heightLimit == 0.0) return null
+    // Scale the pair together: independent caps would distort authored dimensions
+    // and can leave a huge placeholder even when only one axis is constrained.
+    val scale = minOf(1.0, widthLimit / requestedWidth, heightLimit / requestedHeight)
+    val resolvedWidth = (requestedWidth * scale).toFloat().takeIf { it.isFinite() && it > 0f }?.dp ?: return null
+    val resolvedHeight = (requestedHeight * scale).toFloat().takeIf { it.isFinite() && it > 0f }?.dp ?: return null
     val markup = serializeHtmlSvg(node, textColor, resolvedWidth, resolvedHeight, fontSize)
     if (markup.length > MAX_SVG_MARKUP_LENGTH) return null
     val description = node.attrs["aria-label"] ?: node.children.filterIsInstance<HtmlNode.Element>()
@@ -216,15 +237,25 @@ internal fun HtmlSvgNode(node: HtmlNode.Element, inheritedText: CssStyle) {
     val density = LocalDensity.current
     val fontSize = with(density) { (text.fontSize ?: 14.sp).toDp() }
     BoxWithConstraints {
+        fun boundedContent(limit: Dp, firstMargin: Dp?, secondMargin: Dp?): Dp? {
+            if (!limit.value.isFinite()) return null
+            val margins = (firstMargin ?: node.style.margin ?: 0.dp).coerceAtLeast(0.dp) +
+                (secondMargin ?: node.style.margin ?: 0.dp).coerceAtLeast(0.dp)
+            return (limit - margins).coerceAtLeast(0.dp)
+        }
         val asset = buildHtmlSvgAsset(
             node, text.color, fontSize,
-            maxWidth.takeIf { it > 0.dp && it < Dp.Infinity },
-            maxHeight.takeIf { it > 0.dp && it < Dp.Infinity }
+            boundedContent(maxWidth, node.style.marginLeft, node.style.marginRight),
+            boundedContent(maxHeight, node.style.marginTop, node.style.marginBottom),
+            inline = false
         ) ?: return@BoxWithConstraints
         HtmlSvgImage(
             asset,
             Modifier.htmlBoxModel(node.style.copy(
-                width = asset.width, height = asset.height, widthPercent = null, heightPercent = null
+                width = asset.width, height = asset.height, widthPercent = null, heightPercent = null,
+                // The fitted viewport is final. A larger CSS min-size must not grow
+                // it past the parent constraint again inside htmlBoxModel.
+                minWidth = null, minHeight = null
             ))
         )
     }

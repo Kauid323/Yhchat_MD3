@@ -130,7 +130,8 @@ internal fun readCssBlocks(stylesheet: String): List<CssBlock> {
 internal fun readCssDeclarations(style: String): List<Pair<String, String>> =
     splitCssTopLevel(stripCssComments(style), ';').mapNotNull { declaration ->
         val colon = cssTopLevelDelimiters(declaration) { it == ':' }.firstOrNull() ?: return@mapNotNull null
-        val name = declaration.substring(0, colon).trim().lowercase()
+        val rawName = declaration.substring(0, colon).trim()
+        val name = if (rawName.startsWith("--")) rawName else rawName.lowercase()
         val value = declaration.substring(colon + 1).trim()
-        if (name.isEmpty() || value.isEmpty()) null else name to value
+        if (name.isEmpty() || (value.isEmpty() && !name.startsWith("--"))) null else name to value
     }
