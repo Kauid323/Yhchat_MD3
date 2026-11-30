@@ -1,7 +1,12 @@
 package com.yhchat.canary.ui.components.htmltext
 
 /** Author stylesheet rules, with layer identity retained until declaration importance is known. */
-internal data class CssStylesheetRule(val selector: String, val declarations: String, val layer: List<Int>)
+internal data class CssStylesheetRule(
+    val selector: String,
+    val declarations: String,
+    val layer: List<Int>,
+    val scope: String? = null
+)
 
 /**
  * Bounded grouping-rule reader. Layer precedence follows Blink CascadePriority's
@@ -26,7 +31,7 @@ internal fun readCssStylesheets(
         }
         return path
     }
-    fun walk(css: String, from: Int, until: Int, parent: List<Int>, depth: Int) {
+    fun walk(css: String, from: Int, until: Int, parent: List<Int>, depth: Int, scope: String? = null) {
         if (depth > 16 || result.size >= 4096) return
         var cursor = from
         while (cursor < until && result.size < 4096) {
@@ -76,13 +81,17 @@ internal fun readCssStylesheets(
                 atName == "@layer" -> {
                     val name = argument.ifEmpty { "_anonymous_${anonymous++}" }
                     val path = layer(parent, name)
-                    if (path != null) walk(css, bodyStart, bodyEnd, path, depth + 1)
+                    if (path != null) walk(css, bodyStart, bodyEnd, path, depth + 1, scope)
                 }
                 atName == "@media" -> if (cssMediaMatches(argument, darkTheme, viewportWidthDp)) {
-                    walk(css, bodyStart, bodyEnd, parent, depth + 1)
+                    walk(css, bodyStart, bodyEnd, parent, depth + 1, scope)
+                }
+                atName == "@scope" -> if (scope == null && argument.startsWith('(') && argument.endsWith(')')) {
+                    val root = argument.substring(1, argument.lastIndex).trim()
+                    if (root.isNotEmpty()) walk(css, bodyStart, bodyEnd, parent, depth + 1, root)
                 }
                 header.startsWith('@') -> Unit // @supports/container/keyframes/import/etc are not evaluated.
-                header.isNotEmpty() -> result.add(CssStylesheetRule(header, css.substring(bodyStart, bodyEnd), parent))
+                header.isNotEmpty() -> result.add(CssStylesheetRule(header, css.substring(bodyStart, bodyEnd), parent, scope))
             }
         }
     }

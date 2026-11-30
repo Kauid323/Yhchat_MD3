@@ -132,7 +132,7 @@ internal fun CssStyle.toComposeTextStyle(fallback: TextStyle = TextStyle.Default
     )
 }
 
-internal fun Modifier.htmlBoxModel(style: CssStyle): Modifier {
+internal fun Modifier.htmlBoxModel(style: CssStyle, declarations: Map<String, String> = emptyMap()): Modifier {
     val marginTop = (style.marginTop ?: style.margin ?: 0.dp).coerceAtLeast(0.dp)
     val marginBottom = (style.marginBottom ?: style.margin ?: 0.dp).coerceAtLeast(0.dp)
     val marginStart = (style.marginLeft ?: style.margin ?: 0.dp).coerceAtLeast(0.dp)
@@ -175,6 +175,7 @@ internal fun Modifier.htmlBoxModel(style: CssStyle): Modifier {
         end = marginEnd
     )
 
+    modifier = modifier.htmlVisualEffects(declarations)
     val shadowElevation = style.boxShadow?.let(::parseShadowElevation)
     if (shadowElevation != null && shadowElevation > 0.dp) {
         modifier = modifier.shadow(

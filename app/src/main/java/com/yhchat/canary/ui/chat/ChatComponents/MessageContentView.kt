@@ -213,9 +213,6 @@ fun MessageContentView(
                             )
                         }
                     } else {
-                        // NOTE: don't wrap rich HTML renderer with SelectionContainer.
-                        // SelectionContainer competes for pointer input and can make <a> clicks flaky.
-                        // Keep HTML links clickable; long-press actions are available via the message context menu.
                         HtmlTextMessage(
                             html = htmlContent,
                             modifier = Modifier.fillMaxWidth(),

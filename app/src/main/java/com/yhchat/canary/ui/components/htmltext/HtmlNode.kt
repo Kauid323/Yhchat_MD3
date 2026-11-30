@@ -5,7 +5,9 @@ sealed class HtmlNode {
         val tag: String,
         val style: CssStyle = CssStyle(),
         val attrs: Map<String, String> = emptyMap(),
-        val children: MutableList<HtmlNode> = mutableListOf()
+        val children: MutableList<HtmlNode> = mutableListOf(),
+        val cssDeclarations: Map<String, String> = emptyMap(),
+        val firstLetterDeclarations: Map<String, String> = emptyMap()
     ) : HtmlNode()
 
     data class Text(

@@ -195,7 +195,8 @@ internal fun HtmlMediaCompatNode(
             val height = node.attrs["height"]?.toFloatOrNull()?.takeIf { it.isFinite() && it >= 0 }?.coerceAtMost(4096f) ?: 150f
             Box(Modifier.htmlBoxModel(node.style.copy(width = node.style.width ?: width.dp, height = node.style.height ?: height.dp)))
         }
-        "video", "audio" -> Column(Modifier.fillMaxWidth()) {
+        "video" -> HtmlVideoNode(node, baseUrl)
+        "audio" -> Column(Modifier.fillMaxWidth()) {
             node.attrs["poster"]?.let { resolveHtmlMediaUrl(it, baseUrl) }?.let { poster ->
                 HtmlImageNode(node.copy(tag = "img", attrs = node.attrs + ("src" to poster)), onImageClick)
             }
@@ -204,7 +205,7 @@ internal fun HtmlMediaCompatNode(
             val url = candidates.firstOrNull { resolveHtmlMediaUrl(it, baseUrl)?.let { resolved ->
                 Uri.parse(resolved).scheme?.lowercase() in setOf("https", "http", "content")
             } == true }
-            if (url != null) TextButton(onClick = { open(url) }) { Text(if (node.tag == "video") "在外部播放器打开视频" else "在外部播放器打开音频") }
+            if (url != null) TextButton(onClick = { open(url) }) { Text("在外部播放器打开音频") }
             else Text("没有可打开的媒体来源", style = inheritedText.toComposeTextStyle())
         }
         "iframe" -> {

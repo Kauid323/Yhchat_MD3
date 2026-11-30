@@ -1,8 +1,19 @@
 package com.yhchat.canary.ui.components.htmltext
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.linearEasing
+import androidx.compose.animation.core.repeatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.text.selection.DisableSelection
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +35,7 @@ import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -35,7 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
@@ -45,7 +57,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.buildAnnotatedString
@@ -122,12 +133,7 @@ fun AdvancedHtmlRenderer(
         prepareHtmlRenderSource(html, externalStylesheets, darkTheme, viewportWidthDp, viewportHeightDp)
     }) {
         is HtmlRenderSource.PlainText -> {
-            Text(
-                text = source.text,
-                modifier = modifier,
-                color = color,
-                style = style
-            )
+            SelectionContainer(modifier) { Text(source.text, color = color, style = style) }
         }
         is HtmlRenderSource.Tree -> {
             val defaultText = CssStyle(
@@ -137,8 +143,8 @@ fun AdvancedHtmlRenderer(
                 color = color.takeIf { it != Color.Unspecified } ?: MaterialTheme.colorScheme.onSurface
             )
             androidx.compose.runtime.CompositionLocalProvider(LocalHtmlMediaBaseUrl provides (baseUrl ?: LocalHtmlMediaBaseUrl.current)) {
-                Column(modifier = modifier) {
-                    RenderInlineFlow(source.root.children, defaultText, onImageClick, onLinkClick)
+                SelectionContainer(modifier) {
+                    Column { RenderInlineFlow(source.root.children, defaultText, onImageClick, onLinkClick) }
                 }
             }
         }
@@ -229,7 +235,7 @@ private fun HtmlFlexNode(
     }
     if (isRow && node.style.flexWrap?.equals("wrap", ignoreCase = true) == true) {
         FlowRow(
-            modifier = Modifier.htmlBoxModel(node.style)
+            modifier = Modifier.htmlBoxModel(node.style, node.cssDeclarations)
                 .then(if (node.style.width == null && node.style.widthPercent == null) Modifier.fillMaxWidth() else Modifier),
             horizontalArrangement = horizontalArrangement,
             verticalArrangement = Arrangement.spacedBy(gap)
@@ -238,7 +244,7 @@ private fun HtmlFlexNode(
         }
     } else if (isRow) {
         Row(
-            modifier = Modifier.htmlBoxModel(node.style)
+            modifier = Modifier.htmlBoxModel(node.style, node.cssDeclarations)
                 .then(if (node.style.width == null && node.style.widthPercent == null) Modifier.fillMaxWidth() else Modifier),
             horizontalArrangement = horizontalArrangement,
             verticalAlignment = verticalAlignment
@@ -253,7 +259,7 @@ private fun HtmlFlexNode(
         }
     } else {
         Column(
-            modifier = Modifier.htmlBoxModel(node.style)
+            modifier = Modifier.htmlBoxModel(node.style, node.cssDeclarations)
                 .then(if (node.style.width == null && node.style.widthPercent == null) Modifier.fillMaxWidth() else Modifier),
             verticalArrangement = when (node.style.justifyContent?.lowercase()) {
                 "center" -> Arrangement.spacedBy(gap, Alignment.CenterVertically)
@@ -304,6 +310,61 @@ internal fun HtmlNode.Element.isHiddenHtmlNode(): Boolean = tag in NON_CONTENT_T
     (tag == "input" && attrs["type"].equals("hidden", true)) ||
     (tag == "dialog" && "open" !in attrs) || attrs.containsKey("hidden") || style.display?.trim()?.equals("none", ignoreCase = true) == true
 
+private fun HtmlNode.Element.isCheckbox(): Boolean = tag == "input" && attrs["type"].equals("checkbox", true)
+
+@Composable
+private fun HtmlMarqueeNode(node: HtmlNode.Element, inheritedText: CssStyle) {
+    val merged = htmlPresentationStyle(node).mergeText(inheritedText)
+    val content = buildInlineAnnotated(node.children, merged, null, null)
+    val width = node.style.width ?: node.attrs["width"]?.let(::parseHtmlSizeAttr)
+    val amount = node.attrs["scrollamount"]?.toIntOrNull()?.coerceIn(0, 50) ?: 6
+    val delay = node.attrs["scrolldelay"]?.toIntOrNull()?.coerceIn(60, 60_000) ?: 85
+    val iterations = node.attrs["loop"]?.toIntOrNull()?.takeIf { it > 0 }?.coerceAtMost(1_000)
+        ?: if (node.attrs["behavior"].equals("slide", true)) 1 else Int.MAX_VALUE
+    val horizontal = node.attrs["direction"]?.lowercase() !in setOf("up", "down")
+    val velocity = (amount * 1_000f / delay).dp
+    val marquee = if (amount > 0 && horizontal) {
+        Modifier.basicMarquee(iterations = iterations, velocity = if (node.attrs["direction"].equals("right", true)) -velocity else velocity)
+    } else Modifier
+    if (amount > 0 && horizontal && node.attrs["behavior"].equals("alternate", true)) {
+        BoxWithConstraints(Modifier.htmlBoxModel(node.style.copy(width = width), node.cssDeclarations).fillMaxWidth().clipToBounds()) {
+            val measurer = rememberTextMeasurer()
+            val measured = remember(content.annotated, content.style, measurer) {
+                measurer.measure(content.annotated, style = content.style, softWrap = false, maxLines = 1).size.width
+            }
+            val density = LocalDensity.current
+            val space = if (maxWidth < Dp.Infinity) with(density) { maxWidth.roundToPx() } - measured else 0
+            if (space > 0) {
+                val progress = remember { Animatable(0f) }
+                val duration = with(density) { (space / velocity.toPx() * 1000f).toInt().coerceIn(32, 60_000) }
+                LaunchedEffect(duration, iterations) {
+                    progress.snapTo(0f)
+                    progress.animateTo(1f, repeatable(iterations, tween(duration, easing = linearEasing), RepeatMode.Reverse))
+                }
+                val fromRight = !node.attrs["direction"].equals("right", true)
+                BasicText(content.annotated, modifier = Modifier.offset {
+                    val fraction = if (fromRight) 1f - progress.value else progress.value
+                    IntOffset((space * fraction).toInt(), 0)
+                }, style = content.style, maxLines = 1)
+            } else BasicText(content.annotated, marquee, style = content.style)
+        }
+        return
+    }
+    BasicText(
+        text = content.annotated,
+        modifier = Modifier.htmlBoxModel(node.style.copy(width = width)).then(marquee),
+        style = content.style
+    )
+}
+
+@Composable
+private fun HtmlCheckbox(node: HtmlNode.Element) {
+    var checked by remember(node) { mutableStateOf("checked" in node.attrs) }
+    DisableSelection {
+        Checkbox(checked = checked, onCheckedChange = { checked = it }, enabled = "disabled" !in node.attrs)
+    }
+}
+
 @Composable
 private fun RenderHtmlNode(
     node: HtmlNode,
@@ -349,6 +410,9 @@ private fun RenderHtmlNode(
             }
 
             when (themeAdjustedNode.tag) {
+                "marquee" -> HtmlMarqueeNode(themeAdjustedNode, normalizedInheritedText)
+                "math" -> HtmlMathNode(themeAdjustedNode, normalizedInheritedText)
+                "input" -> if (themeAdjustedNode.isCheckbox()) HtmlCheckbox(themeAdjustedNode) else Unit
                 "hr" -> androidx.compose.material3.HorizontalDivider(Modifier.fillMaxWidth().padding(vertical = 8.dp))
                 "picture", "object", "embed", "canvas", "video", "audio", "iframe" -> HtmlMediaCompatNode(themeAdjustedNode, normalizedInheritedText, onImageClick, onLinkClick)
                 "img" -> HtmlImageNode(themeAdjustedNode, onImageClick)
@@ -384,11 +448,39 @@ private fun HtmlGenericNode(
     }
     val effectiveStyle = headingStyle.mergeWith(htmlPresentationStyle(node))
     val merged = effectiveStyle.mergeText(inheritedText)
+    val css = node.cssDeclarations
+    if (hasHtmlTypographyVertical(css) && !shouldRenderAsBlockNode(node)) {
+        val content = buildInlineAnnotated(node.children, merged, null, null)
+        val text = content.annotated
+        if (text.length in 1..768 && content.svgAssets.isEmpty() &&
+            text.getStringAnnotations("URL", 0, text.length).isEmpty()) {
+            val verticalStyle = effectiveStyle.copy(
+                width = effectiveStyle.width.takeUnless { "inline-size" in css },
+                height = effectiveStyle.height.takeUnless { "block-size" in css }
+                    ?: css["inline-size"]?.let { parseCssLengthMath(it, CssLengthContext())?.takeIf { size -> size in 1f..4096f }?.dp }
+            )
+            HtmlTypographyVertical(css, Modifier.htmlBoxModel(verticalStyle, css), text, content.style)
+            return
+        }
+    }
+    if (hasHtmlTypographyColumns(css)) {
+        HtmlTypographyColumns(css, Modifier.fillMaxWidth().htmlBoxModel(effectiveStyle, css),
+            merged.color ?: MaterialTheme.colorScheme.onSurface, htmlFlexItems(node.children, merged.whiteSpace)) { child ->
+            RenderHtmlNode(child, merged, onImageClick, onLinkClick)
+        }
+        return
+    }
+    if (node.tag == "label" && node.children.any { it is HtmlNode.Element && it.isCheckbox() && !it.isHiddenHtmlNode() }) {
+        Row(Modifier.htmlBoxModel(effectiveStyle, node.cssDeclarations), verticalAlignment = Alignment.CenterVertically) {
+            RenderInlineFlow(node.children, merged, onImageClick, onLinkClick)
+        }
+        return
+    }
     if (node.tag == "pre") {
         val preserveLineWidth = merged.whiteSpace?.lowercase() in setOf("pre", "nowrap")
         Column(Modifier.fillMaxWidth()
             .then(if (preserveLineWidth) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
-            .htmlBoxModel(effectiveStyle)) {
+            .htmlBoxModel(effectiveStyle, node.cssDeclarations)) {
             RenderInlineFlow(node.children, merged, onImageClick, onLinkClick)
         }
         return
@@ -414,7 +506,7 @@ private fun HtmlGenericNode(
 
     if (displayMode == "inline-block") {
         Box(
-            modifier = Modifier.htmlBoxModel(effectiveStyle)
+            modifier = Modifier.htmlBoxModel(effectiveStyle, node.cssDeclarations)
         ) {
             RenderInlineFlow(node.children, merged, onImageClick, onLinkClick)
         }
@@ -438,12 +530,18 @@ private fun HtmlGenericNode(
         Column(
             modifier = Modifier
                 .then(clickableModifier)
-                .htmlBoxModel(effectiveStyle)
+                .htmlBoxModel(effectiveStyle, node.cssDeclarations)
                 .then(if (avoidFillMaxWidth || effectiveStyle.width != null || effectiveStyle.widthPercent != null) Modifier else Modifier.fillMaxWidth())
         ) {
-            RenderInlineFlow(node.children, merged, onImageClick, onLinkClick)
+            RenderInlineFlow(node.children, merged, onImageClick, onLinkClick, node.firstLetterDeclarations)
         }
     } else {
+        if (hasHtmlVisualEffects(node)) {
+            Box(Modifier.htmlBoxModel(effectiveStyle, css)) {
+                RenderInlineFlow(node.children, merged, onImageClick, onLinkClick, node.firstLetterDeclarations)
+            }
+            return
+        }
         // 瀵逛簬琛屽唴閾炬帴锛岄渶瑕佹纭鐞?<a> 鏍囩鐨?href
         HtmlInlineText(
             nodes = node.children.ifEmpty { mutableListOf(HtmlNode.Text("")) },
@@ -466,16 +564,19 @@ private fun RenderInlineFlow(
     children: List<HtmlNode>,
     inheritedText: CssStyle,
     onImageClick: ((String) -> Unit)?,
-    onLinkClick: ((String) -> Unit)?
+    onLinkClick: ((String) -> Unit)?,
+    firstLetter: Map<String, String> = emptyMap()
 ) {
     val inlineBuffer = mutableListOf<HtmlNode>()
+    var pendingFirstLetter = firstLetter
 
     @Composable
     fun flushInline() {
         if (inlineBuffer.isEmpty()) return
         val nodes = inlineBuffer.toList()
         inlineBuffer.clear()
-        HtmlInlineText(nodes, inheritedText, onLinkClick)
+        HtmlInlineText(nodes, inheritedText, onLinkClick, firstLetter = pendingFirstLetter)
+        pendingFirstLetter = emptyMap()
     }
 
     children.forEach { child ->
@@ -495,8 +596,13 @@ private fun RenderInlineFlow(
     flushInline()
 }
 
+private fun hasHtmlVisualEffects(node: HtmlNode.Element): Boolean =
+    listOf("transform", "filter", "clip-path").any { node.cssDeclarations[it]?.let { value -> value != "none" } == true }
+
 private fun shouldRenderInline(node: HtmlNode.Element): Boolean {
-    if (node.tag in setOf("img", "picture", "object", "embed", "canvas", "video", "audio", "iframe")) return false
+    if (hasHtmlVisualEffects(node) || hasHtmlTypographyVertical(node.cssDeclarations) ||
+        hasHtmlTypographyColumns(node.cssDeclarations) || node.firstLetterDeclarations.isNotEmpty()) return false
+    if (node.isCheckbox() || node.tag in setOf("details", "math", "marquee", "img", "picture", "object", "embed", "canvas", "video", "audio", "iframe")) return false
     if (node.style.display != null) {
         when (node.style.display.lowercase()) {
             "block", "flex", "grid", "inline-grid", "table", "table-row", "table-cell", "list-item" -> return false
@@ -537,7 +643,8 @@ private fun HtmlInlineText(
     nodes: List<HtmlNode>,
     inheritedText: CssStyle,
     onLinkClick: ((String) -> Unit)?,
-    href: String? = null
+    href: String? = null,
+    firstLetter: Map<String, String> = emptyMap()
 ) {
     BoxWithConstraints {
         val inlineNodes = if (href == null) nodes else listOf(
@@ -548,7 +655,11 @@ private fun HtmlInlineText(
             maxWidth.takeIf { it > 0.dp && it < Dp.Infinity },
             maxHeight.takeIf { it > 0.dp && it < Dp.Infinity }
         )
-        if (content.annotated.text.hasRenderableHtmlText()) HtmlClickableText(content, onLinkClick)
+        if (content.annotated.text.hasRenderableHtmlText()) {
+            HtmlTypographyFirstLetter(content.annotated, firstLetter, content.style) {
+                HtmlClickableText(content.copy(annotated = it), onLinkClick)
+            }
+        }
     }
 }
 
@@ -574,7 +685,6 @@ private fun buildInlineAnnotated(
 @Composable
 private fun HtmlClickableText(content: InlineHtmlContent, onLinkClick: ((String) -> Unit)?) {
     val density = LocalDensity.current
-    var layout by remember(content.annotated) { mutableStateOf<TextLayoutResult?>(null) }
     val inlineContent = remember(content.svgAssets, density) {
         content.svgAssets.mapValues { (_, asset) ->
             InlineTextContent(
@@ -588,19 +698,16 @@ private fun HtmlClickableText(content: InlineHtmlContent, onLinkClick: ((String)
             }
         }
     }
-    BasicText(
-        text = content.annotated,
-        style = content.style,
-        inlineContent = inlineContent,
-        onTextLayout = { layout = it },
-        modifier = if (onLinkClick == null) Modifier else Modifier.pointerInput(content.annotated, onLinkClick) {
-            detectTapGestures { position ->
-                val offset = layout?.getOffsetForPosition(position) ?: return@detectTapGestures
-                content.annotated.getStringAnnotations("URL", offset, offset + 1)
-                    .firstOrNull()?.let { onLinkClick(it.item) }
+    val annotated = remember(content.annotated, onLinkClick) {
+        if (onLinkClick == null) content.annotated else AnnotatedString.Builder(content.annotated).apply {
+            content.annotated.getStringAnnotations("URL", 0, content.annotated.length).forEach { link ->
+                if (link.start < link.end) {
+                    addLink(LinkAnnotation.Clickable(link.item, linkInteractionListener = { onLinkClick(link.item) }), link.start, link.end)
+                }
             }
-        }
-    )
+        }.toAnnotatedString()
+    }
+    BasicText(text = annotated, style = content.style, inlineContent = inlineContent)
 }
 
 internal fun buildHtmlInlineText(
@@ -840,10 +947,12 @@ private fun HtmlDetailsNode(
                 modifier = Modifier.padding(end = 4.dp).size(18.dp)
             )
             Box(modifier = Modifier.weight(1f)) {
-                if (summary != null) {
-                    RenderHtmlNode(summary, inheritedText, onImageClick, onLinkClick)
-                } else {
-                    Text("详情", style = inheritedText.toComposeTextStyle())
+                DisableSelection {
+                    if (summary != null) {
+                        RenderHtmlNode(summary, inheritedText, onImageClick, onLinkClick)
+                    } else {
+                        Text("详情", style = inheritedText.toComposeTextStyle())
+                    }
                 }
             }
         }
@@ -854,7 +963,7 @@ private fun HtmlDetailsNode(
                     // 缩进跟箭头宽度对齐，看起来才是「展开的内容」而不是并列
                     .padding(start = 22.dp, top = 2.dp)
             ) {
-                content.forEach { RenderHtmlNode(it, inheritedText, onImageClick, onLinkClick) }
+                RenderInlineFlow(content, inheritedText, onImageClick, onLinkClick)
             }
         }
     }
@@ -889,7 +998,7 @@ private fun HtmlListNode(
     val start = positiveInt(node.attrs["start"], 1)
     val hideMarker = node.style.listStyleType?.equals("none", ignoreCase = true) == true
 
-    Column(modifier = Modifier.fillMaxWidth().htmlBoxModel(node.style)) {
+    Column(modifier = Modifier.fillMaxWidth().htmlBoxModel(node.style, node.cssDeclarations)) {
         if (items.isNotEmpty()) {
             items.forEachIndexed { index, item ->
                 val marker = if (ordered) "${start + index}." else "•"

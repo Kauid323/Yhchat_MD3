@@ -54,7 +54,7 @@ internal fun HtmlGridNode(node: HtmlNode.Element, render: @Composable (HtmlNode)
     val items = htmlFlexItems(node.children, node.style.whiteSpace)
     val columnGap = (node.style.columnGap ?: node.style.gap ?: 0.dp).coerceAtLeast(0.dp)
     val rowGap = (node.style.rowGap ?: node.style.gap ?: 0.dp).coerceAtLeast(0.dp)
-    BoxWithConstraints(Modifier.fillMaxWidth().htmlBoxModel(node.style)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().htmlBoxModel(node.style, node.cssDeclarations)) {
         val width = maxWidth.value.takeIf { it.isFinite() } ?: 300f
         val available = (width - columnGap.value * (tracks.size - 1)).coerceAtLeast(0f)
         val fixed = tracks.sumOf { it.fixed.toDouble() }.toFloat()
