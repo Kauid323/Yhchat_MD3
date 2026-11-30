@@ -2,7 +2,7 @@ package com.yhchat.canary.ui.components.htmltext
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.linearEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.repeatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.offset
@@ -339,7 +339,7 @@ private fun HtmlMarqueeNode(node: HtmlNode.Element, inheritedText: CssStyle) {
                 val duration = with(density) { (space / velocity.toPx() * 1000f).toInt().coerceIn(32, 60_000) }
                 LaunchedEffect(duration, iterations) {
                     progress.snapTo(0f)
-                    progress.animateTo(1f, repeatable(iterations, tween(duration, easing = linearEasing), RepeatMode.Reverse))
+                    progress.animateTo(1f, repeatable(iterations, tween(duration, easing = LinearEasing), RepeatMode.Reverse))
                 }
                 val fromRight = !node.attrs["direction"].equals("right", true)
                 BasicText(content.annotated, modifier = Modifier.offset {
