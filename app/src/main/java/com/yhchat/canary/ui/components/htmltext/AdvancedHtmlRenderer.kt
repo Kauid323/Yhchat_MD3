@@ -81,7 +81,7 @@ private fun prepareHtmlRenderSource(html: String, externalStylesheets: Map<Strin
     if (html.length > MAX_HTML_INPUT_LENGTH) {
         return HtmlRenderSource.PlainText(buildPlainTextFallback(html))
     }
-    val root = runCatching { parseHtmlTree(html, externalStylesheets, darkTheme, viewportWidthDp) }.getOrNull()
+    val root = runCatching { parseHtmlTree(html, externalStylesheets, darkTheme, viewportWidthDp, viewportHeightDp) }.getOrNull()
         ?: return HtmlRenderSource.PlainText(buildPlainTextFallback(html))
     if (isHtmlTreeTooComplex(root)) {
         return HtmlRenderSource.PlainText(buildPlainTextFallback(html))
@@ -117,7 +117,10 @@ fun AdvancedHtmlRenderer(
     }
     val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val viewportWidthDp = LocalConfiguration.current.screenWidthDp.toFloat()
-    when (val source = remember(html, externalStylesheets, darkTheme, viewportWidthDp) { prepareHtmlRenderSource(html, externalStylesheets, darkTheme, viewportWidthDp) }) {
+    val viewportHeightDp = LocalConfiguration.current.screenHeightDp.toFloat()
+    when (val source = remember(html, externalStylesheets, darkTheme, viewportWidthDp, viewportHeightDp) {
+        prepareHtmlRenderSource(html, externalStylesheets, darkTheme, viewportWidthDp, viewportHeightDp)
+    }) {
         is HtmlRenderSource.PlainText -> {
             Text(
                 text = source.text,
