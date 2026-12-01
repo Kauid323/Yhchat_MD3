@@ -40,7 +40,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -200,6 +202,23 @@ private fun normalizeBackgroundColorForTheme(
     return if (luminance > 0.6f) surfaceContainer else color
 }
 
+/**
+ * CSS 的 shrink-to-fit 上下文：横向 flex 项目、inline-block 的宽度由内容决定。
+ * 这里面的块级子元素只能撑满这个收缩后的盒子，不能用 fillMaxWidth 撑到外层最大宽度，
+ * 否则 `<li><a style="display:block">` 这类胶囊会被拉成一整行。
+ */
+private val LocalHtmlShrinkToFit = staticCompositionLocalOf { false }
+
+/** 块级元素默认撑满父级；处于 shrink-to-fit 上下文时按内容宽度。 */
+@Composable
+private fun htmlFillWidth(): Modifier =
+    if (LocalHtmlShrinkToFit.current) Modifier else Modifier.fillMaxWidth()
+
+@Composable
+private fun HtmlShrinkToFit(enabled: Boolean, content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalHtmlShrinkToFit provides enabled, content = content)
+}
+
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
 private fun HtmlFlexNode(
@@ -229,14 +248,19 @@ private fun HtmlFlexNode(
         "end", "flex-end" -> Alignment.Bottom
         else -> Alignment.Top
     }
+    val fillWidth = htmlFillWidth()
+    // 纵向 flex 默认 align-items:stretch，项目撑满；指定 start/center/end 时按内容宽度。
+    val columnItemsShrink = node.style.alignItems?.lowercase() in setOf("start", "flex-start", "center", "end", "flex-end")
     @Composable
-    fun renderChild(child: HtmlNode) {
-        RenderHtmlNode(child, inheritedText, onImageClick, onLinkClick, avoidFillMaxWidth = true)
+    fun renderChild(child: HtmlNode, shrink: Boolean = isRow || columnItemsShrink) {
+        HtmlShrinkToFit(shrink) {
+            RenderHtmlNode(child, inheritedText, onImageClick, onLinkClick, avoidFillMaxWidth = shrink)
+        }
     }
     if (isRow && node.style.flexWrap?.equals("wrap", ignoreCase = true) == true) {
         FlowRow(
             modifier = Modifier.htmlBoxModel(node.style, node.cssDeclarations)
-                .then(if (node.style.width == null && node.style.widthPercent == null) Modifier.fillMaxWidth() else Modifier),
+                .then(if (node.style.width == null && node.style.widthPercent == null) fillWidth else Modifier),
             horizontalArrangement = horizontalArrangement,
             verticalArrangement = Arrangement.spacedBy(gap)
         ) {
@@ -245,22 +269,24 @@ private fun HtmlFlexNode(
     } else if (isRow) {
         Row(
             modifier = Modifier.htmlBoxModel(node.style, node.cssDeclarations)
-                .then(if (node.style.width == null && node.style.widthPercent == null) Modifier.fillMaxWidth() else Modifier),
+                .then(if (node.style.width == null && node.style.widthPercent == null) fillWidth else Modifier),
             horizontalArrangement = horizontalArrangement,
             verticalAlignment = verticalAlignment
         ) {
             children.forEach { child ->
                 val childStyle = (child as? HtmlNode.Element)?.style
                 val grow = childStyle?.flexGrow ?: childStyle?.flex ?: 0f
-                Box(Modifier.then(if (grow.isFinite() && grow > 0f) Modifier.weight(grow) else Modifier)) {
-                    renderChild(child)
+                val grows = grow.isFinite() && grow > 0f
+                Box(Modifier.then(if (grows) Modifier.weight(grow) else Modifier)) {
+                    // flex-grow 项目宽度由 weight 决定，里面的块级元素应撑满它。
+                    renderChild(child, shrink = !grows)
                 }
             }
         }
     } else {
         Column(
             modifier = Modifier.htmlBoxModel(node.style, node.cssDeclarations)
-                .then(if (node.style.width == null && node.style.widthPercent == null) Modifier.fillMaxWidth() else Modifier),
+                .then(if (node.style.width == null && node.style.widthPercent == null) fillWidth else Modifier),
             verticalArrangement = when (node.style.justifyContent?.lowercase()) {
                 "center" -> Arrangement.spacedBy(gap, Alignment.CenterVertically)
                 "end", "flex-end" -> Arrangement.spacedBy(gap, Alignment.Bottom)
@@ -419,7 +445,12 @@ private fun RenderHtmlNode(
                 "svg" -> HtmlSvgNode(themeAdjustedNode, normalizedInheritedText)
                 "details" -> HtmlDetailsNode(themeAdjustedNode, normalizedInheritedText, onImageClick, onLinkClick)
                 "blockquote" -> HtmlBlockquoteNode(themeAdjustedNode, normalizedInheritedText, onImageClick, onLinkClick)
-                "ul", "ol" -> HtmlListNode(themeAdjustedNode, normalizedInheritedText, onImageClick, onLinkClick)
+                // `ul { display:flex }` 这类导航胶囊要按 flex/grid 排版，不能当普通竖排列表。
+                "ul", "ol" -> if (themeAdjustedNode.style.display?.trim()?.lowercase() in setOf("flex", "grid", "inline-grid")) {
+                    HtmlGenericNode(themeAdjustedNode, normalizedInheritedText, onImageClick, onLinkClick, avoidFillMaxWidth)
+                } else {
+                    HtmlListNode(themeAdjustedNode, normalizedInheritedText, onImageClick, onLinkClick)
+                }
                 "table" -> HtmlTableNode(themeAdjustedNode, normalizedInheritedText, onImageClick, onLinkClick)
                 else -> HtmlGenericNode(themeAdjustedNode, normalizedInheritedText, onImageClick, onLinkClick, avoidFillMaxWidth)
             }
@@ -463,8 +494,9 @@ private fun HtmlGenericNode(
             return
         }
     }
+    val fillWidth = htmlFillWidth()
     if (hasHtmlTypographyColumns(css)) {
-        HtmlTypographyColumns(css, Modifier.fillMaxWidth().htmlBoxModel(effectiveStyle, css),
+        HtmlTypographyColumns(css, fillWidth.htmlBoxModel(effectiveStyle, css),
             merged.color ?: MaterialTheme.colorScheme.onSurface, htmlFlexItems(node.children, merged.whiteSpace)) { child ->
             RenderHtmlNode(child, merged, onImageClick, onLinkClick)
         }
@@ -478,7 +510,7 @@ private fun HtmlGenericNode(
     }
     if (node.tag == "pre") {
         val preserveLineWidth = merged.whiteSpace?.lowercase() in setOf("pre", "nowrap")
-        Column(Modifier.fillMaxWidth()
+        Column(fillWidth
             .then(if (preserveLineWidth) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
             .htmlBoxModel(effectiveStyle, node.cssDeclarations)) {
             RenderInlineFlow(node.children, merged, onImageClick, onLinkClick)
@@ -495,7 +527,10 @@ private fun HtmlGenericNode(
 
     if (displayMode == "grid" || displayMode == "inline-grid") {
         HtmlGridNode(node.copy(style = effectiveStyle)) { child ->
-            RenderHtmlNode(child, merged, onImageClick, onLinkClick, avoidFillMaxWidth = node.style.justifyItems in setOf("center", "end", "right"))
+            // 网格单元格宽度由轨道决定，里面重新按块级规则撑满单元格。
+            HtmlShrinkToFit(false) {
+                RenderHtmlNode(child, merged, onImageClick, onLinkClick, avoidFillMaxWidth = node.style.justifyItems in setOf("center", "end", "right"))
+            }
         }
         return
     }
@@ -508,7 +543,9 @@ private fun HtmlGenericNode(
         Box(
             modifier = Modifier.htmlBoxModel(effectiveStyle, node.cssDeclarations)
         ) {
-            RenderInlineFlow(node.children, merged, onImageClick, onLinkClick)
+            HtmlShrinkToFit(true) {
+                RenderInlineFlow(node.children, merged, onImageClick, onLinkClick)
+            }
         }
         return
     }
@@ -531,7 +568,7 @@ private fun HtmlGenericNode(
             modifier = Modifier
                 .then(clickableModifier)
                 .htmlBoxModel(effectiveStyle, node.cssDeclarations)
-                .then(if (avoidFillMaxWidth || effectiveStyle.width != null || effectiveStyle.widthPercent != null) Modifier else Modifier.fillMaxWidth())
+                .then(if (avoidFillMaxWidth || effectiveStyle.width != null || effectiveStyle.widthPercent != null) Modifier else fillWidth)
         ) {
             RenderInlineFlow(node.children, merged, onImageClick, onLinkClick, node.firstLetterDeclarations)
         }
@@ -933,10 +970,10 @@ private fun HtmlDetailsNode(
     val summaryColor = (summary as? HtmlNode.Element)?.style?.color
         ?: MaterialTheme.colorScheme.primary
 
-    Column(modifier = Modifier.fillMaxWidth().htmlBoxModel(detailsStyle)) {
+    val fillWidth = htmlFillWidth()
+    Column(modifier = fillWidth.htmlBoxModel(detailsStyle)) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
+            modifier = fillWidth
                 .clickable { expanded = !expanded },
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -958,8 +995,7 @@ private fun HtmlDetailsNode(
         }
         if (expanded) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
+                modifier = fillWidth
                     // 缩进跟箭头宽度对齐，看起来才是「展开的内容」而不是并列
                     .padding(start = 22.dp, top = 2.dp)
             ) {
@@ -977,8 +1013,7 @@ private fun HtmlBlockquoteNode(
     onLinkClick: ((String) -> Unit)?
 ) {
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = htmlFillWidth()
             .htmlBoxModel(node.style.copy(borderLeft = node.style.borderLeft ?: "3px solid #e0e0e0"))
             .padding(start = 12.dp)
     ) {
@@ -998,12 +1033,13 @@ private fun HtmlListNode(
     val start = positiveInt(node.attrs["start"], 1)
     val hideMarker = node.style.listStyleType?.equals("none", ignoreCase = true) == true
 
-    Column(modifier = Modifier.fillMaxWidth().htmlBoxModel(node.style, node.cssDeclarations)) {
+    val fillWidth = htmlFillWidth()
+    Column(modifier = fillWidth.htmlBoxModel(node.style, node.cssDeclarations)) {
         if (items.isNotEmpty()) {
             items.forEachIndexed { index, item ->
                 val marker = if (ordered) "${start + index}." else "•"
                 Row(
-                    modifier = Modifier.fillMaxWidth().htmlBoxModel(item.style),
+                    modifier = fillWidth.htmlBoxModel(item.style),
                     verticalAlignment = Alignment.Top
                 ) {
                     if (!hideMarker) {
@@ -1013,7 +1049,7 @@ private fun HtmlListNode(
                             modifier = Modifier.padding(end = 4.dp)
                         )
                     }
-                    Column(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = fillWidth) {
                         RenderInlineFlow(item.children, item.style.mergeText(inheritedText), onImageClick, onLinkClick)
                     }
                 }
