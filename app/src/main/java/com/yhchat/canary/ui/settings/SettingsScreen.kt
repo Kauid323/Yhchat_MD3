@@ -1018,9 +1018,9 @@ private fun DisplaySettingsGroup(
                     icon = Icons.Default.KeyboardArrowDown,
                     title = "预见性返回动画",
                     subtitle = if (CupertinoPredictiveBack.isSupported) {
-                        "Android 14+ Cupertino 返回动画：跟随返回手势，上一真实页面产生视差，修改后立即生效"
+                        "Cupertino 页面进场与跟手返回"
                     } else {
-                        "需要 Android 14+；Cupertino 返回动画会跟随返回手势，让上一真实页面产生视差，修改后立即生效"
+                        "需要 Android 14 及以上"
                     },
                     checked = predictiveBackCupertinoEnabled,
                     onCheckedChange = { enabled ->

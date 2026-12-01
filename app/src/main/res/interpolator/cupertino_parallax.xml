@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Flutter Curves.linearToEaseOut, used by the covered Cupertino page. -->
+<pathInterpolator xmlns:android="http://schemas.android.com/apk/res/android"
+    android:controlX1="0.35"
+    android:controlY1="0.91"
+    android:controlX2="0.33"
+    android:controlY2="0.97" />

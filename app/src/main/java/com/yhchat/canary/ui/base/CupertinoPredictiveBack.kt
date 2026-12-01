@@ -32,7 +32,7 @@ import com.yhchat.canary.R
 import java.lang.ref.WeakReference
 
 /**
- * App-wide Activity back transitions driven by Android's predictive-back dispatcher.
+ * App-wide Cupertino Activity transitions, with returns driven by Android's predictive-back dispatcher.
  *
  * Cupertino reference (not an approximation using a Material scale transition):
  * https://github.com/flutter/flutter/blob/main/packages/flutter/lib/src/cupertino/route.dart
@@ -70,6 +70,9 @@ object CupertinoPredictiveBack {
             preferences.registerOnSharedPreferenceChangeListener(preferenceListener)
         }
 
+        private fun animationsEnabled(): Boolean =
+            preferences.getBoolean(PREFERENCE_KEY, false) && ValueAnimator.areAnimatorsEnabled()
+
         private fun previous(page: Page): Page? {
             val activity = page.activity.get() ?: return null
             val index = taskOrder.indexOfFirst { it.get() === activity }
@@ -97,6 +100,15 @@ object CupertinoPredictiveBack {
             pages += page
             // This runs during super.onCreate, before setContent and its more specific callbacks.
             activity.onBackPressedDispatcher.addCallback(activity, page.callback)
+            if (animationsEnabled() && previous(page) != null) {
+                // The opening override belongs to the Activity being launched.
+                val rtl = activity.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+                activity.overrideActivityTransition(
+                    Activity.OVERRIDE_TRANSITION_OPEN,
+                    if (rtl) R.anim.cupertino_open_enter_rtl else R.anim.cupertino_open_enter,
+                    if (rtl) R.anim.cupertino_open_exit_rtl else R.anim.cupertino_open_exit
+                )
+            }
         }
 
         override fun onActivityResumed(activity: Activity) {
@@ -192,8 +204,7 @@ object CupertinoPredictiveBack {
             fun refresh() {
                 val owner = activity.get() ?: return
                 if (owner.isFinishing || committing) return
-                val enabled = preferences.getBoolean(PREFERENCE_KEY, false) && ValueAnimator.areAnimatorsEnabled()
-                val previous = if (enabled) previous(this) else null
+                val previous = if (animationsEnabled()) previous(this) else null
                 if (previous == null) {
                     release()
                     return
