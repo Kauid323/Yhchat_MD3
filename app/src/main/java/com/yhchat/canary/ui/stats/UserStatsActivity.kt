@@ -2,7 +2,7 @@
 package com.yhchat.canary.ui.stats
 
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import com.yhchat.canary.ui.base.TransitionActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -56,7 +56,7 @@ import java.util.Locale
 /**
  * 用户统计Activity
  */
-class UserStatsActivity : ComponentActivity() {
+class UserStatsActivity : TransitionActivity() {
     
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

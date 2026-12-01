@@ -1,7 +1,7 @@
 package com.yhchat.canary.ui.community
 
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import com.yhchat.canary.ui.base.TransitionActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.clickable
@@ -65,7 +65,7 @@ import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 /**
  * 群聊列表Activity - 显示分区下的群聊列表
  */
-class GroupListActivity : ComponentActivity() {
+class GroupListActivity : TransitionActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

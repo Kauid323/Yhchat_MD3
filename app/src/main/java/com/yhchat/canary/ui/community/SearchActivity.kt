@@ -2,7 +2,7 @@ package com.yhchat.canary.ui.community
 
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import com.yhchat.canary.ui.base.TransitionActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.clickable
@@ -69,7 +69,7 @@ import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 /**
  * 搜索Activity
  */
-class SearchActivity : ComponentActivity() {
+class SearchActivity : TransitionActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

@@ -4,7 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import com.yhchat.canary.ui.base.TransitionActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
@@ -56,7 +56,7 @@ import dagger.hilt.android.AndroidEntryPoint
  * 聊天添加Activity - 处理 yunhu://chat-add 链接
  */
 @AndroidEntryPoint
-class ChatAddActivity : ComponentActivity() {
+class ChatAddActivity : TransitionActivity() {
     
     companion object {
         const val EXTRA_LINK = "extra_link"

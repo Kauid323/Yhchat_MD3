@@ -7,7 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
-import androidx.activity.ComponentActivity
+import com.yhchat.canary.ui.base.TransitionActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -94,7 +94,7 @@ import java.util.Date
 import java.util.Locale
 
 @AndroidEntryPoint
-class StickerPackDetailActivity : ComponentActivity() {
+class StickerPackDetailActivity : TransitionActivity() {
     private val viewModel: StickerPackDetailViewModel by viewModels()
 
     companion object {

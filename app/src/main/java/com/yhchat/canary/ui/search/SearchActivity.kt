@@ -2,7 +2,7 @@ package com.yhchat.canary.ui.search
 
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import com.yhchat.canary.ui.base.TransitionActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -15,7 +15,7 @@ import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
-class SearchActivity : ComponentActivity() {
+class SearchActivity : TransitionActivity() {
     private val viewModel: SearchViewModel by viewModels()
     
     override fun onCreate(savedInstanceState: Bundle?) {

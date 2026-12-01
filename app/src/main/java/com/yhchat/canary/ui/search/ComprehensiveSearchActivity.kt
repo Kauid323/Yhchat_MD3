@@ -1,7 +1,7 @@
 package com.yhchat.canary.ui.search
 
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import com.yhchat.canary.ui.base.TransitionActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -55,7 +55,7 @@ import com.yhchat.canary.data.model.UserInfo
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 import kotlinx.coroutines.launch
 
-class ComprehensiveSearchActivity : ComponentActivity() {
+class ComprehensiveSearchActivity : TransitionActivity() {
     
     private val viewModel: ComprehensiveSearchViewModel by viewModels()
     

@@ -3,7 +3,7 @@ package com.yhchat.canary.ui.settings
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import com.yhchat.canary.ui.base.TransitionActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
@@ -48,7 +48,7 @@ import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 /**
  * HTML设置Activity
  */
-class HtmlSettingsActivity : ComponentActivity() {
+class HtmlSettingsActivity : TransitionActivity() {
     
     companion object {
         fun start(context: Context) {

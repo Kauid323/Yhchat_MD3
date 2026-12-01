@@ -974,7 +974,7 @@ private fun DisplaySettingsGroup(
 
     SettingsGroup(
         title = "显示设置",
-        items = listOf(
+        items = listOfNotNull<@Composable () -> Unit>(
             {
                 SettingsSwitchItem(
                     icon = Icons.Default.EmojiEmotions,
@@ -1031,6 +1031,26 @@ private fun DisplaySettingsGroup(
                     enabled = CupertinoPredictiveBack.isSupported
                 )
             },
+            if (CupertinoPredictiveBack.isSupported && predictiveBackCupertinoEnabled) {
+                {
+                    val reversed by rememberBooleanPreference(
+                        CupertinoPredictiveBack.PREFERENCES_NAME,
+                        CupertinoPredictiveBack.REVERSE_PREFERENCE_KEY,
+                        false
+                    )
+                    SettingsSwitchItem(
+                        icon = Icons.Default.KeyboardArrowDown,
+                        title = "动画反转",
+                        subtitle = null,
+                        checked = reversed,
+                        onCheckedChange = { enabled ->
+                            prefs.edit()
+                                .putBoolean(CupertinoPredictiveBack.REVERSE_PREFERENCE_KEY, enabled)
+                                .apply()
+                        }
+                    )
+                }
+            } else null,
             {
                 val previewLines by com.yhchat.canary.ui.components.rememberIntPreference(
                     "display_settings", "conversation_preview_lines", 1
@@ -2558,7 +2578,7 @@ fun SettingsItemCell(
 fun SettingsSwitchItem(
     icon: ImageVector,
     title: String,
-    subtitle: String,
+    subtitle: String?,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     isError: Boolean = false,
@@ -2591,11 +2611,13 @@ fun SettingsSwitchItem(
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
 
         Spacer(modifier = Modifier.width(8.dp))

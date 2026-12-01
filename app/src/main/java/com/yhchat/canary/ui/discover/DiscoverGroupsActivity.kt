@@ -3,7 +3,7 @@ package com.yhchat.canary.ui.discover
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import com.yhchat.canary.ui.base.TransitionActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.clickable
@@ -60,7 +60,7 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.*
 
-class DiscoverGroupsActivity : ComponentActivity() {
+class DiscoverGroupsActivity : TransitionActivity() {
     companion object {
         fun start(context: Context) {
             context.startActivity(Intent(context, DiscoverGroupsActivity::class.java))

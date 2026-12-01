@@ -3,7 +3,7 @@ package com.yhchat.canary.ui.bot
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import com.yhchat.canary.ui.base.TransitionActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
@@ -43,7 +43,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 
-class InstructionPreviewActivity : ComponentActivity() {
+class InstructionPreviewActivity : TransitionActivity() {
     
     companion object {
         private const val EXTRA_INSTRUCTION = "instruction"

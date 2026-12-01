@@ -3,7 +3,7 @@ package com.yhchat.canary.ui.group
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import com.yhchat.canary.ui.base.TransitionActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -65,7 +65,7 @@ import com.yhchat.canary.ui.user.UserDetailActivity
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
-class GroupTagDetailActivity : ComponentActivity() {
+class GroupTagDetailActivity : TransitionActivity() {
     
     private val viewModel: GroupTagDetailViewModel by viewModels()
     

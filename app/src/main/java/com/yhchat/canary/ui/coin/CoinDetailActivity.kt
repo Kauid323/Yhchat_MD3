@@ -3,7 +3,7 @@
 package com.yhchat.canary.ui.coin
 
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import com.yhchat.canary.ui.base.TransitionActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -51,7 +51,7 @@ import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 /**
  * 金币明细Activity
  */
-class CoinDetailActivity : ComponentActivity() {
+class CoinDetailActivity : TransitionActivity() {
     private val viewModel: CoinDetailViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {

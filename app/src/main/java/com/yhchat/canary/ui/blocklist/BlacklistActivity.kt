@@ -4,7 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
-import androidx.activity.ComponentActivity
+import com.yhchat.canary.ui.base.TransitionActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -76,7 +76,7 @@ import java.util.Locale
 /**
  * 黑名单管理Activity
  */
-class BlacklistActivity : ComponentActivity() {
+class BlacklistActivity : TransitionActivity() {
     
     private val viewModel: BlacklistViewModel by lazy {
         BlacklistViewModel(this)

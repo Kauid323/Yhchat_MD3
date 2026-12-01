@@ -6,7 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.util.Base64
-import androidx.activity.ComponentActivity
+import com.yhchat.canary.ui.base.TransitionActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -63,7 +63,7 @@ import androidx.lifecycle.ViewModelProvider
 import com.yhchat.canary.crash.CrashHandler
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 
-class ChangePasswordActivity : ComponentActivity() {
+class ChangePasswordActivity : TransitionActivity() {
     private val viewModel: ChangePasswordViewModel by viewModels {
         object : ViewModelProvider.Factory {
             override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {

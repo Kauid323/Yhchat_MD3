@@ -11,7 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.view.WindowManager
-import androidx.activity.ComponentActivity
+import com.yhchat.canary.ui.base.TransitionActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
@@ -68,7 +68,7 @@ import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-class FullscreenVideoActivity : ComponentActivity() {
+class FullscreenVideoActivity : TransitionActivity() {
     private val viewModel: FullscreenVideoViewModel by viewModels()
     
     companion object {

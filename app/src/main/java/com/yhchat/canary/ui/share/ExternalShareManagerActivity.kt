@@ -8,7 +8,7 @@ import android.content.pm.ResolveInfo
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
-import androidx.activity.ComponentActivity
+import com.yhchat.canary.ui.base.TransitionActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.clickable
@@ -74,7 +74,7 @@ import com.yhchat.canary.ui.components.TopBarActionButton
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 import kotlinx.coroutines.launch
 
-class ExternalShareManagerActivity : ComponentActivity() {
+class ExternalShareManagerActivity : TransitionActivity() {
     companion object {
         fun start(context: Context) {
             context.startActivity(Intent(context, ExternalShareManagerActivity::class.java))

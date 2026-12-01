@@ -3,14 +3,13 @@ package com.yhchat.canary.ui.base
 import android.content.Context
 import android.graphics.Color
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.core.view.WindowCompat
 
 /**
  * 基础Activity类
  * 统一处理字体大小设置和其他全局配置
  */
-abstract class BaseActivity : ComponentActivity() {
+abstract class BaseActivity : TransitionActivity() {
     
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
