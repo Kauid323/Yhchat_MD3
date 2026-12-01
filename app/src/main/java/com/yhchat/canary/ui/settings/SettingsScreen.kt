@@ -76,10 +76,11 @@ import com.yhchat.canary.data.repository.UserRepository
 import com.yhchat.canary.data.websocket.ConnectionState
 import com.yhchat.canary.data.websocket.WebSocketService
 import com.yhchat.canary.service.AudioPlayerService
+import com.yhchat.canary.ui.base.CupertinoPredictiveBack
 import com.yhchat.canary.ui.community.BoardDetailActivity
 import com.yhchat.canary.ui.community.PostDetailActivity
-import com.yhchat.canary.ui.components.rememberBooleanPreference
 import com.yhchat.canary.ui.components.AvatarFramePrefsKey
+import com.yhchat.canary.ui.components.rememberBooleanPreference
 import com.yhchat.canary.ui.login.LoginActivity
 import com.yhchat.canary.ui.sticker.StickerPackDetailActivity
 import com.yhchat.canary.ui.share.ExternalShareManagerActivity
@@ -951,9 +952,15 @@ private fun DisplaySettingsGroup(
     context: Context,
     modifier: Modifier = Modifier
 ) {
-    val prefs = remember { 
-        context.getSharedPreferences("display_settings", Context.MODE_PRIVATE) 
+    val prefs = remember {
+        context.getSharedPreferences(CupertinoPredictiveBack.PREFERENCES_NAME, Context.MODE_PRIVATE)
     }
+
+    val predictiveBackCupertinoEnabled by rememberBooleanPreference(
+        preferencesName = CupertinoPredictiveBack.PREFERENCES_NAME,
+        key = CupertinoPredictiveBack.PREFERENCE_KEY,
+        defaultValue = false
+    )
     
     // 内联表情显示开关
     var showInlineExpressions by remember { 
@@ -1004,6 +1011,24 @@ private fun DisplaySettingsGroup(
                     onCheckedChange = { enabled ->
                         prefs.edit().putBoolean("navigation_auto_hide", enabled).apply()
                     }
+                )
+            },
+            {
+                SettingsSwitchItem(
+                    icon = Icons.Default.KeyboardArrowDown,
+                    title = "预见性返回动画",
+                    subtitle = if (CupertinoPredictiveBack.isSupported) {
+                        "Android 14+ Cupertino 返回动画：跟随返回手势，上一真实页面产生视差，修改后立即生效"
+                    } else {
+                        "需要 Android 14+；Cupertino 返回动画会跟随返回手势，让上一真实页面产生视差，修改后立即生效"
+                    },
+                    checked = predictiveBackCupertinoEnabled,
+                    onCheckedChange = { enabled ->
+                        prefs.edit()
+                            .putBoolean(CupertinoPredictiveBack.PREFERENCE_KEY, enabled)
+                            .apply()
+                    },
+                    enabled = CupertinoPredictiveBack.isSupported
                 )
             },
             {
@@ -2536,13 +2561,14 @@ fun SettingsSwitchItem(
     subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
-    isError: Boolean = false
+    isError: Boolean = false,
+    enabled: Boolean = true
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .settingsSearchHighlight(title)
-            .clickable { onCheckedChange(!checked) }
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -2576,7 +2602,8 @@ fun SettingsSwitchItem(
 
         Switch(
             checked = checked,
-            onCheckedChange = null
+            onCheckedChange = null,
+            enabled = enabled
         )
     }
 }

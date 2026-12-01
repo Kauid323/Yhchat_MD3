@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Toolbar/button back: the previous page returns from its Cupertino parallax offset. -->
+<translate xmlns:android="http://schemas.android.com/apk/res/android"
+    android:fromXDelta="-33.333333%p"
+    android:toXDelta="0%p"
+    android:duration="350"
+    android:interpolator="@interpolator/cupertino_settle" />

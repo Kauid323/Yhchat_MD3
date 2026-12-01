@@ -477,6 +477,16 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
         )
     )
 
+    add(
+        SettingsEntry(
+            title = "预见性返回动画",
+            section = SettingsSection.Display,
+            page = null,
+            keywords = listOf("Cupertino", "iOS", "预测性返回", "返回手势", "动画", "predictive", "back"),
+            scrollKey = SettingsSection.Display
+        )
+    )
+
     // ==================== 一级页：主题设置 ====================
     add(
         SettingsEntry(

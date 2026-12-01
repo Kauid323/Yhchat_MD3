@@ -26,6 +26,7 @@ class CanaryApplication : Application() {
         super.onCreate()
         CrashHandler.install(this)
         com.yhchat.canary.ui.base.SystemBarUtils.installNavigationBarPolicy(this)
+        com.yhchat.canary.ui.base.CupertinoPredictiveBack.install(this)
         AppForegroundTracker.init()
         startMemoryAutoCleanLoop()
 
