@@ -7,14 +7,8 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.ColorFilter
-import android.graphics.LinearGradient
-import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.PixelFormat
-import android.graphics.Shader
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
@@ -109,6 +103,7 @@ object CupertinoPredictiveBack {
             pages += page
             // This runs during super.onCreate, before setContent and its more specific callbacks.
             activity.onBackPressedDispatcher.addCallback(activity, page.callback)
+            activity.onWindowFinishRequested = page::requestButtonFinish
             if (animationsEnabled() && previous(page) != null) {
                 // The opening override belongs to the Activity being launched.
                 val left = slidesLeft(activity)
@@ -165,7 +160,8 @@ object CupertinoPredictiveBack {
             private var targetTranslation = 0f
             private var animator: ValueAnimator? = null
             private var previewDraw: Pair<View, ViewTreeObserver.OnDrawListener>? = null
-            private var decoration: EdgeDecoration? = null
+            private var gestureActive = false
+            private var closeOverrideInstalled = false
             private var entryPending = false
             private val finishEntry = Runnable {
                 if (entryPending) {
@@ -195,8 +191,9 @@ object CupertinoPredictiveBack {
 
             val callback = object : OnBackPressedCallback(false) {
                 override fun handleOnBackStarted(backEvent: BackEventCompat) {
-                    if (committing) return
+                    if (committing || !previewReady) return
                     cancelAnimator()
+                    gestureActive = true
                     direction = when {
                         animationsReversed() -> -1f
                         backEvent.swipeEdge == BackEventCompat.EDGE_LEFT -> 1f
@@ -208,27 +205,53 @@ object CupertinoPredictiveBack {
                 }
 
                 override fun handleOnBackProgressed(backEvent: BackEventCompat) {
-                    if (!committing) render(backEvent.progress)
+                    if (gestureActive && !committing) render(backEvent.progress)
                 }
 
                 override fun handleOnBackCancelled() {
-                    if (!committing) settle(0f) { resetTransforms() }
+                    if (!gestureActive || committing) return
+                    gestureActive = false
+                    settle(0f) { resetTransforms() }
                 }
 
                 override fun handleOnBackPressed() {
-                    if (committing) return
                     val owner = activity.get() ?: return
-                    val previous = target?.activity?.get()
-                    if (!previewReady || previous == null || previous.isDestroyed || previous.isFinishing) {
-                        isEnabled = false
-                        resetTransforms()
+                    if (!requestFinish(owner, fromGesture = gestureActive)) {
+                        // This page is no longer eligible; let its normal back stack handle it.
+                        release()
                         owner.onBackPressedDispatcher.onBackPressed()
-                        return
                     }
-                    if (decoration == null) direction = if (slidesLeft(owner)) -1f else 1f
-                    committing = true
-                    settle(1f) { finishCommit(owner) }
                 }
+            }
+
+            fun requestButtonFinish(): Boolean {
+                val owner = activity.get() ?: return false
+                return requestFinish(owner, fromGesture = false)
+            }
+
+            private fun requestFinish(owner: TransitionActivity, fromGesture: Boolean): Boolean {
+                if (committing) return true
+                if (foreground !== this || owner.isFinishing || !animationsEnabled()) return false
+                val previous = previous(this) ?: return false
+                if (!previewReady || target !== previous) {
+                    // A quick back before the previous window is drawable still gets a horizontal
+                    // window transition, rather than handing off to the default predictive animation.
+                    cancelAnimator()
+                    resetTransforms()
+                    target = null
+                    applyCloseTransition(owner)
+                    owner.finishFromTransition()
+                    return true
+                }
+                if (!fromGesture) {
+                    val buttonDirection = if (slidesLeft(owner)) -1f else 1f
+                    if (direction != buttonDirection) resetTransforms()
+                    direction = buttonDirection
+                }
+                gestureActive = false
+                committing = true
+                settle(1f) { finishCommit(owner) }
+                return true
             }
 
             private fun finishCommit(owner: TransitionActivity) {
@@ -237,25 +260,25 @@ object CupertinoPredictiveBack {
                 // Do not retain ownership of the other page's translation after it resumes.
                 restoreTarget()
                 target = null
-                owner.finish()
+                owner.finishFromTransition()
             }
 
             fun refresh() {
                 val owner = activity.get() ?: return
-                if (owner.isFinishing || committing || entryPending) return
+                if (owner.isFinishing || committing) return
                 val previous = if (animationsEnabled()) previous(this) else null
                 if (previous == null) {
                     release()
                     return
                 }
-                if (translucent && target === previous) {
-                    applyCloseTransition(owner)
-                    return
-                }
-                release()
-                committing = false
+                applyCloseTransition(owner)
+                // Even before live preview is ready, keep same-task back on the horizontal path.
+                callback.isEnabled = true
+                if (entryPending || (translucent && target === previous)) return
                 val content = owner.findViewById<View>(android.R.id.content) ?: return
                 val behind = previous.activity.get()?.findViewById<View>(android.R.id.content) ?: return
+                release(keepCloseOverride = true)
+                callback.isEnabled = true
                 root = content
                 target = previous
                 ownTranslation = content.translationX
@@ -272,15 +295,16 @@ object CupertinoPredictiveBack {
                 watchPreviewDraw(behind)
                 translucent = owner.setTranslucent(true)
                 if (!translucent) {
-                    release()
+                    release(keepCloseOverride = true)
+                    callback.isEnabled = true
                     return
                 }
                 owner.window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-                applyCloseTransition(owner)
                 behind.invalidate()
             }
 
             private fun applyCloseTransition(owner: TransitionActivity) {
+                closeOverrideInstalled = true
                 val left = slidesLeft(owner)
                 owner.overrideActivityTransition(
                     Activity.OVERRIDE_TRANSITION_CLOSE,
@@ -298,7 +322,6 @@ object CupertinoPredictiveBack {
                             clearPreviewDraw()
                             if (translucent && foreground === this@Page && !committing) {
                                 previewReady = true
-                                callback.isEnabled = true
                             }
                         }
                     }
@@ -315,19 +338,11 @@ object CupertinoPredictiveBack {
             }
 
             private fun render(value: Float) {
-                val owner = activity.get() ?: return
                 val content = root ?: return
                 val behind = target?.activity?.get()?.findViewById<View>(android.R.id.content) ?: return
                 progress = value.coerceIn(0f, 1f)
-                val width = content.width.toFloat()
-                content.translationX = ownTranslation + direction * width * progress
+                content.translationX = ownTranslation + direction * content.width * progress
                 behind.translationX = targetTranslation - direction * behind.width / 3f * (1f - progress)
-                val edge = decoration ?: EdgeDecoration().also {
-                    decoration = it
-                    owner.window.decorView.overlay.add(it)
-                }
-                edge.setBounds(0, 0, owner.window.decorView.width, owner.window.decorView.height)
-                edge.update(progress, direction < 0f)
             }
 
             private fun settle(destination: Float, onEnd: () -> Unit) {
@@ -367,31 +382,36 @@ object CupertinoPredictiveBack {
             private fun resetTransforms() {
                 root?.translationX = ownTranslation
                 restoreTarget()
-                decoration?.let { activity.get()?.window?.decorView?.overlay?.remove(it) }
-                decoration = null
+                gestureActive = false
                 progress = 0f
             }
 
-            fun release() {
+            fun release(keepCloseOverride: Boolean = false, destroying: Boolean = false) {
                 callback.isEnabled = false
                 previewReady = false
                 clearPreviewDraw()
                 cancelAnimator()
                 val owner = activity.get()
-                // During a committed finish, keep the outgoing page off-screen until destruction.
-                if (committing && owner != null && !owner.isDestroyed) {
-                    if (!owner.isFinishing) {
+                if (!destroying && owner != null && !owner.isDestroyed) {
+                    // WindowManager still needs the selected close animation and window state.
+                    if (owner.isFinishing) return
+                    if (committing) {
                         render(1f)
                         finishCommit(owner)
+                        return
                     }
-                    return
                 }
                 resetTransforms()
-                if (translucent && owner != null && !owner.isDestroyed) {
-                    owner.window.setBackgroundDrawable(oldWindowBackground)
-                    owner.setTranslucent(false)
-                    owner.clearOverrideActivityTransition(Activity.OVERRIDE_TRANSITION_CLOSE)
+                if (!destroying && owner != null && !owner.isDestroyed) {
+                    if (translucent) {
+                        owner.window.setBackgroundDrawable(oldWindowBackground)
+                        owner.setTranslucent(false)
+                    }
+                    if (closeOverrideInstalled && !keepCloseOverride) {
+                        owner.clearOverrideActivityTransition(Activity.OVERRIDE_TRANSITION_CLOSE)
+                    }
                 }
+                if (!keepCloseOverride) closeOverrideInstalled = false
                 root?.background = oldContentBackground
                 translucent = false
                 root = null
@@ -403,8 +423,8 @@ object CupertinoPredictiveBack {
 
             fun dispose() {
                 clearEntryWait()
-                committing = false
-                release()
+                activity.get()?.onWindowFinishRequested = null
+                release(destroying = true)
                 callback.remove()
             }
         }
@@ -417,35 +437,5 @@ object CupertinoPredictiveBack {
             cubicTo(0.056f, 0.024f, 0.108f, 0.3085f, 0.198f, 0.541f)
             cubicTo(0.3655f, 1f, 0.5465f, 0.989f, 1f, 1f)
         })
-    }
-
-    /** Cupertino's subtle barrier and 5%-wide leading-edge shadow; no scale or rounded card. */
-    private class EdgeDecoration : Drawable() {
-        private val paint = Paint()
-        private var progress = 0f
-        private var rtl = false
-        fun update(progress: Float, rtl: Boolean) {
-            this.progress = progress
-            this.rtl = rtl
-            invalidateSelf()
-        }
-        override fun draw(canvas: Canvas) {
-            val width = bounds.width().toFloat()
-            val height = bounds.height().toFloat()
-            val edge = if (rtl) width * (1f - progress) else width * progress
-            paint.shader = null
-            paint.color = Color.argb((24 * (1f - progress)).toInt(), 0, 0, 0)
-            canvas.drawRect(if (rtl) edge else 0f, 0f, if (rtl) width else edge, height, paint)
-            val shadowWidth = width * 0.05f
-            val start = if (rtl) edge + shadowWidth else edge - shadowWidth
-            paint.shader = LinearGradient(start, 0f, edge, 0f, Color.TRANSPARENT, 0x04000000, Shader.TileMode.CLAMP)
-            paint.alpha = 255
-            canvas.drawRect(minOf(start, edge), 0f, maxOf(start, edge), height, paint)
-            paint.shader = null
-        }
-        override fun setAlpha(alpha: Int) = Unit
-        override fun setColorFilter(colorFilter: ColorFilter?) = Unit
-        @Deprecated("Deprecated in Android")
-        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 }
