@@ -139,20 +139,17 @@ class ContactsViewModel @Inject constructor(
             try {
                 _uiState.value = _uiState.value.copy(isLoading = true, error = null)
                 
-                Log.d(tag, "开始加载通讯录...")
                 
                 val result = friendRepository.getAddressBookList()
                 
                 result.fold(
                     onSuccess = { data ->
-                        Log.d(tag, "✅ 通讯录加载成功，总分组数: ${data.dataCount}")
                         
                         // 解析protobuf数据
                         val friends = mutableListOf<Contact>()
                         val groups = mutableListOf<Contact>()
                         val bots = mutableListOf<Contact>()
                         
-                        Log.d(tag, "开始解析分组数据...")
                         data.dataList.forEachIndexed { index, group ->
                             Log.d(tag, "处理分组[$index]: ${group.listName}, 成员数: ${group.dataCount}")
                         }
@@ -207,7 +204,6 @@ class ContactsViewModel @Inject constructor(
                         val blockedSet = blocklistRepository.getBlockedUserIdsSet()
                         val filteredFriends = if (blockedSet.isEmpty()) friends else friends.filter { it.chatId !in blockedSet }
                         
-                        Log.d(tag, "好友数量: ${filteredFriends.size}, 群聊数量: ${groups.size}, 机器人数量: ${bots.size}")
                         
                         _uiState.value = _uiState.value.copy(
                             isLoading = false,
@@ -246,21 +242,13 @@ class ContactsViewModel @Inject constructor(
     fun toggleFriendRequestsExpanded() {
         val newExpanded = !_uiState.value.friendRequestsExpanded
         _uiState.value = _uiState.value.copy(friendRequestsExpanded = newExpanded)
-        Log.d(tag, "申请/邀请列表：展开状态 -> $newExpanded")
         if (newExpanded && !_uiState.value.friendRequestsLoading && _uiState.value.friendRequests.isEmpty()) {
             loadFriendRequestList()
         } else if (newExpanded) {
-            Log.d(
-                tag,
-                "申请/邀请列表：跳过加载（loading=${_uiState.value.friendRequestsLoading}, " +
-                    "已有 ${_uiState.value.friendRequests.size} 条, total=${_uiState.value.friendRequestTotal}, " +
-                    "pending=${_uiState.value.friendRequestPending}）"
-            )
         }
     }
 
     fun loadFriendRequestList() {
-        Log.d(tag, "📤 申请/邀请列表：请求 POST v1/friend/request-list")
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(friendRequestsLoading = true)
             friendRepository.getFriendRequestList().fold(
@@ -295,11 +283,6 @@ class ContactsViewModel @Inject constructor(
                     }
                     val filteredOut = resp.requestsCount - list.size
                     val filteredNote = if (filteredOut > 0) "（被黑名单过滤掉 $filteredOut 条）" else ""
-                    Log.d(
-                        tag,
-                        "📥 申请/邀请列表：接口返回 total=${resp.total}, pending=${resp.pending}, " +
-                            "原始 ${resp.requestsCount} 条，屏蔽过滤后 ${list.size} 条$filteredNote"
-                    )
                     // 详情弹窗里的那条可能是点开时的旧快照，用新列表里的同一条刷新它，
                     // 否则同意/拒绝后弹窗不会变成「已通过/已拒绝」
                     val previousSelected = _uiState.value.selectedFriendRequest
@@ -314,11 +297,6 @@ class ContactsViewModel @Inject constructor(
                         }
                     }
                     if (previousSelected != null && refreshedSelected?.result != previousSelected.result) {
-                        Log.d(
-                            tag,
-                            "🔄 详情弹窗刷新: requestId=${previousSelected.requestId}, " +
-                                "result ${previousSelected.result} -> ${refreshedSelected?.result}"
-                        )
                     }
                     _uiState.value = _uiState.value.copy(
                         friendRequestsLoading = false,
@@ -363,7 +341,6 @@ class ContactsViewModel @Inject constructor(
             state.selectedFriendRequest?.requestId == requestId
         if (!hit) return
 
-        Log.d(tag, "✏️ 本地标记处理结果: requestId=$requestId, result=$agree")
         localProcessedResults[requestId] = agree
         _uiState.value = state.copy(
             friendRequests = state.friendRequests.map {
@@ -381,17 +358,12 @@ class ContactsViewModel @Inject constructor(
 
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(friendRequestProcessing = true)
-            Log.d(
-                tag,
-                "📤 处理申请：requestId=${item.requestId}, agree=1, groupInvite=${item.usesGroupAgreeInvite}"
-            )
             friendRepository.agreeApply(
                 id = item.requestId, 
                 agree = 1, 
                 usesGroupAgreeInvite = item.usesGroupAgreeInvite
             ).fold(
                 onSuccess = {
-                    Log.d(tag, "✅ 已通过申请 requestId=${item.requestId}，重新拉取列表")
                     applyProcessedResult(item.requestId, agree = 1)
                     _uiState.value = _uiState.value.copy(friendRequestProcessing = false)
                     loadFriendRequestList()
@@ -410,17 +382,12 @@ class ContactsViewModel @Inject constructor(
 
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(friendRequestProcessing = true)
-            Log.d(
-                tag,
-                "📤 处理申请：requestId=${item.requestId}, agree=2, groupInvite=${item.usesGroupAgreeInvite}"
-            )
             friendRepository.agreeApply(
                 id = item.requestId, 
                 agree = 2,
                 usesGroupAgreeInvite = item.usesGroupAgreeInvite
             ).fold(
                 onSuccess = {
-                    Log.d(tag, "✅ 已拒绝申请 requestId=${item.requestId}，重新拉取列表")
                     applyProcessedResult(item.requestId, agree = 2)
                     _uiState.value = _uiState.value.copy(friendRequestProcessing = false)
                     loadFriendRequestList()
@@ -472,13 +439,11 @@ class ContactsViewModel @Inject constructor(
     private fun loadMyBots() {
         viewModelScope.launch {
             try {
-                Log.d(tag, "开始加载我创建的机器人列表...")
                 
                 val result = botRepository.getMyBotList()
                 
                 result.fold(
                     onSuccess = { botList ->
-                        Log.d(tag, "✅ 我创建的机器人列表加载成功，共 ${botList.size} 个")
                         
                         val myBots = botList.map { bot ->
                             Contact(

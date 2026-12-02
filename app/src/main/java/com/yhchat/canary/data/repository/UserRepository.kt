@@ -67,10 +67,8 @@ class UserRepository @Inject constructor(
                 val cachedData = database.cachedProfileDataDao().getCachedData()
                 if (cachedData != null && isCacheValid(cachedData.timestamp)) {
                     val profile = gson.fromJson(cachedData.profileJson, UserProfile::class.java)
-                    Log.d(TAG, "从缓存加载用户资料成功")
                     profile
                 } else {
-                    Log.d(TAG, "用户资料缓存无效或已过期")
                     null
                 }
             }
@@ -245,10 +243,7 @@ class UserRepository @Inject constructor(
      */
     suspend fun getCaptcha(): Result<CaptchaData> {
         return try {
-            println("开始获取验证码...")
             val response = apiService.getCaptcha()
-            println("验证码API响应状态: ${response.code()}")
-            println("验证码API响应体: ${response.body()}")
             if (response.isSuccessful) {
                 val captchaResponse = response.body()
                 if (captchaResponse?.code == 1 && captchaResponse.data != null) {
@@ -260,7 +255,6 @@ class UserRepository @Inject constructor(
                 Result.failure(Exception("获取验证码失败: ${response.code()} - ${response.message()}"))
             }
         } catch (e: Exception) {
-            println("获取验证码异常: ${e.message}")
             Result.failure(e)
         }
     }
@@ -323,8 +317,6 @@ class UserRepository @Inject constructor(
                 id = captchaId
             )
             val response = apiService.getSmsCaptcha(request)
-            println("短信验证码API响应状态: ${response.code()}")
-            println("短信验证码API响应体: ${response.body()}")
             if (response.isSuccessful) {
                 val smsResponse = response.body()
                 if (smsResponse?.get("code") == 1) {
@@ -336,7 +328,6 @@ class UserRepository @Inject constructor(
                 Result.failure(Exception("获取短信验证码失败: ${response.code()} - ${response.message()}"))
             }
         } catch (e: Exception) {
-            println("获取短信验证码异常: ${e.message}")
             Result.failure(e)
         }
     }
@@ -350,7 +341,6 @@ class UserRepository @Inject constructor(
     suspend fun getSlideCaptcha(): Result<SlideCaptchaData> {
         return try {
             val response = apiService.getSlideCaptcha()
-            println("滑块验证码API响应状态: ${response.code()}")
             if (response.isSuccessful) {
                 val body = response.body()
                 val data = body?.data
@@ -363,7 +353,6 @@ class UserRepository @Inject constructor(
                 Result.failure(Exception("获取滑块验证码失败: ${response.code()} - ${response.message()}"))
             }
         } catch (e: Exception) {
-            println("获取滑块验证码异常: ${e.message}")
             Result.failure(e)
         }
     }
@@ -382,8 +371,6 @@ class UserRepository @Inject constructor(
                 x = x
             )
             val response = apiService.getSmsCaptchaBySlide(request)
-            println("滑块短信验证码API响应状态: ${response.code()}")
-            println("滑块短信验证码API响应体: ${response.body()}")
             if (response.isSuccessful) {
                 val body = response.body()
                 if (body?.get("code") == 1) {
@@ -395,7 +382,6 @@ class UserRepository @Inject constructor(
                 Result.failure(Exception("获取短信验证码失败: ${response.code()} - ${response.message()}"))
             }
         } catch (e: Exception) {
-            println("滑块短信验证码异常: ${e.message}")
             Result.failure(e)
         }
     }
@@ -406,18 +392,13 @@ class UserRepository @Inject constructor(
     suspend fun homeSearch(word: String): Result<com.yhchat.canary.data.model.SearchData> {
         return try {
             val token = getToken()
-            println("搜索前获取到的token: $token")
             if (token == null) {
-                println("token为空，返回未登录错误")
                 return Result.failure(Exception("未登录"))
             }
-            println("使用token进行搜索: $token")
             val request = com.yhchat.canary.data.model.SearchRequest(
                 word = word
             )
             val response = apiService.homeSearch(token, request)
-            println("搜索API响应状态: ${response.code()}")
-            println("搜索API响应体: ${response.body()}")
             if (response.isSuccessful) {
                 val searchResponse = response.body()
                 if (searchResponse?.code == 1) {
@@ -429,7 +410,6 @@ class UserRepository @Inject constructor(
                 Result.failure(Exception("搜索失败: ${response.code()} - ${response.message()}"))
             }
         } catch (e: Exception) {
-            println("搜索异常: ${e.message}")
             Result.failure(e)
         }
     }
@@ -441,8 +421,6 @@ class UserRepository @Inject constructor(
         return try {
             val token = getToken() ?: return Result.failure(Exception("未登录"))
             val response = apiService.getStickyList(token)
-            println("置顶会话API响应状态: ${response.code()}")
-            println("置顶会话API响应体: ${response.body()}")
             if (response.isSuccessful) {
                 val stickyResponse = response.body()
                 if (stickyResponse?.code == 1 && stickyResponse.data != null) {
@@ -454,7 +432,6 @@ class UserRepository @Inject constructor(
                 Result.failure(Exception("获取置顶会话失败: ${response.code()} - ${response.message()}"))
             }
         } catch (e: Exception) {
-            println("获取置顶会话异常: ${e.message}")
             Result.failure(e)
         }
     }
@@ -467,7 +444,6 @@ class UserRepository @Inject constructor(
             val token = getToken() ?: return Result.failure(Exception("未登录"))
             val request = StickyOperationRequest(chatId = chatId, chatType = chatType)
             val response = apiService.addSticky(token, request)
-            println("添加置顶会话API响应状态: ${response.code()}")
             if (response.isSuccessful) {
                 val apiResponse = response.body()
                 if (apiResponse?.get("code") == 1) {
@@ -479,7 +455,6 @@ class UserRepository @Inject constructor(
                 Result.failure(Exception("添加置顶会话失败: ${response.code()} - ${response.message()}"))
             }
         } catch (e: Exception) {
-            println("添加置顶会话异常: ${e.message}")
             Result.failure(e)
         }
     }
@@ -492,7 +467,6 @@ class UserRepository @Inject constructor(
             val token = getToken() ?: return Result.failure(Exception("未登录"))
             val request = StickyOperationRequest(chatId = chatId, chatType = chatType)
             val response = apiService.deleteSticky(token, request)
-            println("删除置顶会话API响应状态: ${response.code()}")
             if (response.isSuccessful) {
                 val apiResponse = response.body()
                 if (apiResponse?.get("code") == 1) {
@@ -504,7 +478,6 @@ class UserRepository @Inject constructor(
                 Result.failure(Exception("删除置顶会话失败: ${response.code()} - ${response.message()}"))
             }
         } catch (e: Exception) {
-            println("删除置顶会话异常: ${e.message}")
             Result.failure(e)
         }
     }
@@ -517,7 +490,6 @@ class UserRepository @Inject constructor(
             val token = getToken() ?: return Result.failure(Exception("未登录"))
             val request = StickyTopRequest(id = id)
             val response = apiService.topSticky(token, request)
-            println("置顶会话API响应状态: ${response.code()}")
             if (response.isSuccessful) {
                 val apiResponse = response.body()
                 if (apiResponse?.get("code") == 1) {
@@ -529,7 +501,6 @@ class UserRepository @Inject constructor(
                 Result.failure(Exception("置顶会话失败: ${response.code()} - ${response.message()}"))
             }
         } catch (e: Exception) {
-            println("置顶会话异常: ${e.message}")
             Result.failure(e)
         }
     }
@@ -726,8 +697,6 @@ class UserRepository @Inject constructor(
                 platform = "yhchat canary 21.7 dev"
             )
             val response = apiService.verificationLogin(request)
-            println("API响应状态: ${response.code()}")
-            println("API响应体: ${response.body()}")
             if (response.isSuccessful) {
                 val loginResponse = response.body()
                 if (loginResponse?.code == 1 && loginResponse.data != null) {
@@ -755,8 +724,6 @@ class UserRepository @Inject constructor(
                 platform = "yhchat canary 21.7 dev"
             )
             val response = apiService.emailLogin(request)
-            println("邮箱登录API响应状态: ${response.code()}")
-            println("邮箱登录API响应体: ${response.body()}")
             if (response.isSuccessful) {
                 val loginResponse = response.body()
                 if (loginResponse?.code == 1 && loginResponse.data != null) {
@@ -887,7 +854,6 @@ class UserRepository @Inject constructor(
                 Result.failure(Exception("网络请求失败: ${response.code()}"))
             }
         } catch (e: Exception) {
-            println("获取消息列表异常: ${e.message}")
             e.printStackTrace()
             Result.failure(e)
         }
@@ -934,7 +900,6 @@ class UserRepository @Inject constructor(
                 Result.failure(Exception("网络请求失败: ${response.code()}"))
             }
         } catch (e: Exception) {
-            println("发送消息异常: ${e.message}")
             e.printStackTrace()
             Result.failure(e)
         }

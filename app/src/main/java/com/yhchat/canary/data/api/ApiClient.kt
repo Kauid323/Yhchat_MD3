@@ -3,7 +3,6 @@ package com.yhchat.canary.data.api
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import okhttp3.OkHttpClient
-import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import java.util.concurrent
@@ -27,18 +26,11 @@ object ApiClient {
     }
     
     private val okHttpClient: OkHttpClient by lazy {
-        val builder = OkHttpClient.Builder()
+        OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
-        
-        // 添加日志拦截器（开发时使用）
-        val loggingInterceptor = HttpLoggingInterceptor().apply {
-            level = HttpLoggingInterceptor.Level.BODY
-        }
-        builder.addInterceptor(loggingInterceptor)
-        
-        builder.build()
+            .build()
     }
     
     // 主要API服务 (chat-go.jwzhd.com)

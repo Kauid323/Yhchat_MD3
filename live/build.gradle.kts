@@ -43,7 +43,6 @@ dependencies {
 
     implementation(libs.coil.compose)
     implementation(libs.okhttp)
-    implementation(libs.okhttp.logging)
     implementation(libs.gson)
 
     implementation("io.livekit:livekit-android:2.23.1")

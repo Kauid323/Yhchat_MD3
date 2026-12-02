@@ -51,23 +51,18 @@ class UserProfileViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
             
-            println("UserProfileViewModel: 开始加载用户资料, userId = $userId")
 
             try {
                 val response = webApiService.getUserHomepage(userId)
-                println("UserProfileViewModel: API响应 - isSuccessful: ${response.isSuccessful}, code: ${response.code()}")
                 
                 if (response.isSuccessful) {
                     val homepageResponse = response.body()
-                    println("UserProfileViewModel: 响应体 - code: ${homepageResponse?.code}, msg: ${homepageResponse?.msg}")
                     
                     if (homepageResponse?.code == 1) {
                         _userProfile.value = homepageResponse.data.user
                         _uiState.value = _uiState.value.copy(isLoading = false)
-                        println("UserProfileViewModel: 用户资料加载成功 - ${homepageResponse.data.user.nickname}")
                     } else {
                         val errorMsg = homepageResponse?.msg ?: "获取用户资料失败"
-                        println("UserProfileViewModel: API返回错误 - $errorMsg")
                         _uiState.value = _uiState.value.copy(
                             isLoading = false,
                             error = errorMsg
@@ -75,7 +70,6 @@ class UserProfileViewModel @Inject constructor(
                     }
                 } else {
                     val errorMsg = "网络请求失败: ${response.code()}"
-                    println("UserProfileViewModel: 网络请求失败 - $errorMsg")
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
                         error = errorMsg
@@ -83,7 +77,6 @@ class UserProfileViewModel @Inject constructor(
                 }
             } catch (e: Exception) {
                 val errorMsg = e.message ?: "未知错误"
-                println("UserProfileViewModel: 异常 - $errorMsg")
                 e.printStackTrace()
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
@@ -290,7 +283,6 @@ class UserProfileViewModel @Inject constructor(
      */
     fun loadGroupInfoAndMemberInfo(groupId: String, targetUserId: String) {
         viewModelScope.launch {
-            android.util.Log.d("UserProfileViewModel", "Loading group info for: $groupId")
             
             // 加载群信息
             groupRepository.getGroupInfo(groupId).fold(
@@ -299,7 +291,6 @@ class UserProfileViewModel @Inject constructor(
                     val currentUserId = tokenRepository.getUserIdSync()
                     val isOwner = groupInfo.ownerId == currentUserId || groupInfo.permissionLevel.toInt() == 100
                     
-                    android.util.Log.d("UserProfileViewModel", "Group info loaded. CurrentUser: $currentUserId, Owner: ${groupInfo.ownerId}, Permission: ${groupInfo.permissionLevel}, IsOwner: $isOwner")
                     
                     // 加载群成员信息
                     loadGroupMembersAndUpdatePermission(groupId, targetUserId, isOwner)
@@ -339,7 +330,6 @@ class UserProfileViewModel @Inject constructor(
             // 获取目标用户权限
             val targetPermission = allMembers.find { it.userId == targetUserId }?.permissionLevel ?: 0
             
-            android.util.Log.d("UserProfileViewModel", "Target user permission: $targetPermission, IsOwner: $isOwner")
             
             // 更新UI状态
             _uiState.value = _uiState.value.copy(

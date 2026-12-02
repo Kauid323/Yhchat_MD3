@@ -49,7 +49,6 @@ class StickerRepository @Inject constructor(
             if (response.isSuccessful) {
                 val body = response.body()
                 if (body != null && body.code == 1) {
-                    Log.d(TAG, "✅ 获取贴纸包列表成功: ${body.data.stickerPacks.size}个贴纸包")
                     Result.success(body.data.stickerPacks)
                 } else {
                     val error = "获取贴纸包列表失败: ${response.code().toString()}"
@@ -84,7 +83,6 @@ class StickerRepository @Inject constructor(
             if (response.isSuccessful) {
                 val body = response.body()
                 if (body != null && body.code == 1) {
-                    Log.d(TAG, "✅ 获取贴纸包详情成功")
                     Result.success(body.data)
                         } else {
                     val error = "获取贴纸包详情失败: ${response.code().toString()}"
@@ -119,7 +117,6 @@ class StickerRepository @Inject constructor(
             if (response.isSuccessful) {
                 val body = response.body()
                 if (body != null && body.code == 1) {
-                    Log.d(TAG, "✅ 添加贴纸包成功")
                     Result.success(true)
                     } else {
                     val error = body?.message ?: "添加贴纸包失败: ${response.code()}"
@@ -154,7 +151,6 @@ class StickerRepository @Inject constructor(
             if (response.isSuccessful) {
                 val body = response.body()
                 if (body != null && body.code == 1) {
-                    Log.d(TAG, "✅ 移除贴纸包成功")
                     Result.success(true)
                 } else {
                     val error = body?.message ?: "移除贴纸包失败: ${response.code()}"
@@ -200,7 +196,6 @@ class StickerRepository @Inject constructor(
             if (response.isSuccessful) {
                 val body = response.body()
                 if (body != null && body.code == 1) {
-                    Log.d(TAG, "✅ 贴纸包排序成功")
                     Result.success(true)
                 } else {
                     val error = body?.message ?: "贴纸包排序失败: ${response.code()}"
@@ -235,7 +230,6 @@ class StickerRepository @Inject constructor(
             if (response.isSuccessful) {
                 val body = response.body()
                 if (body != null && body.code == 1 && body.data != null) {
-                    Log.d(TAG, "✅ 创建表情包成功: id=${body.data.id}")
                     Result.success(body.data.id)
                 } else {
                     val error = body?.msg ?: "创建表情包失败: ${response.code()}"
@@ -261,7 +255,6 @@ class StickerRepository @Inject constructor(
             val token = tokenRepository.getTokenSync() ?: return@withContext Result.failure(Exception("未登录"))
             val response = apiService.renameStickerPack(token, RenameStickerPackRequest(id = packId, name = newName))
             if (response.isSuccessful && response.body()?.code == 1) {
-                Log.d(TAG, "✅ 重命名表情包成功: $newName")
                 Result.success(true)
             } else {
                 val error = response.body()?.message ?: "重命名表情包失败: ${response.code()}"
@@ -282,7 +275,6 @@ class StickerRepository @Inject constructor(
             val token = tokenRepository.getTokenSync() ?: return@withContext Result.failure(Exception("未登录"))
             val response = apiService.deleteStickerPack(token, StickerPackActionRequest(id = packId))
             if (response.isSuccessful && response.body()?.code == 1) {
-                Log.d(TAG, "✅ 删除表情包成功: id=$packId")
                 Result.success(true)
             } else {
                 val error = response.body()?.message ?: "删除表情包失败: ${response.code()}"
@@ -303,7 +295,6 @@ class StickerRepository @Inject constructor(
             val token = tokenRepository.getTokenSync() ?: return@withContext Result.failure(Exception("未登录"))
             val response = apiService.renameSticker(token, RenameStickerRequest(id = stickerId, name = newName))
             if (response.isSuccessful && response.body()?.code == 1) {
-                Log.d(TAG, "✅ 重命名表情成功: id=$stickerId, name=$newName")
                 Result.success(true)
             } else {
                 val error = response.body()?.message ?: "重命名表情失败: ${response.code()}"
@@ -324,7 +315,6 @@ class StickerRepository @Inject constructor(
             val token = tokenRepository.getTokenSync() ?: return@withContext Result.failure(Exception("未登录"))
             val response = apiService.removeSticker(token, StickerPackActionRequest(id = stickerId))
             if (response.isSuccessful && response.body()?.code == 1) {
-                Log.d(TAG, "✅ 删除表情成功: id=$stickerId")
                 Result.success(true)
             } else {
                 val error = response.body()?.message ?: "删除表情失败: ${response.code()}"
@@ -411,7 +401,6 @@ class StickerRepository @Inject constructor(
             } ?: return@withContext Result.failure(Exception("读取图片文件失败"))
 
             val fileKey = "sticker/$md5.$extension"
-            Log.d(TAG, "📤 表情上传 key: $fileKey, file: ${tempFile.absolutePath}")
 
             // 3. 上传到七牛云
             val ak = uploadToken.split(":")[0]
@@ -464,7 +453,6 @@ class StickerRepository @Inject constructor(
             )
             val addResp = apiService.addSticker(token, addReq)
             if (addResp.isSuccessful && addResp.body()?.code == 1) {
-                Log.d(TAG, "✅ 成功添加表情至表情包: $fileKey")
                 Result.success(true)
             } else {
                 val errorMsg = addResp.body()?.message ?: "添加表情至表情包失败: ${addResp.code()}"

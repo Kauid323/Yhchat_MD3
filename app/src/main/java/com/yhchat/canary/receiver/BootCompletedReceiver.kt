@@ -27,7 +27,6 @@ class BootCompletedReceiver : BroadcastReceiver() {
         }
 
         if (!NotificationPushService.isAutoStartEnabled(context)) {
-            Log.d(tag, "常驻服务自启已被用户关闭，跳过")
             return
         }
 
@@ -39,11 +38,9 @@ class BootCompletedReceiver : BroadcastReceiver() {
             false
         }
         if (!hasToken) {
-            Log.d(tag, "没有登录态，跳过自启")
             return
         }
 
-        Log.d(tag, "开机广播 $action，拉起消息推送服务")
         NotificationPushService.start(context)
     }
 }

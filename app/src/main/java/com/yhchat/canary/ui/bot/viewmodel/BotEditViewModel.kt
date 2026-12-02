@@ -83,7 +83,6 @@ class BotEditViewModel(application: Application) : AndroidViewModel(application)
                     return@launch
                 }
 
-                Log.d(TAG, "📤 开始上传头像...")
 
                 // 2. 获取七牛云上传token
                 val retrofit = Retrofit.Builder()
@@ -111,7 +110,6 @@ class BotEditViewModel(application: Application) : AndroidViewModel(application)
                     return@launch
                 }
                 
-                Log.d(TAG, "✅ 获取七牛token成功")
 
                 // 3. 上传图片到七牛云
                 val uploadResult = ImageUploadUtil.uploadImage(

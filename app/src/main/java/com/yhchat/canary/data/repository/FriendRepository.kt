@@ -32,11 +32,9 @@ class FriendRepository @Inject constructor(
     }
 
     private fun logRequest(api: String, detail: String) {
-        Log.d(tag, "📤 [$api] 请求 -> $detail")
     }
 
     private fun logResponse(api: String, detail: String) {
-        Log.d(tag, "📥 [$api] 响应 <- $detail")
     }
 
     private fun logFailure(api: String, detail: String, error: Throwable? = null) {
@@ -119,7 +117,6 @@ class FriendRepository @Inject constructor(
                 return Result.failure(Exception("用户未登录"))
             }
             
-            Log.d(tag, "📤 ========== 获取通讯录 ==========")
             
             // 构建protobuf请求
             val request = address_book_list_send.newBuilder()
@@ -161,20 +158,15 @@ class FriendRepository @Inject constructor(
                         return Result.failure(Exception("解析失败: ${e.message}"))
                     }
                     
-                    Log.d(tag, "📥 响应状态码: ${addressBook.status.code}")
-                    Log.d(tag, "📥 响应消息: ${addressBook.status.msg}")
-                    Log.d(tag, "📥 分组数量: ${addressBook.dataCount}")
                     
                     // 详细日志：打印每个分组的数据
                     addressBook.dataList.forEachIndexed { index, group ->
-                        Log.d(tag, "📥 分组[$index] 名称: ${group.listName}, 成员数量: ${group.dataCount}")
                         group.dataList.forEachIndexed { itemIndex, item ->
                             Log.d(tag, "  ↳ 成员[$itemIndex] ID: ${item.chatId}, 名称: ${item.name}")
                         }
                     }
                     
                     if (addressBook.status.code == 1) {
-                        Log.d(tag, "✅ ========== 通讯录获取成功！ ==========")
                         Result.success(addressBook)
                     } else {
                         logFailure("getAddressBookList", "业务失败: ${addressBook.status.msg}")
@@ -243,11 +235,6 @@ class FriendRepository @Inject constructor(
                         return Result.failure(Exception("解析失败: ${e.message}"))
                     }
 
-                    Log.d(
-                        tag,
-                        "📥 [$api] 解析结果: status=${data.status.code}, msg=${data.status.msg}, " +
-                            "total=${data.total}, pending=${data.pending}, count=${data.requestsCount}"
-                    )
                     data.requestsList.forEachIndexed { index, item ->
                         Log.d(
                             tag,

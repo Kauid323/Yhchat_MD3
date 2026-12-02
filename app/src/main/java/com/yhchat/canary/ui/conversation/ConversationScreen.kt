@@ -85,7 +85,6 @@ import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -119,6 +118,7 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -164,10 +164,10 @@ fun ConversationScreen(
     modifier: Modifier = Modifier,
     navigationState: com.yhchat.canary.ui.components.ScrollAwareNavigationState? = null
 ) {
-    val uiState by viewModel.uiState.collectAsState()
-    val conversations by viewModel.conversations.collectAsState()
-    val stickyData by viewModel.stickyData.collectAsState()
-    val stickyLoading by viewModel.stickyLoading.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val conversations by viewModel.conversations.collectAsStateWithLifecycle()
+    val stickyData by viewModel.stickyData.collectAsStateWithLifecycle()
+    val stickyLoading by viewModel.stickyLoading.collectAsStateWithLifecycle()
     
     // 读取显示置顶会话的设置
     val context = LocalContext.current
@@ -264,8 +264,8 @@ fun ConversationScreen(
 
     // 搜索ViewModel（用于API搜索）
     val searchViewModel: SearchViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
-    val searchUiState by searchViewModel.uiState.collectAsState()
-    val searchResult by searchViewModel.searchResult.collectAsState()
+    val searchUiState by searchViewModel.uiState.collectAsStateWithLifecycle()
+    val searchResult by searchViewModel.searchResult.collectAsStateWithLifecycle()
 
     // 本地会话过滤（按名称匹配）
     val filteredConversations = remember(conversations, searchQuery) {

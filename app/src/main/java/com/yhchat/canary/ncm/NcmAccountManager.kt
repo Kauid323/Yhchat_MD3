@@ -3,7 +3,6 @@ package com.yhchat.canary.ncm
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
-import android.util.Log
 
 /**
  * 网易云音乐账号管理
@@ -32,7 +31,6 @@ object NcmAccountManager {
             .putString(KEY_COOKIE, mergedCookie)
             .putLong(KEY_LOGIN_TIME, System.currentTimeMillis())
             .apply()
-        Log.d(TAG, "网易云 Cookie 已持久化保存, 长度=${mergedCookie.length}")
     }
 
     /**
@@ -56,7 +54,6 @@ object NcmAccountManager {
      */
     fun clearCookie(context: Context) {
         getPrefs(context).edit().clear().apply()
-        Log.d(TAG, "网易云 Cookie 已清除")
     }
 
     /**

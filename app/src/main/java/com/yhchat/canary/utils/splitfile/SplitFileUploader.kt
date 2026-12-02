@@ -114,7 +114,6 @@ object SplitFileUploader {
             }
 
             val totalChunks = chunkFiles.size
-            Log.d(TAG, "切块完成: $totalChunks 块, 总计 $totalSize 字节")
 
             // ---- 2. 逐块上传 ----
             val parts = mutableListOf<SplitPartEntry>()
@@ -214,7 +213,6 @@ object SplitFileUploader {
         val baseName = manifest.fileName.substringBeforeLast('.', manifest.fileName)
         val outFile = File(context.cacheDir, "$baseName${SplitFileManifest.FILE_EXTENSION}")
         outFile.writeText(json, Charsets.UTF_8)
-        Log.d(TAG, "清单已生成: ${outFile.absolutePath} (${outFile.length()} 字节)")
         return outFile
     }
 

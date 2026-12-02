@@ -51,7 +51,6 @@ object TTSUtils {
                 tts?.setPitch(1.0f)
                 
                 isInitialized = true
-                Log.d(TAG, "TTS初始化成功")
                 continuation.resume(true)
             } else {
                 Log.e(TAG, "TTS初始化失败: $status")
@@ -111,11 +110,9 @@ object TTSUtils {
             
             ttsEngine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {
-                    Log.d(TAG, "TTS开始合成: $utteranceId")
                 }
                 
                 override fun onDone(utteranceId: String?) {
-                    Log.d(TAG, "TTS合成完成: $utteranceId")
                     if (continuation.isActive) {
                         continuation.resume(true)
                     }
@@ -161,7 +158,6 @@ object TTSUtils {
         }
         
         if (result && outputFile.exists() && outputFile.length() > 0) {
-            Log.d(TAG, "TTS文件生成成功: ${outputFile.absolutePath}, 大小: ${outputFile.length()} bytes")
             outputFile
         } else {
             outputFile.delete()
@@ -226,7 +222,6 @@ object TTSUtils {
         tts?.shutdown()
         tts = null
         isInitialized = false
-        Log.d(TAG, "TTS资源已释放")
     }
     
     /**

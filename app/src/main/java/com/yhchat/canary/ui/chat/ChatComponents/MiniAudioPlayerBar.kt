@@ -45,6 +45,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.widget.Toast
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import coil.compose.AsyncImage
 import com.yhchat.canary.data.local.AppDatabase
 import com.yhchat.canary.data.local.AudioPlayMode
@@ -222,16 +225,20 @@ fun MiniAudioPlayerBar(modifier: Modifier = Modifier) {
         onDispose { runCatching { context.unbindService(connection) } }
     }
 
-    // 平滑轮询播放进度（50ms 连续插值）
-    LaunchedEffect(mediaController, realIsPlaying) {
-        while (isActive && realIsPlaying && mediaController != null) {
-            val state = mediaController?.playbackState
-            if (state != null && state.state == PlaybackStateCompat.STATE_PLAYING) {
-                val timeDelta = android.os.SystemClock.elapsedRealtime() - state.lastPositionUpdateTime
-                val cur = (state.position + (timeDelta * state.playbackSpeed)).toLong()
-                progressMs = cur.coerceIn(0L, durationMs.coerceAtLeast(1L))
+    // Interpolate only while the controls are visible; playback stays in the service.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, mediaController, realIsPlaying) {
+        if (!realIsPlaying || mediaController == null) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (isActive && realIsPlaying && mediaController != null) {
+                val state = mediaController?.playbackState
+                if (state != null && state.state == PlaybackStateCompat.STATE_PLAYING) {
+                    val timeDelta = android.os.SystemClock.elapsedRealtime() - state.lastPositionUpdateTime
+                    val cur = (state.position + (timeDelta * state.playbackSpeed)).toLong()
+                    progressMs = cur.coerceIn(0L, durationMs.coerceAtLeast(1L))
+                }
+                delay(50)
             }
-            delay(50)
         }
     }
 

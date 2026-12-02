@@ -55,7 +55,6 @@ class StickerPackDetailViewModel @Inject constructor(
                     onSuccess = { stickerPackData ->
                         val creatorId = stickerPackData.user?.userId ?: stickerPackData.stickerPack.createBy
                         val isOwner = !currentUid.isNullOrEmpty() && currentUid == creatorId
-                        Log.d(tag, "Successfully loaded sticker pack: ${stickerPackData.stickerPack.name}, currentUid=$currentUid, creatorId=$creatorId, isOwner=$isOwner")
                         _uiState.value = _uiState.value.copy(
                             isLoading = false,
                             stickerPack = stickerPackData,
@@ -95,7 +94,6 @@ class StickerPackDetailViewModel @Inject constructor(
                 val result = stickerRepository.addStickerPack(stickerPackId.toLong())
                 result.fold(
                     onSuccess = {
-                        Log.d(tag, "Successfully added sticker pack: $stickerPackId")
                         onSuccess?.invoke()
                     },
                     onFailure = { error ->

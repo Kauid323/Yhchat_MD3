@@ -69,7 +69,6 @@ class LocalHttpServer(
             running.set(true)
 
             acceptJob = scope.launch {
-                Log.i(TAG, "本地 API 服务已启动: http://$host:$port")
                 while (running.get()) {
                     val client = try {
                         socket.accept()
@@ -98,7 +97,6 @@ class LocalHttpServer(
         acceptJob = null
         runCatching { serverSocket?.close() }
         serverSocket = null
-        Log.i(TAG, "本地 API 服务已停止")
     }
 
     private suspend fun handleConnection(client: Socket) {

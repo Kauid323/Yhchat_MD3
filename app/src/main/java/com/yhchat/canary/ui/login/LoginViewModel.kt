@@ -196,7 +196,6 @@ class LoginViewModel @Inject constructor(
                         smsSuccess = isSuccess
                     )
                     if (isSuccess) {
-                        println("短信验证码发送成功")
                     }
                 }
                 .onFailure { error ->
@@ -223,11 +222,9 @@ class LoginViewModel @Inject constructor(
             
             userRepository.verificationLogin(mobile, captcha, generateDeviceId())
                 .onSuccess { loginData ->
-                    println("登录成功: $loginData")
                     completeLogin(loginData.token)
                 }
                 .onFailure { error ->
-                    println("登录失败: ${error.message}")
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
                         error = "登录失败: ${error.message}"
@@ -250,11 +247,9 @@ class LoginViewModel @Inject constructor(
             
             userRepository.emailLogin(email, password, generateDeviceId())
                 .onSuccess { loginData ->
-                    println("邮箱登录成功: $loginData")
                     completeLogin(loginData.token)
                 }
                 .onFailure { error ->
-                    println("邮箱登录失败: ${error.message}")
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
                         error = "登录失败: ${error.message}"

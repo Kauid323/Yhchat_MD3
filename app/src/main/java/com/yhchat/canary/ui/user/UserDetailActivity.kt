@@ -87,7 +87,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.computedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
@@ -315,7 +315,7 @@ fun UserDetailScreen(
     val activity = context as? Activity
     val uiState by viewModel.uiState.collectAsState()
     val listState = rememberLazyListState()
-    val showCollapsedTitle by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
+    val showCollapsedTitle by remember { computedStateOf { listState.firstVisibleItemIndex > 0 } }
 
     val isLightTheme = !androidx.compose.foundation.isSystemInDarkTheme()
     
