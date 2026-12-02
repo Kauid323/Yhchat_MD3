@@ -29,7 +29,14 @@ internal fun NativeDiagramChart(language: String, source: String, modifier: Modi
         if (source.length > 100_000) {
             Text("图表内容超过 100000 字符", color = MaterialTheme.colorScheme.error)
         } else {
-            val state = rememberDiagramRenderState(source = source, theme = theme, languageHint = hint)
+            val groupedSource = remember(source, hint) {
+                if (hint == SourceLanguage.MERMAID) groupedMermaidAsDot(source) else null
+            }
+            val state = rememberDiagramRenderState(
+                source = groupedSource ?: source,
+                theme = theme,
+                languageHint = if (groupedSource != null) SourceLanguage.DOT else hint
+            )
             DiagramSurface(
                 state = state,
                 modifier = Modifier.fillMaxWidth().height(440.dp),
