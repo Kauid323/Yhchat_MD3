@@ -39,6 +39,8 @@ import java.lang.ref.WeakReference
  * No screenshots, reflection, synthetic edge gestures, or replacement back-stack are used.
  * Page-local BackHandlers (editors, search, pickers, etc.) register later and take precedence.
  */
+private const val PREVIEW_FINISH_TIMEOUT_MS = 750L
+
 object CupertinoPredictiveBack {
     const val PREFERENCES_NAME = "display_settings"
     const val PREFERENCE_KEY = "predictive_back_cupertino_enabled"
@@ -163,10 +165,16 @@ object CupertinoPredictiveBack {
             private var gestureActive = false
             private var closeOverrideInstalled = false
             private var entryPending = false
+            private var finishAfterPreviewReady = false
+            private var pendingFinishFromGesture = false
+            private val finishPreviewTimeout = Runnable { finishWithoutPreviewIfPending() }
             private val finishEntry = Runnable {
                 if (entryPending) {
                     clearEntryWait()
-                    if (foreground === this) refresh()
+                    if (foreground === this) {
+                        refresh()
+                        schedulePreviewFinishTimeoutIfNeeded()
+                    }
                 }
             }
 
@@ -191,7 +199,7 @@ object CupertinoPredictiveBack {
 
             val callback = object : OnBackPressedCallback(false) {
                 override fun handleOnBackStarted(backEvent: BackEventCompat) {
-                    if (committing || !previewReady) return
+                    if (committing) return
                     cancelAnimator()
                     gestureActive = true
                     direction = when {
@@ -201,17 +209,21 @@ object CupertinoPredictiveBack {
                         activity.get()?.let { slidesLeft(it) } == true -> -1f
                         else -> 1f
                     }
-                    render(0f)
+                    if (previewReady) render(0f)
                 }
 
                 override fun handleOnBackProgressed(backEvent: BackEventCompat) {
-                    if (gestureActive && !committing) render(backEvent.progress)
+                    if (gestureActive && !committing && previewReady) render(backEvent.progress)
                 }
 
                 override fun handleOnBackCancelled() {
                     if (!gestureActive || committing) return
                     gestureActive = false
-                    settle(0f) { resetTransforms() }
+                    if (previewReady) {
+                        settle(0f) { resetTransforms() }
+                    } else {
+                        resetTransforms()
+                    }
                 }
 
                 override fun handleOnBackPressed() {
@@ -230,17 +242,11 @@ object CupertinoPredictiveBack {
             }
 
             private fun requestFinish(owner: TransitionActivity, fromGesture: Boolean): Boolean {
-                if (committing) return true
+                if (committing || finishAfterPreviewReady) return true
                 if (foreground !== this || owner.isFinishing || !animationsEnabled()) return false
-                val previous = previous(this) ?: return false
-                if (!previewReady || target !== previous) {
-                    // A quick back before the previous window is drawable still gets a horizontal
-                    // window transition, rather than handing off to the default predictive animation.
-                    cancelAnimator()
-                    resetTransforms()
-                    target = null
-                    applyCloseTransition(owner)
-                    owner.finishFromTransition()
+                if (previous(this) == null) return false
+                if (!previewReady || target !== previous(this)) {
+                    deferFinishUntilPreviewReady(fromGesture)
                     return true
                 }
                 if (!fromGesture) {
@@ -252,6 +258,50 @@ object CupertinoPredictiveBack {
                 committing = true
                 settle(1f) { finishCommit(owner) }
                 return true
+            }
+
+            private fun deferFinishUntilPreviewReady(fromGesture: Boolean) {
+                finishAfterPreviewReady = true
+                pendingFinishFromGesture = fromGesture
+                gestureActive = false
+                schedulePreviewFinishTimeoutIfNeeded()
+            }
+
+            private fun schedulePreviewFinishTimeoutIfNeeded() {
+                if (!finishAfterPreviewReady || entryPending || previewReady) return
+                mainHandler.removeCallbacks(finishPreviewTimeout)
+                mainHandler.postDelayed(finishPreviewTimeout, PREVIEW_FINISH_TIMEOUT_MS)
+            }
+
+            private fun finishWithoutPreviewIfPending() {
+                if (!finishAfterPreviewReady) return
+                val owner = activity.get() ?: return
+                if (foreground !== this || owner.isFinishing) return
+                val fromGesture = pendingFinishFromGesture
+                finishAfterPreviewReady = false
+                pendingFinishFromGesture = false
+                finishWithoutPreview(owner, fromGesture)
+            }
+
+            private fun finishWithoutPreview(owner: TransitionActivity, fromGesture: Boolean) {
+                if (committing || owner.isFinishing) return
+                cancelAnimator()
+                resetTransforms()
+                if (!fromGesture) direction = if (slidesLeft(owner)) -1f else 1f
+                val content = owner.findViewById<View>(android.R.id.content)
+                if (content == null || content.width <= 0) {
+                    applyCloseTransition(owner)
+                    owner.finishFromTransition()
+                    return
+                }
+                root = content
+                target = null
+                ownTranslation = content.translationX
+                targetTranslation = 0f
+                progress = 0f
+                gestureActive = false
+                committing = true
+                settle(1f) { finishCommit(owner) }
             }
 
             private fun finishCommit(owner: TransitionActivity) {
@@ -301,6 +351,7 @@ object CupertinoPredictiveBack {
                 }
                 owner.window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
                 behind.invalidate()
+                schedulePreviewFinishTimeoutIfNeeded()
             }
 
             private fun applyCloseTransition(owner: TransitionActivity) {
@@ -322,6 +373,16 @@ object CupertinoPredictiveBack {
                             clearPreviewDraw()
                             if (translucent && foreground === this@Page && !committing) {
                                 previewReady = true
+                                if (finishAfterPreviewReady) {
+                                    val owner = activity.get()
+                                    if (owner != null && !owner.isFinishing) {
+                                        val fromGesture = pendingFinishFromGesture
+                                        finishAfterPreviewReady = false
+                                        pendingFinishFromGesture = false
+                                        mainHandler.removeCallbacks(finishPreviewTimeout)
+                                        requestFinish(owner, fromGesture)
+                                    }
+                                }
                             }
                         }
                     }
@@ -339,10 +400,11 @@ object CupertinoPredictiveBack {
 
             private fun render(value: Float) {
                 val content = root ?: return
-                val behind = target?.activity?.get()?.findViewById<View>(android.R.id.content) ?: return
                 progress = value.coerceIn(0f, 1f)
                 content.translationX = ownTranslation + direction * content.width * progress
-                behind.translationX = targetTranslation - direction * behind.width / 3f * (1f - progress)
+                target?.activity?.get()?.findViewById<View>(android.R.id.content)?.let { behind ->
+                    behind.translationX = targetTranslation - direction * behind.width / 3f * (1f - progress)
+                }
             }
 
             private fun settle(destination: Float, onEnd: () -> Unit) {
@@ -423,6 +485,9 @@ object CupertinoPredictiveBack {
 
             fun dispose() {
                 clearEntryWait()
+                mainHandler.removeCallbacks(finishPreviewTimeout)
+                finishAfterPreviewReady = false
+                pendingFinishFromGesture = false
                 activity.get()?.onWindowFinishRequested = null
                 release(destroying = true)
                 callback.remove()
