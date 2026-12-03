@@ -47,6 +47,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.LinkAnnotation
@@ -114,6 +117,54 @@ private fun buildPlainTextFallback(html: String): String {
     return if (truncated) "$shown\n\n…（内容过长，仅展示开头部分）" else shown
 }
 
+private data class HtmlRenderRequest(
+    val html: String,
+    val externalStylesheets: Map<String, String>,
+    val darkTheme: Boolean,
+    val viewportWidthDp: Float,
+    val viewportHeightDp: Float
+)
+
+private data class PreparedHtmlRender(
+    val request: HtmlRenderRequest,
+    val source: HtmlRenderSource,
+    val visibleChildCount: Int = Int.MAX_VALUE
+)
+
+private const val HTML_RENDER_BATCH_SIZE = 32
+
+/**
+ * Jsoup repairs ordinary documents into #root > html > body. In that shape the
+ * root has only one child, so slicing root.children would still compose the
+ * entire body in the first frame. Keep the wrapper elements and slice the
+ * body's direct children instead.
+ */
+private fun progressiveHtmlChildCount(root: HtmlNode.Element): Int {
+    val html = root.children.singleOrNull() as? HtmlNode.Element
+    val body = html?.children?.firstOrNull { it is HtmlNode.Element && it.tag == "body" } as? HtmlNode.Element
+    return body?.children?.size ?: root.children.size
+}
+
+private fun HtmlNode.Element.withProgressiveChildren(visibleCount: Int): HtmlNode.Element {
+    val html = children.singleOrNull() as? HtmlNode.Element
+    val body = html?.children?.firstOrNull { it is HtmlNode.Element && it.tag == "body" } as? HtmlNode.Element
+    if (html != null && body != null) {
+        val clippedBody = body.copy(children = body.children.take(visibleCount).toMutableList())
+        return copy(
+            children = mutableListOf<HtmlNode>(
+                html.copy(
+                    children = html.children.map { child -> if (child === body) clippedBody else child }.toMutableList()
+                )
+            )
+        )
+    }
+    val directBody = children.singleOrNull() as? HtmlNode.Element
+    if (directBody?.tag == "body") {
+        return copy(children = mutableListOf(directBody.copy(children = directBody.children.take(visibleCount).toMutableList())))
+    }
+    return copy(children = children.take(visibleCount).toMutableList())
+}
+
 @Composable
 fun AdvancedHtmlRenderer(
     html: String,
@@ -131,9 +182,43 @@ fun AdvancedHtmlRenderer(
     val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val viewportWidthDp = LocalConfiguration.current.screenWidthDp.toFloat()
     val viewportHeightDp = LocalConfiguration.current.screenHeightDp.toFloat()
-    when (val source = remember(html, externalStylesheets, darkTheme, viewportWidthDp, viewportHeightDp) {
-        prepareHtmlRenderSource(html, externalStylesheets, darkTheme, viewportWidthDp, viewportHeightDp)
-    }) {
+    val request = HtmlRenderRequest(html, externalStylesheets, darkTheme, viewportWidthDp, viewportHeightDp)
+    var prepared by remember { mutableStateOf<PreparedHtmlRender?>(null) }
+    LaunchedEffect(request) {
+        prepared = null
+        val source = withContext(Dispatchers.Default) {
+            prepareHtmlRenderSource(
+                request.html,
+                request.externalStylesheets,
+                request.darkTheme,
+                request.viewportWidthDp,
+                request.viewportHeightDp
+            )
+        }
+        when (source) {
+            is HtmlRenderSource.PlainText -> prepared = PreparedHtmlRender(request, source)
+            is HtmlRenderSource.Tree -> {
+                val childCount = progressiveHtmlChildCount(source.root)
+                val firstBatchSize = minOf(childCount, HTML_RENDER_BATCH_SIZE)
+                // Give the scroll frame that triggered parsing a chance to present before rendering the tree.
+                withFrameNanos { }
+                prepared = PreparedHtmlRender(request, source, firstBatchSize)
+                var visibleCount = firstBatchSize
+                while (visibleCount < childCount) {
+                    withFrameNanos { }
+                    visibleCount = minOf(visibleCount + HTML_RENDER_BATCH_SIZE, childCount)
+                    prepared = PreparedHtmlRender(request, source, visibleCount)
+                }
+            }
+        }
+    }
+    val currentPrepared = prepared?.takeIf { it.request == request }
+    val source = currentPrepared?.source
+    if (source == null) {
+        SelectionContainer(modifier) { Text("…", color = color, style = style) }
+        return
+    }
+    when (source) {
         is HtmlRenderSource.PlainText -> {
             SelectionContainer(modifier) { Text(source.text, color = color, style = style) }
         }
@@ -146,7 +231,14 @@ fun AdvancedHtmlRenderer(
             )
             androidx.compose.runtime.CompositionLocalProvider(LocalHtmlMediaBaseUrl provides (baseUrl ?: LocalHtmlMediaBaseUrl.current)) {
                 SelectionContainer(modifier) {
-                    Column { RenderInlineFlow(source.root.children, defaultText, onImageClick, onLinkClick) }
+                    Column {
+                        RenderInlineFlow(
+                            source.root.withProgressiveChildren(currentPrepared.visibleChildCount).children,
+                            defaultText,
+                            onImageClick,
+                            onLinkClick
+                        )
+                    }
                 }
             }
         }
@@ -386,9 +478,7 @@ private fun HtmlMarqueeNode(node: HtmlNode.Element, inheritedText: CssStyle) {
 @Composable
 private fun HtmlCheckbox(node: HtmlNode.Element) {
     var checked by remember(node) { mutableStateOf("checked" in node.attrs) }
-    DisableSelection {
-        Checkbox(checked = checked, onCheckedChange = { checked = it }, enabled = "disabled" !in node.attrs)
-    }
+    Checkbox(checked = checked, onCheckedChange = { checked = it }, enabled = "disabled" !in node.attrs)
 }
 
 @Composable

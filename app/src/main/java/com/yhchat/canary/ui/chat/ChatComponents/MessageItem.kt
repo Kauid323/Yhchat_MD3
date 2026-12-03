@@ -3,6 +3,8 @@ package com.yhchat.canary.ui.chat.ChatComponents
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -131,6 +133,7 @@ fun MessageItem(
     onSplitFileClick: (String, String) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
+    val formattedTimestamp = remember(message.sendTime) { formatTimestamp(message.sendTime) }
     val coroutineScope = rememberCoroutineScope()
     val clipboardManager = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
     var showMessageDropdown by remember(message.msgId) { mutableStateOf(false) }
@@ -597,7 +600,7 @@ fun MessageItem(
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
             ) {
                 Text(
-                    text = formatTimestamp(message.sendTime),
+                    text = formattedTimestamp,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1031,55 +1034,62 @@ fun AnimatedMessageItem(
         }
     }
 
-    if (!enableAnimations) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(if (isMultiSelectMode) Modifier.combinedClickable(onClick = { onSelectionToggle?.invoke(message.msgId) }) else Modifier),
-            verticalAlignment = Alignment.CenterVertically
+    if (!enableAnimations || !isNewMessage) {
+        AnimatedVisibility(
+            visible = true,
+            enter = EnterTransition.None,
+            exit = ExitTransition.None,
+            modifier = modifier.fillMaxWidth()
         ) {
-            if (isMultiSelectMode) {
-                Checkbox(
-                    checked = isSelected,
-                    onCheckedChange = { onSelectionToggle?.invoke(message.msgId) },
-                    modifier = Modifier
-                        .padding(start = 4.dp, end = 4.dp)
-                        .size(36.dp)
-                )
-            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (isMultiSelectMode) Modifier.combinedClickable(onClick = { onSelectionToggle?.invoke(message.msgId) }) else Modifier),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (isMultiSelectMode) {
+                    Checkbox(
+                        checked = isSelected,
+                        onCheckedChange = { onSelectionToggle?.invoke(message.msgId) },
+                        modifier = Modifier
+                            .padding(start = 4.dp, end = 4.dp)
+                            .size(36.dp)
+                    )
+                }
 
-            Box(modifier = if (isMultiSelectMode) Modifier.weight(1f) else Modifier.fillMaxWidth()) {
-                MessageItem(
-                    message = message,
-                    isMyMessage = isMyMessage,
-                    conversationChatType = conversationChatType,
-                    modifier = Modifier.fillMaxWidth(),
-                    isHighlighted = isHighlighted,
-                    isMultiSelectMode = isMultiSelectMode,
-                    onSelectionToggle = { onSelectionToggle?.invoke(message.msgId) },
-                    onMultiSelect = onMultiSelect,
-                    onImageClick = onImageClick,
-                    onAvatarClick = onAvatarClick,
-                    onAvatarLongClick = onAvatarLongClick,
-                    onAddExpression = onAddExpression,
-                    onQuote = onQuote,
-                    onForward = onForward,
-                    onRecall = onRecall,
-                    onEdit = onEdit,
-                    onBlockUser = onBlockUser,
-                    onSpeechToText = onSpeechToText,
-                    onPlusOne = onPlusOne,
-                    onQuoteMessageClick = onQuoteMessageClick,
-                    memberPermission = memberPermission,
-                    groupOwnerId = groupOwnerId,
-                    groupAdminIds = groupAdminIds,
-                    isCollapsed = isCollapsed,
-                    onToggleCollapse = onToggleCollapse,
-                    isStreaming = isStreaming,
-                    enableContextMenu = enableContextMenu,
-                    enableSwipeToQuote = enableSwipeToQuote,
-                    onSplitFileClick = onSplitFileClick,
-                )
+                Box(modifier = if (isMultiSelectMode) Modifier.weight(1f) else Modifier.fillMaxWidth()) {
+                    MessageItem(
+                        message = message,
+                        isMyMessage = isMyMessage,
+                        conversationChatType = conversationChatType,
+                        modifier = Modifier.fillMaxWidth(),
+                        isHighlighted = isHighlighted,
+                        isMultiSelectMode = isMultiSelectMode,
+                        onSelectionToggle = { onSelectionToggle?.invoke(message.msgId) },
+                        onMultiSelect = onMultiSelect,
+                        onImageClick = onImageClick,
+                        onAvatarClick = onAvatarClick,
+                        onAvatarLongClick = onAvatarLongClick,
+                        onAddExpression = onAddExpression,
+                        onQuote = onQuote,
+                        onForward = onForward,
+                        onRecall = onRecall,
+                        onEdit = onEdit,
+                        onBlockUser = onBlockUser,
+                        onSpeechToText = onSpeechToText,
+                        onPlusOne = onPlusOne,
+                        onQuoteMessageClick = onQuoteMessageClick,
+                        memberPermission = memberPermission,
+                        groupOwnerId = groupOwnerId,
+                        groupAdminIds = groupAdminIds,
+                        isCollapsed = isCollapsed,
+                        onToggleCollapse = onToggleCollapse,
+                        isStreaming = isStreaming,
+                        enableContextMenu = enableContextMenu,
+                        enableSwipeToQuote = enableSwipeToQuote,
+                        onSplitFileClick = onSplitFileClick,
+                    )
+                }
             }
         }
         return

@@ -60,7 +60,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -117,6 +120,54 @@ import kotlinx.coroutines.delay
 private val LocalMarkdownBodyColor = androidx.compose.runtime.compositionLocalOf { Color.Unspecified }
 private val LocalMarkdownSearchQuery = androidx.compose.runtime.compositionLocalOf { "" }
 
+private const val MARKDOWN_SEGMENT_BATCH_SIZE = 6
+
+private data class MarkdownPreparationKey(
+    val source: String,
+    val enableMdx: Boolean,
+    val enableVuePress: Boolean,
+    val enableEmojiShortcodes: Boolean
+)
+
+private data class PreparedMarkdown(
+    val key: MarkdownPreparationKey,
+    val normalizedMarkdown: String,
+    val segments: List<MarkdownSegment>,
+    val anchors: MarkdownAnchorRegistry
+)
+
+private fun prepareMarkdown(context: Context, key: MarkdownPreparationKey): PreparedMarkdown {
+    val emojiMap = if (key.enableEmojiShortcodes) loadEmojiShortcodes(context) else emptyMap()
+    val emojiMarkdown = if (emojiMap.isEmpty()) key.source else replaceEmojiShortcodes(key.source, emojiMap)
+    val footnoteMarkdown = if (key.enableVuePress) normalizeMarkdownFootnotes(emojiMarkdown) else emojiMarkdown
+    val vuePressMarkdown = if (key.enableVuePress) normalizeVuePressMarkdown(footnoteMarkdown) else footnoteMarkdown
+    val compatibleMarkdown = if (key.enableMdx) {
+        MarkdownRendererCache.getMdxMarkdown(vuePressMarkdown)
+    } else {
+        vuePressMarkdown
+    }
+    val normalizedMarkdown = MarkdownRendererCache.getNormalizedMarkdown(compatibleMarkdown)
+    val segments = MarkdownRendererCache.getSegments(normalizedMarkdown)
+
+    // Warm all pure per-run parsers before those runs are composed on the UI thread.
+    segments.filterIsInstance<MarkdownSegment.Text>().forEach { segment ->
+        MarkdownRendererCache.getTaskRuns(segment.content).forEach { run ->
+            when (run) {
+                is TaskRun.Markdown -> MarkdownRendererCache.getMarkdownRenderBlocks(run.content)
+                    .forEach { block -> MarkdownRendererCache.warmMarkdownRenderCaches(block) }
+                is TaskRun.Task -> MarkdownRendererCache.warmMarkdownRenderCaches(run.content)
+            }
+        }
+    }
+
+    return PreparedMarkdown(
+        key = key,
+        normalizedMarkdown = normalizedMarkdown,
+        segments = segments,
+        anchors = MarkdownAnchorRegistry(normalizedMarkdown)
+    )
+}
+
 /**
  * Markdown文本渲染组件
  *
@@ -142,29 +193,57 @@ fun MarkdownText(
     val context = LocalContext.current
     var previewImageUrl by remember { mutableStateOf<String?>(null) }
     val latexEnabled = remember { Build.VERSION.SDK_INT >= Build.VERSION_CODES.M }
+    val applicationContext = context.applicationContext
     val displayMarkdown = if (persistRenderState) {
         markdown
     } else {
         rememberStreamingMarkdown(markdown)
     }
+    val preparationKey = remember(displayMarkdown, enableMdx, enableVuePress, enableEmojiShortcodes) {
+        MarkdownPreparationKey(
+            source = displayMarkdown,
+            enableMdx = enableMdx,
+            enableVuePress = enableVuePress,
+            enableEmojiShortcodes = enableEmojiShortcodes
+        )
+    }
+    var preparedMarkdown by remember { mutableStateOf<PreparedMarkdown?>(null) }
+    var visibleSegmentCount by remember(preparationKey) { mutableStateOf(0) }
 
-    val emojiMap = remember(context, enableEmojiShortcodes) {
-        if (enableEmojiShortcodes) loadEmojiShortcodes(context) else emptyMap()
+    LaunchedEffect(preparationKey, applicationContext) {
+        preparedMarkdown = null
+        visibleSegmentCount = 0
+        val prepared = withContext(Dispatchers.Default) {
+            try {
+                prepareMarkdown(applicationContext, preparationKey)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                PreparedMarkdown(
+                    key = preparationKey,
+                    normalizedMarkdown = preparationKey.source,
+                    segments = listOf(MarkdownSegment.Text(preparationKey.source)),
+                    anchors = MarkdownAnchorRegistry("")
+                )
+            }
+        }
+        preparedMarkdown = prepared
+        if (prepared.segments.isNotEmpty()) {
+            // Keep a placeholder frame between parsing and the first heavy Markdown/HTML subtree.
+            withFrameNanos { }
+            visibleSegmentCount = minOf(MARKDOWN_SEGMENT_BATCH_SIZE, prepared.segments.size)
+            while (visibleSegmentCount < prepared.segments.size) {
+                withFrameNanos { }
+                visibleSegmentCount = (visibleSegmentCount + MARKDOWN_SEGMENT_BATCH_SIZE)
+                    .coerceAtMost(prepared.segments.size)
+            }
+        }
     }
-    val emojiMarkdown = remember(displayMarkdown, emojiMap) {
-        if (emojiMap.isEmpty()) displayMarkdown else replaceEmojiShortcodes(displayMarkdown, emojiMap)
-    }
-    val footnoteMarkdown = remember(emojiMarkdown, enableVuePress) {
-        if (enableVuePress) normalizeMarkdownFootnotes(emojiMarkdown) else emojiMarkdown
-    }
-    val vuePressMarkdown = remember(footnoteMarkdown, enableVuePress) {
-        if (enableVuePress) normalizeVuePressMarkdown(footnoteMarkdown) else footnoteMarkdown
-    }
-    val compatibleMarkdown = if (enableMdx) MarkdownRendererCache.getMdxMarkdown(vuePressMarkdown) else vuePressMarkdown
-    val normalizedMarkdown = MarkdownRendererCache.getNormalizedMarkdown(compatibleMarkdown)
+
+    val activePrepared = preparedMarkdown?.takeIf { it.key == preparationKey }
+    val normalizedMarkdown = activePrepared?.normalizedMarkdown.orEmpty()
     val inheritedAnchors = LocalMarkdownAnchors.current
-    val ownAnchors = remember(normalizedMarkdown) { MarkdownAnchorRegistry(normalizedMarkdown) }
-    val anchors = inheritedAnchors ?: ownAnchors
+    val anchors = inheritedAnchors ?: activePrepared?.anchors ?: remember { MarkdownAnchorRegistry("") }
     val anchorScope = rememberCoroutineScope()
     val openLink: (String) -> Unit = { url ->
         if (url.startsWith('#')) anchorScope.launch {
@@ -174,7 +253,9 @@ fun MarkdownText(
     }
     val inheritedTabSelections = LocalMarkdownTabSelections.current
     val tabSelections = inheritedTabSelections ?: remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
-    val segments = MarkdownRendererCache.getSegments(normalizedMarkdown)
+    val segments = activePrepared?.segments?.let { all ->
+        all.subList(0, visibleSegmentCount.coerceAtMost(all.size))
+    }.orEmpty()
     val latexConfig = remember(textColor, context, anchors) {
         LatexConfig(
             fontSize = 16.sp,
@@ -204,6 +285,13 @@ fun MarkdownText(
             .background(backgroundColor),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        if ((activePrepared == null || visibleSegmentCount == 0) && displayMarkdown.isNotBlank()) {
+            Text(
+                text = "…",
+                color = textColor.copy(alpha = 0.45f),
+                style = MaterialTheme.typography.bodyMedium
+            )
+        }
         segments.forEach { segment ->
             when (segment) {
                 is MarkdownSegment.Text -> {
@@ -1171,6 +1259,10 @@ private object MarkdownRendererCache {
 
     fun getMarkdownRenderBlocks(content: String): List<String> = markdownRenderBlockCache.cached(content) {
         splitLinkHeavyMarkdownBlocks(content)
+    }
+
+    fun warmMarkdownRenderCaches(content: String) {
+        getLatexSegments(content)
     }
 
     fun shouldDisableSelectionForPerformance(content: String): Boolean {
