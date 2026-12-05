@@ -334,9 +334,20 @@ class MessageRepository @Inject constructor(
         chatId: String,
         chatType: Int,
         payload: SendMessagePayload
-    ): Result<Boolean> {
+    ): Result<Boolean> = sendMessageWithId(chatId, chatType, payload).map { true }
+
+    /** Returns the actual client message ID for plugin send/recall chaining. */
+    suspend fun sendMessageWithId(
+        chatId: String,
+        chatType: Int,
+        payload: SendMessagePayload,
+        expectedToken: String? = null
+    ): Result<String> {
         return try {
             val token = getToken() ?: return Result.failure(Exception("用户未登录"))
+            if (expectedToken != null && token != expectedToken) {
+                return Result.failure(Exception("账号已切换，请重新操作"))
+            }
 
             val msgId = generateUlid()
             val contentBuilder = send_message_send.Content.newBuilder()
@@ -449,7 +460,7 @@ class MessageRepository @Inject constructor(
                         responseBody.use { send_message.parseFrom(it.bytes()) }
                     }
                     if (sendResponse.status.code == 1) {
-                        Result.success(true)
+                        Result.success(msgId)
                     } else {
                         Log.e(tag, "Send message error: ${sendResponse.status.msg}")
                         Result.failure(Exception(sendResponse.status.msg))
@@ -499,11 +510,15 @@ class MessageRepository @Inject constructor(
     suspend fun recallMessage(
         chatId: String,
         chatType: Int,
-        msgId: String
+        msgId: String,
+        expectedToken: String? = null
     ): Result<Boolean> {
         return try {
             val tokenFlow = tokenRepository.getToken()
             val token = tokenFlow.first()?.token
+            if (expectedToken != null && token != expectedToken) {
+                return Result.failure(Exception("账号已切换，请重新操作"))
+            }
             if (token.isNullOrEmpty()) {
                 Log.e(tag, "❌ Token为空")
                 return Result.failure(Exception("用户未登录"))

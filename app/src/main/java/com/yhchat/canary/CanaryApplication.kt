@@ -20,6 +20,9 @@ import java.io.File
 @HiltAndroidApp
 class CanaryApplication : Application() {
 
+    @javax.inject.Inject
+    lateinit var pluginWebSocketService: com.yhchat.canary.data.websocket.WebSocketService
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override fun onCreate() {
@@ -27,7 +30,15 @@ class CanaryApplication : Application() {
         CrashHandler.install(this)
         com.yhchat.canary.ui.base.SystemBarUtils.installNavigationBarPolicy(this)
         com.yhchat.canary.ui.base.CupertinoPredictiveBack.install(this)
-        AppForegroundTracker.init()
+        AppForegroundTracker.init(this)
+        // Do not run imported plugins in the separate crash-report process.
+        val processName = if (android.os.Build.VERSION.SDK_INT >= 28) getProcessName() else {
+            (getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).runningAppProcesses
+                ?.firstOrNull { it.pid == Process.myPid() }?.processName
+        }
+        if (processName == packageName) {
+            com.yhchat.canary.plugin.PluginSystem.start(this, pluginWebSocketService)
+        }
         startMemoryAutoCleanLoop()
 
         // 上次开着本地 API 的话，重启后自动恢复。
@@ -91,14 +102,20 @@ object AppForegroundTracker {
     @Volatile
     private var initialized: Boolean = false
 
-    fun init() {
+    fun init(context: Context) {
         if (initialized) return
         initialized = true
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(
             object : DefaultLifecycleObserver {
+                private var hasEnteredForeground = false
+
                 override fun onStart(owner: LifecycleOwner) {
                     isInForeground = true
+                    if (hasEnteredForeground) {
+                        com.yhchat.canary.plugin.PluginDispatcher.dispatchAppEvent(context.applicationContext, "app.foreground")
+                    }
+                    hasEnteredForeground = true
                 }
 
                 override fun onStop(owner: LifecycleOwner) {

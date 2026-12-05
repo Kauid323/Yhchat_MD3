@@ -54,6 +54,11 @@ internal data class SettingsEntry(
  * （见 [SettingsSearch]），越靠前越优先。
  */
 internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
+    add(SettingsEntry(
+        title = "Murexide 插件", section = SettingsCategory.Tools.title,
+        category = SettingsCategory.Tools, page = null,
+        keywords = listOf("插件", "Lua", "Murexide", "扩展", "plugin", "ZIP")
+    ))
     // ==================== 一级页：界面 ====================
     add(
         SettingsEntry(

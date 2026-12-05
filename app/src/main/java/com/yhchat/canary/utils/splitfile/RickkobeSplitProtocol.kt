@@ -11,13 +11,13 @@ object RickkobeSplitProtocol {
     private val idPattern = Regex("[a-f0-9]{32}")
     private val shaPattern = Regex("[a-f0-9]{64}")
     private val keyPattern = Regex("[a-zA-Z0-9_.-]{1,240}")
-    private val partPattern = Regex("yh-split-([a-f0-9]{32})-(\\d{5})-([a-f0-9]{64})\\.part")
+    private val partPattern = Regex("yh-split-([a-f0-9]{32})-(\\d{5})-([a-zA-Z0-9_-]+)\\.part")
 
     data class Manifest(val id: String, val name: String, val size: Long, val mime: String,
         val chunkSize: Long, val count: Int, val sha256: String, val md5: String) {
         fun partSize(index: Int): Long = minOf(chunkSize, size - index * chunkSize)
     }
-    data class Part(val index: Int, val size: Long, val sha256: String, val key: String, val messageId: String)
+    data class Part(val index: Int, val size: Long, val sha256: String?, val key: String, val messageId: String)
     data class Envelope(val manifest: Manifest, val event: String, val parts: List<Part> = emptyList())
 
     fun safeName(name: String): Boolean = name.isNotBlank() && name.length <= 240 &&
@@ -90,13 +90,17 @@ object RickkobeSplitProtocol {
     }.getOrNull()
 
     fun fromMessage(message: ChatMessage, manifest: Manifest): Part? = runCatching {
-        if (message.msgDeleteTime != null || message.contentType != 4) return null
+        if ((message.msgDeleteTime ?: 0L) > 0L || message.contentType != 4) return null
         val match = partPattern.matchEntire(message.content.fileName.orEmpty()) ?: return null
         if (match.groupValues[1] != manifest.id) return null
         val index = match.groupValues[2].toInt() - 1
-        val value = JSONObject().put("index", index).put("size", message.content.fileSize)
-            .put("sha256", match.groupValues[3]).put("key", message.content.fileUrl).put("messageId", message.msgId)
-        part(value, manifest)
+        require(index in 0 until manifest.count)
+        val size = manifest.partSize(index)
+        message.content.fileSize?.let { require(it == size) }
+        val key = requireNotNull(message.content.fileUrl)
+        require(keyPattern.matches(key) && message.msgId.isNotBlank())
+        // The filename suffix is opaque in v2. Integrity comes from the complete manifest.
+        Part(index, size, null, key, message.msgId)
     }.getOrNull()
 
     fun partName(id: String, index: Int, sha256: String) = "yh-split-$id-${(index + 1).toString().padStart(5, '0')}-$sha256.part"

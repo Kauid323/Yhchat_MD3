@@ -646,11 +646,19 @@ fun SettingsScreen(
                 NtfySettingsGroup(context = context)
             }
 
-            // 高级：本地 API
+            // 高级：Murexide 插件与本地 API
             if (category == SettingsCategory.Tools) {
                 SettingsGroup(
                     title = "高级",
                     items = listOf(
+                        {
+                            SettingsItemCell(
+                                icon = Icons.Default.Extension,
+                                title = "Murexide 插件",
+                                subtitle = "导入 Lua 插件、管理运行状态和插件页面",
+                                onClick = { com.yhchat.canary.plugin.PluginManagerActivity.start(context) }
+                            )
+                        },
                         {
                             SettingsItemCell(
                                 icon = Icons.Default.Dns,
@@ -945,6 +953,7 @@ private fun SettingsHomeScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val pluginFunctions by com.yhchat.canary.plugin.PluginManager.functions.collectAsStateWithLifecycle()
     val coroutineScope = rememberCoroutineScope()
     var searchQuery by remember { mutableStateOf<String?>(null) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
@@ -1003,6 +1012,35 @@ private fun SettingsHomeScreen(
                         }
                     }
                 )
+            }
+            if (pluginFunctions.isNotEmpty()) {
+                item(key = "plugin_functions") {
+                    SettingsGroup(
+                        title = "额外功能",
+                        items = pluginFunctions.map<com.yhchat.canary.plugin.PluginPage, @Composable () -> Unit> { entry ->
+                            {
+                                key(entry.id) {
+                                    SettingsItemCell(
+                                        icon = when (entry.icon) {
+                                            "Info" -> Icons.Default.Info
+                                            "SmartToy" -> Icons.Default.SmartToy
+                                            "Person" -> Icons.Default.Person
+                                            "Link" -> Icons.Default.Link
+                                            "Image" -> Icons.Default.Image
+                                            "Settings" -> Icons.Default.Settings
+                                            "Code" -> Icons.Default.Code
+                                            "Warning" -> Icons.Default.Warning
+                                            else -> Icons.Default.Build
+                                        },
+                                        title = entry.title,
+                                        subtitle = entry.subtitle.orEmpty(),
+                                        onClick = { com.yhchat.canary.plugin.PluginFunctionActivity.start(context, entry.id) }
+                                    )
+                                }
+                            }
+                        }
+                    )
+                }
             }
         }
     }

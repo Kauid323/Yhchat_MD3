@@ -10,6 +10,7 @@ import androidx.security.crypto.MasterKey
  * 使用EncryptedSharedPreferences替代SQLCipher，体积更小，安全性同样高
  */
 class SecureTokenStorage(context: Context) {
+    private val appContext = context.applicationContext
     
     companion object {
         private const val PREFS_NAME = "yhchat_secure_tokens"
@@ -95,6 +96,7 @@ class SecureTokenStorage(context: Context) {
      * 保存用户Token
      */
     fun saveUserToken(token: String, userId: String) {
+        val previousId = getUserId()
         memoryUserToken = token
         memoryUserId = userId
         encryptedPrefs.edit()
@@ -107,6 +109,7 @@ class SecureTokenStorage(context: Context) {
         if (userId.isNotEmpty()) {
             saveAccountToken(userId, token)
         }
+        if (previousId != userId) com.yhchat.canary.plugin.PluginSystem.dispatchAccountChanged(appContext)
     }
     
     /**
@@ -149,6 +152,7 @@ class SecureTokenStorage(context: Context) {
             .remove(KEY_USER_ID)
             .remove(KEY_LAST_LOGIN_TIME)
             .apply()
+        com.yhchat.canary.plugin.PluginSystem.dispatchAccountChanged(appContext)
     }
     
     /**
@@ -158,5 +162,6 @@ class SecureTokenStorage(context: Context) {
         memoryUserId = null
         memoryUserToken = null
         encryptedPrefs.edit().clear().apply()
+        com.yhchat.canary.plugin.PluginSystem.dispatchAccountChanged(appContext)
     }
 }

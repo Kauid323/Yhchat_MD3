@@ -42,7 +42,7 @@ object RickkobeSplitDownloader {
         val parts = sortedMapOf<Int, RickkobeSplitProtocol.Part>()
         fun ingest(messages: List<ChatMessage>) {
             for (message in messages) {
-                if (message.msgDeleteTime != null || message.sender.chatId != anchor.sender.chatId ||
+                if ((message.msgDeleteTime ?: 0L) > 0L || message.sender.chatId != anchor.sender.chatId ||
                     message.sender.chatType != anchor.sender.chatType) continue
                 if (message.chatId != null && message.chatId != chatId) continue
                 if (message.chatType != null && message.chatType != chatType) continue
@@ -53,8 +53,9 @@ object RickkobeSplitDownloader {
                 } else listOfNotNull(RickkobeSplitProtocol.fromMessage(message, manifest))
                 for (part in candidates) {
                     val old = parts[part.index]
-                    check(old == null || (old.size == part.size && old.sha256 == part.sha256 && old.key == part.key)) { "分块 ${part.index + 1} 索引冲突" }
-                    parts[part.index] = part
+                    check(old == null || (old.size == part.size && old.key == part.key &&
+                        (old.sha256 == null || part.sha256 == null || old.sha256 == part.sha256))) { "分块 ${part.index + 1} 索引冲突" }
+                    parts[part.index] = if (old?.sha256 != null && part.sha256 == null) old else part
                 }
             }
         }
@@ -113,7 +114,9 @@ object RickkobeSplitDownloader {
                             }
                         }
                     }
-                    check(size == manifest.partSize(part.index) && size == part.size && hex(sha.digest()) == part.sha256) { "分块 ${part.index + 1} 校验失败" }
+                    val actualSha = hex(sha.digest())
+                    check(size == manifest.partSize(part.index) && size == part.size &&
+                        (part.sha256 == null || actualSha == part.sha256)) { "分块 ${part.index + 1} 校验失败" }
                 }
             }
             check(outputFile.length() == manifest.size && hex(wholeSha.digest()) == manifest.sha256 && hex(wholeMd5.digest()) == manifest.md5) { "完整文件校验失败" }

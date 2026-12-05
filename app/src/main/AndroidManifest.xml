@@ -7,6 +7,7 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
@@ -122,6 +123,10 @@
             android:label="机器人设置"
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.YhchatCanary" />
+
+        <activity android:name=".plugin.PluginManagerActivity" android:exported="false" android:label="Murexide 插件" />
+        <activity android:name=".plugin.PluginDetailActivity" android:exported="false" android:label="插件详情" />
+        <activity android:name=".plugin.PluginFunctionActivity" android:exported="false" android:label="插件页面" />
 
         <!-- 本地 API 管理页 -->
         <activity

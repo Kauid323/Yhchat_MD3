@@ -55,6 +55,16 @@
   - 查看金币记录
   - 查看任务明细  
        
+# Murexide 插件
+
+入口：设置 → 工具与高级 → Murexide 插件。导入原始 ZIP 插件包后可启用、停用、卸载、查看运行日志，并打开插件声明的页面。安装前会显示作者、版本及声明权限；更新保留插件数据和原有启用状态。
+
+兼容根目录的 `manifest.json`、`onInstalled.lua`、`onLaunched.lua`、`onEvent/regular/` 和按 Activity 类名划分的事件，以及 `pages/pages.json`（兼容旧的 `pluginPage/page.json`）页面注册。使用与上游相同的 Lua 引擎，支持命名参数、动态表达式、界面组件、应用内浮层、插件存储、HTTP、消息发送与撤回等宿主接口。
+
+页面事件和 `StartActivity` 会转换 Murexide 与本客户端的包名前缀；依赖 Murexide 独有 Activity 或内部实现的插件仍需适配。本客户端不把插件的 `minVersion` 与 Canary 版本号直接比较，因为两者的版本编码不同。插件只在应用进程运行期间执行，不提供应用退出后的常驻保证。
+
+插件运行逻辑改编自 [Murexide](https://github.com/murexide-project/Murexide/tree/8d6819159dc0b723e4337643e68adbd66103056e/app/src/main/java/com/juhao/murexide/plugin)，保留 GPL-3.0 许可及源代码出处。
+
 # Todo：
 - 机器人变量显示
 - 发送消息带机器人变量（有机器人变量时才会有）

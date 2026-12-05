@@ -155,6 +155,22 @@ class WebSocketService @Inject constructor(
         createNotificationChannel()
     }
     
+    /** Publish plugin operations through the same streams as server messages. */
+    fun publishPluginMessage(sending: Boolean, message: ChatMessage, accountId: String) {
+        scope.launch {
+            val secure = com.yhchat.canary.data.local.SecureTokenStorage.getInstance(context)
+            if (secure.getUserId() != accountId || secure.getUserToken().isNullOrBlank()) return@launch
+            if (sending) {
+                _messageEvents.emit(MessageEvent.NewMessage(message, fromPlugin = true, accountId = accountId))
+                if (secure.getUserId() == accountId) {
+                    _conversationUpdates.emit(ConversationUpdate.NewMessage(message))
+                }
+            } else {
+                _messageEvents.emit(MessageEvent.MessageDeleted(message.msgId, message, accountId = accountId))
+            }
+        }
+    }
+
     /**
      * 连接WebSocket
      */
@@ -511,7 +527,7 @@ class WebSocketService @Inject constructor(
                             }
                             
                             // 发送消息事件供UI更新
-                            _messageEvents.emit(MessageEvent.NewMessage(chatMessage))
+                            _messageEvents.emit(MessageEvent.NewMessage(chatMessage, accountId = notificationUserId))
                             
                             // 更新会话列表
                             _conversationUpdates.emit(ConversationUpdate.NewMessage(chatMessage))
@@ -529,6 +545,7 @@ class WebSocketService @Inject constructor(
                     if (editMessage.hasData() && editMessage.data.hasMsg()) {
                         val protoMsg = editMessage.data.msg
                         val chatMessage = convertWsMsgToMessage(protoMsg)
+                        val eventAccountId = currentUserId
 
                         
                         scope.launch {
@@ -537,7 +554,7 @@ class WebSocketService @Inject constructor(
                                 return@launch
                             }
                             
-                            _messageEvents.emit(MessageEvent.MessageEdited(chatMessage))
+                            _messageEvents.emit(MessageEvent.MessageEdited(chatMessage, accountId = eventAccountId))
                             _conversationUpdates.emit(ConversationUpdate.MessageEdited(chatMessage))
                         }
                         
@@ -1172,9 +1189,9 @@ sealed class ConnectionState {
  * 消息事件
  */
 sealed class MessageEvent {
-    data class NewMessage(val message: ChatMessage) : MessageEvent()
-    data class MessageEdited(val message: ChatMessage) : MessageEvent()
-    data class MessageDeleted(val msgId: String) : MessageEvent()
+    data class NewMessage(val message: ChatMessage, val fromPlugin: Boolean = false, val accountId: String? = null) : MessageEvent()
+    data class MessageEdited(val message: ChatMessage, val accountId: String? = null) : MessageEvent()
+    data class MessageDeleted(val msgId: String, val message: ChatMessage? = null, val accountId: String? = null) : MessageEvent()
     data class DraftUpdated(val chatId: String, val input: String) : MessageEvent()
     data class BotBoardMessage(val botId: String, val chatId: String, val content: String) : MessageEvent()
     data class StreamMessage(val msgId: String, val recvId: String, val chatId: String, val content: String) : MessageEvent()

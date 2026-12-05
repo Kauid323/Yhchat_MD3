@@ -188,6 +188,8 @@ dependencies {
     implementation(libs.retrofit.gson)
     implementation(libs.okhttp)
     implementation(libs.gson)
+    // Same Lua engine as Murexide, including its Lua 5.4 syntax and value semantics.
+    implementation("com.seanproctor:lua-kmp:0.1.2")
     
     // 图片加载
     implementation(libs.coil.compose)
