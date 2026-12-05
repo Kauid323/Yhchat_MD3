@@ -7,14 +7,8 @@ import com.yhchat.canary.ui.share.ExternalShareManagerActivity
 /**
  * 设置项的可搜索索引。
  *
- * 搜索要能搜到「二级页里的设置」，但二级页各自是独立 Activity，运行期没法枚举
- * 它们内部的条目。所以在这里维护一份清单：
- *
- *   - [SettingsEntry.ScrollTo]：# 一级页上已经存在的条目，点击后回到设置首页并滚到它
- *   - [SettingsEntry.OpenPage]：二级页里的条目，点击后直接打开那个二级页
- *
- * 二级页的条目没法精确滚到（它们不在同一个滚动容器里），所以标记成
- * [SettingsEntry.OpenPage]，点击后跳到页面顶部。这样至少「搜得到、点得进」。
+ * 搜索结果由 [SettingsEntry.category] 定位到分类页中的对应行；更深层的独立设置页仍通过
+ * [SettingsEntry.page] 直接打开原 Activity。
  *
  * ## 维护约定
  *
@@ -22,18 +16,14 @@ import com.yhchat.canary.ui.share.ExternalShareManagerActivity
  *   - `title`     —— 条目上显示的文字（搜索主要匹配它）
  *   - `keywords`  —— 同义词、拼音、简称。用户不会记得原文怎么写，
  *                    所以「音量」要能搜到「语速」，「暗色」要能搜到「主题模式」
- *   - `section`   —— 归属的一级分组名，显示在结果行副标题里
- *   - `page`      —— 二级页名。空表示一级页自己的条目
+ *   - `section`   —— 新分类名称，显示在搜索结果副标题里
+ *   - `page`      —— 更深层独立页面；非空时继续直达原 Activity
+ *   - `category`  —— 分类页中的分类；page为空时搜索点击会打开分类并定位到此项
  */
 internal enum class SettingsPage(val label: String) {
     Layout("布局设置"),
     Navigation("底部导航栏设置"),
     Html("HTML设置"),
-    Display("显示设置"),
-    Theme("主题设置"),
-    Personalization("个性化"),
-    Content("内容"),
-    Tts("文字转语音"),
     OnlineDevices("在线设备"),
     AppInfo("应用详情"),
     SavedAudios("已保存的语音"),
@@ -45,67 +35,17 @@ internal enum class SettingsPage(val label: String) {
  *
  * @param title 条目文字
  * @param section 归属分组，搜索结果第二行显示它
- * @param page 打开后落到哪个二级页；null 表示就在设置首页
+ * @param page 打开后落到哪个更深层 Activity；非空时优先直达该页面
  * @param keywords 额外匹配词（同义词 / 简称 / 拼音）
- * @param scrollKey 一级页上该条目所在分组，用于点击后滚过去
+ * @param category 所属设置分类，用于搜索定位分类页中的条目
  */
 internal data class SettingsEntry(
     val title: String,
     val section: String,
     val page: SettingsPage?,
     val keywords: List<String>,
-    val scrollKey: String? = null
+    val category: SettingsCategory? = null
 )
-
-/**
- * 一级页上出现过的分组，用来算滚动位置。
- * 名字必须跟 [SettingsScreen] 里 `SettingsGroup(title = ...)` 一致。
- */
-internal object SettingsSection {
-    const val Interface = "界面"
-    const val Account = "账户"
-    const val Content = "内容"
-    const val Share = "分享"
-    const val YhTools = "云湖工具"
-    const val Notification = "通知"
-    const val Ntfy = "外部推送 (ntfy)"
-    const val Display = "显示设置"
-    const val Theme = "主题设置"
-    const val Personalization = "个性化"
-    const val Tts = "文字转语音"
-    const val About = "关于"
-    const val AccountManage = "账户管理"
-
-    /**
-     * 各分组在首页 LazyColumn 里的 item 下标。
-     *
-     * 首页是若干 `item { }` 平铺出来的，没有 key。搜索命中首页条目时用它
-     * 滚到对应位置。**首页加了新分组就要更新这里**，否则会滚偏。
-     *
-     * 顺序对照 SettingsScreen 里的 `item { ... }`：
-     *   0 界面 / 1 账户 / 2 内容 / 3 分享 / 4 云湖工具 / 5 云湖工具箱面板 /
-     *   6 通知 / 7 外部推送(ntfy) / 8 显示设置 / 9 文字转语音 / 10 主题设置 /
-     *   11 个性化 / 12 关于 / 13 账户管理 / 14 底部 Spacer
-     */
-    private val itemIndexOf: Map<String, Int> = mapOf(
-        Interface to 0,
-        Account to 1,
-        Content to 2,
-        Share to 3,
-        YhTools to 4,
-        Notification to 6,
-        Ntfy to 7,
-        Display to 8,
-        Tts to 9,
-        Theme to 10,
-        Personalization to 11,
-        About to 12,
-        AccountManage to 13
-    )
-
-    /** 分组对应的 item 下标；未知分组返回 null，调用方就不滚动。 */
-    fun itemIndex(section: String): Int? = itemIndexOf[section]
-}
 
 /**
  * 全量索引。
@@ -118,7 +58,8 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
     add(
         SettingsEntry(
             title = "布局设置",
-            section = SettingsSection.Interface,
+            section = SettingsCategory.Appearance.title,
+            category = SettingsCategory.Appearance,
             page = SettingsPage.Layout,
             keywords = listOf("布局", "界面布局", "显示项", "自定义", "layout"),
         )
@@ -126,7 +67,8 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
     add(
         SettingsEntry(
             title = "底部导航栏设置",
-            section = SettingsSection.Interface,
+            section = SettingsCategory.Appearance.title,
+            category = SettingsCategory.Appearance,
             page = SettingsPage.Navigation,
             keywords = listOf("导航", "导航栏", "底部", "标签栏", "tab", "navbar"),
         )
@@ -134,57 +76,57 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
     add(
         SettingsEntry(
             title = "聊天界面动画",
-            section = SettingsSection.Interface,
+            section = SettingsCategory.Chat.title,
+            category = SettingsCategory.Chat,
             page = null,
             keywords = listOf("动画", "聊天动画", "动效", "animation"),
-            scrollKey = SettingsSection.Interface
         )
     )
     add(
         SettingsEntry(
             title = "消息列表拖拽动画",
-            section = SettingsSection.Interface,
+            section = SettingsCategory.Chat.title,
+            category = SettingsCategory.Chat,
             page = null,
             keywords = listOf("拖拽", "消息列表", "位置动画", "drag"),
-            scrollKey = SettingsSection.Interface
         )
     )
     add(
         SettingsEntry(
-            title = "聊天上下文弹窗",
-            section = SettingsSection.Interface,
+            title = "聊天消息下拉菜单",
+            section = SettingsCategory.Chat.title,
+            category = SettingsCategory.Chat,
             page = null,
             keywords = listOf("上下文", "长按", "弹窗", "消息菜单", "context menu"),
-            scrollKey = SettingsSection.Interface
         )
     )
 
     add(
         SettingsEntry(
             title = "消息滑动操作",
-            section = SettingsSection.Interface,
+            section = SettingsCategory.Chat.title,
+            category = SettingsCategory.Chat,
             page = null,
             keywords = listOf("滑动引用消息", "滑动", "引用", "回复", "编辑", "swipe", "quote"),
-            scrollKey = SettingsSection.Interface
         )
     )
     add(
         SettingsEntry(
             title = "消息滑动方向",
-            section = SettingsSection.Interface,
+            section = SettingsCategory.Chat.title,
+            category = SettingsCategory.Chat,
             page = null,
             keywords = listOf("滑动引用方向", "方向", "仅左滑", "仅右滑", "左右滑", "滑动回复", "滑动编辑", "swipe"),
-            scrollKey = SettingsSection.Interface
         )
     )
 
     add(
         SettingsEntry(
             title = "滑动动作",
-            section = SettingsSection.Interface,
+            section = SettingsCategory.Chat.title,
+            category = SettingsCategory.Chat,
             page = null,
             keywords = listOf("滑动引用", "滑动编辑", "回复", "动作", "swipe", "edit"),
-            scrollKey = SettingsSection.Interface
         )
     )
 
@@ -192,7 +134,8 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
     add(
         SettingsEntry(
             title = "在线设备",
-            section = SettingsSection.Account,
+            section = SettingsCategory.Account.title,
+            category = SettingsCategory.Account,
             page = SettingsPage.OnlineDevices,
             keywords = listOf("设备", "登录设备", "在线", "devices"),
         )
@@ -200,37 +143,37 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
     add(
         SettingsEntry(
             title = "切换账号",
-            section = SettingsSection.Account,
+            section = SettingsCategory.Account.title,
+            category = SettingsCategory.Account,
             page = null,
             keywords = listOf("账号", "切换", "多账号", "account", "switch"),
-            scrollKey = SettingsSection.Account
         )
     )
     add(
         SettingsEntry(
             title = "修改密码",
-            section = SettingsSection.Account,
+            section = SettingsCategory.Account.title,
+            category = SettingsCategory.Account,
             page = null,
             keywords = listOf("密码", "改密码", "password"),
-            scrollKey = SettingsSection.Account
         )
     )
     add(
         SettingsEntry(
             title = "黑名单",
-            section = SettingsSection.Account,
+            section = SettingsCategory.Account.title,
+            category = SettingsCategory.Account,
             page = null,
             keywords = listOf("屏蔽", "拉黑", "黑名单", "block", "blacklist"),
-            scrollKey = SettingsSection.Account
         )
     )
     add(
         SettingsEntry(
             title = "网易云账号",
-            section = SettingsSection.Account,
+            section = SettingsCategory.Account.title,
+            category = SettingsCategory.Account,
             page = null,
             keywords = listOf("网易云", "音乐", "ncm", "登录"),
-            scrollKey = SettingsSection.Account
         )
     )
 
@@ -238,7 +181,8 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
     add(
         SettingsEntry(
             title = "HTML设置",
-            section = SettingsSection.Content,
+            section = SettingsCategory.Content.title,
+            category = SettingsCategory.Content,
             page = SettingsPage.Html,
             keywords = listOf("html", "网页", "javascript", "网页设置"),
         )
@@ -246,16 +190,17 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
     add(
         SettingsEntry(
             title = "上传原图",
-            section = SettingsSection.Content,
+            section = SettingsCategory.Content.title,
+            category = SettingsCategory.Content,
             page = null,
             keywords = listOf("原图", "画质", "上传", "图片质量"),
-            scrollKey = SettingsSection.Content
         )
     )
     add(
         SettingsEntry(
             title = "已保存的语音",
-            section = SettingsSection.Content,
+            section = SettingsCategory.Voice.title,
+            category = SettingsCategory.Voice,
             page = SettingsPage.SavedAudios,
             keywords = listOf("语音", "音频", "录音", "audio"),
         )
@@ -263,10 +208,10 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
     add(
         SettingsEntry(
             title = "允许发送空文本消息",
-            section = SettingsSection.Content,
+            section = SettingsCategory.Content.title,
+            category = SettingsCategory.Content,
             page = null,
             keywords = listOf("空消息", "空文本", "空白消息"),
-            scrollKey = SettingsSection.Content
         )
     )
 
@@ -274,7 +219,8 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
     add(
         SettingsEntry(
             title = "外部分享",
-            section = SettingsSection.Share,
+            section = SettingsCategory.Content.title,
+            category = SettingsCategory.Content,
             page = SettingsPage.Share,
             keywords = listOf("分享", "外部", "share"),
         )
@@ -284,10 +230,10 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
     add(
         SettingsEntry(
             title = "云湖工具箱",
-            section = SettingsSection.YhTools,
+            section = SettingsCategory.Tools.title,
+            category = SettingsCategory.Tools,
             page = null,
             keywords = listOf("工具箱", "工具", "社区", "表情包", "websocket", "快捷入口"),
-            scrollKey = SettingsSection.YhTools
         )
     )
 
@@ -295,37 +241,37 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
     add(
         SettingsEntry(
             title = "耗电设置设为无限制",
-            section = SettingsSection.Notification,
+            section = SettingsCategory.Notifications.title,
+            category = SettingsCategory.Notifications,
             page = null,
             keywords = listOf("耗电", "电池", "省电", "后台", "无限制", "battery", "doze", "推送"),
-            scrollKey = SettingsSection.Notification
         )
     )
     add(
         SettingsEntry(
             title = "消息推送常驻服务",
-            section = SettingsSection.Notification,
+            section = SettingsCategory.Notifications.title,
+            category = SettingsCategory.Notifications,
             page = null,
             keywords = listOf("推送", "常驻", "前台服务", "后台", "自启", "notification", "push"),
-            scrollKey = SettingsSection.Notification
         )
     )
     add(
         SettingsEntry(
             title = "通知权限设置",
-            section = SettingsSection.Notification,
+            section = SettingsCategory.Notifications.title,
+            category = SettingsCategory.Notifications,
             page = null,
             keywords = listOf("通知", "权限", "通知栏", "渠道", "notification permission"),
-            scrollKey = SettingsSection.Notification
         )
     )
     add(
         SettingsEntry(
             title = "强制关闭音乐通知",
-            section = SettingsSection.Notification,
+            section = SettingsCategory.Notifications.title,
+            category = SettingsCategory.Notifications,
             page = null,
             keywords = listOf("通知", "音乐", "关闭通知", "notification"),
-            scrollKey = SettingsSection.Notification
         )
     )
 
@@ -333,37 +279,37 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
     add(
         SettingsEntry(
             title = "ntfy 通知",
-            section = SettingsSection.Ntfy,
+            section = SettingsCategory.Notifications.title,
+            category = SettingsCategory.Notifications,
             page = null,
             keywords = listOf("ntfy", "推送", "外部推送", "通知转发", "push", "topic"),
-            scrollKey = SettingsSection.Ntfy
         )
     )
     add(
         SettingsEntry(
             title = "获取 ntfy 密钥",
-            section = SettingsSection.Ntfy,
+            section = SettingsCategory.Notifications.title,
+            category = SettingsCategory.Notifications,
             page = null,
             keywords = listOf("ntfy", "密钥", "key", "topic", "订阅", "生成"),
-            scrollKey = SettingsSection.Ntfy
         )
     )
     add(
         SettingsEntry(
             title = "自定义 ntfy 服务器",
-            section = SettingsSection.Ntfy,
+            section = SettingsCategory.Notifications.title,
+            category = SettingsCategory.Notifications,
             page = null,
             keywords = listOf("ntfy", "服务器", "server", "自建", "ntfy.sh"),
-            scrollKey = SettingsSection.Ntfy
         )
     )
     add(
         SettingsEntry(
             title = "发送测试通知",
-            section = SettingsSection.Ntfy,
+            section = SettingsCategory.Notifications.title,
+            category = SettingsCategory.Notifications,
             page = null,
             keywords = listOf("ntfy", "测试", "test", "推送测试"),
-            scrollKey = SettingsSection.Ntfy
         )
     )
 
@@ -371,148 +317,148 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
     add(
         SettingsEntry(
             title = "显示内联表情",
-            section = SettingsSection.Display,
+            section = SettingsCategory.Chat.title,
+            category = SettingsCategory.Chat,
             page = null,
             keywords = listOf("表情", "内联", "emoji", "表情渲染"),
-            scrollKey = SettingsSection.Display
         )
     )
     add(
         SettingsEntry(
             title = "选择表情后自动收回",
-            section = SettingsSection.Display,
+            section = SettingsCategory.Chat.title,
+            category = SettingsCategory.Chat,
             page = null,
             keywords = listOf("表情面板", "自动收回", "表情"),
-            scrollKey = SettingsSection.Display
         )
     )
     add(
         SettingsEntry(
             title = "长按发送自动发 Markdown",
-            section = SettingsSection.Display,
+            section = SettingsCategory.Chat.title,
+            category = SettingsCategory.Chat,
             page = null,
             keywords = listOf("长按", "markdown", "发送", "md"),
-            scrollKey = SettingsSection.Display
         )
     )
     add(
         SettingsEntry(
             title = "字体大小",
-            section = SettingsSection.Display,
+            section = SettingsCategory.Appearance.title,
+            category = SettingsCategory.Appearance,
             page = null,
             keywords = listOf("字体", "字号", "文字大小", "font", "缩放"),
-            scrollKey = SettingsSection.Display
         )
     )
     add(
         SettingsEntry(
             title = "组件大小",
-            section = SettingsSection.Display,
+            section = SettingsCategory.Appearance.title,
+            category = SettingsCategory.Appearance,
             page = null,
             keywords = listOf("组件", "缩放", "界面大小", "dpi", "scale"),
-            scrollKey = SettingsSection.Display
         )
     )
     add(
         SettingsEntry(
             title = "内存阈值自动清理",
-            section = SettingsSection.Display,
+            section = SettingsCategory.Network.title,
+            category = SettingsCategory.Network,
             page = null,
             keywords = listOf("内存", "清理", "内存清理", "memory"),
-            scrollKey = SettingsSection.Display
         )
     )
     add(
         SettingsEntry(
             title = "省流量模式",
-            section = SettingsSection.Display,
+            section = SettingsCategory.Network.title,
+            category = SettingsCategory.Network,
             page = null,
             keywords = listOf("省流量", "流量", "data saver", "图片压缩"),
-            scrollKey = SettingsSection.Display
         )
     )
     add(
         SettingsEntry(
             title = "禁用 WebSocket",
-            section = SettingsSection.Display,
+            section = SettingsCategory.Network.title,
+            category = SettingsCategory.Network,
             page = null,
             keywords = listOf("websocket", "长连接", "网络", "ws"),
-            scrollKey = SettingsSection.Display
         )
     )
     add(
         SettingsEntry(
             title = "WebP压缩质量",
-            section = SettingsSection.Display,
+            section = SettingsCategory.Content.title,
+            category = SettingsCategory.Content,
             page = null,
             keywords = listOf("webp", "压缩", "图片质量", "画质"),
-            scrollKey = SettingsSection.Display
         )
     )
     add(
         SettingsEntry(
             title = "HTML消息显示原文",
-            section = SettingsSection.Display,
+            section = SettingsCategory.Content.title,
+            category = SettingsCategory.Content,
             page = null,
             keywords = listOf("html", "原文", "源码", "raw"),
-            scrollKey = SettingsSection.Display
         )
     )
     add(
         SettingsEntry(
             title = "Markdown消息显示原文",
-            section = SettingsSection.Display,
+            section = SettingsCategory.Content.title,
+            category = SettingsCategory.Content,
             page = null,
             keywords = listOf("markdown", "原文", "源码", "raw", "md"),
-            scrollKey = SettingsSection.Display
         )
     )
     add(
         SettingsEntry(
             title = "A2UI消息显示原文",
-            section = SettingsSection.Display,
+            section = SettingsCategory.Content.title,
+            category = SettingsCategory.Content,
             page = null,
             keywords = listOf("a2ui", "原文", "源码", "raw"),
-            scrollKey = SettingsSection.Display
         )
     )
     add(
         SettingsEntry(
             title = "长文自动折叠",
-            section = SettingsSection.Display,
+            section = SettingsCategory.Content.title,
+            category = SettingsCategory.Content,
             page = null,
             keywords = listOf("长文", "折叠", "收起", "长消息"),
-            scrollKey = SettingsSection.Display
         )
     )
 
     add(
         SettingsEntry(
             title = "会话消息预览行数",
-            section = SettingsSection.Display,
+            section = SettingsCategory.Appearance.title,
+            category = SettingsCategory.Appearance,
             page = null,
             keywords = listOf("会话", "预览", "消息行数", "10行", "列表"),
-            scrollKey = SettingsSection.Display
         )
     )
 
     add(
         SettingsEntry(
             title = "底部导航栏自动收起",
-            section = SettingsSection.Display,
+            section = SettingsCategory.Appearance.title,
+            category = SettingsCategory.Appearance,
             page = null,
             keywords = listOf("底栏", "导航栏", "自动隐藏", "自动收起", "滚动", "始终显示"),
-            scrollKey = SettingsSection.Display
         )
     )
 
     add(
         SettingsEntry(
             title = "预见性返回动画",
-            section = SettingsSection.Display,
+            section = SettingsCategory.Appearance.title,
+            category = SettingsCategory.Appearance,
             page = null,
             keywords = listOf("Cupertino", "iOS", "预测性返回", "返回手势", "动画", "predictive", "back"),
-            scrollKey = SettingsSection.Display
         )
     )
 
@@ -520,10 +466,10 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
     add(
         SettingsEntry(
             title = "主题模式",
-            section = SettingsSection.Theme,
+            section = SettingsCategory.Appearance.title,
+            category = SettingsCategory.Appearance,
             page = null,
             keywords = listOf("主题", "深色", "暗色", "浅色", "夜间", "dark", "light", "mode"),
-            scrollKey = SettingsSection.Theme
         )
     )
 
@@ -531,19 +477,19 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
     add(
         SettingsEntry(
             title = "聊天背景",
-            section = SettingsSection.Personalization,
+            section = SettingsCategory.Appearance.title,
+            category = SettingsCategory.Appearance,
             page = null,
             keywords = listOf("背景", "聊天背景", "壁纸", "background", "wallpaper"),
-            scrollKey = SettingsSection.Personalization
         )
     )
     add(
         SettingsEntry(
             title = "主题颜色",
-            section = SettingsSection.Personalization,
+            section = SettingsCategory.Appearance.title,
+            category = SettingsCategory.Appearance,
             page = null,
             keywords = listOf("主题色", "颜色", "配色", "accent", "color"),
-            scrollKey = SettingsSection.Personalization
         )
     )
 
@@ -551,28 +497,28 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
     add(
         SettingsEntry(
             title = "启用TTS功能",
-            section = SettingsSection.Tts,
+            section = SettingsCategory.Voice.title,
+            category = SettingsCategory.Voice,
             page = null,
             keywords = listOf("tts", "文字转语音", "语音朗读", "朗读"),
-            scrollKey = SettingsSection.Tts
         )
     )
     add(
         SettingsEntry(
             title = "语速",
-            section = SettingsSection.Tts,
+            section = SettingsCategory.Voice.title,
+            category = SettingsCategory.Voice,
             page = null,
             keywords = listOf("语速", "速度", "朗读速度", "speech rate"),
-            scrollKey = SettingsSection.Tts
         )
     )
     add(
         SettingsEntry(
             title = "音调",
-            section = SettingsSection.Tts,
+            section = SettingsCategory.Voice.title,
+            category = SettingsCategory.Voice,
             page = null,
             keywords = listOf("音调", "音高", "pitch"),
-            scrollKey = SettingsSection.Tts
         )
     )
 
@@ -580,7 +526,8 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
     add(
         SettingsEntry(
             title = "应用详情",
-            section = SettingsSection.About,
+            section = SettingsCategory.About.title,
+            category = SettingsCategory.About,
             page = SettingsPage.AppInfo,
             keywords = listOf("版本", "关于", "开发者", "app info", "version"),
         )
@@ -588,12 +535,21 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
     add(
         SettingsEntry(
             title = "退出登录",
-            section = SettingsSection.AccountManage,
+            section = SettingsCategory.Account.title,
+            category = SettingsCategory.Account,
             page = null,
             keywords = listOf("退出", "登出", "logout", "sign out"),
-            scrollKey = SettingsSection.AccountManage
         )
     )
+
+    add(SettingsEntry("本地 API", SettingsCategory.Tools.title, null,
+        listOf("本地接口", "api", "agent", "http"), SettingsCategory.Tools))
+    add(SettingsEntry("非 VIP 分块上传", SettingsCategory.Content.title, null,
+        listOf("大文件", "分块", "上传", "文件", "vip"), SettingsCategory.Content))
+    add(SettingsEntry("显示头像框", SettingsCategory.Appearance.title, null,
+        listOf("头像", "头像框", "装饰"), SettingsCategory.Appearance))
+    add(SettingsEntry("动画反转", SettingsCategory.Appearance.title, null,
+        listOf("反转", "返回", "Cupertino", "动画"), SettingsCategory.Appearance))
 
     // ==================== 二级页：布局设置 ====================
     addAll(
@@ -609,7 +565,8 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
     add(
         SettingsEntry(
             title = "自定义导航栏",
-            section = SettingsPage.Navigation.label,
+            section = SettingsCategory.Appearance.title,
+            category = SettingsCategory.Appearance,
             page = SettingsPage.Navigation,
             keywords = listOf("导航项", "显示", "隐藏", "排序", "拖拽")
         )
@@ -624,10 +581,11 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
  */
 private fun layoutPageEntries(): List<SettingsEntry> {
     val page = SettingsPage.Layout
-    val sectionOf = page.label
+    val sectionOf = SettingsCategory.Appearance.title
     fun entry(title: String, vararg keywords: String) = SettingsEntry(
         title = title,
         section = sectionOf,
+        category = SettingsCategory.Appearance,
         page = page,
         keywords = keywords.toList()
     )
@@ -703,7 +661,8 @@ private fun htmlPageEntries(): List<SettingsEntry> {
     val page = SettingsPage.Html
     fun entry(title: String, vararg keywords: String) = SettingsEntry(
         title = title,
-        section = page.label,
+        section = SettingsCategory.Content.title,
+        category = SettingsCategory.Content,
         page = page,
         keywords = keywords.toList()
     )
@@ -723,8 +682,7 @@ private fun htmlPageEntries(): List<SettingsEntry> {
  * 索引里只存 [SettingsPage]，真正跳转集中在这里 —— 加二级页时只改这一处，
  * 不用回到索引里逐条改 lambda。
  *
- * @param navigationRepository 导航栏设置页需要它；为空时点了不跳（那个入口在首页
- *        本来也只在有 repository 时才可用）
+ * @param navigationRepository 导航栏设置页的仓库；为空时由目标 Activity 自行获取
  */
 internal fun openSettingsPage(
     context: Context,
@@ -752,11 +710,5 @@ internal fun openSettingsPage(
                 android.content.Intent(context, NavigationSettingsActivity::class.java)
             )
         }
-        // 剩下几个是首页上的分组名，不是真正的二级页，由索引里 page = null 的条目覆盖
-        SettingsPage.Display,
-        SettingsPage.Theme,
-        SettingsPage.Personalization,
-        SettingsPage.Content,
-        SettingsPage.Tts -> Unit
     }
 }

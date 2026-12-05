@@ -9,7 +9,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -108,8 +109,18 @@ fun SettingsScreen(
     accountRepository: AccountRepository? = null,
     onLogout: () -> Unit = {},
     onBackClick: () -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    category: SettingsCategory? = null,
+    initialHighlightTitle: String? = null
 ) {
+    if (category == null) {
+        SettingsHomeScreen(
+            navigationRepository = navigationRepository,
+            onBackClick = onBackClick,
+            modifier = modifier
+        )
+        return
+    }
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     
@@ -165,7 +176,8 @@ fun SettingsScreen(
     var showAccountSwitchSheet by remember { mutableStateOf(false) }
     var showYhTools by remember { mutableStateOf(false) }
 
-    LaunchedEffect(tokenRepository, resolvedAccountRepository) {
+    LaunchedEffect(category, tokenRepository, resolvedAccountRepository) {
+        if (category != SettingsCategory.Account) return@LaunchedEffect
         tokenRepository?.let { tokenRepo: TokenRepository ->
             val userRepo: UserRepository = com.yhchat.canary.data.di.RepositoryFactory.getUserRepository(context)
             userRepo.setTokenRepository(tokenRepo)
@@ -192,11 +204,8 @@ fun SettingsScreen(
     // 设置搜索：null 表示没在搜；非 null 是当前查询串
     var searchQuery by remember { mutableStateOf<String?>(null) }
 
-    // 首页列表状态。搜索结果点「首页条目」时要靠它滚过去
-    val listState = rememberLazyListState()
-
-    // 搜索跳转后要闪一下的那一行的标题。null 表示没有
-    var highlightTitle by remember { mutableStateOf<String?>(null) }
+    val scrollState = rememberScrollState()
+    var highlightTitle by remember(initialHighlightTitle) { mutableStateOf(initialHighlightTitle) }
 
     // 跳过去之后把高亮清掉。不清的话那行会一直带着底色，
     // 看起来像「选中」而不是「刚跳到这儿」。
@@ -215,7 +224,7 @@ fun SettingsScreen(
             LargeTopAppBar(
                 title = {
                     Text(
-                        text = "设置",
+                        text = category.title,
                         fontWeight = FontWeight.SemiBold
                     )
                 },
@@ -244,28 +253,25 @@ fun SettingsScreen(
         }
     ) { innerPadding ->
         // 设置项列表
-        LazyColumn(
-            state = listState,
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .nestedScroll(scrollBehavior.nestedScrollConnection)
-                .padding(innerPadding),
-            contentPadding = PaddingValues(vertical = 16.dp),
+                .padding(innerPadding)
+                .verticalScroll(scrollState)
+                .padding(vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
-            // 界面设置
-            item {
+            if (category == SettingsCategory.Appearance) {
                 SettingsGroup(
-                    title = "界面",
+                    title = "布局与导航",
                     items = listOf(
                         {
                             SettingsItemCell(
                                 icon = Icons.Default.ViewAgenda,
                                 title = "布局设置",
                                 subtitle = "自定义各界面的显示项",
-                                onClick = {
-                                    LayoutSettingsActivity.start(context)
-                                }
+                                onClick = { LayoutSettingsActivity.start(context) }
                             )
                         },
                         {
@@ -273,14 +279,16 @@ fun SettingsScreen(
                                 icon = Icons.Default.Menu,
                                 title = "底部导航栏设置",
                                 subtitle = "自定义导航栏显示和排序",
-                                onClick = {
-                                    navigationRepository?.let {
-                                        NavigationSettingsActivity.start(context, it)
-                                    }
-                                }
+                                onClick = { openSettingsPage(context, SettingsPage.Navigation, navigationRepository) }
                             )
                         }
-                        ,
+                    )
+                )
+            }
+            if (category == SettingsCategory.Chat) {
+                SettingsGroup(
+                    title = "聊天与交互",
+                    items = listOf(
                         {
                             SettingsSwitchItem(
                                 icon = Icons.Default.PlayArrow,
@@ -368,7 +376,7 @@ fun SettingsScreen(
             }
             
             // 账户设置
-            item {
+            if (category == SettingsCategory.Account) {
                 SettingsGroup(
                     title = "账户",
                     items = listOf(
@@ -466,11 +474,11 @@ fun SettingsScreen(
             }
             
             // 内容设置
-            item {
+            if (category == SettingsCategory.Content) {
                 ContentSettingsGroup(context = context)
             }
 
-            item {
+            if (category == SettingsCategory.Content) {
                 SettingsGroup(
                     title = "分享",
                     items = listOf(
@@ -488,7 +496,7 @@ fun SettingsScreen(
                 )
             }
 
-            item {
+            if (category == SettingsCategory.Tools) {
                 SettingsGroup(
                     title = "云湖工具",
                     items = listOf(
@@ -504,7 +512,7 @@ fun SettingsScreen(
                 )
             }
 
-            item {
+            if (category == SettingsCategory.Tools) {
                 AnimatedVisibility(
                     visible = showYhTools,
                     enter = fadeIn() + expandVertically(),
@@ -518,7 +526,7 @@ fun SettingsScreen(
                 }
             }
 
-            item {
+            if (category == SettingsCategory.Notifications) {
                 SettingsGroup(
                     title = "通知",
                     items = listOf(
@@ -634,12 +642,12 @@ fun SettingsScreen(
 
             // ntfy 外部推送。单独一组，因为它是一整条外部链路（服务器 + 密钥 + 订阅），
             // 混在"通知"里会让人以为只是个本机开关
-            item {
+            if (category == SettingsCategory.Notifications) {
                 NtfySettingsGroup(context = context)
             }
 
             // 高级：本地 API
-            item {
+            if (category == SettingsCategory.Tools) {
                 SettingsGroup(
                     title = "高级",
                     items = listOf(
@@ -656,33 +664,46 @@ fun SettingsScreen(
             }
 
             // 大文件发送：非 VIP 分块上传
-            item {
+            if (category == SettingsCategory.Content) {
                 SplitUploadSettingsGroup(context = context)
             }
             
             // 显示设置
-            item {
-                DisplaySettingsGroup(context = context)
+            if (category in setOf(SettingsCategory.Appearance, SettingsCategory.Chat, SettingsCategory.Content, SettingsCategory.Network)) {
+                DisplaySettingsGroup(context = context, category = category)
             }
 
             // 文字转语音。这组之前定义好却没有挂上来，所以界面上一直看不到；
             // 搜索索引里有它的条目，这里补上调用才不至于点了没反应
-            item {
+            if (category == SettingsCategory.Voice) {
                 TTSSettingsGroup(context = context)
+            }
+            if (category == SettingsCategory.Voice) {
+                SettingsGroup(
+                    title = "语音文件",
+                    items = listOf({
+                        SettingsItemCell(
+                            icon = Icons.Default.GraphicEq,
+                            title = "已保存的语音",
+                            subtitle = "管理已保存的语音文件",
+                            onClick = { SavedAudiosActivity.start(context) }
+                        )
+                    })
+                )
             }
 
             // 主题设置
-            item {
+            if (category == SettingsCategory.Appearance) {
                 ThemeSettingsGroup(context = context)
             }
             
             // 个性化设置
-            item {
+            if (category == SettingsCategory.Appearance) {
                 PersonalizationSettingsGroup(context = context)
             }
             
             // 关于应用
-            item {
+            if (category == SettingsCategory.About) {
                 SettingsGroup(
                     title = "关于",
                     items = listOf(
@@ -701,7 +722,7 @@ fun SettingsScreen(
             }
             
             // 账户设置
-            item {
+            if (category == SettingsCategory.Account) {
                 SettingsGroup(
                     title = "账户管理",
                     items = listOf(
@@ -720,9 +741,7 @@ fun SettingsScreen(
                 )
             }
             
-            item {
-                Spacer(modifier = Modifier.height(32.dp))
-            }
+            Spacer(modifier = Modifier.height(32.dp))
         }
         }
     }
@@ -735,34 +754,14 @@ fun SettingsScreen(
             onDismiss = { searchQuery = null },
             onOpenEntry = { entry ->
                 searchQuery = null
-                val page = entry.page
-                if (page != null) {
-                    // 二级页里的条目：直接开那个页面。
-                    //
-                    // 必须等这一帧结束再 startActivity，不能在同一帧里紧跟着
-                    // searchQuery = null 就跳：搜索面板是个 Dialog，
-                    // searchQuery = null 只是提交了一次状态变更，Dialog 的
-                    // window 要到下一帧才真的 dismiss。同一帧里就去 startActivity，
-                    // 新 Activity 的窗口创建和 Dialog 的销毁撞在一起，
-                    // 部分机型上会表现为「点了没反应」—— Activity 启动了又被
-                    // 紧接着的 dialog dismiss 事务盖掉。
-                    coroutineScope.launch {
-                        kotlinx.coroutines.yield()
-                        openSettingsPage(context, page, navigationRepository)
-                    }
-                } else {
-                    // 首页条目：滚到它所在的分组。
-                    // 注意要等一帧再滚 —— Dialog 刚关、LazyColumn 可能还没完成
-                    // 本帧的布局，立刻 animateScrollToItem 会算错位置。
-                    entry.scrollKey?.let { key ->
-                        SettingsSection.itemIndex(key)?.let { index ->
-                            coroutineScope.launch {
-                                listState.animateScrollToItem(index)
-                                // 滚动结束后再设高亮，让底色跟落点一起出现；
-                                // 提前设会在还在滚动时就亮起来，看着对不上
-                                highlightTitle = entry.title
-                            }
-                        }
+                coroutineScope.launch {
+                    withFrameNanos { }
+                    if (entry.page == null && entry.category == category) {
+                        highlightTitle = null
+                        withFrameNanos { }
+                        highlightTitle = entry.title
+                    } else {
+                        openSettingsEntry(context, entry, navigationRepository)
                     }
                 }
             }
@@ -925,6 +924,105 @@ fun SettingsScreen(
     }
 }
 
+internal fun openSettingsEntry(
+    context: Context,
+    entry: SettingsEntry,
+    navigationRepository: NavigationRepository? = null
+) {
+    val page = entry.page
+    if (page != null) {
+        openSettingsPage(context, page, navigationRepository)
+    } else {
+        entry.category?.let { SettingsCategoryActivity.start(context, it, entry.title) }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SettingsHomeScreen(
+    navigationRepository: NavigationRepository?,
+    onBackClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    var searchQuery by remember { mutableStateOf<String?>(null) }
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        topBar = {
+            LargeTopAppBar(
+                title = { Text("设置", fontWeight = FontWeight.SemiBold) },
+                navigationIcon = {
+                    IconButton(onClick = onBackClick) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { searchQuery = "" }) {
+                        Icon(Icons.Default.Search, contentDescription = "搜索设置")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer
+                ),
+                scrollBehavior = scrollBehavior
+            )
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .nestedScroll(scrollBehavior.nestedScrollConnection)
+                .padding(innerPadding),
+            contentPadding = PaddingValues(vertical = 16.dp)
+        ) {
+            item {
+                SettingsGroup(
+                    items = SettingsCategory.entries.map<SettingsCategory, @Composable () -> Unit> { category ->
+                        {
+                            SettingsItemCell(
+                                icon = when (category) {
+                                    SettingsCategory.Appearance -> Icons.Default.Palette
+                                    SettingsCategory.Chat -> Icons.AutoMirrored.Filled.Chat
+                                    SettingsCategory.Content -> Icons.Default.Folder
+                                    SettingsCategory.Account -> Icons.Default.Security
+                                    SettingsCategory.Notifications -> Icons.Default.Notifications
+                                    SettingsCategory.Voice -> Icons.Default.RecordVoiceOver
+                                    SettingsCategory.Network -> Icons.Default.Speed
+                                    SettingsCategory.Tools -> Icons.Default.Build
+                                    SettingsCategory.About -> Icons.Default.Info
+                                },
+                                title = category.title,
+                                subtitle = category.summary,
+                                onClick = { SettingsCategoryActivity.start(context, category) }
+                            )
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    searchQuery?.let { query ->
+        SettingsSearchPanel(
+            query = query,
+            onQueryChange = { searchQuery = it },
+            onDismiss = { searchQuery = null },
+            onOpenEntry = { entry ->
+                searchQuery = null
+                coroutineScope.launch {
+                    withFrameNanos { }
+                    openSettingsEntry(context, entry, navigationRepository)
+                }
+            }
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AccountSwitchBottomSheet(
@@ -1069,6 +1167,7 @@ private fun AccountSwitchBottomSheet(
 @Composable
 private fun DisplaySettingsGroup(
     context: Context,
+    category: SettingsCategory,
     modifier: Modifier = Modifier
 ) {
     val prefs = remember {
@@ -1091,33 +1190,8 @@ private fun DisplaySettingsGroup(
         mutableStateOf(prefs.getBoolean("auto_dismiss_expression_picker", true))
     }
 
-    SettingsGroup(
-        title = "显示设置",
-        items = listOfNotNull<@Composable () -> Unit>(
-            {
-                SettingsSwitchItem(
-                    icon = Icons.Default.EmojiEmotions,
-                    title = "显示内联表情",
-                    subtitle = "在聊天气泡中直接渲染 [.表情]",
-                    checked = showInlineExpressions,
-                    onCheckedChange = { checked ->
-                        showInlineExpressions = checked
-                        prefs.edit().putBoolean("show_inline_expressions", checked).apply()
-                    }
-                )
-            },
-            {
-                SettingsSwitchItem(
-                    icon = Icons.Default.KeyboardArrowDown,
-                    title = "选择表情后自动收回",
-                    subtitle = if (autoDismissExpressionPicker) "点击表情后会自动关闭表情面板" else "点击表情后不会自动关闭表情面板",
-                    checked = autoDismissExpressionPicker,
-                    onCheckedChange = { checked ->
-                        autoDismissExpressionPicker = checked
-                        prefs.edit().putBoolean("auto_dismiss_expression_picker", checked).apply()
-                    }
-                )
-            },
+    val settingsItems: List<@Composable () -> Unit> = when (category) {
+        SettingsCategory.Appearance -> listOfNotNull<@Composable () -> Unit>(
             {
                 val autoHideNavigation by rememberBooleanPreference(
                     "display_settings", "navigation_auto_hide", true
@@ -1174,7 +1248,7 @@ private fun DisplaySettingsGroup(
                 val previewLines by com.yhchat.canary.ui.components.rememberIntPreference(
                     "display_settings", "conversation_preview_lines", 1
                 )
-                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Column(Modifier.fillMaxWidth().settingsSearchHighlight("会话消息预览行数").padding(16.dp)) {
                     Text("会话消息预览行数", style = MaterialTheme.typography.titleMedium)
                     Text("最多 ${previewLines.coerceIn(1, 10)} 行", style = MaterialTheme.typography.bodyMedium)
                     Slider(
@@ -1187,19 +1261,59 @@ private fun DisplaySettingsGroup(
                     )
                 }
             },
-            { LongPressSendMarkdownSettingItem(context = context) },
             { FontSizeSettingItem(context = context) },
             { GlobalScaleSettingItem(context = context) },
-            { MemoryAutoCleanSettingItem(context = context) },
-            { DataSaverSettingItem(context = context) },
-            { WebSocketSettingItem(context = context) },
+            { AvatarFrameSettingItem(context = context) }
+        )
+        SettingsCategory.Chat -> listOfNotNull<@Composable () -> Unit>(
+            {
+                SettingsSwitchItem(
+                    icon = Icons.Default.EmojiEmotions,
+                    title = "显示内联表情",
+                    subtitle = "在聊天气泡中直接渲染 [.表情]",
+                    checked = showInlineExpressions,
+                    onCheckedChange = { checked ->
+                        showInlineExpressions = checked
+                        prefs.edit().putBoolean("show_inline_expressions", checked).apply()
+                    }
+                )
+            },
+            {
+                SettingsSwitchItem(
+                    icon = Icons.Default.KeyboardArrowDown,
+                    title = "选择表情后自动收回",
+                    subtitle = if (autoDismissExpressionPicker) "点击表情后会自动关闭表情面板" else "点击表情后不会自动关闭表情面板",
+                    checked = autoDismissExpressionPicker,
+                    onCheckedChange = { checked ->
+                        autoDismissExpressionPicker = checked
+                        prefs.edit().putBoolean("auto_dismiss_expression_picker", checked).apply()
+                    }
+                )
+            },
+            { LongPressSendMarkdownSettingItem(context = context) }
+        )
+        SettingsCategory.Content -> listOfNotNull<@Composable () -> Unit>(
             { WebPQualitySettingItem(context = context) },
             { HtmlRawTextSettingItem(context = context) },
-            { AvatarFrameSettingItem(context = context) },
             { MarkdownRawTextSettingItem(context = context) },
             { A2UiRawTextSettingItem(context = context) },
             { LongMessageAutoCollapseSettingItem(context = context) }
         )
+        SettingsCategory.Network -> listOfNotNull<@Composable () -> Unit>(
+            { MemoryAutoCleanSettingItem(context = context) },
+            { DataSaverSettingItem(context = context) },
+            { WebSocketSettingItem(context = context) }
+        )
+        else -> emptyList()
+    }
+    SettingsGroup(
+        title = when (category) {
+            SettingsCategory.Appearance -> "显示与动画"
+            SettingsCategory.Chat -> "输入与表情"
+            SettingsCategory.Content -> "消息渲染与图片"
+            else -> "网络与性能"
+        },
+        items = settingsItems
     )
 }
 
@@ -1276,7 +1390,7 @@ private fun TTSSpeechRateSettingItem(
     onSpeechRateChange: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    SettingsCustomItem {
+    SettingsCustomItem(title = "语速") {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1350,7 +1464,7 @@ private fun TTSPitchSettingItem(
     onPitchChange: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    SettingsCustomItem {
+    SettingsCustomItem(title = "音调") {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1508,7 +1622,7 @@ private fun LongPressSendMarkdownSettingItem(
         mutableStateOf(prefs.getInt("long_press_send_markdown_seconds", 3).coerceIn(1, 10))
     }
 
-    SettingsCustomItem {
+    SettingsCustomItem(title = "长按发送自动发 Markdown") {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1629,7 +1743,7 @@ private fun FontSizeSettingItem(
         mutableStateOf(prefs.getFloat("font_scale", 100f)) 
     }
     
-    SettingsCustomItem {
+    SettingsCustomItem(title = "字体大小") {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1716,7 +1830,7 @@ private fun GlobalScaleSettingItem(
         mutableStateOf(prefs.getFloat("global_scale", 1.0f))
     }
 
-    SettingsCustomItem {
+    SettingsCustomItem(title = "组件大小") {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1807,7 +1921,7 @@ private fun MemoryAutoCleanSettingItem(
     }
     var unitExpanded by remember { mutableStateOf(false) }
 
-    SettingsCustomItem {
+    SettingsCustomItem(title = "内存阈值自动清理") {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2090,7 +2204,7 @@ private fun ThemeColorSettingItem(
     val isCustomColor = currentColorInt != -1 && currentColorInt != 0xFF6200EE.toInt()
     val currentColor = if (isCustomColor) Color(currentColorInt) else MaterialTheme.colorScheme.primary
     
-    SettingsCustomItem(onClick = onColorPickerClick) {
+    SettingsCustomItem(onClick = onColorPickerClick, title = "主题颜色") {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2389,7 +2503,7 @@ private fun WebPQualitySettingItem(
         mutableFloatStateOf(prefs.getInt("webp_quality", 95).toFloat()) 
     }
     
-    SettingsCustomItem {
+    SettingsCustomItem(title = "WebP压缩质量") {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2755,18 +2869,20 @@ fun SettingsSwitchItem(
 @Composable
 fun SettingsCustomItem(
     onClick: (() -> Unit)? = null,
+    title: String? = null,
     content: @Composable () -> Unit
 ) {
     if (onClick != null) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .settingsSearchHighlight(title.orEmpty())
                 .clickable(onClick = onClick)
         ) {
             content()
         }
     } else {
-        Box(modifier = Modifier.fillMaxWidth()) {
+        Box(modifier = Modifier.fillMaxWidth().settingsSearchHighlight(title.orEmpty())) {
             content()
         }
     }
@@ -2806,16 +2922,6 @@ private fun ContentSettingsGroup(context: Context) {
                     onCheckedChange = { checked ->
                         uploadOriginalImage = checked
                         imagePrefs.edit().putBoolean("upload_original_image", checked).apply()
-                    }
-                )
-            },
-            {
-                SettingsItemCell(
-                    icon = Icons.Default.GraphicEq,
-                    title = "已保存的语音",
-                    subtitle = "管理 Download/yhchat/audio/ 下的语音",
-                    onClick = {
-                        SavedAudiosActivity.start(context)
                     }
                 )
             },

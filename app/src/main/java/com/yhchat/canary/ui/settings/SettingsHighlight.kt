@@ -3,6 +3,12 @@ package com.yhchat.canary.ui.settings
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
@@ -49,10 +55,18 @@ internal const val SettingsHighlightDurationMillis = 1200L
  * 这里靠组合时的一次性动画完成 —— 高亮标题在跳转后被清掉，
  * 所以动画只跑一遍。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun Modifier.settingsSearchHighlight(title: String): Modifier {
     val highlightedTitle = LocalSettingsHighlightTitle.current
     val active = highlightedTitle != null && highlightedTitle == title
+    val bringIntoViewRequester = remember { BringIntoViewRequester() }
+    LaunchedEffect(active) {
+        if (active) {
+            withFrameNanos { }
+            bringIntoViewRequester.bringIntoView()
+        }
+    }
 
     val alpha by animateFloatAsState(
         targetValue = if (active) 1f else 0f,
@@ -68,6 +82,7 @@ internal fun Modifier.settingsSearchHighlight(title: String): Modifier {
     // 让链一直存在、只让 alpha 变 0，视觉上完全一样（透明等于没有），
     // 但测量结果稳定，动画能连续跑完。
     return this
+        .bringIntoViewRequester(bringIntoViewRequester)
         .clip(RoundedCornerShape(4.dp))
         .background(
             MaterialTheme.colorScheme.primary.copy(alpha = 0.16f * alpha)
