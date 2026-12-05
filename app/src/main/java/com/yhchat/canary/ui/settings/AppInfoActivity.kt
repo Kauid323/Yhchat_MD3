@@ -100,20 +100,25 @@ class AppInfoActivity : BaseActivity() {
             YhchatCanaryTheme {
                 val updateViewModel: UpdateViewModel = viewModel()
                 
-                AppInfoScreen(
-                    updateViewModel = updateViewModel,
-                    isLatestBuildPreview = IS_LATEST_BUILD_PREVIEW,
-                    onBack = { finish() },
-                    onDeveloperClick = { url ->
-                        handleDeveloperClick(url)
-                    },
-                    onGithubClick = {
-                        openUrl(GITHUB_REPO_URL)
-                    },
-                    onDownloadUpdate = { url ->
-                        openUrl(url)
-                    }
-                )
+                SettingsHighlightProvider(
+                    intent.getStringExtra(SettingsHighlightExtra),
+                    intent.getStringExtra(SettingsHighlightSectionExtra)
+                ) {
+                    AppInfoScreen(
+                        updateViewModel = updateViewModel,
+                        isLatestBuildPreview = IS_LATEST_BUILD_PREVIEW,
+                        onBack = { finish() },
+                        onDeveloperClick = { url ->
+                            handleDeveloperClick(url)
+                        },
+                        onGithubClick = {
+                            openUrl(GITHUB_REPO_URL)
+                        },
+                        onDownloadUpdate = { url ->
+                            openUrl(url)
+                        }
+                    )
+                }
             }
         }
     }
@@ -262,7 +267,7 @@ private fun AppInfoScreen(
                 {
                     AppInfoItem(
                         icon = Icons.Default.SystemUpdate,
-                        title = if (isLatestBuildPreview) "检查更新 " else "检查更新",
+                        title = "检查更新",
                         content = if (isLatestBuildPreview) {
                             {
                                 Text(
@@ -497,7 +502,7 @@ private fun AppInfoItem(
     showArrow: Boolean = false,
     isLoading: Boolean = false
 ) {
-    SettingsCustomItem(onClick = onClick) {
+    SettingsCustomItem(onClick = onClick, title = title) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()

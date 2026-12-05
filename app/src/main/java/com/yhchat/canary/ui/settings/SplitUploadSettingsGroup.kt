@@ -93,7 +93,7 @@ internal fun SplitUploadSettingsGroup(context: Context) {
                     "split_upload_settings", SplitFileSettings.KEY_PROTOCOL, SplitFileSettings.CANARY
                 )
                 var expanded by remember { mutableStateOf(false) }
-                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Column(Modifier.fillMaxWidth().settingsSearchHighlight("分块上传协议").padding(16.dp)) {
                     Text("分块上传协议", style = MaterialTheme.typography.titleMedium)
                     androidx.compose.foundation.layout.Box {
                         androidx.compose.material3.OutlinedButton(onClick = { expanded = true }) {
@@ -121,6 +121,7 @@ internal fun SplitUploadSettingsGroup(context: Context) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .settingsSearchHighlight("分块大小")
                         .padding(16.dp)
                 ) {
                     Row(

@@ -83,11 +83,16 @@ class NavigationSettingsActivity : com.yhchat.canary.ui.base.BaseActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    NavigationSettingsScreen(
-                        navigationRepository = navigationRepository,
-                        viewModel = navigationSettingsViewModel,
-                        onBackClick = { finish() }
-                    )
+                    SettingsHighlightProvider(
+                        intent.getStringExtra(SettingsHighlightExtra),
+                        intent.getStringExtra(SettingsHighlightSectionExtra)
+                    ) {
+                        NavigationSettingsScreen(
+                            navigationRepository = navigationRepository,
+                            viewModel = navigationSettingsViewModel,
+                            onBackClick = { finish() }
+                        )
+                    }
                 }
             }
         }
@@ -111,6 +116,13 @@ fun NavigationSettingsScreen(
     }
 
     val lazyListState = rememberLazyListState()
+    val highlightTarget = LocalSettingsHighlightTarget.current
+    val highlightedIndex = uiState.items.indexOfFirst { it.title == highlightTarget?.title }
+    LaunchedEffect(highlightTarget, highlightedIndex) {
+        if (highlightedIndex >= 0) {
+            lazyListState.scrollToItem(highlightedIndex)
+        }
+    }
     val reorderState = rememberReorderableLazyListState(lazyListState) { from, to ->
         viewModel.moveItem(from.index, to.index)
     }
@@ -165,7 +177,7 @@ fun NavigationSettingsScreen(
             )
         ) {
             Column(
-                modifier = Modifier.padding(16.dp)
+                modifier = Modifier.settingsSearchHighlight("自定义导航栏").padding(16.dp)
             ) {
                 Text(
                     text = "自定义导航栏",
@@ -291,6 +303,7 @@ private fun ReorderableCollectionItemScope.NavigationItemCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .settingsSearchHighlight(item.title)
                 .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

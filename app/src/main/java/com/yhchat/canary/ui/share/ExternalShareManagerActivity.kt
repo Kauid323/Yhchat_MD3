@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -72,6 +73,11 @@ import com.yhchat.canary.data.repository.ExternalShareRepository
 import com.yhchat.canary.ui.base.SystemBarUtils
 import com.yhchat.canary.ui.components.TopBarActionButton
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
+import com.yhchat.canary.ui.settings.SettingsHighlightExtra
+import com.yhchat.canary.ui.settings.SettingsHighlightSectionExtra
+import com.yhchat.canary.ui.settings.SettingsHighlightProvider
+import com.yhchat.canary.ui.settings.LocalSettingsHighlightTarget
+import com.yhchat.canary.ui.settings.settingsSearchHighlight
 import kotlinx.coroutines.launch
 
 class ExternalShareManagerActivity : TransitionActivity() {
@@ -93,7 +99,12 @@ class ExternalShareManagerActivity : TransitionActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    ExternalShareManagerScreen(onBackClick = { finish() })
+                    SettingsHighlightProvider(
+                        intent.getStringExtra(SettingsHighlightExtra),
+                        intent.getStringExtra(SettingsHighlightSectionExtra)
+                    ) {
+                        ExternalShareManagerScreen(onBackClick = { finish() })
+                    }
                 }
             }
         }
@@ -123,6 +134,12 @@ private fun ExternalShareManagerScreen(
     val chatPreferences = preferences.filter { !it.isGlobal }
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    val highlightTarget = LocalSettingsHighlightTarget.current
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = when (highlightTarget?.title) {
+        "全局默认" -> 1
+        "按会话覆盖" -> 2
+        else -> 0
+    })
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -163,6 +180,7 @@ private fun ExternalShareManagerScreen(
         }
     ) { innerPadding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .nestedScroll(scrollBehavior.nestedScrollConnection)
@@ -266,6 +284,7 @@ private fun PreferenceSection(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .settingsSearchHighlight(title)
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

@@ -178,6 +178,7 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.material:material")
+    implementation("dev.chrisbanes.haze:haze:1.6.10")
 
     implementation(libs.calvin.reorderable)
 

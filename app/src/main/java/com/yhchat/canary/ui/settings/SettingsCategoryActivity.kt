@@ -39,7 +39,8 @@ abstract class SettingsCategoryActivity : BaseActivity() {
         val navigationRepository = RepositoryFactory.getNavigationRepository(this)
         val tokenRepository = RepositoryFactory.getTokenRepository(this)
         val accountRepository = RepositoryFactory.getAccountRepository(this)
-        val initialHighlightTitle = intent.getStringExtra(EXTRA_HIGHLIGHT_TITLE)
+        val initialHighlightTitle = intent.getStringExtra(SettingsHighlightExtra)
+        val initialHighlightSection = intent.getStringExtra(SettingsHighlightSectionExtra)
 
         setContent {
             YhchatCanaryTheme {
@@ -64,7 +65,8 @@ abstract class SettingsCategoryActivity : BaseActivity() {
                         onBackClick = { finish() },
                         modifier = Modifier.fillMaxSize(),
                         category = category,
-                        initialHighlightTitle = initialHighlightTitle
+                        initialHighlightTitle = initialHighlightTitle,
+                        initialHighlightSection = initialHighlightSection
                     )
                 }
             }
@@ -72,9 +74,12 @@ abstract class SettingsCategoryActivity : BaseActivity() {
     }
 
     companion object {
-        private const val EXTRA_HIGHLIGHT_TITLE = "highlight_title"
-
-        fun start(context: Context, category: SettingsCategory, highlightTitle: String? = null) {
+        fun start(
+            context: Context,
+            category: SettingsCategory,
+            highlightTitle: String? = null,
+            highlightSection: String? = null
+        ) {
             val activityClass = when (category) {
                 SettingsCategory.Appearance -> AppearanceSettingsActivity::class.java
                 SettingsCategory.Chat -> ChatInteractionSettingsActivity::class.java
@@ -87,7 +92,8 @@ abstract class SettingsCategoryActivity : BaseActivity() {
                 SettingsCategory.About -> AboutSettingsActivity::class.java
             }
             val intent = Intent(context, activityClass).apply {
-                putExtra(EXTRA_HIGHLIGHT_TITLE, highlightTitle)
+                highlightTitle?.let { putExtra(SettingsHighlightExtra, it) }
+                highlightSection?.let { putExtra(SettingsHighlightSectionExtra, it) }
                 if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)

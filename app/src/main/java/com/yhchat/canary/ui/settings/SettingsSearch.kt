@@ -34,7 +34,7 @@ internal object SettingsSearch {
      *
      * @param query 用户输入，空串返回空列表
      */
-    fun search(query: String): List<SettingsSearchHit> {
+    fun search(query: String, additionalEntries: List<SettingsEntry> = emptyList()): List<SettingsSearchHit> {
         val terms = query.trim()
             .lowercase()
             .split(Regex("\\s+"))
@@ -43,7 +43,7 @@ internal object SettingsSearch {
 
         val hits = mutableListOf<SettingsSearchHit>()
 
-        SettingsSearchIndex.forEachIndexed { index, entry ->
+        (SettingsSearchIndex + additionalEntries).forEachIndexed { index, entry ->
             var total = 0
             var matchedOn = ""
 
@@ -77,7 +77,9 @@ internal object SettingsSearch {
             title.startsWith(term) -> 80 to "title"
             title.contains(term) -> 60 to "title"
             entry.keywords.any { it.lowercase().contains(term) } -> 40 to "keyword"
-            entry.section.lowercase().contains(term) -> 20 to "section"
+            entry.section.lowercase().contains(term) ||
+                entry.highlightSection?.lowercase()?.contains(term) == true ||
+                entry.page?.label?.lowercase()?.contains(term) == true -> 20 to "section"
             else -> 0 to ""
         }
     }

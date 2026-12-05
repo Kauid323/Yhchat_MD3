@@ -8,7 +8,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,7 +15,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
@@ -68,9 +68,12 @@ class HtmlSettingsActivity : TransitionActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    HtmlSettingsScreen(
-                        onBackClick = { finish() }
-                    )
+                    SettingsHighlightProvider(
+                        intent.getStringExtra(SettingsHighlightExtra),
+                        intent.getStringExtra(SettingsHighlightSectionExtra)
+                    ) {
+                        HtmlSettingsScreen(onBackClick = { finish() })
+                    }
                 }
             }
         }
@@ -174,13 +177,14 @@ fun HtmlSettingsScreen(
             )
         )
         
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+        Column(
+            modifier = Modifier.fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // 基本设置
-            item {
+            androidx.compose.runtime.key("basic") {
                 HtmlSettingsCard(
                     title = "基本设置",
                     content = {
@@ -189,7 +193,7 @@ fun HtmlSettingsScreen(
                          ) {
                             // JavaScript设置
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().settingsSearchHighlight("启用JavaScript"),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -217,7 +221,7 @@ fun HtmlSettingsScreen(
                             
                             // 缩放设置
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().settingsSearchHighlight("允许缩放"),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -245,7 +249,7 @@ fun HtmlSettingsScreen(
                             
                             // 图片加载设置
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().settingsSearchHighlight("加载图片"),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -274,7 +278,7 @@ fun HtmlSettingsScreen(
             }
             
             // 高级设置
-            item {
+            androidx.compose.runtime.key("advanced") {
                 HtmlSettingsCard(
                     title = "高级设置",
                     content = {
@@ -282,7 +286,7 @@ fun HtmlSettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
                             // 缓存模式
-                            Column {
+                            Column(Modifier.fillMaxWidth().settingsSearchHighlight("缓存模式")) {
                                 Text(
                                     text = "缓存模式",
                                     style = MaterialTheme.typography.titleSmall,
@@ -315,7 +319,7 @@ fun HtmlSettingsScreen(
                             HorizontalDivider()
                             
                             // User Agent
-                            Column {
+                            Column(Modifier.fillMaxWidth().settingsSearchHighlight("User Agent")) {
                                 Text(
                                     text = "User Agent",
                                     style = MaterialTheme.typography.titleSmall,
@@ -350,7 +354,7 @@ fun HtmlSettingsScreen(
             }
             
             // 说明信息
-            item {
+            androidx.compose.runtime.key("description") {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(24.dp),
@@ -407,7 +411,9 @@ private fun HtmlSettingsCard(
                 modifier = Modifier.padding(bottom = 12.dp)
             )
             
-            content()
+            androidx.compose.runtime.CompositionLocalProvider(LocalSettingsHighlightSection provides title) {
+                content()
+            }
         }
     }
 }

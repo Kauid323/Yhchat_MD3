@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -46,6 +47,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /**
  * 设置搜索面板。
@@ -88,7 +90,19 @@ internal fun SettingsSearchPanel(
     }
 
     // 只在 query 变化时重算，避免每帧都跑一遍匹配
-    val hits = remember(query) { SettingsSearch.search(query) }
+    val pluginFunctions by com.yhchat.canary.plugin.PluginManager.functions.collectAsStateWithLifecycle()
+    val hits = remember(query, pluginFunctions) {
+        val pluginEntries = pluginFunctions.map { entry ->
+            SettingsEntry(
+                title = entry.title,
+                section = "额外功能",
+                page = null,
+                keywords = listOfNotNull("插件", "Murexide", entry.subtitle),
+                pluginPageId = entry.id
+            )
+        }
+        SettingsSearch.search(query, pluginEntries)
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -133,7 +147,7 @@ internal fun SettingsSearchPanel(
                         contentPadding = PaddingValues(vertical = 8.dp)
                     ) {
                         // 同分类中不同细分页可能有同名设置。
-                        items(hits, key = { "${it.entry.section}:${it.entry.page}:${it.entry.title}" }) { hit ->
+                        items(hits, key = { "${it.entry.section}:${it.entry.page}:${it.entry.highlightSection}:${it.entry.title}:${it.entry.pluginPageId}" }) { hit ->
                             SettingsSearchResultRow(
                                 hit = hit,
                                 onClick = { onOpenEntry(hit.entry) }
@@ -246,7 +260,8 @@ private fun SettingsSearchResultRow(
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = entry.page?.let { "${entry.section} · ${it.label}" } ?: entry.section,
+                text = listOfNotNull(entry.section, entry.page?.label, entry.highlightSection)
+                    .distinct().joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

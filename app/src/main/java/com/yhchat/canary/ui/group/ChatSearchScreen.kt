@@ -97,8 +97,8 @@ fun ChatSearchScreen(
     }
 
     // 搜索词或类型改变时重新搜索；旧请求由 ViewModel 立即取消。
-    LaunchedEffect(searchQuery, state.messageType) {
-        if (searchQuery.isNotBlank() || state.messageType != "all") {
+    LaunchedEffect(searchQuery, state.messageTypes) {
+        if (searchQuery.isNotBlank() || state.messageTypes.isNotEmpty()) {
             delay(500)
             viewModel.searchMessages(chatId, chatType, searchQuery)
         }
@@ -173,7 +173,13 @@ fun ChatSearchScreen(
         
         Box(modifier = Modifier.padding(horizontal = 16.dp)) {
             OutlinedButton(onClick = { typeMenuExpanded = true }) {
-                Text(messageTypes.firstOrNull { it.first == state.messageType }?.second ?: "全部类型")
+                Text(
+                    when (state.messageTypes.size) {
+                        0 -> "全部类型"
+                        1 -> getMessageTypeName(state.messageTypes.single())
+                        else -> "已选 ${state.messageTypes.size} 种类型"
+                    }
+                )
                 Spacer(Modifier.width(4.dp))
                 Icon(Icons.Default.KeyboardArrowDown, contentDescription = "选择消息类型")
             }
@@ -186,13 +192,12 @@ fun ChatSearchScreen(
                     DropdownMenuItem(
                         text = { Text(name) },
                         trailingIcon = {
-                            if (state.messageType == type) {
+                            if ((type == "all" && state.messageTypes.isEmpty()) || type in state.messageTypes) {
                                 Icon(Icons.Default.Check, contentDescription = "已选中")
                             }
                         },
                         onClick = {
-                            typeMenuExpanded = false
-                            viewModel.updateMessageType(type)
+                            viewModel.toggleMessageType(type)
                         }
                     )
                 }
@@ -248,7 +253,7 @@ fun ChatSearchScreen(
                             Button(
                                 onClick = { 
                                     viewModel.clearError()
-                                    if (searchQuery.isNotBlank() || state.messageType != "all") {
+                                    if (searchQuery.isNotBlank() || state.messageTypes.isNotEmpty()) {
                                         viewModel.searchMessages(chatId, chatType, searchQuery)
                                     }
                                 }
@@ -259,7 +264,7 @@ fun ChatSearchScreen(
                     }
                 }
                 
-                searchQuery.isBlank() && state.messageType == "all" -> {
+                searchQuery.isBlank() && state.messageTypes.isEmpty() -> {
                     Box(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center

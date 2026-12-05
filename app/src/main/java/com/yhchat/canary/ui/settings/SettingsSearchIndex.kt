@@ -28,24 +28,84 @@ internal enum class SettingsPage(val label: String) {
     AppInfo("应用详情"),
     SavedAudios("已保存的语音"),
     Share("外部分享"),
+    LocalApi("本地 API"),
 }
 
+internal const val SettingsHighlightExtra = "settings_highlight_title"
+internal const val SettingsHighlightSectionExtra = "settings_highlight_section"
+
 /**
- * 一条可搜索的设置项。
- *
  * @param title 条目文字
- * @param section 归属分组，搜索结果第二行显示它
+ * @param section 归属分类，搜索结果第二行显示它
  * @param page 打开后落到哪个更深层 Activity；非空时优先直达该页面
  * @param keywords 额外匹配词（同义词 / 简称 / 拼音）
  * @param category 所属设置分类，用于搜索定位分类页中的条目
+ * @param highlightSection 目标设置所在的页内分组，用于精确滚动和高亮
  */
 internal data class SettingsEntry(
     val title: String,
     val section: String,
     val page: SettingsPage?,
     val keywords: List<String>,
-    val category: SettingsCategory? = null
+    val category: SettingsCategory? = null,
+    val highlightSection: String? = defaultSettingsHighlightSection(title, page),
+    val pluginPageId: String? = null
 )
+
+/**
+ * Page section labels are also used by the corresponding SettingsGroup/Card, so the same value
+ * can disambiguate duplicate titles and reveal the exact destination in search results.
+ */
+private fun defaultSettingsHighlightSection(title: String, page: SettingsPage?): String? = when (page) {
+    SettingsPage.Layout -> when (title) {
+        "头像显示", "搜索框", "加号按钮" -> "会话列表 - TopAppBar"
+        "添加用户/群聊/机器人", "创建群聊/机器人", "扫一扫" -> "会话列表 - 加号菜单"
+        "显示置顶会话", "布局方式", "显示折叠/展开按钮", "显示内容", "平铺对齐方式" -> "会话列表 - 置顶设置"
+        "未读消息红点", "会话列表" -> "会话列表 - 显示项"
+        "社区 Tab 标签", "热门", "全部", "关注", "更多" -> "社区 - Tab标签"
+        "我的文章", "查看推荐文章", "我的收藏", "被屏蔽的用户", "新建分区", "我管理的分区" -> "社区 - 更多Tab项目"
+        "申请/邀请列表", "好友", "我加入的群聊", "机器人", "我创建的机器人" -> "通讯录"
+        "机器人列表", "发现群聊" -> "发现"
+        "Banner轮播" -> "机器人商店"
+        "用户ID", "VIP标识", "内测标识" -> "我的 - 基本信息"
+        "个人信息", "手机号", "邮箱", "金币", "VIP到期时间", "邀请码" -> "我的 - 详细信息"
+        "强制关闭大屏模式", "隐藏TopAppBar", "大屏下隐藏返回键", "TTS语音按钮", "刷新按钮" -> "聊天界面 - TopAppBar"
+        "群主标识", "管理员标识", "成员标签" -> "聊天界面 - 成员标识"
+        "麦克风按钮", "指令按钮", "表情按钮" -> "聊天界面 - 输入框按钮"
+        "背景模糊", "模糊程度" -> "聊天界面 - 输入区背景"
+        "显示机器人看板", "显示菜单按钮栏" -> "聊天界面 - 其他显示"
+        else -> null
+    }
+    SettingsPage.Html -> when (title) {
+        "启用JavaScript", "允许缩放", "加载图片" -> "基本设置"
+        "缓存模式", "User Agent" -> "高级设置"
+        else -> null
+    }
+    SettingsPage.Navigation, SettingsPage.LocalApi, SettingsPage.Share -> null
+    SettingsPage.AppInfo -> "应用信息"
+    else -> when (title) {
+        "布局设置", "底部导航栏设置" -> "布局与导航"
+        "聊天界面动画", "消息列表拖拽动画", "聊天消息下拉菜单", "消息滑动操作", "滑动动作", "消息滑动方向" -> "聊天与交互"
+        "在线设备", "切换账号", "修改密码", "黑名单", "网易云账号" -> "账户"
+        "退出登录" -> "账户管理"
+        "HTML设置", "上传原图", "允许发送空文本消息" -> "内容"
+        "外部分享" -> "分享"
+        "Murexide 插件", "本地 API" -> "高级"
+        "云湖工具箱" -> "云湖工具"
+        "耗电设置设为无限制", "消息推送常驻服务", "通知权限设置", "强制关闭音乐通知" -> "通知"
+        "ntfy 通知", "获取 ntfy 密钥", "自定义 ntfy 服务器", "发送测试通知" -> "外部推送 (ntfy)"
+        "显示内联表情", "选择表情后自动收回", "长按发送自动发 Markdown" -> "输入与表情"
+        "字体大小", "组件大小", "显示头像框", "底部导航栏自动收起", "预见性返回动画", "动画反转", "会话消息预览行数" -> "显示与动画"
+        "内存阈值自动清理", "省流量模式", "禁用 WebSocket" -> "网络与性能"
+        "WebP压缩质量", "HTML消息显示原文", "Markdown消息显示原文", "A2UI消息显示原文", "长文自动折叠" -> "消息渲染与图片"
+        "主题模式" -> "主题设置"
+        "聊天背景", "主题颜色" -> "个性化"
+        "启用TTS功能", "语速", "音调" -> "文字转语音 (TTS)"
+        "应用详情" -> "关于"
+        "非 VIP 分块上传", "分块上传协议", "分块大小" -> "大文件发送"
+        else -> null
+    }
+}
 
 /**
  * 全量索引。
@@ -65,7 +125,7 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
             title = "布局设置",
             section = SettingsCategory.Appearance.title,
             category = SettingsCategory.Appearance,
-            page = SettingsPage.Layout,
+            page = null,
             keywords = listOf("布局", "界面布局", "显示项", "自定义", "layout"),
         )
     )
@@ -74,7 +134,7 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
             title = "底部导航栏设置",
             section = SettingsCategory.Appearance.title,
             category = SettingsCategory.Appearance,
-            page = SettingsPage.Navigation,
+            page = null,
             keywords = listOf("导航", "导航栏", "底部", "标签栏", "tab", "navbar"),
         )
     )
@@ -141,7 +201,7 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
             title = "在线设备",
             section = SettingsCategory.Account.title,
             category = SettingsCategory.Account,
-            page = SettingsPage.OnlineDevices,
+            page = null,
             keywords = listOf("设备", "登录设备", "在线", "devices"),
         )
     )
@@ -188,7 +248,7 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
             title = "HTML设置",
             section = SettingsCategory.Content.title,
             category = SettingsCategory.Content,
-            page = SettingsPage.Html,
+            page = null,
             keywords = listOf("html", "网页", "javascript", "网页设置"),
         )
     )
@@ -206,7 +266,7 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
             title = "已保存的语音",
             section = SettingsCategory.Voice.title,
             category = SettingsCategory.Voice,
-            page = SettingsPage.SavedAudios,
+            page = null,
             keywords = listOf("语音", "音频", "录音", "audio"),
         )
     )
@@ -226,7 +286,7 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
             title = "外部分享",
             section = SettingsCategory.Content.title,
             category = SettingsCategory.Content,
-            page = SettingsPage.Share,
+            page = null,
             keywords = listOf("分享", "外部", "share"),
         )
     )
@@ -533,7 +593,7 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
             title = "应用详情",
             section = SettingsCategory.About.title,
             category = SettingsCategory.About,
-            page = SettingsPage.AppInfo,
+            page = null,
             keywords = listOf("版本", "关于", "开发者", "app info", "version"),
         )
     )
@@ -556,6 +616,22 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
     add(SettingsEntry("动画反转", SettingsCategory.Appearance.title, null,
         listOf("反转", "返回", "Cupertino", "动画"), SettingsCategory.Appearance))
 
+    add(SettingsEntry("分块上传协议", SettingsCategory.Content.title, null,
+        listOf("分块", "上传", "协议", "Canary", "Yunhu-rickkobe"), SettingsCategory.Content))
+    add(SettingsEntry("分块大小", SettingsCategory.Content.title, null,
+        listOf("分块", "大小", "MB", "大文件"), SettingsCategory.Content))
+    listOf(
+        "本地服务器" to listOf("本地", "API", "HTTP", "启动", "服务"),
+        "监听端口" to listOf("本地", "API", "端口", "port"),
+        "仅本机可访问" to listOf("本地", "API", "局域网", "绑定", "localhost")
+    ).forEach { (title, keywords) ->
+        add(SettingsEntry(title, SettingsCategory.Tools.title, SettingsPage.LocalApi, keywords, SettingsCategory.Tools))
+    }
+    listOf("全局默认", "按会话覆盖").forEach { title ->
+        add(SettingsEntry(title, SettingsCategory.Content.title, SettingsPage.Share,
+            listOf("外部分享", "分享目标", "分享应用", "会话", "默认"), SettingsCategory.Content))
+    }
+
     // ==================== 二级页：布局设置 ====================
     addAll(
         layoutPageEntries()
@@ -566,7 +642,20 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
         htmlPageEntries()
     )
 
+    listOf(
+        "开发者" to listOf("作者", "开发者", "developer"),
+        "检查更新" to listOf("升级", "更新", "版本", "update"),
+        "GitHub 源代码" to listOf("github", "源码", "开源", "仓库"),
+        "许可证" to listOf("许可", "协议", "GPL", "license")
+    ).forEach { (title, keywords) ->
+        add(SettingsEntry(title, SettingsCategory.About.title, SettingsPage.AppInfo, keywords, SettingsCategory.About))
+    }
+
     // ==================== 二级页：导航栏 ====================
+    com.yhchat.canary.data.model.NavigationConfig.getAllAvailableItems().forEach { item ->
+        add(SettingsEntry(item.title, SettingsCategory.Appearance.title, SettingsPage.Navigation,
+            listOf("导航栏", "导航项", "显示", "隐藏", "排序", "底栏", item.id), SettingsCategory.Appearance))
+    }
     add(
         SettingsEntry(
             title = "自定义导航栏",
@@ -609,9 +698,9 @@ private fun layoutPageEntries(): List<SettingsEntry> {
         entry("显示内容", "置顶", "内容", "显示"),
         entry("平铺对齐方式", "置顶", "平铺", "对齐"),
         entry("未读消息红点", "显示项", "红点", "未读", "badge"),
+        entry("会话列表", "会话", "列表", "显示", "隐藏"),
 
         // 社区
-        entry("社区 Tab 标签", "社区", "tab", "标签"),
         entry("热门", "社区", "热门", "tab"),
         entry("全部", "社区", "全部", "tab"),
         entry("关注", "社区", "关注", "tab"),
@@ -653,6 +742,10 @@ private fun layoutPageEntries(): List<SettingsEntry> {
         entry("群主标识", "成员标识", "群主", "标识", "owner"),
         entry("管理员标识", "成员标识", "管理员", "标识", "admin"),
         entry("成员标签", "成员标识", "标签", "level"),
+        SettingsEntry("加号按钮", sectionOf, page, listOf("聊天", "输入框", "加号", "附件"),
+            SettingsCategory.Appearance, "聊天界面 - 输入框按钮"),
+        entry("背景模糊", "聊天", "输入区", "毛玻璃", "背景", "blur"),
+        entry("模糊程度", "聊天", "输入区", "模糊强度", "滑动条", "blur"),
         entry("麦克风按钮", "输入框", "麦克风", "语音输入", "mic"),
         entry("指令按钮", "输入框", "指令", "command"),
         entry("表情按钮", "输入框", "表情", "emoji"),
@@ -692,28 +785,23 @@ private fun htmlPageEntries(): List<SettingsEntry> {
 internal fun openSettingsPage(
     context: Context,
     page: SettingsPage,
-    navigationRepository: NavigationRepository? = null
+    navigationRepository: NavigationRepository? = null,
+    highlightTitle: String? = null,
+    highlightSection: String? = null
 ) {
-    when (page) {
-        SettingsPage.Layout -> LayoutSettingsActivity.start(context)
-        SettingsPage.Html -> HtmlSettingsActivity.start(context)
-        SettingsPage.OnlineDevices -> OnlineDevicesActivity.start(context)
-        SettingsPage.AppInfo -> AppInfoActivity.start(context)
-        SettingsPage.SavedAudios -> SavedAudiosActivity.start(context)
-        SettingsPage.Share -> ExternalShareManagerActivity.start(context)
-        SettingsPage.Navigation -> navigationRepository?.let {
-            NavigationSettingsActivity.start(context, it)
-        } ?: run {
-            // repository 为空时**也要跳**。
-            //
-            // start() 只是 startActivity，repository 根本没用上
-            // （NavigationSettingsActivity 自己从导航图取）。
-            // 原来这里写成 `navigationRepository?.let { ... }`，为 null 就整个
-            // 静默不执行 —— 搜「底部导航栏设置」「自定义导航栏」点了没有任何反应，
-            // 就是这一行造成的。
-            context.startActivity(
-                android.content.Intent(context, NavigationSettingsActivity::class.java)
-            )
-        }
+    val activityClass = when (page) {
+        SettingsPage.Layout -> LayoutSettingsActivity::class.java
+        SettingsPage.Html -> HtmlSettingsActivity::class.java
+        SettingsPage.OnlineDevices -> OnlineDevicesActivity::class.java
+        SettingsPage.AppInfo -> AppInfoActivity::class.java
+        SettingsPage.SavedAudios -> SavedAudiosActivity::class.java
+        SettingsPage.Share -> ExternalShareManagerActivity::class.java
+        SettingsPage.Navigation -> NavigationSettingsActivity::class.java
+        SettingsPage.LocalApi -> LocalApiActivity::class.java
     }
+    context.startActivity(android.content.Intent(context, activityClass).apply {
+        highlightTitle?.let { putExtra(SettingsHighlightExtra, it) }
+        highlightSection?.let { putExtra(SettingsHighlightSectionExtra, it) }
+        if (context !is android.app.Activity) addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    })
 }

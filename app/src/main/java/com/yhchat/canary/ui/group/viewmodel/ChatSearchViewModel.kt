@@ -27,7 +27,7 @@ data class ChatSearchState(
     val searchResults: List<ChatMessage> = emptyList(),
     val error: String? = null,
     val searchQuery: String = "",
-    val messageType: String = "all",
+    val messageTypes: Set<String> = emptySet(),
     val isLoadingMore: Boolean = false,
     val hasMoreResults: Boolean = true,
     val currentPage: Int = 0,
@@ -52,29 +52,48 @@ class ChatSearchViewModel @Inject constructor(
     
     private var searchJob: Job? = null
 
+    private data class TypeSource(
+        val type: String,
+        var cursor: Long = 9999999999999L,
+        var exhausted: Boolean = false,
+        val buffer: MutableList<ChatMessage> = mutableListOf(),
+        val seen: MutableSet<String> = mutableSetOf()
+    )
+
+    private var sources = emptyList<TypeSource>()
+    private val resultOrder = compareByDescending<ChatMessage> { it.sendTime }
+        .thenByDescending { it.msgId }
+
     fun updateSearchQuery(query: String) {
         if (query == _state.value.searchQuery) return
-        resetSearch(query, _state.value.messageType)
+        resetSearch(query, _state.value.messageTypes)
     }
 
-    fun updateMessageType(type: String) {
-        if (type == _state.value.messageType) return
-        resetSearch(_state.value.searchQuery, type)
+    fun toggleMessageType(type: String) {
+        val selected = _state.value.messageTypes
+        val updated = when {
+            type == "all" -> emptySet()
+            type.toIntOrNull()?.let { it in 1..11 } != true -> return
+            type in selected -> selected - type
+            else -> selected + type
+        }
+        if (updated != selected) resetSearch(_state.value.searchQuery, updated)
     }
 
-    private fun resetSearch(query: String, type: String) {
+    private fun resetSearch(query: String, types: Set<String>) {
         searchJob?.cancel()
+        sources = emptyList()
         _state.value = ChatSearchState(
             searchQuery = query,
-            messageType = type,
-            isLoading = query.isNotBlank() || type != "all"
+            messageTypes = types,
+            isLoading = query.isNotBlank() || types.isNotEmpty()
         )
     }
     
     fun searchMessages(chatId: String, chatType: Int, query: String, isLoadMore: Boolean = false) {
         
-        val messageType = _state.value.messageType
-        if (query.isBlank() && messageType == "all") {
+        val messageTypes = _state.value.messageTypes
+        if (query.isBlank() && messageTypes.isEmpty()) {
             _state.value = _state.value.copy(
                 searchResults = emptyList(),
                 currentPage = 0,
@@ -114,115 +133,47 @@ class ChatSearchViewModel @Inject constructor(
                     return@launch
                 }
                 
-                val pageSize = 30
-                // 使用时间戳进行分页，而不是累积数量
-                val timestamp = if (isLoadMore) _state.value.lastTimestamp else 9999999999999L
-
-                val json = JSONObject().apply {
-                    // keyword / word
-                    put("keyword", query)
-                    put("word", query)
-
-                    // chatId / chat_id
-                    put("chatId", chatId)
-                    put("chat_id", chatId)
-
-                    // chatType / chat_type
-                    put("chatType", chatType)
-                    put("chat_type", chatType)
-
-                    // other fields
-                    put("type", messageType)
-                    put("size", pageSize)
-                    put("time", timestamp)
-                    put("direction", 1)
-                }
-
-                val requestBody = json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
-
-                val response = apiService.searchChatMessagesRaw(token, requestBody)
-                ensureActive()
-                
-                if (response.isSuccessful) {
-                    val body = response.body()
-                    
-                    if (body?.code == 1) {
-                        val searchResults = body.data?.list ?: emptyList()
-                        
-                        if (searchResults.isEmpty() && !isLoadMore) {
-                            _state.value = _state.value.copy(
-                                isLoading = false,
-                                isLoadingMore = false,
-                                searchResults = emptyList(),
-                                hasMoreResults = false,
-                                error = null
-                            )
-                            return@launch
-                        }
-                        
-                        // 直接将搜索结果转换为ChatMessage对象（用于列表显示）
-                        val fullMessages = searchResults.map { searchMessage ->
-                            convertSearchMessageToChatMessage(searchMessage)
-                        }
-                        
-                        
-                        val currentResults = if (isLoadMore) _state.value.searchResults else emptyList()
-                        val newResults = if (isLoadMore) {
-                            // 去重：只添加不在当前结果中的消息
-                            val existingIds = currentResults.map { it.msgId }.toSet()
-                            val filtered = fullMessages.filter { it.msgId !in existingIds }
-                            filtered
-                        } else {
-                            fullMessages
-                        }
-                        
-                        val finalResults = currentResults + newResults
-                        
-                        // 判断是否还有更多结果
-                        // 只有在加载更多时返回空结果或去重后没有新消息时才认为没有更多
-                        val hasMore = if (isLoadMore && (searchResults.isEmpty() || newResults.isEmpty())) {
-                            false
-                        } else {
-                            // 第一次搜索或有新结果时，假设还有更多（让用户滑到底部时再判断）
-                            true
-                        }
-                        
-                        // 计算新的最老时间戳（用于下次加载更多）
-                        // 从当前所有结果中找最老的消息时间戳
-                        val newLastTimestamp = if (finalResults.isNotEmpty()) {
-                            finalResults.minOfOrNull { it.sendTime } ?: 9999999999999L
-                        } else {
-                            9999999999999L
-                        }
-                        
-                        
-                        _state.value = _state.value.copy(
-                            isLoading = false,
-                            isLoadingMore = false,
-                            searchResults = finalResults,
-                            hasMoreResults = hasMore,
-                            lastTimestamp = newLastTimestamp,
-                            error = null
-                        )
-                    } else {
-                        Log.w(TAG, "searchMessages: API returned error code=${body?.code}, msg='${body?.msg}'")
-                        _state.value = _state.value.copy(
-                            isLoading = false,
-                            isLoadingMore = false,
-                            error = body?.msg ?: "搜索失败"
-                        )
-                    }
+                // Work on copies: cancellation or a failed type request must not consume
+                // buffered messages or advance cursors before the merged page is published.
+                val requestSources = if (isLoadMore) {
+                    sources.map { it.copy(buffer = it.buffer.toMutableList(), seen = it.seen.toMutableSet()) }
                 } else {
-                    Log.e(TAG, "searchMessages: HTTP error ${response.code()}: ${response.message()}")
-                    _state.value = _state.value.copy(
-                        isLoading = false,
-                        isLoadingMore = false,
-                        error = "网络请求失败: ${response.code()}"
-                    )
+                    (if (messageTypes.isEmpty()) listOf("all") else messageTypes.sortedBy { it.toInt() })
+                        .map { TypeSource(it) }
                 }
+                val currentResults = if (isLoadMore) _state.value.searchResults else emptyList()
+                val emitted = mutableListOf<ChatMessage>()
+                val emittedIds = currentResults.mapTo(mutableSetOf()) { it.msgId }
+                while (emitted.size < 30) {
+                    // Every non-exhausted type needs a known newest head before merging.
+                    for (source in requestSources) {
+                        if (source.buffer.isEmpty() && !source.exhausted) {
+                            fetchTypePage(source, chatId, chatType, query, token)
+                        }
+                        ensureActive()
+                    }
+                    val next = requestSources.filter { it.buffer.isNotEmpty() }
+                        .minWithOrNull { left, right ->
+                            resultOrder.compare(left.buffer.first(), right.buffer.first())
+                        } ?: break
+                    val message = next.buffer.removeAt(0)
+                    if (emittedIds.add(message.msgId)) emitted += message
+                }
+                ensureActive()
+                sources = requestSources
+                val finalResults = currentResults + emitted
+                _state.value = _state.value.copy(
+                    isLoading = false,
+                    isLoadingMore = false,
+                    searchResults = finalResults,
+                    hasMoreResults = requestSources.any { !it.exhausted || it.buffer.isNotEmpty() },
+                    lastTimestamp = finalResults.minOfOrNull { it.sendTime } ?: 9999999999999L,
+                    error = null
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                ensureActive()
                 Log.e(TAG, "searchMessages: exception occurred", e)
                 _state.value = _state.value.copy(
                     isLoading = false,
@@ -233,6 +184,39 @@ class ChatSearchViewModel @Inject constructor(
         }
     }
     
+    private suspend fun fetchTypePage(
+        source: TypeSource,
+        chatId: String,
+        chatType: Int,
+        query: String,
+        token: String
+    ) {
+        val json = JSONObject().apply {
+            put("keyword", query)
+            put("word", query)
+            put("chatId", chatId)
+            put("chat_id", chatId)
+            put("chatType", chatType)
+            put("chat_type", chatType)
+            put("type", source.type)
+            put("size", 30)
+            put("time", source.cursor)
+            put("direction", 1)
+        }
+        val requestBody = json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+        val response = apiService.searchChatMessagesRaw(token, requestBody)
+        val body = response.body()
+        check(response.isSuccessful && body?.code == 1) {
+            body?.msg ?: "网络请求失败: ${response.code()}"
+        }
+        val rows = body?.data?.list.orEmpty()
+        val fresh = rows.filter { source.seen.add(it.id) }
+        source.buffer += fresh.map(::convertSearchMessageToChatMessage).sortedWith(resultOrder)
+        val nextCursor = rows.minOfOrNull { it.time }
+        source.exhausted = rows.isEmpty() || fresh.isEmpty() || nextCursor == null
+        if (nextCursor != null) source.cursor = nextCursor
+    }
+
     fun loadMoreResults(chatId: String, chatType: Int, query: String) {
         if (_state.value.isLoading || _state.value.isLoadingMore || !_state.value.hasMoreResults) {
             return

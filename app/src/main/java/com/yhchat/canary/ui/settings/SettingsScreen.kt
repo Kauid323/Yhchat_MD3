@@ -111,7 +111,8 @@ fun SettingsScreen(
     onBackClick: () -> Unit = {},
     modifier: Modifier = Modifier,
     category: SettingsCategory? = null,
-    initialHighlightTitle: String? = null
+    initialHighlightTitle: String? = null,
+    initialHighlightSection: String? = null
 ) {
     if (category == null) {
         SettingsHomeScreen(
@@ -206,17 +207,12 @@ fun SettingsScreen(
 
     val scrollState = rememberScrollState()
     var highlightTitle by remember(initialHighlightTitle) { mutableStateOf(initialHighlightTitle) }
+    var highlightSection by remember(initialHighlightSection) { mutableStateOf(initialHighlightSection) }
 
-    // 跳过去之后把高亮清掉。不清的话那行会一直带着底色，
-    // 看起来像「选中」而不是「刚跳到这儿」。
-    LaunchedEffect(highlightTitle) {
-        if (highlightTitle != null) {
-            kotlinx.coroutines.delay(SettingsHighlightDurationMillis)
-            highlightTitle = null
-        }
-    }
-
-    CompositionLocalProvider(LocalSettingsHighlightTitle provides highlightTitle) {
+    SettingsHighlightProvider(
+        title = highlightTitle,
+        section = highlightSection
+    ) {
         Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -764,9 +760,11 @@ fun SettingsScreen(
                 searchQuery = null
                 coroutineScope.launch {
                     withFrameNanos { }
-                    if (entry.page == null && entry.category == category) {
+                    if (entry.pluginPageId == null && entry.page == null && entry.category == category) {
                         highlightTitle = null
+                        highlightSection = null
                         withFrameNanos { }
+                        highlightSection = entry.highlightSection
                         highlightTitle = entry.title
                     } else {
                         openSettingsEntry(context, entry, navigationRepository)
@@ -937,11 +935,28 @@ internal fun openSettingsEntry(
     entry: SettingsEntry,
     navigationRepository: NavigationRepository? = null
 ) {
+    entry.pluginPageId?.let {
+        com.yhchat.canary.plugin.PluginFunctionActivity.start(context, it)
+        return
+    }
     val page = entry.page
     if (page != null) {
-        openSettingsPage(context, page, navigationRepository)
+        openSettingsPage(
+            context = context,
+            page = page,
+            navigationRepository = navigationRepository,
+            highlightTitle = entry.title,
+            highlightSection = entry.highlightSection
+        )
     } else {
-        entry.category?.let { SettingsCategoryActivity.start(context, it, entry.title) }
+        entry.category?.let {
+            SettingsCategoryActivity.start(
+                context = context,
+                category = it,
+                highlightTitle = entry.title,
+                highlightSection = entry.highlightSection
+            )
+        }
     }
 }
 
@@ -1262,7 +1277,8 @@ private fun DisplaySettingsGroup(
                     enabled = CupertinoPredictiveBack.isSupported
                 )
             },
-            if (CupertinoPredictiveBack.isSupported && predictiveBackCupertinoEnabled) {
+            if ((CupertinoPredictiveBack.isSupported && predictiveBackCupertinoEnabled) ||
+                LocalSettingsHighlightTarget.current.matches("动画反转", "显示与动画")) {
                 {
                     val reversed by rememberBooleanPreference(
                         CupertinoPredictiveBack.PREFERENCES_NAME,
@@ -1272,8 +1288,10 @@ private fun DisplaySettingsGroup(
                     SettingsSwitchItem(
                         icon = Icons.Default.KeyboardArrowDown,
                         title = "动画反转",
-                        subtitle = null,
+                        subtitle = if (!CupertinoPredictiveBack.isSupported) "需要 Android 14 及以上"
+                            else if (!predictiveBackCupertinoEnabled) "开启预见性返回动画后可调节" else null,
                         checked = reversed,
+                        enabled = CupertinoPredictiveBack.isSupported && predictiveBackCupertinoEnabled,
                         onCheckedChange = { enabled ->
                             prefs.edit()
                                 .putBoolean(CupertinoPredictiveBack.REVERSE_PREFERENCE_KEY, enabled)
@@ -2749,34 +2767,38 @@ fun SettingsGroup(
         val cornerRadius = 24.dp
         val smallRadius = 4.dp
 
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+        androidx.compose.runtime.CompositionLocalProvider(
+            LocalSettingsHighlightSection provides title
         ) {
-            items.forEachIndexed { index, item ->
-                val shape = when {
-                    items.size == 1 -> RoundedCornerShape(cornerRadius)
-                    index == 0 -> RoundedCornerShape(
-                        topStart = cornerRadius,
-                        topEnd = cornerRadius,
-                        bottomStart = smallRadius,
-                        bottomEnd = smallRadius
-                    )
-                    index == items.size - 1 -> RoundedCornerShape(
-                        topStart = smallRadius,
-                        topEnd = smallRadius,
-                        bottomStart = cornerRadius,
-                        bottomEnd = cornerRadius
-                    )
-                    else -> RoundedCornerShape(smallRadius)
-                }
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                items.forEachIndexed { index, item ->
+                    val shape = when {
+                        items.size == 1 -> RoundedCornerShape(cornerRadius)
+                        index == 0 -> RoundedCornerShape(
+                            topStart = cornerRadius,
+                            topEnd = cornerRadius,
+                            bottomStart = smallRadius,
+                            bottomEnd = smallRadius
+                        )
+                        index == items.size - 1 -> RoundedCornerShape(
+                            topStart = smallRadius,
+                            topEnd = smallRadius,
+                            bottomStart = cornerRadius,
+                            bottomEnd = cornerRadius
+                        )
+                        else -> RoundedCornerShape(smallRadius)
+                    }
 
-                Surface(
-                    shape = shape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    item()
+                    Surface(
+                        shape = shape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        item()
+                    }
                 }
             }
         }

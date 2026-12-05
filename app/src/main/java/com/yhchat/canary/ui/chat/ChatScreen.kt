@@ -60,10 +60,15 @@ import com.yhchat.canary.ui.components.ImageViewer
 import com.yhchat.canary.ui.components.MultiSelectBottomBar
 import com.yhchat.canary.ui.components.VoiceMessageViewModel
 import com.yhchat.canary.ui.components.rememberBooleanPreference
+import com.yhchat.canary.ui.components.rememberFloatPreference
 import com.yhchat.canary.ui.components.rememberIntPreference
 import com.yhchat.canary.ui.live.LiveRoomLauncher
 import com.yhchat.canary.ui.live.LiveRoomsBottomSheet
 import com.yhchat.canary.ui.live.LiveRoomsViewModel
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -107,6 +112,15 @@ fun ChatScreen(
     chatAvatarUrl: String? = null
 ) {
     val context = LocalContext.current
+    val inputBackgroundBlurEnabled by rememberBooleanPreference(
+        "layout_settings", "input_background_blur_enabled", false
+    )
+    val inputBackgroundBlurRadius by rememberFloatPreference(
+        "layout_settings", "input_background_blur_radius", 24f
+    )
+    val inputBackdropState = rememberHazeState()
+    val inputBackdropColor = MaterialTheme.colorScheme.surface
+    val chatBackdropColor = MaterialTheme.colorScheme.background
     val liveRoomsViewModel: LiveRoomsViewModel = hiltViewModel()
 
     val voiceMessageViewModel = remember(context) {
@@ -631,7 +645,9 @@ fun ChatScreen(
             coil.compose.AsyncImage(
                 model = uiState.chatBackgroundUrl,
                 contentDescription = "聊天背景",
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (inputBackgroundBlurEnabled) Modifier.hazeSource(inputBackdropState, zIndex = -1f) else Modifier),
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                 alpha = 0.3f  // 半透明效果
             )
@@ -754,7 +770,7 @@ fun ChatScreen(
                 .weight(1f)
                 .fillMaxWidth()
         ) {
-        // 消息列表（铺满中间区域，底部操作栏以透明层覆盖）
+        // 消息列表铺满中间区域，为底部输入区提供模糊背景。
         PullToRefreshBox(
             isRefreshing = pagingItems.loadState.refresh is LoadState.Loading,
             onRefresh = { viewModel.refreshLatestMessages() },
@@ -762,6 +778,9 @@ fun ChatScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .clipToBounds()
+                .then(
+                    if (inputBackgroundBlurEnabled) Modifier.hazeSource(inputBackdropState) else Modifier
+                )
         ) {
             if (pagingItems.loadState.refresh is LoadState.Loading && messages.isEmpty()) {
                 // 初始加载状态
@@ -1269,6 +1288,21 @@ fun ChatScreen(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .onSizeChanged { bottomOverlayHeightPx = it.height }
+                .clipToBounds()
+                .then(
+                    if (inputBackgroundBlurEnabled && !isMultiSelectMode) {
+                        // Only sample the wallpaper and message list; controls stay sharp.
+                        Modifier.hazeEffect(inputBackdropState) {
+                            backgroundColor = chatBackdropColor
+                            tints = listOf(HazeTint(inputBackdropColor.copy(alpha = 0.65f)))
+                            blurRadius = inputBackgroundBlurRadius.coerceIn(0f, 60f).dp
+                            noiseFactor = 0f
+                            fallbackTint = HazeTint(inputBackdropColor.copy(alpha = 0.95f))
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
         ) {
         // 菜单按钮栏（仅群聊显示，且设置允许）
         val showMenuButtons by rememberBooleanPreference("chat_settings", "show_menu_buttons", true)

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -85,7 +86,12 @@ class LocalApiActivity : BaseActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    LocalApiScreen(onBack = { finish() })
+                    SettingsHighlightProvider(
+                        intent.getStringExtra(SettingsHighlightExtra),
+                        intent.getStringExtra(SettingsHighlightSectionExtra)
+                    ) {
+                        LocalApiScreen(onBack = { finish() })
+                    }
                 }
             }
         }
@@ -134,6 +140,12 @@ private fun LocalApiScreen(onBack: () -> Unit) {
     }
 
     LaunchedEffect(Unit) { refreshStatus() }
+    val highlightTarget = LocalSettingsHighlightTarget.current
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = when (highlightTarget?.title) {
+        "监听端口" -> if (LocalApiServer.isRunning) 2 else 1
+        "仅本机可访问" -> if (LocalApiServer.isRunning) 3 else 2
+        else -> 0
+    })
 
     Scaffold(
         topBar = {
@@ -152,6 +164,7 @@ private fun LocalApiScreen(onBack: () -> Unit) {
         }
     ) { padding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
@@ -164,6 +177,7 @@ private fun LocalApiScreen(onBack: () -> Unit) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .settingsSearchHighlight("本地服务器")
                             .clickable(enabled = !isBusy) {
                                 isBusy = true
                                 // 先同步输入框里的端口：用户可能改了但还没点"应用"，
@@ -265,7 +279,7 @@ private fun LocalApiScreen(onBack: () -> Unit) {
             // ---- 配置 ----
             item {
                 SectionCard {
-                    Column(modifier = Modifier.padding(16.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth().settingsSearchHighlight("监听端口").padding(16.dp)) {
                         Text("监听端口", style = MaterialTheme.typography.titleSmall)
                         Spacer(modifier = Modifier.height(8.dp))
                         OutlinedTextField(
@@ -344,6 +358,7 @@ private fun LocalApiScreen(onBack: () -> Unit) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .settingsSearchHighlight("仅本机可访问")
                             .padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {

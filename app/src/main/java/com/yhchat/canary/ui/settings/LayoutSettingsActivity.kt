@@ -8,7 +8,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -18,7 +17,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -28,11 +28,8 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Article
 import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.BugReport
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Build
@@ -80,6 +77,7 @@ import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -103,8 +101,16 @@ import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 class LayoutSettingsActivity : BaseActivity() {
     
     companion object {
-        fun start(context: Context) {
-            context.startActivity(Intent(context, LayoutSettingsActivity::class.java))
+        fun start(
+            context: Context,
+            highlightTitle: String? = null,
+            highlightSection: String? = null
+        ) {
+            val intent = Intent(context, LayoutSettingsActivity::class.java).apply {
+                highlightTitle?.let { putExtra(SettingsHighlightExtra, it) }
+                highlightSection?.let { putExtra(SettingsHighlightSectionExtra, it) }
+            }
+            context.startActivity(intent)
         }
     }
     
@@ -115,7 +121,9 @@ class LayoutSettingsActivity : BaseActivity() {
         setContent {
             YhchatCanaryTheme {
                 LayoutSettingsScreen(
-                    onBackClick = { finish() }
+                    onBackClick = { finish() },
+                    initialHighlightTitle = intent.getStringExtra(SettingsHighlightExtra),
+                    initialHighlightSection = intent.getStringExtra(SettingsHighlightSectionExtra)
                 )
             }
         }
@@ -128,64 +136,58 @@ class LayoutSettingsActivity : BaseActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LayoutSettingsScreen(
-    onBackClick: () -> Unit
+    onBackClick: () -> Unit,
+    initialHighlightTitle: String? = null,
+    initialHighlightSection: String? = null
 ) {
     val context = LocalContext.current
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    SettingsHighlightProvider(initialHighlightTitle, initialHighlightSection) {
+        val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        topBar = {
-            LargeTopAppBar(
-                title = {
-                    Text(
-                        text = "布局设置",
-                        fontWeight = FontWeight.SemiBold
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            topBar = {
+                LargeTopAppBar(
+                    title = {
+                        Text(
+                            text = "布局设置",
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBackClick) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
+                        }
+                    },
+                    scrollBehavior = scrollBehavior,
+                    // 顶部栏跟页面背景（Scaffold 的 surfaceContainer）保持一致，之前用 background 会比内容区还浅
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer
                     )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBackClick) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
-                    }
-                },
-                scrollBehavior = scrollBehavior,
-                // 顶部栏跟页面背景（Scaffold 的 surfaceContainer）保持一致，之前用 background 会比内容区还浅
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer
                 )
-            )
-        },
-        contentWindowInsets = WindowInsets.safeDrawing
-    ) { padding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
-                .padding(padding),
-            contentPadding = PaddingValues(vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(0.dp)
-        ) {
-            // 会话列表设置
-            item { ConversationLayoutSettingsGroup(context) }
-            
-            // 社区设置
-            item { CommunityLayoutSettingsGroup(context) }
-            
-            // 通讯录设置
-            item { ContactsLayoutSettingsGroup(context) }
-            
-            // 发现设置
-            item { DiscoverLayoutSettingsGroup(context) }
-            
-            // 我的设置
-            item { ProfileLayoutSettingsGroup(context) }
-            
-            // 聊天界面设置
-            item { ChatLayoutSettingsGroup(context) }
-            
-            item { Spacer(modifier = Modifier.height(32.dp)) }
+            },
+            contentWindowInsets = WindowInsets.safeDrawing
+        ) { padding ->
+            // 设置数量有限，预先组合所有行，使屏幕外的精确目标也能请求滚入视野。
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(scrollBehavior.nestedScrollConnection)
+                    .padding(padding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp)
+            ) {
+                ConversationLayoutSettingsGroup(context)
+                CommunityLayoutSettingsGroup(context)
+                ContactsLayoutSettingsGroup(context)
+                DiscoverLayoutSettingsGroup(context)
+                ProfileLayoutSettingsGroup(context)
+                ChatLayoutSettingsGroup(context)
+                Spacer(modifier = Modifier.height(32.dp))
+            }
         }
     }
 }
@@ -232,6 +234,10 @@ private fun ConversationLayoutSettingsGroup(context: Context) {
         "start" to "靠左对齐",
         "end" to "靠右对齐"
     )
+
+    val highlightTarget = LocalSettingsHighlightTarget.current
+    val revealStickyOptions = highlightTarget?.section == "会话列表 - 置顶设置" &&
+        highlightTarget.title != "显示置顶会话"
 
     val currentLayoutModeLabel = layoutModeOptions.find { it.first == stickyLayoutMode }?.second ?: "单行展示"
     val currentDisplayModeLabel = displayModeOptions.find { it.first == stickyDisplayMode }?.second ?: "不显示会话名称"
@@ -336,7 +342,7 @@ private fun ConversationLayoutSettingsGroup(context: Context) {
                     }
                 )
             }
-            if (showStickyConversations) {
+            if (showStickyConversations || revealStickyOptions) {
                 add {
                     SettingsItemCell(
                         icon = Icons.Default.ViewCarousel,
@@ -345,7 +351,7 @@ private fun ConversationLayoutSettingsGroup(context: Context) {
                         onClick = { showLayoutModeDialog = true }
                     )
                 }
-                if (stickyLayoutMode == "list") {
+                if (stickyLayoutMode == "list" || highlightTarget.matches("显示折叠/展开按钮", "会话列表 - 置顶设置")) {
                     add {
                         SettingsSwitchItem(
                             icon = Icons.Default.List,
@@ -358,7 +364,9 @@ private fun ConversationLayoutSettingsGroup(context: Context) {
                             }
                         )
                     }
-                } else {
+                }
+                if (stickyLayoutMode != "list" || highlightTarget.matches("显示内容", "会话列表 - 置顶设置") ||
+                    highlightTarget.matches("平铺对齐方式", "会话列表 - 置顶设置")) {
                     add {
                         SettingsItemCell(
                             icon = Icons.Default.Badge,
@@ -367,7 +375,7 @@ private fun ConversationLayoutSettingsGroup(context: Context) {
                             onClick = { showDisplayModeDialog = true }
                         )
                     }
-                    if (stickyLayoutMode == "grid") {
+                    if (stickyLayoutMode == "grid" || highlightTarget.matches("平铺对齐方式", "会话列表 - 置顶设置")) {
                         add {
                             SettingsItemCell(
                                 icon = Icons.Default.FormatAlignLeft,
@@ -602,7 +610,7 @@ private fun CommunityLayoutSettingsGroup(context: Context) {
         )
     )
     
-    if (showMoreTab) {
+    if (showMoreTab || LocalSettingsHighlightTarget.current?.section == "社区 - 更多Tab项目") {
         SettingsGroup(
             title = "社区 - 更多Tab项目",
             items = listOf(
@@ -981,6 +989,12 @@ private fun ChatLayoutSettingsGroup(context: Context) {
     var showMicButton by remember { mutableStateOf(prefs.getBoolean("input_show_mic_button", true)) }
     var showInstructionButton by remember { mutableStateOf(prefs.getBoolean("input_show_instruction_button", true)) }
     var showExpressionButton by remember { mutableStateOf(prefs.getBoolean("input_show_expression_button", true)) }
+    var inputBackgroundBlurEnabled by remember {
+        mutableStateOf(prefs.getBoolean("input_background_blur_enabled", false))
+    }
+    var inputBackgroundBlurRadius by remember {
+        mutableStateOf(prefs.getFloat("input_background_blur_radius", 24f).coerceIn(0f, 60f))
+    }
     var showBotBoard by remember { mutableStateOf(chatPrefs.getBoolean("show_bot_board", true)) }
     var showMenuButtons by remember { mutableStateOf(chatPrefs.getBoolean("show_menu_buttons", true)) }
     
@@ -1142,6 +1156,54 @@ private fun ChatLayoutSettingsGroup(context: Context) {
                         prefs.edit().putBoolean("input_show_expression_button", it).apply()
                     }
                 )
+            }
+        )
+    )
+
+    SettingsGroup(
+        title = "聊天界面 - 输入区背景",
+        items = listOf(
+            {
+                SettingsSwitchItem(
+                    icon = Icons.Default.BlurOn,
+                    title = "背景模糊",
+                    subtitle = "模糊输入区后面的消息和壁纸，旧版 Android 使用半透明底色",
+                    checked = inputBackgroundBlurEnabled,
+                    onCheckedChange = {
+                        inputBackgroundBlurEnabled = it
+                        prefs.edit().putBoolean("input_background_blur_enabled", it).apply()
+                    }
+                )
+            },
+            {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .settingsSearchHighlight("模糊程度")
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    Text(
+                        text = "模糊程度：${(inputBackgroundBlurRadius / 60f * 100).toInt()}%",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (inputBackgroundBlurEnabled) "向右拖动，模糊更强" else "开启背景模糊后可调节",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Slider(
+                        value = inputBackgroundBlurRadius,
+                        onValueChange = {
+                            inputBackgroundBlurRadius = it
+                            prefs.edit().putFloat("input_background_blur_radius", it).apply()
+                        },
+                        valueRange = 0f..60f,
+                        steps = 0,
+                        enabled = inputBackgroundBlurEnabled,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         )
     )

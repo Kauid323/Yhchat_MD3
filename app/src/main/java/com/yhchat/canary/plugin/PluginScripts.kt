@@ -1,8 +1,10 @@
 package com.yhchat.canary.plugin
 
 // Adapted from murexide-project/Murexide (GPL-3.0), commit 8d6819159dc0b723e4337643e68adbd66103056e.
+// Clipboard read APIs synced from commit 9220b6d8d22b3e06bd96a3515c2b7e7f63294d48.
 
 import android.app.Activity
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.util.LruCache
@@ -229,6 +231,19 @@ class PluginScriptSession internal constructor(
         }
         action("Toast") { PluginAction.Toast(text(it, "content"), text(it, "type", "short", 1)) }
         action("Copy") { PluginAction.Copy(text(it, "content")) }
+        // clipboard 权限同时覆盖读写；读取不调用 mutate()，可用于模板表达式。
+        fun clipboardText(): String {
+            val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return ""
+            val clip = runCatching { manager.primaryClip }.getOrNull() ?: return ""
+            if (clip.itemCount == 0) return ""
+            return runCatching { clip.getItemAt(0).text?.toString() }.getOrNull().orEmpty()
+        }
+        val readClipboard: (List<LuaValue>) -> List<LuaValue> = {
+            requirePermission(PluginPermissions.CLIPBOARD)
+            listOf(LuaValue.Str(clipboardText()))
+        }
+        state.registerTraced(context, pluginId, "Paste", readClipboard)
+        state.registerTraced(context, pluginId, "ReadClipboard", readClipboard)
         action("Share") { PluginAction.Share(text(it, "content")) }
         action("OpenUrl") { PluginAction.OpenUrl(text(it, "url").ifBlank { text(it, "content") }) }
         action("Notify") { PluginAction.Notify(text(it, "title"), text(it, "content", position = 1)) }
