@@ -106,6 +106,16 @@
 -dontwarn com.google.protobuf.**
 
 # ---------------------------------------------------------------------------
+# Lua 0.1.2 JNI bridge
+# JNI_OnLoad looks up this exact class and nativeCallback(JJI)I by name.
+# Keep the bridge and its native entry points; other Lua classes can be optimized.
+# ---------------------------------------------------------------------------
+-keep class com.seanproctor.lua.LuaJni {
+    native <methods>;
+    public static int nativeCallback(long, long, int);
+}
+
+# ---------------------------------------------------------------------------
 # WebView JS 桥：方法名就是 JS 里调的名字，不能改
 # ---------------------------------------------------------------------------
 -keepclassmembers class * {
