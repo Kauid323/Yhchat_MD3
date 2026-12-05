@@ -41,7 +41,7 @@ fun MessageButtons(
     val context = LocalContext.current
     val viewModel: ChatViewModel = viewModel()
 
-    // 支持旧格式二维数组，以及新格式扁平按钮数组；JSON解析结果与输入同生命周期缓存。
+    // 兼容按钮对象与嵌套数组混排；JSON 解析结果与输入同生命周期缓存。
     val buttonData = remember(buttonsJson) {
         parseButtonRows(buttonsJson)
     }
@@ -94,8 +94,8 @@ fun MessageButtons(
 }
 
 /**
- * 兼容扁平按钮数组（视为单行）和既有二维数组（每个子数组作为一行）。
- * 无效元素单独跳过，避免一个坏元素导致同组其他按钮丢失。
+ * 兼容扁平按钮数组（视为单行）和对象、数组混排（顶层子数组作为一行）。
+ * 行内更深的数组按原顺序展开，无效元素单独跳过，保留同组其他按钮。
  */
 private fun parseButtonRows(buttonsJson: String): List<List<ButtonData>> {
     return try {
@@ -124,8 +124,22 @@ private fun parseButtonRows(buttonsJson: String): List<List<ButtonData>> {
 
         fun appendNestedRow(row: JSONArray) {
             val buttons = mutableListOf<ButtonData>()
-            for (index in 0 until row.length()) {
-                parseButtonOrNull(row.opt(index))?.let(buttons::add)
+            // 用显式栈按深度优先顺序展开，避免数组层级较深时递归调用溢出。
+            val pending = java.util.ArrayDeque<Iterator<Any?>>()
+            fun elements(array: JSONArray): Iterator<Any?> =
+                (0 until array.length()).asSequence().map { array.opt(it) }.iterator()
+
+            pending.addLast(elements(row))
+            while (pending.isNotEmpty()) {
+                val current = pending.peekLast()
+                if (!current.hasNext()) {
+                    pending.removeLast()
+                    continue
+                }
+                when (val item = current.next()) {
+                    is JSONArray -> pending.addLast(elements(item))
+                    is JSONObject -> parseButtonOrNull(item)?.let(buttons::add)
+                }
             }
             if (buttons.isNotEmpty()) rows.add(buttons)
         }
