@@ -91,7 +91,7 @@ private fun defaultSettingsHighlightSection(title: String, page: SettingsPage?):
         "退出登录" -> "账户管理"
         "HTML设置", "上传原图", "允许发送空文本消息" -> "内容"
         "外部分享" -> "分享"
-        "Murexide 插件", "本地 API" -> "高级"
+        "Murexide 插件", "本地 API", "提取当前账号 Token" -> "高级"
         "云湖工具箱" -> "云湖工具"
         "耗电设置设为无限制", "消息推送常驻服务", "通知权限设置", "强制关闭音乐通知" -> "通知"
         "ntfy 通知", "获取 ntfy 密钥", "自定义 ntfy 服务器", "发送测试通知" -> "外部推送 (ntfy)"
@@ -119,6 +119,11 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
         title = "Murexide 插件", section = SettingsCategory.Tools.title,
         category = SettingsCategory.Tools, page = null,
         keywords = listOf("插件", "Lua", "Murexide", "扩展", "plugin", "ZIP")
+    ))
+    add(SettingsEntry(
+        title = "提取当前账号 Token", section = SettingsCategory.Tools.title,
+        category = SettingsCategory.Tools, page = null,
+        keywords = listOf("token", "令牌", "提取", "复制", "登录凭证", "鉴权", "utoken")
     ))
     // ==================== 一级页：界面 ====================
     add(
