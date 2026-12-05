@@ -93,6 +93,16 @@ import java.util.Locale
 /** 折叠预览时最多解析的原始 HTML 字符数（只用于展示开头部分）。 */
 private const val HTML_COLLAPSED_PREVIEW_RAW_LIMIT = 8_000
 
+enum class SwipeMessageAction(val preferenceValue: Int, val label: String) {
+    QUOTE(0, "引用"),
+    EDIT(1, "编辑");
+
+    companion object {
+        fun fromPreference(value: Int): SwipeMessageAction =
+            entries.firstOrNull { it.preferenceValue == value } ?: QUOTE
+    }
+}
+
 enum class SwipeToQuoteDirection(val preferenceValue: Int, val label: String) {
     BOTH(0, "左右滑"),
     LEFT(1, "仅左滑"),
@@ -143,9 +153,10 @@ fun MessageItem(
     onToggleCollapse: (() -> Unit)? = null,
     isStreaming: Boolean = false,
     enableContextMenu: Boolean = true,
-    /** 是否启用滑动引用（可在设置中关闭） */
+    /** 是否启用消息滑动操作（可在设置中关闭，保留旧参数名以兼容引用设置） */
     enableSwipeToQuote: Boolean = true,
     swipeToQuoteDirection: SwipeToQuoteDirection = SwipeToQuoteDirection.BOTH,
+    swipeMessageAction: SwipeMessageAction = SwipeMessageAction.QUOTE,
     /** 点击 .splitfiles 分块清单文件的回调 */
     onSplitFileClick: (String, String) -> Unit = { _, _ -> }
 ) {
@@ -259,6 +270,7 @@ fun MessageItem(
     } else {
         null
     }
+    val canEditMessage = isMyMessage && message.contentType in listOf(1, 3, 8, 14)
     val showRecall = when (conversationChatType) {
         2 -> true
         1, 3 -> isMyMessage
@@ -275,7 +287,7 @@ fun MessageItem(
         } else null,
         onQuote = quoteMessage,
         onForward = { onForward(message) },
-        onEdit = if (message.contentType in listOf(1, 3, 8, 14) && isMyMessage) {
+        onEdit = if (canEditMessage) {
             { onEdit(message) }
         } else null,
         onDelete = if (showRecall) {
@@ -306,12 +318,20 @@ fun MessageItem(
         if (isMultiSelectMode || !enableContextMenu) showMessageDropdown = false
     }
 
-    // 滑动引用：水平位移状态。左右滑动分别露出对应方向的引用提示。
+    // 滑动编辑与菜单共用编辑资格，只处理自己发送的可编辑消息。
+    val swipeActionEnabled = enableSwipeToQuote &&
+        (swipeMessageAction != SwipeMessageAction.EDIT || canEditMessage)
     val swipeOffsetX = remember(message.msgId) { Animatable(0f) }
-    // 引用动作回调需要始终指向最新的一次重组，避免手势 detector 捕获过期 lambda。
-    val currentQuoteMessage by rememberUpdatedState(quoteMessage)
-    // Reset when the gesture is disabled or its direction changes, too.
-    LaunchedEffect(message.msgId, isMultiSelectMode, enableSwipeToQuote, swipeToQuoteDirection) {
+    val currentSwipeAction by rememberUpdatedState<(SwipeMessageAction) -> Unit> { gestureAction ->
+        if (gestureAction == swipeMessageAction && swipeActionEnabled && !isMultiSelectMode) {
+            when (gestureAction) {
+                SwipeMessageAction.QUOTE -> quoteMessage()
+                SwipeMessageAction.EDIT -> onEdit(message)
+            }
+        }
+    }
+    // 关闭手势或切换方向、动作时复位。
+    LaunchedEffect(message.msgId, isMultiSelectMode, swipeActionEnabled, swipeToQuoteDirection, swipeMessageAction) {
         if (swipeOffsetX.value != 0f) swipeOffsetX.snapTo(0f)
     }
 
@@ -337,7 +357,7 @@ fun MessageItem(
             modifier = Modifier
                 .matchParentSize()
                 .graphicsLayer {
-                    alpha = if (enableSwipeToQuote && !isMultiSelectMode) {
+                    alpha = if (swipeActionEnabled && !isMultiSelectMode) {
                         (kotlin.math.abs(swipeOffsetX.value) / swipeRevealPx).coerceIn(0f, 1f)
                     } else 0f
                 }
@@ -346,14 +366,14 @@ fun MessageItem(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    imageVector = Icons.Default.FormatQuote,
-                    contentDescription = "引用",
+                    imageVector = if (swipeMessageAction == SwipeMessageAction.EDIT) Icons.Default.Edit else Icons.Default.FormatQuote,
+                    contentDescription = swipeMessageAction.label,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "引用",
+                    text = swipeMessageAction.label,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -414,8 +434,8 @@ fun MessageItem(
                 )
                 // 滑动引用：手势只落在消息内容区（昵称/气泡/时间），头像不触发。
                 // 位移由整行 Row 的 graphicsLayer 统一处理；纵向滚动交给列表。
-                .pointerInput(message.msgId, isMultiSelectMode, enableSwipeToQuote, swipeToQuoteDirection) {
-                    if (isMultiSelectMode || !enableSwipeToQuote) return@pointerInput
+                .pointerInput(message.msgId, isMultiSelectMode, swipeActionEnabled, swipeToQuoteDirection, swipeMessageAction) {
+                    if (isMultiSelectMode || !swipeActionEnabled) return@pointerInput
                     awaitEachGesture {
                         // Observe after child scroll/selection handlers. A code block owns
                         // its entire drag, including at its horizontal scroll boundaries.
@@ -461,7 +481,7 @@ fun MessageItem(
                                 val triggered = released && kotlin.math.abs(dragOffset) >= swipeTriggerPx
                                 coroutineScope.launch {
                                     swipeOffsetX.animateTo(0f, tween(180))
-                                    if (triggered) currentQuoteMessage()
+                                    if (triggered) currentSwipeAction(swipeMessageAction)
                                 }
                             }
                         }
@@ -623,7 +643,7 @@ fun MessageItem(
                     onQuote = quoteMessage,
                     onForward = { onForward(message) },
                     onRecall = { onRecall(message.msgId) },
-                    onEdit = if (message.contentType in listOf(1, 3, 8, 14) && isMyMessage) {
+                    onEdit = if (canEditMessage) {
                         { onEdit(message) }
                     } else null,
                     onAddExpression = addExpressionAction,
@@ -1062,9 +1082,10 @@ fun AnimatedMessageItem(
     onToggleCollapse: (() -> Unit)? = null,
     isStreaming: Boolean = false,
     enableContextMenu: Boolean = true,
-    /** 是否启用滑动引用（可在设置中关闭） */
+    /** 是否启用消息滑动操作（可在设置中关闭，保留旧参数名以兼容引用设置） */
     enableSwipeToQuote: Boolean = true,
     swipeToQuoteDirection: SwipeToQuoteDirection = SwipeToQuoteDirection.BOTH,
+    swipeMessageAction: SwipeMessageAction = SwipeMessageAction.QUOTE,
     /** 点击 .splitfiles 分块清单文件的回调 */
     onSplitFileClick: (String, String) -> Unit = { _, _ -> }
 ) {
@@ -1134,6 +1155,7 @@ fun AnimatedMessageItem(
                     enableContextMenu = enableContextMenu,
                     enableSwipeToQuote = enableSwipeToQuote,
                     swipeToQuoteDirection = swipeToQuoteDirection,
+                    swipeMessageAction = swipeMessageAction,
                     onSplitFileClick = onSplitFileClick,
                 )
             }

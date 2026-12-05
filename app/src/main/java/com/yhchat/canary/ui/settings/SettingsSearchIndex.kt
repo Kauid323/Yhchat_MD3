@@ -161,19 +161,29 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
 
     add(
         SettingsEntry(
-            title = "滑动引用消息",
+            title = "消息滑动操作",
             section = SettingsSection.Interface,
             page = null,
-            keywords = listOf("滑动", "引用", "回复", "swipe", "quote"),
+            keywords = listOf("滑动引用消息", "滑动", "引用", "回复", "编辑", "swipe", "quote"),
             scrollKey = SettingsSection.Interface
         )
     )
     add(
         SettingsEntry(
-            title = "滑动引用方向",
+            title = "消息滑动方向",
             section = SettingsSection.Interface,
             page = null,
-            keywords = listOf("方向", "仅左滑", "仅右滑", "左右滑", "滑动回复", "swipe"),
+            keywords = listOf("滑动引用方向", "方向", "仅左滑", "仅右滑", "左右滑", "滑动回复", "滑动编辑", "swipe"),
+            scrollKey = SettingsSection.Interface
+        )
+    )
+
+    add(
+        SettingsEntry(
+            title = "滑动动作",
+            section = SettingsSection.Interface,
+            page = null,
+            keywords = listOf("滑动引用", "滑动编辑", "回复", "动作", "swipe", "edit"),
             scrollKey = SettingsSection.Interface
         )
     )

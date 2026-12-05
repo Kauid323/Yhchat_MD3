@@ -84,6 +84,7 @@ import com.yhchat.canary.ui.community.BoardDetailActivity
 import com.yhchat.canary.ui.community.PostDetailActivity
 import com.yhchat.canary.ui.components.AvatarFramePrefsKey
 import com.yhchat.canary.ui.chat.ChatComponents.SwipeToQuoteDirection
+import com.yhchat.canary.ui.chat.ChatComponents.SwipeMessageAction
 import com.yhchat.canary.ui.components.rememberIntPreference
 import com.yhchat.canary.ui.components.rememberBooleanPreference
 import com.yhchat.canary.ui.login.LoginActivity
@@ -141,6 +142,13 @@ fun SettingsScreen(
     )
     val swipeToQuoteDirection = SwipeToQuoteDirection.fromPreference(swipeToQuoteDirectionPreference)
     var showSwipeToQuoteDirectionDialog by remember { mutableStateOf(false) }
+    val swipeMessageActionPreference by rememberIntPreference(
+        preferencesName = "chat_settings",
+        key = "swipe_message_action",
+        defaultValue = SwipeMessageAction.QUOTE.preferenceValue
+    )
+    val swipeMessageAction = SwipeMessageAction.fromPreference(swipeMessageActionPreference)
+    var showSwipeMessageActionDialog by remember { mutableStateOf(false) }
 
     // 获取用户信息
     var userEmail by remember { mutableStateOf("") }
@@ -321,11 +329,15 @@ fun SettingsScreen(
                         {
                             SettingsSwitchItem(
                                 icon = Icons.Default.FormatQuote,
-                                title = "滑动引用消息",
+                                title = "消息滑动操作",
                                 subtitle = if (enableSwipeToQuote) {
-                                    "在消息内容区${swipeToQuoteDirection.label}即可引用该消息（头像不触发）"
+                                    if (swipeMessageAction == SwipeMessageAction.EDIT) {
+                                        "${swipeToQuoteDirection.label}编辑自己发送的可编辑消息（头像不触发）"
+                                    } else {
+                                        "在消息内容区${swipeToQuoteDirection.label}即可引用该消息（头像不触发）"
+                                    }
                                 } else {
-                                    "已关闭滑动引用消息"
+                                    "已关闭消息滑动操作"
                                 },
                                 checked = enableSwipeToQuote,
                                 onCheckedChange = { checked ->
@@ -337,8 +349,16 @@ fun SettingsScreen(
                         },
                         {
                             SettingsItemCell(
+                                icon = if (swipeMessageAction == SwipeMessageAction.EDIT) Icons.Default.Edit else Icons.Default.FormatQuote,
+                                title = "滑动动作",
+                                subtitle = swipeMessageAction.label,
+                                onClick = { showSwipeMessageActionDialog = true }
+                            )
+                        },
+                        {
+                            SettingsItemCell(
                                 icon = Icons.Default.SwapHoriz,
-                                title = "滑动引用方向",
+                                title = "消息滑动方向",
                                 subtitle = swipeToQuoteDirection.label,
                                 onClick = { showSwipeToQuoteDirectionDialog = true }
                             )
@@ -749,10 +769,48 @@ fun SettingsScreen(
         )
     }
 
+    if (showSwipeMessageActionDialog) {
+        AlertDialog(
+            onDismissRequest = { showSwipeMessageActionDialog = false },
+            title = { Text("滑动动作") },
+            text = {
+                Column(Modifier.selectableGroup()) {
+                    SwipeMessageAction.entries.forEach { action ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .selectable(
+                                    selected = swipeMessageAction == action,
+                                    role = Role.RadioButton,
+                                    onClick = {
+                                        chatPrefs.edit()
+                                            .putInt("swipe_message_action", action.preferenceValue)
+                                            .apply()
+                                        showSwipeMessageActionDialog = false
+                                    }
+                                )
+                                .padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = swipeMessageAction == action, onClick = null)
+                            Spacer(Modifier.width(12.dp))
+                            Text(action.label)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSwipeMessageActionDialog = false }) {
+                    Text("关闭")
+                }
+            }
+        )
+    }
+
     if (showSwipeToQuoteDirectionDialog) {
         AlertDialog(
             onDismissRequest = { showSwipeToQuoteDirectionDialog = false },
-            title = { Text("滑动引用方向") },
+            title = { Text("消息滑动方向") },
             text = {
                 Column(Modifier.selectableGroup()) {
                     SwipeToQuoteDirection.entries.forEach { direction ->
