@@ -878,16 +878,21 @@ private fun createViewerImageRequest(
         .build()
 }
 
-private fun isTgsUrl(url: String): Boolean {
+internal fun isTgsUrl(url: String): Boolean {
     val clean = url.substringBefore('?').substringBefore('#').lowercase()
     return clean.endsWith(".tgs")
 }
 
-private suspend fun loadTgsAsLottieJson(context: Context, imageUrl: String): String? {
+internal suspend fun loadTgsAsLottieJson(context: Context, imageUrl: String): String? {
     return withContext(Dispatchers.IO) {
+        var connection: java.net.HttpURLConnection? = null
         try {
-            val connection = (URL(imageUrl).openConnection() as java.net.HttpURLConnection).apply {
+            val request = (URL(imageUrl).openConnection() as java.net.HttpURLConnection)
+            connection = request
+            request.apply {
                 instanceFollowRedirects = true
+                connectTimeout = 15_000
+                readTimeout = 15_000
                 if (imageUrl.contains(".jwznb.com")) {
                     setRequestProperty("Referer", "https://myapp.jwznb.com")
                     setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36")
@@ -895,13 +900,17 @@ private suspend fun loadTgsAsLottieJson(context: Context, imageUrl: String): Str
                 connect()
             }
 
-            connection.inputStream.use { input ->
+            request.inputStream.use { input ->
                 GZIPInputStream(input).bufferedReader(Charsets.UTF_8).use { reader ->
                     reader.readText()
                 }
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
+        } finally {
+            connection?.disconnect()
         }
     }
 }

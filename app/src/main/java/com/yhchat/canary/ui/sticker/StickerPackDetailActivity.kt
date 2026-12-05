@@ -77,12 +77,20 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.airbnb.lottie.compose.LottieAnimation
+import com.airbnb.lottie.compose.LottieCompositionSpec
+import com.airbnb.lottie.compose.LottieConstants
+import com.airbnb.lottie.compose.rememberLottieComposition
+import com.yhchat.canary.ui.components.isTgsUrl
+import com.yhchat.canary.ui.components.loadTgsAsLottieJson
 import com.yhchat.canary.data.model.StickerItem
 import com.yhchat.canary.data.model.StickerPackDetailData
 import com.yhchat.canary.ui.components.ImageViewer
@@ -859,12 +867,20 @@ fun StickerItemView(
                     .weight(1f)
                     .fillMaxWidth()
             ) {
-                AsyncImage(
-                    model = imageUrl,
-                    contentDescription = sticker.name,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
-                )
+                if (isTgsUrl(imageUrl)) {
+                    StickerTgsPreview(
+                        imageUrl = imageUrl,
+                        name = sticker.name,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    AsyncImage(
+                        model = imageUrl,
+                        contentDescription = sticker.name,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                }
             }
 
             Text(
@@ -877,6 +893,58 @@ fun StickerItemView(
                     .fillMaxWidth()
                     .padding(4.dp)
             )
+        }
+    }
+}
+
+@Composable
+private fun StickerTgsPreview(
+    imageUrl: String,
+    name: String,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current.applicationContext
+    var lottieJson by remember(imageUrl) { mutableStateOf<String?>(null) }
+    var isLoading by remember(imageUrl) { mutableStateOf(true) }
+
+    LaunchedEffect(imageUrl) {
+        lottieJson = loadTgsAsLottieJson(context, imageUrl)
+        isLoading = false
+    }
+
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        val json = lottieJson
+        when {
+            isLoading -> CircularProgressIndicator(
+                modifier = Modifier.size(24.dp),
+                strokeWidth = 2.dp
+            )
+            json.isNullOrBlank() -> Text(
+                text = "预览加载失败",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            else -> {
+                val result = rememberLottieComposition(LottieCompositionSpec.JsonString(json))
+                when {
+                    result.isFailure -> Text(
+                        text = "预览加载失败",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    result.value != null -> LottieAnimation(
+                        composition = result.value,
+                        iterations = LottieConstants.IterateForever,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                            .semantics { contentDescription = name }
+                    )
+                    else -> CircularProgressIndicator(
+                        modifier = Modifier.size(24.dp),
+                        strokeWidth = 2.dp
+                    )
+                }
+            }
         }
     }
 }
