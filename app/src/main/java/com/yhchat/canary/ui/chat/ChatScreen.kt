@@ -312,6 +312,12 @@ fun ChatScreen(
         "enable_swipe_to_quote",
         true
     )
+    val swipeToQuoteDirectionPreference by rememberIntPreference(
+        "chat_settings",
+        "swipe_to_quote_direction",
+        SwipeToQuoteDirection.BOTH.preferenceValue
+    )
+    val swipeToQuoteDirection = SwipeToQuoteDirection.fromPreference(swipeToQuoteDirectionPreference)
     
     // 处理搜索跳转：当有搜索目标消息ID时，自动跳转到该消息
     LaunchedEffect(searchTargetMsgId, searchTargetMsgSeq) {
@@ -805,6 +811,7 @@ fun ChatScreen(
                             isStreaming = isStreaming,
                             enableContextMenu = enableChatContextMenu,
                             enableSwipeToQuote = enableSwipeToQuote,
+                            swipeToQuoteDirection = swipeToQuoteDirection,
                             onSplitFileClick = { fileUrl, fileName ->
                                 // 点 .splitfiles：拉清单 → 解出分块信息 → 弹窗询问是否下载还原
                                 coroutineScope.launch {

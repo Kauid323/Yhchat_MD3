@@ -15,6 +15,8 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -59,6 +61,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -80,6 +83,8 @@ import com.yhchat.canary.ui.base.CupertinoPredictiveBack
 import com.yhchat.canary.ui.community.BoardDetailActivity
 import com.yhchat.canary.ui.community.PostDetailActivity
 import com.yhchat.canary.ui.components.AvatarFramePrefsKey
+import com.yhchat.canary.ui.chat.ChatComponents.SwipeToQuoteDirection
+import com.yhchat.canary.ui.components.rememberIntPreference
 import com.yhchat.canary.ui.components.rememberBooleanPreference
 import com.yhchat.canary.ui.login.LoginActivity
 import com.yhchat.canary.ui.sticker.StickerPackDetailActivity
@@ -129,6 +134,13 @@ fun SettingsScreen(
         key = "enable_swipe_to_quote",
         defaultValue = true
     )
+    val swipeToQuoteDirectionPreference by rememberIntPreference(
+        preferencesName = "chat_settings",
+        key = "swipe_to_quote_direction",
+        defaultValue = SwipeToQuoteDirection.BOTH.preferenceValue
+    )
+    val swipeToQuoteDirection = SwipeToQuoteDirection.fromPreference(swipeToQuoteDirectionPreference)
+    var showSwipeToQuoteDirectionDialog by remember { mutableStateOf(false) }
 
     // 获取用户信息
     var userEmail by remember { mutableStateOf("") }
@@ -311,7 +323,7 @@ fun SettingsScreen(
                                 icon = Icons.Default.FormatQuote,
                                 title = "滑动引用消息",
                                 subtitle = if (enableSwipeToQuote) {
-                                    "在消息内容区向左或向右滑动即可引用该消息（头像不触发）"
+                                    "在消息内容区${swipeToQuoteDirection.label}即可引用该消息（头像不触发）"
                                 } else {
                                     "已关闭滑动引用消息"
                                 },
@@ -321,6 +333,14 @@ fun SettingsScreen(
                                         .putBoolean("enable_swipe_to_quote", checked)
                                         .apply()
                                 }
+                            )
+                        },
+                        {
+                            SettingsItemCell(
+                                icon = Icons.Default.SwapHoriz,
+                                title = "滑动引用方向",
+                                subtitle = swipeToQuoteDirection.label,
+                                onClick = { showSwipeToQuoteDirectionDialog = true }
                             )
                         }
                     )
@@ -724,6 +744,47 @@ fun SettingsScreen(
                             }
                         }
                     }
+                }
+            }
+        )
+    }
+
+    if (showSwipeToQuoteDirectionDialog) {
+        AlertDialog(
+            onDismissRequest = { showSwipeToQuoteDirectionDialog = false },
+            title = { Text("滑动引用方向") },
+            text = {
+                Column(Modifier.selectableGroup()) {
+                    SwipeToQuoteDirection.entries.forEach { direction ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .selectable(
+                                    selected = swipeToQuoteDirection == direction,
+                                    role = Role.RadioButton,
+                                    onClick = {
+                                        chatPrefs.edit()
+                                            .putInt("swipe_to_quote_direction", direction.preferenceValue)
+                                            .apply()
+                                        showSwipeToQuoteDirectionDialog = false
+                                    }
+                                )
+                                .padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = swipeToQuoteDirection == direction,
+                                onClick = null
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(direction.label)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSwipeToQuoteDirectionDialog = false }) {
+                    Text("关闭")
                 }
             }
         )

@@ -16,7 +16,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,6 +54,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -93,6 +93,23 @@ import java.util.Locale
 /** 折叠预览时最多解析的原始 HTML 字符数（只用于展示开头部分）。 */
 private const val HTML_COLLAPSED_PREVIEW_RAW_LIMIT = 8_000
 
+enum class SwipeToQuoteDirection(val preferenceValue: Int, val label: String) {
+    BOTH(0, "左右滑"),
+    LEFT(1, "仅左滑"),
+    RIGHT(2, "仅右滑");
+
+    fun allows(deltaX: Float): Boolean = when (this) {
+        BOTH -> true
+        LEFT -> deltaX < 0f
+        RIGHT -> deltaX > 0f
+    }
+
+    companion object {
+        fun fromPreference(value: Int): SwipeToQuoteDirection =
+            entries.firstOrNull { it.preferenceValue == value } ?: BOTH
+    }
+}
+
 /**
  * 消息项
  */
@@ -128,6 +145,7 @@ fun MessageItem(
     enableContextMenu: Boolean = true,
     /** 是否启用滑动引用（可在设置中关闭） */
     enableSwipeToQuote: Boolean = true,
+    swipeToQuoteDirection: SwipeToQuoteDirection = SwipeToQuoteDirection.BOTH,
     /** 点击 .splitfiles 分块清单文件的回调 */
     onSplitFileClick: (String, String) -> Unit = { _, _ -> }
 ) {
@@ -292,8 +310,8 @@ fun MessageItem(
     val swipeOffsetX = remember(message.msgId) { Animatable(0f) }
     // 引用动作回调需要始终指向最新的一次重组，避免手势 detector 捕获过期 lambda。
     val currentQuoteMessage by rememberUpdatedState(quoteMessage)
-    // message.msgId 变化时（列表复用）复位位移，避免残留偏移。
-    LaunchedEffect(message.msgId) {
+    // Reset when the gesture is disabled or its direction changes, too.
+    LaunchedEffect(message.msgId, isMultiSelectMode, enableSwipeToQuote, swipeToQuoteDirection) {
         if (swipeOffsetX.value != 0f) swipeOffsetX.snapTo(0f)
     }
 
@@ -396,28 +414,58 @@ fun MessageItem(
                 )
                 // 滑动引用：手势只落在消息内容区（昵称/气泡/时间），头像不触发。
                 // 位移由整行 Row 的 graphicsLayer 统一处理；纵向滚动交给列表。
-                .pointerInput(message.msgId, isMultiSelectMode, enableSwipeToQuote) {
+                .pointerInput(message.msgId, isMultiSelectMode, enableSwipeToQuote, swipeToQuoteDirection) {
                     if (isMultiSelectMode || !enableSwipeToQuote) return@pointerInput
-                    detectHorizontalDragGestures(
-                        onHorizontalDrag = { change, dragAmount ->
-                            // 左右滑均可引用，限制最大位移。
-                            val candidate = (swipeOffsetX.value + dragAmount).coerceIn(-swipeRevealPx, swipeRevealPx)
-                            if (candidate != swipeOffsetX.value) change.consume()
-                            coroutineScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-                                swipeOffsetX.snapTo(candidate)
+                    awaitEachGesture {
+                        // Observe after child scroll/selection handlers. A code block owns
+                        // its entire drag, including at its horizontal scroll boundaries.
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
+                        var totalX = 0f
+                        var totalY = 0f
+                        var dragging = false
+                        var released = false
+                        var dragOffset = 0f
+                        val minOffset = if (swipeToQuoteDirection == SwipeToQuoteDirection.RIGHT) 0f else -swipeRevealPx
+                        val maxOffset = if (swipeToQuoteDirection == SwipeToQuoteDirection.LEFT) 0f else swipeRevealPx
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Final)
+                                if (event.changes.size != 1) break
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    released = !change.isConsumed
+                                    break
+                                }
+                                if (change.isConsumed) break
+                                val delta = change.position - change.previousPosition
+                                if (!dragging) {
+                                    totalX += delta.x
+                                    totalY += delta.y
+                                    if (kotlin.math.abs(totalY) > viewConfiguration.touchSlop) break
+                                    if (kotlin.math.abs(totalX) <= viewConfiguration.touchSlop) continue
+                                    // Reject the whole gesture before consuming a disabled direction.
+                                    if (!swipeToQuoteDirection.allows(totalX)) break
+                                    dragging = true
+                                    dragOffset = (totalX - kotlin.math.sign(totalX) * viewConfiguration.touchSlop)
+                                        .coerceIn(minOffset, maxOffset)
+                                } else {
+                                    dragOffset = (dragOffset + delta.x).coerceIn(minOffset, maxOffset)
+                                }
+                                change.consume()
+                                coroutineScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                                    swipeOffsetX.snapTo(dragOffset)
+                                }
                             }
-                        },
-                        onDragEnd = {
-                            coroutineScope.launch {
-                                val triggered = kotlin.math.abs(swipeOffsetX.value) >= swipeTriggerPx
-                                swipeOffsetX.animateTo(0f, tween(180))
-                                if (triggered) currentQuoteMessage()
+                        } finally {
+                            if (dragging) {
+                                val triggered = released && kotlin.math.abs(dragOffset) >= swipeTriggerPx
+                                coroutineScope.launch {
+                                    swipeOffsetX.animateTo(0f, tween(180))
+                                    if (triggered) currentQuoteMessage()
+                                }
                             }
-                        },
-                        onDragCancel = {
-                            coroutineScope.launch { swipeOffsetX.animateTo(0f, tween(180)) }
                         }
-                    )
+                    }
                 },
             horizontalAlignment = if (isMyMessage) Alignment.End else Alignment.Start
         ) {
@@ -1016,6 +1064,7 @@ fun AnimatedMessageItem(
     enableContextMenu: Boolean = true,
     /** 是否启用滑动引用（可在设置中关闭） */
     enableSwipeToQuote: Boolean = true,
+    swipeToQuoteDirection: SwipeToQuoteDirection = SwipeToQuoteDirection.BOTH,
     /** 点击 .splitfiles 分块清单文件的回调 */
     onSplitFileClick: (String, String) -> Unit = { _, _ -> }
 ) {
@@ -1084,6 +1133,7 @@ fun AnimatedMessageItem(
                     isStreaming = isStreaming,
                     enableContextMenu = enableContextMenu,
                     enableSwipeToQuote = enableSwipeToQuote,
+                    swipeToQuoteDirection = swipeToQuoteDirection,
                     onSplitFileClick = onSplitFileClick,
                 )
             }

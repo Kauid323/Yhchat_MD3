@@ -159,6 +159,25 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
         )
     )
 
+    add(
+        SettingsEntry(
+            title = "滑动引用消息",
+            section = SettingsSection.Interface,
+            page = null,
+            keywords = listOf("滑动", "引用", "回复", "swipe", "quote"),
+            scrollKey = SettingsSection.Interface
+        )
+    )
+    add(
+        SettingsEntry(
+            title = "滑动引用方向",
+            section = SettingsSection.Interface,
+            page = null,
+            keywords = listOf("方向", "仅左滑", "仅右滑", "左右滑", "滑动回复", "swipe"),
+            scrollKey = SettingsSection.Interface
+        )
+    )
+
     // ==================== 一级页：账户 ====================
     add(
         SettingsEntry(
