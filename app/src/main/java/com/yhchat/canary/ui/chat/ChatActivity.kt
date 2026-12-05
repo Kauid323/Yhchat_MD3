@@ -265,8 +265,7 @@ class ChatActivity : BaseActivity() {
                 putExtra("chatName", chatName)
                 putExtra("searchTargetMsgId", targetMsgId)
                 targetMsgSeq?.let { putExtra("searchTargetMsgSeq", it) }
-                // 添加标志以确保Activity正确启动
-                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                // 在搜索页面上方新建聊天页，返回时保留搜索条件、结果及滚动位置。
             }
             context.startActivity(intent)
         }
