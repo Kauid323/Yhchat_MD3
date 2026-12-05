@@ -28,7 +28,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.yhchat.canary.BuildConfig
 import com.yhchat.canary.ui.base.BaseActivity
 import com.yhchat.canary.ui.community.PostDetailActivity
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
@@ -95,9 +94,6 @@ private fun PluginManagerScreen(onBack: () -> Unit) {
                 val file = PluginManager.copyImport(app, uri)
                 try {
                     val manifest = PluginManager.inspect(file)
-                    require(manifest.minVersion <= BuildConfig.VERSION_CODE) {
-                        "需要应用版本 ${manifest.minVersion}，当前 ${BuildConfig.VERSION_CODE}，无法安装"
-                    }
                     main.post {
                         if (alive.get()) pending = PendingPluginImport(file, manifest) else file.delete()
                         importing = false
@@ -242,7 +238,7 @@ private fun PluginManagerScreen(onBack: () -> Unit) {
                             Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Default.Info, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
                                 Spacer(Modifier.width(8.dp))
-                                Text("要求应用版本 ≥ ${manifest.minVersion}（当前 ${BuildConfig.VERSION_CODE}）", style = MaterialTheme.typography.bodySmall)
+                                Text("声明的最低应用版本：${manifest.minVersion}（仅供参考，不限制安装）", style = MaterialTheme.typography.bodySmall)
                             }
                         }
                     }

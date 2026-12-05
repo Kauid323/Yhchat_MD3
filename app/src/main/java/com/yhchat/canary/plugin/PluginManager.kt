@@ -2,7 +2,6 @@ package com.yhchat.canary.plugin
 
 import android.content.Context
 import android.net.Uri
-import com.yhchat.canary.BuildConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
@@ -84,9 +83,6 @@ object PluginManager {
 
     fun install(context: Context, zipFile: File): Result<Unit> = runCatching {
         val manifest = inspect(zipFile)
-        require(manifest.minVersion <= 0 || BuildConfig.VERSION_CODE >= manifest.minVersion) {
-            "需要应用版本 ${manifest.minVersion}，当前 ${BuildConfig.VERSION_CODE}"
-        }
         val root = File(context.filesDir, "lua_plugins").apply { mkdirs() }.canonicalFile
         val destination = File(root, manifest.id)
         val stage = File(root, ".install-${UUID.randomUUID()}").apply { mkdirs() }

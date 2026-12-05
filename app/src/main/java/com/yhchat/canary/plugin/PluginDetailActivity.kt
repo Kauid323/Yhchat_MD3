@@ -166,7 +166,7 @@ internal fun PluginDetailScreen(manifest: PluginManifest, onDismiss: () -> Unit)
                         item { PluginDetailRow("作者", manifest.author?.takeIf { it.isNotBlank() } ?: "未提供") }
                         item { PluginDetailRow("状态", if (manifest.enabled) "已启用" else "已停用") }
                         item { PluginDetailRow("占用空间", sizeText) }
-                        item { PluginDetailRow("最低应用版本", if (manifest.minVersion > 0) manifest.minVersion.toString() else "未限制") }
+                        item { PluginDetailRow("最低应用版本", if (manifest.minVersion > 0) "${manifest.minVersion}（仅供参考，不限制安装）" else "未限制") }
                         item { PluginDetailRow("描述", manifest.description?.takeIf { it.isNotBlank() } ?: "暂无描述") }
                     }
                     1 -> {
