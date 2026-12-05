@@ -156,7 +156,9 @@ class ChatViewModel @Inject constructor(
                 config = PagingConfig(
                     pageSize = DEFAULT_MSG_COUNT,
                     initialLoadSize = DEFAULT_MSG_COUNT,
-                    prefetchDistance = 0,
+                    // Paging requires a positive distance when placeholders are disabled.
+                    // ChatScreen requests append at 80%; keep edge prefetch minimal.
+                    prefetchDistance = 1,
                     enablePlaceholders = false,
                     maxSize = DEFAULT_MSG_COUNT * 5
                 ),
