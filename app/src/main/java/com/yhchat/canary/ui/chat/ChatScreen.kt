@@ -538,17 +538,20 @@ fun ChatScreen(
             if (loadedCount > 0 && firstVisibleIndex < thresholdIndex) {
                 lastAutoAppendWindowKey = null
             }
+            // Paging can refresh before this composition's captured snapshot is replaced.
+            // Calculate the hint from the live presenter, never from the old window.
+            val latestPagingSnapshot = pagingItems.itemSnapshotList
             if (
                 isScrolling &&
                 loadedCount > 0 &&
                 firstVisibleIndex >= thresholdIndex &&
-                currentPagingSnapshot.isNotEmpty() &&
+                latestPagingSnapshot.size > 0 &&
                 canAppend &&
                 lastAutoAppendWindowKey != pagingWindowKey
             ) {
                 lastAutoAppendWindowKey = pagingWindowKey
                 // get(index) emits a viewport hint; touching the final loaded item requests append.
-                pagingItems[currentPagingSnapshot.lastIndex]
+                pagingItems[latestPagingSnapshot.size - 1]
             }
         }
     }
@@ -791,7 +794,17 @@ fun ChatScreen(
                         contentType = { index -> reversedMessages[index].contentType }
                     ) { index ->
                         val entry = renderedMessageEntries[index]
-                        entry.pagingIndex?.let { pagingItems[it] }
+                        entry.pagingIndex?.let { pagingIndex ->
+                            // Retained rows may belong to the previous Paging generation.
+                            // Only hint an index that still represents this message.
+                            val latestSnapshot = pagingItems.itemSnapshotList
+                            if (pagingIndex in 0 until latestSnapshot.size &&
+                                latestSnapshot[pagingIndex]?.let { buildStableMessageIdentity(it) } ==
+                                buildStableMessageIdentity(entry.message)
+                            ) {
+                                pagingItems[pagingIndex]
+                            }
+                        }
                         val message = entry.message
                         // 获取发送者的权限等级（仅群聊）
                         val memberPermission = uiState.groupMembers[message.sender.chatId]?.permissionLevel
