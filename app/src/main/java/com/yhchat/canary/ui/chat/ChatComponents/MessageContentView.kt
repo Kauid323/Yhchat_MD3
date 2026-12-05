@@ -99,6 +99,8 @@ import kotlinx.coroutines.withContext
  */
 private val ImageThumbWidth = 70.dp
 private val ImageThumbHeight = 120.dp
+private val MUREXIDE_MARKDOWN_IMAGE_PATTERN = Regex("""!\[[^\]]*]\(forMX_[^)]+\)""")
+private const val MUREXIDE_REPLACEMENT_MARKDOWN = "该消息是Murexide加密消息，请[点此处](https://github.com/murexide-project/Murexide)下载Murexide客户端查看"
 
 /**
  * 消息内容视图
@@ -575,7 +577,13 @@ fun MessageContentView(
             3 -> {
                 // Markdown消息
                 content.text?.let { markdownText ->
-                    if (showMarkdownRawText) {
+                    val isMurexideEncrypted = MUREXIDE_MARKDOWN_IMAGE_PATTERN.containsMatchIn(markdownText)
+                    val renderedMarkdownText = if (isMurexideEncrypted) {
+                        MUREXIDE_REPLACEMENT_MARKDOWN
+                    } else {
+                        markdownText
+                    }
+                    if (showMarkdownRawText && !isMurexideEncrypted) {
                         // 显示Markdown原文 - 使用MessageSelectionContainer
                         MessageSelectionContainer(
                             onQuote = { onQuote(message.msgId, markdownText) },
@@ -619,7 +627,7 @@ fun MessageContentView(
                             }
                         ) {
                             MarkdownText(
-                                markdown = markdownText,
+                                markdown = renderedMarkdownText,
                                 textColor = if (isMyMessage) {
                                     MaterialTheme.colorScheme.onPrimaryContainer
                                 } else {
