@@ -8,9 +8,7 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.expandVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -49,6 +47,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -1020,88 +1019,23 @@ fun AnimatedMessageItem(
     /** 点击 .splitfiles 分块清单文件的回调 */
     onSplitFileClick: (String, String) -> Unit = { _, _ -> }
 ) {
-    val isNewMessage = remember(message.msgId) {
-        System.currentTimeMillis() - message.sendTime < 2000
-    }
-
-    val isVisible = if (isNewMessage) {
-        val visibilityState = remember(message.msgId) { mutableStateOf(!enableAnimations) }
-        LaunchedEffect(message.msgId) {
-            visibilityState.value = true
-        }
-        visibilityState.value
-    } else {
-        true
-    }
-
-    if (!enableAnimations || !isNewMessage) {
-        AnimatedVisibility(
-            visible = true,
-            enter = EnterTransition.None,
-            exit = ExitTransition.None,
-            modifier = modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(if (isMultiSelectMode) Modifier.combinedClickable(onClick = { onSelectionToggle?.invoke(message.msgId) }) else Modifier),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (isMultiSelectMode) {
-                    Checkbox(
-                        checked = isSelected,
-                        onCheckedChange = { onSelectionToggle?.invoke(message.msgId) },
-                        modifier = Modifier
-                            .padding(start = 4.dp, end = 4.dp)
-                            .size(36.dp)
-                    )
-                }
-
-                Box(modifier = if (isMultiSelectMode) Modifier.weight(1f) else Modifier.fillMaxWidth()) {
-                    MessageItem(
-                        message = message,
-                        isMyMessage = isMyMessage,
-                        conversationChatType = conversationChatType,
-                        modifier = Modifier.fillMaxWidth(),
-                        isHighlighted = isHighlighted,
-                        isMultiSelectMode = isMultiSelectMode,
-                        onSelectionToggle = { onSelectionToggle?.invoke(message.msgId) },
-                        onMultiSelect = onMultiSelect,
-                        onImageClick = onImageClick,
-                        onAvatarClick = onAvatarClick,
-                        onAvatarLongClick = onAvatarLongClick,
-                        onAddExpression = onAddExpression,
-                        onQuote = onQuote,
-                        onForward = onForward,
-                        onRecall = onRecall,
-                        onEdit = onEdit,
-                        onBlockUser = onBlockUser,
-                        onSpeechToText = onSpeechToText,
-                        onPlusOne = onPlusOne,
-                        onQuoteMessageClick = onQuoteMessageClick,
-                        memberPermission = memberPermission,
-                        groupOwnerId = groupOwnerId,
-                        groupAdminIds = groupAdminIds,
-                        isCollapsed = isCollapsed,
-                        onToggleCollapse = onToggleCollapse,
-                        isStreaming = isStreaming,
-                        enableContextMenu = enableContextMenu,
-                        enableSwipeToQuote = enableSwipeToQuote,
-                        onSplitFileClick = onSplitFileClick,
-                    )
-                }
-            }
-        }
-        return
+    // Save the consumed entrance with the keyed lazy item so scrolling back to it
+    // cannot replay the insertion. The list decides which arrivals are new.
+    val animateInsertion = remember(message.msgId) { enableAnimations }
+    var isVisible by rememberSaveable(message.msgId) { mutableStateOf(!animateInsertion) }
+    LaunchedEffect(message.msgId) {
+        isVisible = true
     }
 
     AnimatedVisibility(
         visible = isVisible,
-        enter = slideInVertically(
-            initialOffsetY = { fullHeight -> fullHeight / 2 },
+        // Grow the actual measured row from its bottom edge. In the reversed
+        // list this moves older messages up continuously as room is created.
+        enter = if (animateInsertion) expandVertically(
+            expandFrom = Alignment.Bottom,
             animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing)
-        ),
-        exit = shrinkVertically() + fadeOut(),
+        ) else EnterTransition.None,
+        exit = ExitTransition.None,
         modifier = modifier.fillMaxWidth()
     ) {
         Row(

@@ -154,6 +154,16 @@ fun ChatScreen(
     val messageItemKeys = remember(reversedMessages) {
         buildMessageItemKeys(reversedMessages)
     }
+    // Animate only live messages newly inserted ahead of the existing window.
+    // History loads, refreshes and reopening a chat must not replay insertion.
+    val seenMessageKeys = remember(chatId, chatType) { messageItemKeys.toMutableSet() }
+    val insertingMessageKeys = remember(chatId, chatType, messageItemKeys) {
+        val liveMessageIds = liveMessages.mapTo(mutableSetOf()) { it.msgId }
+        messageItemKeys.takeWhile { it !in seenMessageKeys }
+            .filterIndexed { index, _ -> reversedMessages[index].msgId in liveMessageIds }
+            .toSet()
+    }
+    SideEffect { seenMessageKeys.addAll(messageItemKeys) }
     val messageListIdentity = remember(messageItemKeys) {
         buildMessageListIdentity(messageItemKeys)
     }
@@ -786,7 +796,9 @@ fun ChatScreen(
                             isMyMessage = isMyMessage,
                             conversationChatType = chatType,
                             modifier = itemModifier,
-                            enableAnimations = enableAnimations,
+                            enableAnimations = enableAnimations &&
+                                shouldStickToBottom &&
+                                messageItemKeys[index] in insertingMessageKeys,
                             isHighlighted = message.msgId == highlightedMessageId,
                             isMultiSelectMode = isMultiSelectMode,
                             isSelected = selectedMessageIds.contains(message.msgId),
