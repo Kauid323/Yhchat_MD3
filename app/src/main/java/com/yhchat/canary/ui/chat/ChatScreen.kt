@@ -118,10 +118,14 @@ fun ChatScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val liveRoomsState by liveRoomsViewModel.uiState.collectAsStateWithLifecycle()
     val pagingItems = viewModel.pagedMessages.collectAsLazyPagingItems()
-    val pagingSnapshot = pagingItems.itemSnapshotList.items
+    val pagingSnapshot: List<ChatMessage> = pagingItems.itemSnapshotList.items
     val liveMessages = viewModel.messages.toList()
     val deletedMessageIds = viewModel.deletedMessageIds.toSet()
-    val renderedMessageEntries = remember(pagingSnapshot, liveMessages, deletedMessageIds) {
+    val renderedMessageEntries: List<RenderedChatMessage> = remember(
+        pagingSnapshot,
+        liveMessages,
+        deletedMessageIds
+    ) {
         mergePagedAndLiveMessages(pagingSnapshot, liveMessages, deletedMessageIds)
     }
     val reversedMessages = remember(renderedMessageEntries) {
@@ -179,9 +183,11 @@ fun ChatScreen(
     }
     var currentImageGallery by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     var currentImageIndex by rememberSaveable { mutableStateOf(0) }
+    var galleryMessageId by rememberSaveable(chatId, chatType) { mutableStateOf<String?>(null) }
     val chatImageGallery by remember(messages) {
         derivedStateOf { buildChatImageGallery(messages) }
     }
+    val liveEnabled = BuildConfig.WITH_LIVE && chatType == 2
     var showLiveRoomsSheet by rememberSaveable(chatId) { mutableStateOf(false) }
     
     // 滚动到底部按钮状态
@@ -1102,7 +1108,8 @@ fun ChatScreen(
                                 onClick = { pagingItems.retry() },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("消息加载失败，点击重试：${refreshError.error.message ?: \"未知错误\"}")
+                                val refreshErrorMessage = refreshError.error.message ?: "未知错误"
+                                Text("消息加载失败，点击重试：$refreshErrorMessage")
                             }
                         }
                     }
