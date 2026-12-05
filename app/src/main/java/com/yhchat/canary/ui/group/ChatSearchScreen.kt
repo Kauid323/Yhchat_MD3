@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -29,6 +30,8 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material.icons.filled.VoiceChat
@@ -36,6 +39,9 @@ import androidx.compose.material.icons.filled.Web
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -84,13 +90,16 @@ fun ChatSearchScreen(
     onNavigateToChat: (String, Int, String, String, Long?) -> Unit = { _, _, _, _, _ -> } // (chatId, chatType, chatName, msgId, msgSeq) -> Unit
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    var searchQuery by remember { mutableStateOf("") }
-    
-    // 防抖搜索
-    LaunchedEffect(searchQuery) {
-        viewModel.updateSearchQuery(searchQuery) // 立即更新搜索词状态
-        if (searchQuery.isNotBlank()) {
-            delay(500) // 500ms防抖
+    val searchQuery = state.searchQuery
+    var typeMenuExpanded by remember { mutableStateOf(false) }
+    val messageTypes = remember {
+        listOf("all" to "全部类型") + (1..11).map { it.toString() to getMessageTypeName(it.toString()) }
+    }
+
+    // 搜索词或类型改变时重新搜索；旧请求由 ViewModel 立即取消。
+    LaunchedEffect(searchQuery, state.messageType) {
+        if (searchQuery.isNotBlank() || state.messageType != "all") {
+            delay(500)
             viewModel.searchMessages(chatId, chatType, searchQuery)
         }
     }
@@ -132,7 +141,7 @@ fun ChatSearchScreen(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { 
-                    searchQuery = it
+                    viewModel.updateSearchQuery(it)
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -148,7 +157,7 @@ fun ChatSearchScreen(
                     if (searchQuery.isNotEmpty()) {
                         IconButton(
                             onClick = { 
-                                searchQuery = ""
+                                viewModel.updateSearchQuery("")
                             }
                         ) {
                             Icon(
@@ -162,6 +171,34 @@ fun ChatSearchScreen(
             )
         }
         
+        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+            OutlinedButton(onClick = { typeMenuExpanded = true }) {
+                Text(messageTypes.firstOrNull { it.first == state.messageType }?.second ?: "全部类型")
+                Spacer(Modifier.width(4.dp))
+                Icon(Icons.Default.KeyboardArrowDown, contentDescription = "选择消息类型")
+            }
+            DropdownMenu(
+                expanded = typeMenuExpanded,
+                onDismissRequest = { typeMenuExpanded = false },
+                modifier = Modifier.heightIn(max = 360.dp)
+            ) {
+                messageTypes.forEach { (type, name) ->
+                    DropdownMenuItem(
+                        text = { Text(name) },
+                        trailingIcon = {
+                            if (state.messageType == type) {
+                                Icon(Icons.Default.Check, contentDescription = "已选中")
+                            }
+                        },
+                        onClick = {
+                            typeMenuExpanded = false
+                            viewModel.updateMessageType(type)
+                        }
+                    )
+                }
+            }
+        }
+
         // 搜索结果
         Box(
             modifier = Modifier
@@ -211,7 +248,7 @@ fun ChatSearchScreen(
                             Button(
                                 onClick = { 
                                     viewModel.clearError()
-                                    if (searchQuery.isNotBlank()) {
+                                    if (searchQuery.isNotBlank() || state.messageType != "all") {
                                         viewModel.searchMessages(chatId, chatType, searchQuery)
                                     }
                                 }
@@ -222,7 +259,7 @@ fun ChatSearchScreen(
                     }
                 }
                 
-                searchQuery.isBlank() -> {
+                searchQuery.isBlank() && state.messageType == "all" -> {
                     Box(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center

@@ -9,6 +9,9 @@ import com.yhchat.canary.data.model.ChatSearchMessage
 import com.yhchat.canary.data.repository.MessageRepository
 import com.yhchat.canary.data.repository.TokenRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,6 +27,7 @@ data class ChatSearchState(
     val searchResults: List<ChatMessage> = emptyList(),
     val error: String? = null,
     val searchQuery: String = "",
+    val messageType: String = "all",
     val isLoadingMore: Boolean = false,
     val hasMoreResults: Boolean = true,
     val currentPage: Int = 0,
@@ -46,13 +50,31 @@ class ChatSearchViewModel @Inject constructor(
         private const val TAG = "ChatSearchViewModel"
     }
     
+    private var searchJob: Job? = null
+
     fun updateSearchQuery(query: String) {
-        _state.value = _state.value.copy(searchQuery = query)
+        if (query == _state.value.searchQuery) return
+        resetSearch(query, _state.value.messageType)
+    }
+
+    fun updateMessageType(type: String) {
+        if (type == _state.value.messageType) return
+        resetSearch(_state.value.searchQuery, type)
+    }
+
+    private fun resetSearch(query: String, type: String) {
+        searchJob?.cancel()
+        _state.value = ChatSearchState(
+            searchQuery = query,
+            messageType = type,
+            isLoading = query.isNotBlank() || type != "all"
+        )
     }
     
     fun searchMessages(chatId: String, chatType: Int, query: String, isLoadMore: Boolean = false) {
         
-        if (query.isBlank()) {
+        val messageType = _state.value.messageType
+        if (query.isBlank() && messageType == "all") {
             _state.value = _state.value.copy(
                 searchResults = emptyList(),
                 currentPage = 0,
@@ -62,12 +84,15 @@ class ChatSearchViewModel @Inject constructor(
             return
         }
         
-        viewModelScope.launch {
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
             if (isLoadMore) {
                 _state.value = _state.value.copy(isLoadingMore = true)
             } else {
                 _state.value = _state.value.copy(
-                    isLoading = true, 
+                    isLoading = true,
+                    isLoadingMore = false,
+                    searchResults = emptyList(),
                     error = null,
                     currentPage = 0,
                     hasMoreResults = true,
@@ -107,7 +132,7 @@ class ChatSearchViewModel @Inject constructor(
                     put("chat_type", chatType)
 
                     // other fields
-                    put("type", "all")
+                    put("type", messageType)
                     put("size", pageSize)
                     put("time", timestamp)
                     put("direction", 1)
@@ -116,6 +141,7 @@ class ChatSearchViewModel @Inject constructor(
                 val requestBody = json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
 
                 val response = apiService.searchChatMessagesRaw(token, requestBody)
+                ensureActive()
                 
                 if (response.isSuccessful) {
                     val body = response.body()
@@ -194,6 +220,8 @@ class ChatSearchViewModel @Inject constructor(
                         error = "网络请求失败: ${response.code()}"
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(TAG, "searchMessages: exception occurred", e)
                 _state.value = _state.value.copy(
@@ -206,7 +234,7 @@ class ChatSearchViewModel @Inject constructor(
     }
     
     fun loadMoreResults(chatId: String, chatType: Int, query: String) {
-        if (_state.value.isLoadingMore || !_state.value.hasMoreResults) {
+        if (_state.value.isLoading || _state.value.isLoadingMore || !_state.value.hasMoreResults) {
             return
         }
         // 使用当前保存的搜索词，而不是传入的参数
