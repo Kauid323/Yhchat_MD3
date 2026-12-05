@@ -75,6 +75,7 @@ import com.yhchat.canary.data.model.GroupDetail
 import com.yhchat.canary.data.model.GroupMemberInfo
 import com.yhchat.canary.data.repository.CacheRepository
 import com.yhchat.canary.ui.components.ImageUtils
+import com.yhchat.canary.ui.components.LinkText
 import com.yhchat.canary.ui.components.TopBarActionButton
 import com.yhchat.canary.ui.settings.SettingsCustomItem
 import com.yhchat.canary.ui.settings.SettingsGroup
@@ -432,10 +433,11 @@ private fun GroupInfoContent(
                                     }
                                     Spacer(modifier = Modifier.height(10.dp))
                                     SelectionContainer {
-                                        Text(
+                                        LinkText(
                                             text = groupInfo.introduction,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurface
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
                                         )
                                     }
                                 }

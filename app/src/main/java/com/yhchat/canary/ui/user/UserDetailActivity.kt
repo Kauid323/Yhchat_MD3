@@ -117,6 +117,7 @@ import coil.request.ImageRequest
 import com.yhchat.canary.data.model.MedalInfo
 import com.yhchat.canary.data.model.RemarkExtraEntry
 import com.yhchat.canary.data.model.RemarkInfo
+import com.yhchat.canary.ui.components.LinkText
 import com.yhchat.canary.data.model.UserDetail
 import com.yhchat.canary.ui.base.BaseActivity
 import com.yhchat.canary.ui.chat.ChatActivity
@@ -862,7 +863,7 @@ fun UserDetailContent(
 ) {
     val context = LocalContext.current
 
-    val tabs = remember { listOf("创建的分区", "表情包", "备注与资料") }
+    val tabs = remember { listOf("备注与资料", "表情包", "创建的板块") }
     // 切换用户时回到第一个标签，旋转屏幕时仍恢复当前标签。
     var selectedTab by rememberSaveable(userDetail.id) { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
@@ -892,11 +893,11 @@ fun UserDetailContent(
         }
 
         stickyHeader(key = "tabs") {
-            val icons = listOf(Icons.Default.Dashboard, Icons.Default.EmojiEmotions, Icons.Default.Person)
+            val icons = listOf(Icons.Default.Person, Icons.Default.EmojiEmotions, Icons.Default.Dashboard)
             val counts = listOf(
-                if (isLoadingBoards) "…" else createdBoards.size.toString(),
+                null,
                 if (isLoadingStickerPacks) "…" else createdStickerPacks.size.toString(),
-                null
+                if (isLoadingBoards) "…" else createdBoards.size.toString()
             )
             // 保留原生 Tab 的选中语义，用色面和形状区分当前内容。
             Row(
@@ -962,7 +963,7 @@ fun UserDetailContent(
         }
 
         when (selectedTab) {
-            0 -> boardsTab(
+            2 -> boardsTab(
                 boards = createdBoards,
                 isLoading = isLoadingBoards,
                 onBoardClick = { board ->
@@ -1002,7 +1003,7 @@ private fun LazyListScope.boardsTab(
 ) {
     when {
         isLoading -> item(key = "boards_loading") { ProfileTabLoading() }
-        boards.isEmpty() -> item(key = "boards_empty") { EmptyTabHint("还没有创建任何分区") }
+        boards.isEmpty() -> item(key = "boards_empty") { EmptyTabHint("还没有创建任何板块") }
         else -> itemsIndexed(boards, key = { _, board -> "board_${board.id}" }) { index, board ->
             Box(Modifier.padding(horizontal = 16.dp, vertical = 1.dp)) {
                 ListRow(
@@ -1130,7 +1131,7 @@ private fun ProfileAndRemarkTab(
                 color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
                 Column {
-                    if (profile.introduction.isNotBlank()) ProfileDetailRow("简介", profile.introduction)
+                    if (profile.introduction.isNotBlank()) ProfileDetailRow("简介", profile.introduction, linkify = true)
                     if (profile.lastActiveTime.isNotBlank()) ProfileDetailRow("上次活跃", profile.lastActiveTime)
                     ProfileDetailRow("性别", when (profile.gender) {
                         1 -> "男"
@@ -1153,7 +1154,12 @@ private fun ProfileAndRemarkTab(
 
 /** 标签与值上下排列，给长简介留足宽度；可编辑的行明确显示编辑入口。 */
 @Composable
-private fun ProfileDetailRow(label: String, value: String, onClick: (() -> Unit)? = null) {
+private fun ProfileDetailRow(
+    label: String,
+    value: String,
+    onClick: (() -> Unit)? = null,
+    linkify: Boolean = false
+) {
     val interactionModifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
     Row(
         modifier = Modifier
@@ -1166,7 +1172,14 @@ private fun ProfileDetailRow(label: String, value: String, onClick: (() -> Unit)
     ) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(value, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+            if (linkify) {
+                LinkText(
+                    text = value,
+                    style = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface)
+                )
+            } else {
+                Text(value, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+            }
         }
         if (onClick != null) {
             Icon(
