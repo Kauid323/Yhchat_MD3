@@ -128,6 +128,12 @@
         <activity android:name=".plugin.PluginDetailActivity" android:exported="false" android:label="插件详情" />
         <activity android:name=".plugin.PluginFunctionActivity" android:exported="false" android:label="插件页面" />
 
+        <activity
+            android:name=".ui.settings.AvatarFrameSettingsActivity"
+            android:exported="false"
+            android:label="头像框设置"
+            android:theme="@style/Theme.YhchatCanary" />
+
         <!-- 本地 API 管理页 -->
         <activity
             android:name=".ui.settings.LocalApiActivity"

@@ -1,81 +1,75 @@
 package com.yhchat.canary.ui.components
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
-import com.yhchat.canary.R
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import com.yhchat.canary.data.local.AvatarFrameStore
+import java.io.File
 
-/**
- * 头像框开关的 prefs 键。
- *
- * 放在这里而不是设置页里：写入方（设置页）和读取方（聊天头像）
- * 必须用同一个字符串，写错一个字符就变成「开关能拨但界面没反应」，
- * 而这种错不会报编译错误，只能靠人工对比字符串才能发现。
- *
- * 从 components 层导出、让 settings 层去 import，方向是对的 ——
- * 组件不应该反过来依赖某个具体页面。
- */
+/** 与历史设置保持兼容；没有导入并选中资源时只显示头像。 */
 const val AvatarFramePrefsKey = "show_avatar_frame"
 
-/**
- * 头像外面的装饰框。
- *
- * 做法是把一张 PNG 叠在头像上面：PNG 中心是透明的圆，四周是装饰
- * （猫头、麦穗、枫叶之类）。头像画在下面，框盖上去就只露出装饰部分。
- *
- * 尺寸关系是这个组件唯一的难点：
- *
- *   头像直径 : 框内圆直径 = 1 : 0.57
- *
- * 素材是 512×512，其中内圈直径约占 290px（56.6%）。所以框的整体尺寸
- * 必须是头像的 1/0.566 ≈ 1.77 倍 —— 这样框的内圆才正好跟头像一样大，
- * 装饰往外伸的部分才不会被裁掉。
- */
-private const val FrameScale = 1.8f
-
-/**
- * 头像 + 可选装饰框。
- *
- * 调用方给头像内容和尺寸，是否显示框由参数控制。
- *
- * 框画在头像**上层**（Box 里后者盖前者）：素材的装饰是往外的，
- * 画在下层会被头像挡住边缘。
- *
- * @param showFrame 是否显示装饰框
- * @param avatarSize 头像本身的直径。框会按 [frameScale] 放大
- * @param frameScale 框相对头像的倍数。默认 [FrameScale] 按素材透明内圆的比例计算，能让内圆完整包住头像。
- * @param reserveFrameSpace 外层是否按框的尺寸留位。
- *        true：给框留出完整空间，适合独立摆放的头像（如个人资料页）；
- *        false：外层保持头像尺寸，装饰框仍按完整尺寸绘制并向外溢出，适合聊天列表避免行高增加。
- */
+/** 聊天使用当前选中的本地资源与其独立保存的尺寸。 */
 @Composable
 fun FramedAvatar(
     avatarSize: Dp,
     showFrame: Boolean,
     modifier: Modifier = Modifier,
-    frameScale: Float = FrameScale,
+    frameScale: Float? = null,
     reserveFrameSpace: Boolean = true,
     avatar: @Composable () -> Unit
 ) {
-    val frameSize = avatarSize * frameScale
+    val context = LocalContext.current
+    val store = remember(context.applicationContext) { AvatarFrameStore.getInstance(context) }
+    val state by store.state.collectAsStateWithLifecycle()
+    val selected = state.selected.takeIf { showFrame }
+    AvatarFrameLayout(
+        avatarSize = avatarSize,
+        frameFile = selected?.let(store::fileFor),
+        frameScale = frameScale ?: selected?.scale ?: AvatarFrameStore.DEFAULT_SCALE,
+        modifier = modifier,
+        reserveFrameSpace = reserveFrameSpace,
+        avatar = avatar
+    )
+}
+
+/**
+ * 设置预览和聊天共享同一套叠加几何关系。等比完整显示资源，不裁剪透明边缘。
+ * frameScale 表示框画布的最长边 / 头像直径，而不是在已经放大的图上再次缩放。
+ */
+@Composable
+fun AvatarFrameLayout(
+    avatarSize: Dp,
+    frameFile: File?,
+    modifier: Modifier = Modifier,
+    frameScale: Float = AvatarFrameStore.DEFAULT_SCALE,
+    reserveFrameSpace: Boolean = true,
+    avatar: @Composable () -> Unit
+) {
+    val scale = frameScale.takeIf { it.isFinite() }
+        ?.coerceIn(AvatarFrameStore.MIN_SCALE, AvatarFrameStore.MAX_SCALE)
+        ?: AvatarFrameStore.DEFAULT_SCALE
+    val frameSize = avatarSize * scale
     Box(
-        modifier = modifier.size(
-            if (showFrame && reserveFrameSpace) frameSize else avatarSize
-        ),
+        modifier = modifier.size(if (frameFile != null && reserveFrameSpace) maxOf(avatarSize, frameSize) else avatarSize),
         contentAlignment = Alignment.Center
     ) {
         avatar()
-        if (showFrame) {
-            Image(
-                painter = painterResource(id = R.drawable.avatar_frame_halloween),
+        if (frameFile != null) {
+            AsyncImage(
+                model = frameFile,
                 contentDescription = null,
+                contentScale = ContentScale.Fit,
                 modifier = Modifier.requiredSize(frameSize)
             )
         }

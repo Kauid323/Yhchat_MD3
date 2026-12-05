@@ -142,6 +142,12 @@ fun SettingsScreen(
         key = "enable_chat_context_menu",
         defaultValue = true
     )
+    val showAllMessageMenuItems by rememberBooleanPreference(
+        preferencesName = "chat_settings",
+        key = "show_all_message_menu_items",
+        defaultValue = false
+    )
+    var messageMenuModeExpanded by remember { mutableStateOf(false) }
     val enableSwipeToQuote by rememberBooleanPreference(
         preferencesName = "chat_settings",
         key = "enable_swipe_to_quote",
@@ -318,7 +324,8 @@ fun SettingsScreen(
                                 icon = Icons.Default.MoreVert,
                                 title = "聊天消息下拉菜单",
                                 subtitle = if (enableChatContextMenu) {
-                                    "单击气泡显示分组操作菜单，长按文章可预览"
+                                    if (showAllMessageMenuItems) "单击气泡显示全部可用操作，长按文章可预览"
+                                    else "单击气泡显示分组操作菜单，长按文章可预览"
                                 } else {
                                     "已关闭气泡单击菜单，长按消息仍可使用自定义操作"
                                 },
@@ -329,6 +336,38 @@ fun SettingsScreen(
                                         .apply()
                                 }
                             )
+                        },
+                        {
+                            Box {
+                                SettingsItemCell(
+                                    icon = Icons.Default.ArrowDropDown,
+                                    title = "消息单击下拉菜单",
+                                    subtitle = if (showAllMessageMenuItems) "菜单项全部显示" else "默认",
+                                    onClick = { messageMenuModeExpanded = true }
+                                )
+                                DropdownMenu(
+                                    expanded = messageMenuModeExpanded,
+                                    onDismissRequest = { messageMenuModeExpanded = false }
+                                ) {
+                                    listOf(false to "默认", true to "菜单项全部显示").forEach { (showAll, label) ->
+                                        DropdownMenuItem(
+                                            text = { Text(label) },
+                                            leadingIcon = {
+                                                RadioButton(
+                                                    selected = showAllMessageMenuItems == showAll,
+                                                    onClick = null
+                                                )
+                                            },
+                                            onClick = {
+                                                chatPrefs.edit()
+                                                    .putBoolean("show_all_message_menu_items", showAll)
+                                                    .apply()
+                                                messageMenuModeExpanded = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
                         },
                         {
                             SettingsSwitchItem(
@@ -1319,7 +1358,15 @@ private fun DisplaySettingsGroup(
             },
             { FontSizeSettingItem(context = context) },
             { GlobalScaleSettingItem(context = context) },
-            { AvatarFrameSettingItem(context = context) }
+            { AvatarFrameSettingItem(context = context) },
+            {
+                SettingsItemCell(
+                    icon = Icons.Default.Face,
+                    title = "头像框设置",
+                    subtitle = "导入多个头像框、连续调节尺寸并预览自己的头像",
+                    onClick = { AvatarFrameSettingsActivity.start(context) }
+                )
+            }
         )
         SettingsCategory.Chat -> listOfNotNull<@Composable () -> Unit>(
             {
@@ -2113,11 +2160,8 @@ private fun DataSaverSettingItem(
 /**
  * 头像框显示开关。
  *
- * 头像框是把一张 PNG 叠在头像外面画的，本身不改变头像数据。
- * 关掉开关只是不画那层框，头像原样保留。
- *
- * 开关状态存在 `display_settings` 里（跟其他显示项同一个 prefs），
- * 「我的」页面读同一个 key，所以这里一改那边立刻跟着变。
+ * 头像框资源和尺寸由独立管理页配置，此开关与管理页、聊天头像实时同步。
+ * 没有选中的本地资源时，只显示用户原头像。
  */
 @Composable
 private fun AvatarFrameSettingItem(
@@ -2128,9 +2172,7 @@ private fun AvatarFrameSettingItem(
         context.getSharedPreferences("display_settings", Context.MODE_PRIVATE)
     }
 
-    var showAvatarFrame by remember {
-        mutableStateOf(prefs.getBoolean(AvatarFramePrefsKey, true))
-    }
+    val showAvatarFrame by rememberBooleanPreference("display_settings", AvatarFramePrefsKey, true)
 
     SettingsSwitchItem(
         icon = Icons.Default.Face,
@@ -2138,7 +2180,6 @@ private fun AvatarFrameSettingItem(
         subtitle = if (showAvatarFrame) "在头像外圈显示装饰框" else "只显示头像本身",
         checked = showAvatarFrame,
         onCheckedChange = { checked ->
-            showAvatarFrame = checked
             prefs.edit().putBoolean(AvatarFramePrefsKey, checked).apply()
         }
     )

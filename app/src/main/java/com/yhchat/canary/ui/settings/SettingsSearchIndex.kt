@@ -29,6 +29,7 @@ internal enum class SettingsPage(val label: String) {
     SavedAudios("已保存的语音"),
     Share("外部分享"),
     LocalApi("本地 API"),
+    AvatarFrames("头像框设置"),
 }
 
 internal const val SettingsHighlightExtra = "settings_highlight_title"
@@ -81,11 +82,11 @@ private fun defaultSettingsHighlightSection(title: String, page: SettingsPage?):
         "缓存模式", "User Agent" -> "高级设置"
         else -> null
     }
-    SettingsPage.Navigation, SettingsPage.LocalApi, SettingsPage.Share -> null
+    SettingsPage.Navigation, SettingsPage.LocalApi, SettingsPage.Share, SettingsPage.AvatarFrames -> null
     SettingsPage.AppInfo -> "应用信息"
     else -> when (title) {
         "布局设置", "底部导航栏设置" -> "布局与导航"
-        "聊天界面动画", "消息列表拖拽动画", "聊天消息下拉菜单", "消息滑动操作", "滑动动作", "消息滑动方向" -> "聊天与交互"
+        "聊天界面动画", "消息列表拖拽动画", "聊天消息下拉菜单", "消息单击下拉菜单", "消息滑动操作", "滑动动作", "消息滑动方向" -> "聊天与交互"
         "在线设备", "切换账号", "修改密码", "黑名单", "网易云账号" -> "账户"
         "退出登录" -> "账户管理"
         "HTML设置", "上传原图", "允许发送空文本消息" -> "内容"
@@ -95,7 +96,7 @@ private fun defaultSettingsHighlightSection(title: String, page: SettingsPage?):
         "耗电设置设为无限制", "消息推送常驻服务", "通知权限设置", "强制关闭音乐通知" -> "通知"
         "ntfy 通知", "获取 ntfy 密钥", "自定义 ntfy 服务器", "发送测试通知" -> "外部推送 (ntfy)"
         "显示内联表情", "选择表情后自动收回", "长按发送自动发 Markdown" -> "输入与表情"
-        "字体大小", "组件大小", "显示头像框", "底部导航栏自动收起", "预见性返回动画", "动画反转", "会话消息预览行数" -> "显示与动画"
+        "字体大小", "组件大小", "显示头像框", "头像框设置", "底部导航栏自动收起", "预见性返回动画", "动画反转", "会话消息预览行数" -> "显示与动画"
         "内存阈值自动清理", "省流量模式", "禁用 WebSocket" -> "网络与性能"
         "WebP压缩质量", "HTML消息显示原文", "Markdown消息显示原文", "A2UI消息显示原文", "长文自动折叠" -> "消息渲染与图片"
         "主题模式" -> "主题设置"
@@ -166,6 +167,15 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
         )
     )
 
+    add(
+        SettingsEntry(
+            title = "消息单击下拉菜单",
+            section = SettingsCategory.Chat.title,
+            category = SettingsCategory.Chat,
+            page = null,
+            keywords = listOf("单击", "消息菜单", "下拉", "默认", "菜单项全部显示", "展开全部", "menu"),
+        )
+    )
     add(
         SettingsEntry(
             title = "消息滑动操作",
@@ -613,6 +623,16 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
         listOf("大文件", "分块", "上传", "文件", "vip"), SettingsCategory.Content))
     add(SettingsEntry("显示头像框", SettingsCategory.Appearance.title, null,
         listOf("头像", "头像框", "装饰"), SettingsCategory.Appearance))
+    add(SettingsEntry("头像框设置", SettingsCategory.Appearance.title, null,
+        listOf("头像", "头像框", "边框", "装饰", "avatar", "frame"), SettingsCategory.Appearance))
+    listOf(
+        "添加头像框" to listOf("导入", "多选", "PNG", "WebP", "素材", "头像框"),
+        "头像框尺寸" to listOf("大小", "缩放", "比例", "滑动条", "无级", "头像框"),
+        "选择头像框资源说明" to listOf("说明", "帮助", "透明", "资源", "文档", "头像框")
+    ).forEach { (title, keywords) ->
+        add(SettingsEntry(title, SettingsCategory.Appearance.title, SettingsPage.AvatarFrames,
+            keywords, SettingsCategory.Appearance))
+    }
     add(SettingsEntry("动画反转", SettingsCategory.Appearance.title, null,
         listOf("反转", "返回", "Cupertino", "动画"), SettingsCategory.Appearance))
 
@@ -798,6 +818,7 @@ internal fun openSettingsPage(
         SettingsPage.Share -> ExternalShareManagerActivity::class.java
         SettingsPage.Navigation -> NavigationSettingsActivity::class.java
         SettingsPage.LocalApi -> LocalApiActivity::class.java
+        SettingsPage.AvatarFrames -> AvatarFrameSettingsActivity::class.java
     }
     context.startActivity(android.content.Intent(context, activityClass).apply {
         highlightTitle?.let { putExtra(SettingsHighlightExtra, it) }

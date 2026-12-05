@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.yhchat.canary.data.model.ChatMessage
 import com.yhchat.canary.service.AudioCacheManager
+import com.yhchat.canary.ui.components.rememberBooleanPreference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -75,7 +76,12 @@ fun MessageContextMenu(
     onExternalShare: (() -> Unit)? = null,
     expanded: Boolean = true
 ) {
-    var openedSection by remember(message.msgId, expanded) { mutableStateOf<String?>(null) }
+    val showAllMenuItems by rememberBooleanPreference(
+        preferencesName = "chat_settings",
+        key = "show_all_message_menu_items",
+        defaultValue = false
+    )
+    var openedSection by remember(message.msgId, expanded, showAllMenuItems) { mutableStateOf<String?>(null) }
     val primary = MaterialTheme.colorScheme.primary
     val error = MaterialTheme.colorScheme.error
     val items = buildList {
@@ -131,7 +137,12 @@ fun MessageContextMenu(
             }
         }
     }
-    val section = items.firstOrNull { it.label == openedSection }
+    val visibleItems = if (showAllMenuItems) {
+        items.flatMap { entry -> entry.children.ifEmpty { listOf(entry) } }
+    } else {
+        items
+    }
+    val section = visibleItems.firstOrNull { it.label == openedSection }
 
     DropdownMenu(
         expanded = expanded,
@@ -155,7 +166,7 @@ fun MessageContextMenu(
                 )
                 HorizontalDivider()
             }
-            (section?.children ?: items).forEach { entry ->
+            (section?.children ?: visibleItems).forEach { entry ->
                 val tint = entry.tint ?: MaterialTheme.colorScheme.onSurface
                 DropdownMenuItem(
                     text = { Text(entry.label, color = tint) },
