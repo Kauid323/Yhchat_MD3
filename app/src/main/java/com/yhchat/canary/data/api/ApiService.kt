@@ -1710,8 +1710,8 @@ data class ButtonReportRequest(
     @SerializedName("chat_id")
     val chatId: String,
     
-    @SerializedName("user_id")
-    val userId: String,
+    @SerializedName("sender_id")
+    val senderId: String,
     
     @SerializedName("button_value")
     val buttonValue: String

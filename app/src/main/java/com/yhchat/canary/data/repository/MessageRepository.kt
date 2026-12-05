@@ -958,7 +958,7 @@ class MessageRepository @Inject constructor(
         chatId: String,
         chatType: Int,
         msgId: String,
-        userId: String,
+        senderId: String,
         buttonValue: String
     ): Result<Unit> {
         return try {
@@ -974,7 +974,7 @@ class MessageRepository @Inject constructor(
                 .setMsgId(msgId)
                 .setChatType(chatType.toLong())
                 .setChatId(chatId)
-                .setUserId(userId)
+                .setSenderId(senderId)
                 .setButtonValue(buttonValue)
                 .build()
             

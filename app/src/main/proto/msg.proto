@@ -181,7 +181,7 @@ message button_report_send {
     string msg_id = 2; // 信息ID
     int64 chat_type = 3; // 对象类型, 1-用户 2-群聊 3-机器人
     string chat_id = 4; // 对象ID
-    string user_id = 5; // 按钮事件发送者ID
+    string sender_id = 5; // 按钮所属消息的发送者ID（机器人ID）
     string button_value = 6; // 欲点击按钮的值
 }
 

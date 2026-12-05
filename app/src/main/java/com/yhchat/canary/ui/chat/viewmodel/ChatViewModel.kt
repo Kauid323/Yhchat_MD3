@@ -2712,16 +2712,16 @@ class ChatViewModel @Inject constructor(
         chatId: String,
         chatType: Int,
         msgId: String,
+        senderId: String,
         buttonValue: String
     ) {
         viewModelScope.launch {
             try {
-                val userId = tokenRepository.getUserId() ?: ""
                 messageRepository.reportButtonClick(
                     chatId = chatId,
                     chatType = chatType,
                     msgId = msgId,
-                    userId = userId,
+                    senderId = senderId,
                     buttonValue = buttonValue
                 )
             } catch (e: Exception) {

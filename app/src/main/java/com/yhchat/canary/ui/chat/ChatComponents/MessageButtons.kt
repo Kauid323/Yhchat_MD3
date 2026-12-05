@@ -218,6 +218,7 @@ fun handleButtonClick(
                 chatId = chatId,
                 chatType = chatType,
                 msgId = message.msgId,
+                senderId = message.sender.chatId,
                 buttonValue = value
             )
 
