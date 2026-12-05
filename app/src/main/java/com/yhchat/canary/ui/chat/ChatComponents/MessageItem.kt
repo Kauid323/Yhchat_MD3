@@ -1021,17 +1021,17 @@ fun AnimatedMessageItem(
     onSplitFileClick: (String, String) -> Unit = { _, _ -> }
 ) {
     val isNewMessage = remember(message.msgId) {
-        val currentTime = System.currentTimeMillis()
-        val messageTime = message.sendTime
-        currentTime - messageTime < 2000
+        System.currentTimeMillis() - message.sendTime < 2000
     }
 
-    var isVisible by remember(message.msgId) { mutableStateOf(!isNewMessage) }
-
-    LaunchedEffect(message.msgId) {
-        if (isNewMessage) {
-            isVisible = true
+    val isVisible = if (isNewMessage) {
+        val visibilityState = remember(message.msgId) { mutableStateOf(!enableAnimations) }
+        LaunchedEffect(message.msgId) {
+            visibilityState.value = true
         }
+        visibilityState.value
+    } else {
+        true
     }
 
     if (!enableAnimations || !isNewMessage) {

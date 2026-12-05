@@ -88,6 +88,32 @@ class CacheRepository @Inject constructor(
     }
     
     /**
+     * 同步获取单个缓存会话
+     */
+    suspend fun getCachedConversationSync(chatId: String, userId: String? = null): Conversation? {
+        val dao = if (!userId.isNullOrBlank()) {
+            AppDatabase.getDatabase(context, userId).cachedConversationDao()
+        } else {
+            conversationDao
+        }
+        return dao.getConversation(chatId)?.let { cached ->
+            Conversation(
+                chatId = cached.chatId,
+                chatType = cached.chatType,
+                name = cached.name,
+                chatContent = cached.chatContent,
+                timestampMs = cached.timestampMs,
+                timestamp = cached.timestamp,
+                unreadMessage = cached.unreadMessage,
+                at = cached.at,
+                avatarUrl = cached.avatarUrl,
+                doNotDisturb = cached.doNotDisturb,
+                certificationLevel = cached.certificationLevel
+            )
+        }
+    }
+
+    /**
      * 缓存会话列表
      */
     suspend fun cacheConversations(conversations: List<Conversation>, userId: String? = null) {
@@ -96,58 +122,63 @@ class CacheRepository @Inject constructor(
         } else {
             conversationDao
         }
-        val cachedConversations = conversations.map { conversation ->
-            CachedConversation(
-                chatId = conversation.chatId,
-                chatType = conversation.chatType,
-                name = conversation.name,
-                chatContent = conversation.chatContent,
-                timestampMs = conversation.timestampMs,
-                timestamp = conversation.timestamp,
-                unreadMessage = conversation.unreadMessage,
-                at = conversation.at,
-                avatarUrl = conversation.avatarUrl,
-                doNotDisturb = conversation.doNotDisturb,
-                certificationLevel = conversation.certificationLevel
-            )
-        }
-        dao.insertConversations(cachedConversations)
+        dao.insertConversations(conversations.map(::toCachedConversation))
     }
+
+    /**
+     * 将服务器返回的完整列表与本地缓存协调：替换远端会话并清理本次刷新前的失效记录。
+     */
+    suspend fun reconcileCachedConversations(
+        conversations: List<Conversation>,
+        userId: String,
+        staleBeforeMs: Long
+    ) {
+        val dao = AppDatabase.getDatabase(context, userId).cachedConversationDao()
+        dao.reconcileConversations(conversations.map(::toCachedConversation), staleBeforeMs)
+    }
+
+    private fun toCachedConversation(conversation: Conversation) = CachedConversation(
+        chatId = conversation.chatId,
+        chatType = conversation.chatType,
+        name = conversation.name,
+        chatContent = conversation.chatContent,
+        timestampMs = conversation.timestampMs,
+        timestamp = conversation.timestamp,
+        unreadMessage = conversation.unreadMessage,
+        at = conversation.at,
+        avatarUrl = conversation.avatarUrl,
+        doNotDisturb = conversation.doNotDisturb,
+        certificationLevel = conversation.certificationLevel
+    )
     
     /**
      * 更新会话的最后消息
      */
     suspend fun updateConversationLastMessage(chatId: String, lastMessage: String, timestamp: Long) {
-        conversationDao.updateLastMessage(chatId, lastMessage, timestamp)
+        conversationDao.updateLastMessage(chatId, lastMessage, timestamp, System.currentTimeMillis())
     }
 
     /**
      * 更新会话免打扰状态
      */
     suspend fun updateConversationDoNotDisturb(chatId: String, doNotDisturb: Int) {
-        conversationDao.updateDoNotDisturb(chatId, doNotDisturb)
+        conversationDao.updateDoNotDisturb(chatId, doNotDisturb, System.currentTimeMillis())
     }
     
     /**
      * 标记会话为已读
      */
     suspend fun markConversationAsRead(chatId: String) {
-        conversationDao.markAsRead(chatId)
+        conversationDao.markAsRead(chatId, System.currentTimeMillis())
     }
     
     /**
      * 从缓存中删除会话
      */
     suspend fun deleteConversationFromCache(chatId: String) {
-        // 先查找会话
-        val conversation = conversationDao.getAllConversationsSync()
-            .find { it.chatId == chatId }
-        
+        val conversation = conversationDao.getConversation(chatId)
         if (conversation != null) {
-            // 删除会话
             conversationDao.deleteConversation(conversation)
-            
-            // 同时删除相关消息
             messageDao.clearChatMessages(chatId)
         }
     }

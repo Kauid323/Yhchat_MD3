@@ -4,7 +4,10 @@ import android.util.Log
 import com.yhchat.canary.data.api.ApiService
 import com.yhchat.canary.data.model.*
 import com.yhchat.canary.proto.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.security.SecureRandom
@@ -63,6 +66,10 @@ class MessageRepository @Inject constructor(
     private var botLlmParamsProvider: ((chatId: String, chatType: Int) -> String?)? = null
 
     private val ulidRandom = SecureRandom()
+
+    private suspend fun <T> withIo(block: () -> T): T = withContext(Dispatchers.IO) {
+        block()
+    }
 
     fun setBotLlmParamsProvider(provider: ((chatId: String, chatType: Int) -> String?)?) {
         botLlmParamsProvider = provider
@@ -206,33 +213,25 @@ class MessageRepository @Inject constructor(
             
             if (response.isSuccessful) {
                 response.body()?.let { responseBody ->
-                    val bytes = responseBody.bytes()
-                    val messageResponse = list_message.parseFrom(bytes)
-                    
-                    if (messageResponse.status.code == 1) {
-                        val messages = messageResponse.msgList.map { protoMsg ->
-                            convertProtoToMessage(protoMsg, chatId, chatType)
-                        }
-                        
-                        if (msgId.isNullOrEmpty()) {
-                        } else {
-                            // 验证目标消息是否在结果中
-                            val foundTarget = messages.find { it.msgId == msgId }
-                            if (foundTarget != null) {
-                            } else {
-                                Log.w(tag, "⚠️ 未找到目标消息 msgId: $msgId（可能被过滤或不存在）")
+                    withIo {
+                        val messageResponse = responseBody.use { list_message.parseFrom(it.bytes()) }
+                        if (messageResponse.status.code == 1) {
+                            val messages = messageResponse.msgList.map { protoMsg ->
+                                convertProtoToMessage(protoMsg, chatId, chatType)
                             }
+                            Result.success(messages)
+                        } else {
+                            Log.e(tag, "API error: ${messageResponse.status.msg}")
+                            Result.failure(Exception(messageResponse.status.msg))
                         }
-                        Result.success(messages)
-                } else {
-                        Log.e(tag, "API error: ${messageResponse.status.msg}")
-                        Result.failure(Exception(messageResponse.status.msg))
-                }
+                    }
                 } ?: Result.failure(Exception("响应体为空"))
             } else {
                 Log.e(tag, "HTTP error: ${response.code()}")
                 Result.failure(Exception("网络请求失败: ${response.code()}"))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(tag, "Error getting messages", e)
             Result.failure(e)
@@ -269,23 +268,25 @@ class MessageRepository @Inject constructor(
             
             if (response.isSuccessful) {
                 response.body()?.let { responseBody ->
-                    val bytes = responseBody.bytes()
-                    val messageResponse = list_message_by_seq.parseFrom(bytes)
-
-                    if (messageResponse.status.code == 1) {
-                        val messages = messageResponse.msgList.map { protoMsg ->
-                            convertProtoToMessage(protoMsg, chatId, chatType)
+                    withIo {
+                        val messageResponse = responseBody.use { list_message_by_seq.parseFrom(it.bytes()) }
+                        if (messageResponse.status.code == 1) {
+                            val messages = messageResponse.msgList.map { protoMsg ->
+                                convertProtoToMessage(protoMsg, chatId, chatType)
+                            }
+                            Result.success(messages)
+                        } else {
+                            Log.e(tag, "API error: ${messageResponse.status.msg}")
+                            Result.failure(Exception(messageResponse.status.msg))
                         }
-                        Result.success(messages)
-                } else {
-                        Log.e(tag, "API error: ${messageResponse.status.msg}")
-                        Result.failure(Exception(messageResponse.status.msg))
-                }
+                    }
                 } ?: Result.failure(Exception("响应体为空"))
             } else {
                 Log.e(tag, "HTTP error: ${response.code()}")
                 Result.failure(Exception("网络请求失败: ${response.code()}"))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(tag, "Error getting messages by seq", e)
             Result.failure(e)
@@ -438,12 +439,15 @@ class MessageRepository @Inject constructor(
             }
 
             val request = requestBuilder.build()
-            val requestBody = request.toByteArray().toRequestBody("application/x-protobuf".toMediaType())
+            val requestBytes = withIo { request.toByteArray() }
+            val requestBody = requestBytes.toRequestBody("application/x-protobuf".toMediaType())
 
             val response = apiService.sendMessage(token, requestBody)
             if (response.isSuccessful) {
                 response.body()?.let { responseBody ->
-                    val sendResponse = send_message.parseFrom(responseBody.bytes())
+                    val sendResponse = withIo {
+                        responseBody.use { send_message.parseFrom(it.bytes()) }
+                    }
                     if (sendResponse.status.code == 1) {
                         Result.success(true)
                     } else {
@@ -455,6 +459,8 @@ class MessageRepository @Inject constructor(
                 Log.e(tag, "HTTP error: ${response.code()}")
                 Result.failure(Exception("发送失败: ${response.code()}"))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(tag, "Error sending message", e)
             Result.failure(e)
@@ -828,20 +834,21 @@ class MessageRepository @Inject constructor(
             if (response.isSuccessful) {
                 val responseBody = response.body()
                 if (responseBody != null) {
-                    val bytes = responseBody.bytes()
-                    val messageResponse = list_message_by_mid_seq.parseFrom(bytes)
-                    
-                    if (messageResponse.status.code == 1) {
-                        val messages = messageResponse.msgList.map { protoMsg ->
-                            convertProtoToMessage(protoMsg, chatId, chatType)
+                    val parseResult: Result<List<ChatMessage>> = withIo {
+                        val messageResponse = responseBody.use { list_message_by_mid_seq.parseFrom(it.bytes()) }
+                        if (messageResponse.status.code == 1) {
+                            Result.success(
+                                messageResponse.msgList.map { protoMsg ->
+                                    convertProtoToMessage(protoMsg, chatId, chatType)
+                                }
+                            )
+                        } else {
+                            Log.e(tag, "❌ list-message-by-mid-seq 错误: ${messageResponse.status.msg}")
+                            Result.failure(Exception(messageResponse.status.msg.ifBlank { "获取消息失败" }))
                         }
-                        // 缓存到本地数据库
-                        cacheRepository.cacheMessages(messages)
-                        Result.success(messages)
-                    } else {
-                        Log.e(tag, "❌ list-message-by-mid-seq 错误: ${messageResponse.status.msg}")
-                        Result.failure(Exception(messageResponse.status.msg.ifBlank { "获取消息失败" }))
                     }
+                    parseResult.getOrNull()?.let { cacheRepository.cacheMessages(it) }
+                    parseResult
                 } else {
                     Result.failure(Exception("响应体为空"))
                 }
@@ -849,6 +856,8 @@ class MessageRepository @Inject constructor(
                 Log.e(tag, "❌ list-message-by-mid-seq HTTP错误: ${response.code()}")
                 Result.failure(Exception("HTTP ${response.code()}"))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(tag, "❌ list-message-by-mid-seq 请求异常: $msgId", e)
             Result.failure(e)
@@ -880,11 +889,14 @@ class MessageRepository @Inject constructor(
                 response.errorBody()?.close()
                 error("加载图片失败：HTTP ${response.code()}")
             }
-            val bytes = response.body()?.use { it.bytes() }
-            check(bytes != null && bytes.isNotEmpty()) { "图片列表响应为空" }
-            val result = list_message_by_mid_seq.parseFrom(bytes)
-            check(result.status.code == 1) { result.status.msg.ifBlank { "加载图片失败（${result.status.code}）" } }
-            Result.success(result.msgList.map { convertProtoToMessage(it, chatId, chatType) })
+            val messages = withIo {
+                val bytes = response.body()?.use { it.bytes() }
+                check(bytes != null && bytes.isNotEmpty()) { "图片列表响应为空" }
+                val result = list_message_by_mid_seq.parseFrom(bytes)
+                check(result.status.code == 1) { result.status.msg.ifBlank { "加载图片失败（${result.status.code}）" } }
+                result.msgList.map { convertProtoToMessage(it, chatId, chatType) }
+            }
+            Result.success(messages)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (error: Exception) {

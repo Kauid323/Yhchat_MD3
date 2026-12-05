@@ -123,7 +123,7 @@ object CupertinoPredictiveBack {
             taskOrder.removeAll { it.get() == null || it.get() === activity }
             taskOrder += WeakReference(activity)
             val page = pages.firstOrNull { it.activity.get() === activity }
-            foreground?.takeIf { it !== page }?.release()
+            foreground?.takeIf { it !== page }?.release(clearPendingFinish = true)
             foreground = page
             page?.refresh()
         }
@@ -131,7 +131,7 @@ object CupertinoPredictiveBack {
         override fun onActivityPaused(activity: Activity) {
             val page = pages.firstOrNull { it.activity.get() === activity } ?: return
             if (foreground === page) foreground = null
-            page.release()
+            page.release(clearPendingFinish = true)
         }
 
         override fun onActivityDestroyed(activity: Activity) {
@@ -173,7 +173,6 @@ object CupertinoPredictiveBack {
                     clearEntryWait()
                     if (foreground === this) {
                         refresh()
-                        schedulePreviewFinishTimeoutIfNeeded()
                     }
                 }
             }
@@ -268,7 +267,7 @@ object CupertinoPredictiveBack {
             }
 
             private fun schedulePreviewFinishTimeoutIfNeeded() {
-                if (!finishAfterPreviewReady || entryPending || previewReady) return
+                if (!finishAfterPreviewReady) return
                 mainHandler.removeCallbacks(finishPreviewTimeout)
                 mainHandler.postDelayed(finishPreviewTimeout, PREVIEW_FINISH_TIMEOUT_MS)
             }
@@ -318,7 +317,7 @@ object CupertinoPredictiveBack {
                 if (owner.isFinishing || committing) return
                 val previous = if (animationsEnabled()) previous(this) else null
                 if (previous == null) {
-                    release()
+                    release(clearPendingFinish = true)
                     return
                 }
                 applyCloseTransition(owner)
@@ -351,7 +350,6 @@ object CupertinoPredictiveBack {
                 }
                 owner.window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
                 behind.invalidate()
-                schedulePreviewFinishTimeoutIfNeeded()
             }
 
             private fun applyCloseTransition(owner: TransitionActivity) {
@@ -448,8 +446,19 @@ object CupertinoPredictiveBack {
                 progress = 0f
             }
 
-            fun release(keepCloseOverride: Boolean = false, destroying: Boolean = false) {
+            private fun clearPendingFinishRequest() {
+                mainHandler.removeCallbacks(finishPreviewTimeout)
+                finishAfterPreviewReady = false
+                pendingFinishFromGesture = false
+            }
+
+            fun release(
+                keepCloseOverride: Boolean = false,
+                destroying: Boolean = false,
+                clearPendingFinish: Boolean = false
+            ) {
                 callback.isEnabled = false
+                if (clearPendingFinish) clearPendingFinishRequest()
                 previewReady = false
                 clearPreviewDraw()
                 cancelAnimator()

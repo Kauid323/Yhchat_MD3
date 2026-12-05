@@ -16,6 +16,9 @@ import com.yhchat.canary.data.websocket.WebSocketManager
 import com.yhchat.canary.utils.NetworkUtils
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,7 +49,10 @@ class ConversationViewModel @Inject constructor(
 
     private val blocklistRepository by lazy { com.yhchat.canary.data.repository.BlocklistRepository(context) }
     private var currentActiveUserId: String? = null
-    private var cacheCollectionJob: kotlinx.coroutines.Job? = null
+    private var cacheCollectionJob: Job? = null
+    private var conversationLoadJob: Job? = null
+    private var conversationRefreshPending = false
+    private var accountGeneration = 0L
 
     /** 当前账号的 token，用于网络恢复后自动刷新 */
     private var currentToken: String = ""
@@ -87,24 +93,33 @@ class ConversationViewModel @Inject constructor(
      * 为指定账号初始化会话数据（切换账号时隔离重置；已有缓存时先展示缓存，同时联网静默刷新一次）
      */
     fun initForUser(userId: String, token: String) {
-        currentToken = token
-        if (currentActiveUserId == userId && _conversations.value.isNotEmpty()) {
-            // 同一账号再次进入页面：只在数据较旧时静默刷新，避免频繁切页重复请求网络
+        if (currentActiveUserId == userId && currentToken == token) {
             refreshConversationsIfStale(token)
             return
         }
+        val accountChanged = currentActiveUserId != userId
+        val generation = ++accountGeneration
         currentActiveUserId = userId
-        
-        // 取消旧账号的 Flow 收集
+        currentToken = token
         cacheCollectionJob?.cancel()
-        
-        // 切换账号时重置置顶会话数据
-        _stickyData.value = null
-        
+        conversationLoadJob?.cancel()
+        conversationLoadJob = null
+        conversationRefreshPending = false
+        lastConversationsLoadStartedAtMs = 0L
+        lastConversationsLoadedAtMs = 0L
+        _uiState.value = ConversationUiState()
+        _stickyLoading.value = false
+        if (accountChanged) {
+            _conversations.value = emptyList()
+            _stickyData.value = null
+        }
+
         // 绑定新账号对应数据库的 Flow
         cacheCollectionJob = viewModelScope.launch {
             cacheRepository.getCachedConversations(userId).collect { cachedConversations ->
                 val blockedSet = blocklistRepository.getBlockedUserIdsSet()
+                coroutineContext.ensureActive()
+                if (accountGeneration != generation) return@collect
                 val filtered = if (blockedSet.isEmpty()) cachedConversations else cachedConversations.filter { conv ->
                     !(conv.chatType == 1 && conv.chatId in blockedSet)
                 }
@@ -121,10 +136,9 @@ class ConversationViewModel @Inject constructor(
             val online = token.isNotBlank() && NetworkUtils.isNetworkAvailable(context)
             if (online) {
                 val cached = cacheRepository.getCachedConversationsSync(userId)
+                if (accountGeneration != generation) return@launch
                 loadConversations(token, isForceOrPullRefresh = cached.isEmpty())
                 loadStickyConversations()
-            } else {
-                _uiState.value = _uiState.value.copy(isLoading = false)
             }
         }
     }
@@ -135,7 +149,7 @@ class ConversationViewModel @Inject constructor(
      * 最近刚请求过（[CONVERSATION_LOAD_DEDUP_MS] 内）也会跳过，避免重复请求。
      */
     fun refreshConversationsIfStale(token: String) {
-        if (token.isBlank()) return
+        if (token.isBlank() || token != currentToken) return
         // 还没完成账号初始化时（首次进入）交给 initForUser 处理，避免重复请求
         if (currentActiveUserId == null) return
         if (!NetworkUtils.isNetworkAvailable(context)) return
@@ -170,40 +184,64 @@ class ConversationViewModel @Inject constructor(
      * 加载会话列表（从网络，并写入对应账号的专属数据库）
      */
     fun loadConversations(token: String, isForceOrPullRefresh: Boolean = true) {
-        // 记录发起时间，用于去重（短时间重复进入页面不再重复请求）
+        val userId = currentActiveUserId ?: return
+        if (token.isBlank() || token != currentToken) return
+        val showLoading = isForceOrPullRefresh || _conversations.value.isEmpty()
+        if (conversationLoadJob?.isActive == true) {
+            if (isForceOrPullRefresh) conversationRefreshPending = true
+            if (showLoading) _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+            return
+        }
+
+        val generation = accountGeneration
         lastConversationsLoadStartedAtMs = System.currentTimeMillis()
-        viewModelScope.launch {
-            if (isForceOrPullRefresh || _conversations.value.isEmpty()) {
+        conversationLoadJob = viewModelScope.launch {
+            if (showLoading) {
                 _uiState.value = _uiState.value.copy(isLoading = true, error = null)
             }
-            conversationRepository.getConversations()
-                .onSuccess { conversationList ->
-                    lastConversationsLoadedAtMs = System.currentTimeMillis()
-                    val blockedSet = blocklistRepository.getBlockedUserIdsSet()
-                    val filtered = if (blockedSet.isEmpty()) conversationList else conversationList.filter { conv ->
-                        !(conv.chatType == 1 && conv.chatId in blockedSet)
-                    }
-                    _conversations.value = filtered
-                    _uiState.value = _uiState.value.copy(isLoading = false)
-                    // 缓存到当前账号专属本地数据库
-                    cacheRepository.cacheConversations(conversationList, currentActiveUserId)
-                }
-                .onFailure { error ->
-                    val cachedConversations = cacheRepository.getCachedConversationsSync(currentActiveUserId)
-                    if (cachedConversations.isNotEmpty()) {
-                        val blockedSet = blocklistRepository.getBlockedUserIdsSet()
-                        val filtered = if (blockedSet.isEmpty()) cachedConversations else cachedConversations.filter { conv ->
-                            !(conv.chatType == 1 && conv.chatId in blockedSet)
-                        }
-                        _conversations.value = filtered
-                        _uiState.value = _uiState.value.copy(isLoading = false)
+            try {
+                val cacheRefreshStartedAtMs = System.currentTimeMillis()
+                val result = conversationRepository.getConversations(token)
+                val remote = result.getOrNull()
+                val conversations = remote ?: cacheRepository.getCachedConversationsSync(userId)
+                val blockedSet = if (conversations.isEmpty()) emptySet() else blocklistRepository.getBlockedUserIdsSet()
+                coroutineContext.ensureActive()
+                if (accountGeneration != generation) return@launch
+
+                if (remote != null || conversations.isNotEmpty()) {
+                    _conversations.value = if (blockedSet.isEmpty()) {
+                        conversations
                     } else {
-                        _uiState.value = _uiState.value.copy(
-                            isLoading = false,
-                            error = error.message
-                        )
+                        conversations.filterNot { it.chatType == 1 && it.chatId in blockedSet }
+                    }
+                    _uiState.value = _uiState.value.copy(error = null)
+                } else {
+                    _uiState.value = _uiState.value.copy(error = result.exceptionOrNull()?.message)
+                }
+
+                if (remote != null) {
+                    cacheRepository.reconcileCachedConversations(remote, userId, cacheRefreshStartedAtMs)
+                    lastConversationsLoadedAtMs = System.currentTimeMillis()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                if (accountGeneration == generation) {
+                    Log.e(TAG, "Failed to load conversations", e)
+                    _uiState.value = _uiState.value.copy(error = e.message)
+                }
+            } finally {
+                if (accountGeneration == generation) {
+                    val refreshPending = conversationRefreshPending
+                    conversationRefreshPending = false
+                    conversationLoadJob = null
+                    if (refreshPending) {
+                        loadConversations(currentToken, isForceOrPullRefresh = true)
+                    } else {
+                        _uiState.value = _uiState.value.copy(isLoading = false)
                     }
                 }
+            }
         }
     }
 
@@ -241,7 +279,8 @@ class ConversationViewModel @Inject constructor(
             val targetChatId = if (isPrivateChat) message.sender.chatId else message.chatId ?: ""
             val targetChatType = if (isPrivateChat) message.sender.chatType else message.chatType ?: 0
             
-            if (blocklistRepository.isUserBlocked(message.sender.chatId) || (isPrivateChat && blocklistRepository.isUserBlocked(targetChatId))) {
+            // 私聊目标 ID 就是 sender.chatId；同一 DAO 条件不必重复查询。
+            if (blocklistRepository.isUserBlocked(message.sender.chatId)) {
                 return@launch
             }
             
@@ -390,32 +429,26 @@ class ConversationViewModel @Inject constructor(
      * 加载置顶会话列表（独立加载，不影响普通会话）
      */
     fun loadStickyConversations() {
+        val generation = accountGeneration
         viewModelScope.launch {
+            if (accountGeneration != generation) return@launch
             _stickyLoading.value = true
-            
             try {
-                userRepository.getStickyList()
-                    .onSuccess { stickyData ->
-                        val blockedSet = blocklistRepository.getBlockedUserIdsSet()
-                        val filteredSticky = if (blockedSet.isEmpty()) {
-                            stickyData.sticky
-                        } else {
-                            stickyData.sticky.filter { item ->
-                                !(item.chatType == 1 && item.chatId in blockedSet)
-                            }
-                        }
-                        _stickyData.value = stickyData.copy(sticky = filteredSticky)
-                        _stickyLoading.value = false
-                    }
-                    .onFailure { error ->
-                        // 置顶会话加载失败不影响普通会话
-                        _stickyData.value = null
-                        _stickyLoading.value = false
-                        // 不设置错误状态，静默失败
-                    }
-            } catch (e: Exception) {
-                _stickyData.value = null
-                _stickyLoading.value = false
+                val result = userRepository.getStickyList().getOrNull()
+                coroutineContext.ensureActive()
+                if (accountGeneration != generation) return@launch
+                val blockedSet = if (result == null) emptySet() else blocklistRepository.getBlockedUserIdsSet()
+                coroutineContext.ensureActive()
+                if (accountGeneration != generation) return@launch
+                _stickyData.value = result?.let { stickyData ->
+                    stickyData.copy(sticky = stickyData.sticky.filterNot { it.chatType == 1 && it.chatId in blockedSet })
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (accountGeneration == generation) _stickyData.value = null
+            } finally {
+                if (accountGeneration == generation) _stickyLoading.value = false
             }
         }
     }

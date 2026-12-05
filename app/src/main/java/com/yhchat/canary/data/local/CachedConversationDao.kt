@@ -5,6 +5,7 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
@@ -37,14 +38,30 @@ interface CachedConversationDao {
     
     @Query("DELETE FROM cached_conversations")
     suspend fun clearAllConversations()
-    
-    @Query("UPDATE cached_conversations SET unreadMessage = 0, at = 0 WHERE chatId = :chatId")
-    suspend fun markAsRead(chatId: String)
-    
-    @Query("UPDATE cached_conversations SET unreadMessage = unreadMessage + 1, chatContent = :lastMessage, timestampMs = :timestamp WHERE chatId = :chatId")
-    suspend fun updateLastMessage(chatId: String, lastMessage: String, timestamp: Long)
 
-    @Query("UPDATE cached_conversations SET doNotDisturb = :doNotDisturb WHERE chatId = :chatId")
-    suspend fun updateDoNotDisturb(chatId: String, doNotDisturb: Int)
+    @Query("DELETE FROM cached_conversations WHERE chatId NOT IN (:chatIds) AND lastUpdateTime <= :staleBeforeMs")
+    suspend fun deleteStaleConversationsMissingFrom(chatIds: List<String>, staleBeforeMs: Long)
+
+    @Query("DELETE FROM cached_conversations WHERE lastUpdateTime <= :staleBeforeMs")
+    suspend fun deleteAllStaleConversations(staleBeforeMs: Long)
+
+    @Transaction
+    suspend fun reconcileConversations(conversations: List<CachedConversation>, staleBeforeMs: Long) {
+        if (conversations.isNotEmpty()) {
+            insertConversations(conversations)
+            deleteStaleConversationsMissingFrom(conversations.map { it.chatId }, staleBeforeMs)
+        } else {
+            deleteAllStaleConversations(staleBeforeMs)
+        }
+    }
+
+    @Query("UPDATE cached_conversations SET unreadMessage = 0, at = 0, lastUpdateTime = :updatedAt WHERE chatId = :chatId")
+    suspend fun markAsRead(chatId: String, updatedAt: Long)
+
+    @Query("UPDATE cached_conversations SET unreadMessage = unreadMessage + 1, chatContent = :lastMessage, timestampMs = :timestamp, lastUpdateTime = :updatedAt WHERE chatId = :chatId")
+    suspend fun updateLastMessage(chatId: String, lastMessage: String, timestamp: Long, updatedAt: Long)
+
+    @Query("UPDATE cached_conversations SET doNotDisturb = :doNotDisturb, lastUpdateTime = :updatedAt WHERE chatId = :chatId")
+    suspend fun updateDoNotDisturb(chatId: String, doNotDisturb: Int, updatedAt: Long)
 
 }

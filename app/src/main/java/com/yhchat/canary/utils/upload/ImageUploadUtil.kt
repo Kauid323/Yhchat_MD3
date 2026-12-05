@@ -94,14 +94,16 @@ object ImageUploadUtil {
             "image_upload_${System.currentTimeMillis()}_${imageUri.hashCode()}.webp"
         )
         try {
+            val md5Digest = MessageDigest.getInstance("MD5")
             val success = FileOutputStream(tempFile).use { outputStream ->
-                finalBitmap.compress(Bitmap.CompressFormat.WEBP, quality, outputStream)
+                val digestStream = java.security.DigestOutputStream(outputStream, md5Digest)
+                finalBitmap.compress(Bitmap.CompressFormat.WEBP, quality, digestStream)
             }
             if (!success) {
                 throw Exception("WebP压缩失败")
             }
 
-            val md5 = calculateMD5(tempFile)
+            val md5 = md5Digest.digest().joinToString("") { "%02x".format(it) }
 
             PreparedImageUpload(
                 tempFile = tempFile,
@@ -469,16 +471,4 @@ object ImageUploadUtil {
         }
     }
 
-    private fun calculateMD5(file: File): String {
-        val md5Digest = MessageDigest.getInstance("MD5")
-        FileInputStream(file).use { input ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            while (true) {
-                val read = input.read(buffer)
-                if (read <= 0) break
-                md5Digest.update(buffer, 0, read)
-            }
-        }
-        return md5Digest.digest().joinToString("") { "%02x".format(it) }
-    }
 }

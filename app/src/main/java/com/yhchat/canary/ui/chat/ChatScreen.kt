@@ -44,6 +44,8 @@ import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.paging.LoadState
+import androidx.paging.compose.collectAsLazyPagingItems
 import com.yhchat.canary.BuildConfig
 import com.yhchat.canary.data.api.ApiClient
 import com.yhchat.canary.data.di.RepositoryFactory
@@ -115,20 +117,26 @@ fun ChatScreen(
     }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val liveRoomsState by liveRoomsViewModel.uiState.collectAsStateWithLifecycle()
-    val messages = viewModel.messages
+    val pagingItems = viewModel.pagedMessages.collectAsLazyPagingItems()
+    val pagingSnapshot = pagingItems.itemSnapshotList.items
+    val liveMessages = viewModel.messages.toList()
+    val deletedMessageIds = viewModel.deletedMessageIds.toSet()
+    val renderedMessageEntries = remember(pagingSnapshot, liveMessages, deletedMessageIds) {
+        mergePagedAndLiveMessages(pagingSnapshot, liveMessages, deletedMessageIds)
+    }
+    val reversedMessages = remember(renderedMessageEntries) {
+        renderedMessageEntries.map { it.message }
+    }
+    val messages = remember(reversedMessages) { reversedMessages.asReversed() }
+    LaunchedEffect(pagingSnapshot) {
+        viewModel.updateLoadedPagedMessages(pagingSnapshot)
+    }
     val collapsedMessageIds = viewModel.collapsedMessageIds
-
-    val reversedMessages by remember {
-        derivedStateOf {
-            messages.asReversed()
-                .toList()
-        }
+    val messageItemKeys = remember(reversedMessages) {
+        buildMessageItemKeys(reversedMessages)
     }
-    val messageItemKeys by remember {
-        derivedStateOf { buildMessageItemKeys(reversedMessages) }
-    }
-    val messageListIdentity by remember {
-        derivedStateOf { buildMessageListIdentity(messageItemKeys) }
+    val messageListIdentity = remember(messageItemKeys) {
+        buildMessageListIdentity(messageItemKeys)
     }
     
     // 获取当前用户的权限等级
@@ -171,11 +179,9 @@ fun ChatScreen(
     }
     var currentImageGallery by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     var currentImageIndex by rememberSaveable { mutableStateOf(0) }
-    var galleryMessageId by rememberSaveable(chatId, chatType) { mutableStateOf<String?>(null) }
     val chatImageGallery by remember(messages) {
         derivedStateOf { buildChatImageGallery(messages) }
     }
-    val liveEnabled = BuildConfig.WITH_LIVE && chatType == 2
     var showLiveRoomsSheet by rememberSaveable(chatId) { mutableStateOf(false) }
     
     // 滚动到底部按钮状态
@@ -296,14 +302,6 @@ fun ChatScreen(
                 kotlinx.coroutines.delay(3000)
                 highlightedMessageId = null
             }
-        }
-    }
-    
-    // 如果是机器人聊天，加载机器人信息和看板
-    LaunchedEffect(chatId, chatType) {
-        if (chatType == 3) {
-            viewModel.loadBotInfo(chatId)
-            viewModel.loadBotBoard(chatId, chatType)
         }
     }
     
@@ -672,14 +670,14 @@ fun ChatScreen(
         ) {
         // 消息列表（铺满中间区域，底部操作栏以透明层覆盖）
         PullToRefreshBox(
-            isRefreshing = uiState.isRefreshing,
+            isRefreshing = pagingItems.loadState.refresh is LoadState.Loading,
             onRefresh = { viewModel.refreshLatestMessages() },
             state = rememberPullToRefreshState(),
             modifier = Modifier
                 .fillMaxSize()
                 .clipToBounds()
         ) {
-            if (uiState.isLoading && messages.isEmpty()) {
+            if (pagingItems.loadState.refresh is LoadState.Loading && messages.isEmpty()) {
                 // 初始加载状态
                 Box(
                     modifier = Modifier.fillMaxSize(),
@@ -705,13 +703,13 @@ fun ChatScreen(
                     reverseLayout = true // 最新消息在底部
                 ) {
                     items(
-                        count = reversedMessages.size,
+                        count = renderedMessageEntries.size,
                         key = { index -> messageItemKeys[index] },
-                        contentType = { index ->
-                            reversedMessages[index].contentType
-                        }
+                        contentType = { index -> reversedMessages[index].contentType }
                     ) { index ->
-                        val message = reversedMessages[index]
+                        val entry = renderedMessageEntries[index]
+                        entry.pagingIndex?.let { pagingItems[it] }
+                        val message = entry.message
                         // 获取发送者的权限等级（仅群聊）
                         val memberPermission = uiState.groupMembers[message.sender.chatId]?.permissionLevel
                         val isMyMessage = if (userId.isNotBlank() && message.sender.chatId.isNotBlank()) {
@@ -874,7 +872,7 @@ fun ChatScreen(
                             },
                             onRecall = { msgId ->
                                 // 撤回消息 - 执行撤回，动画自动触发
-                                viewModel.recallMessage(msgId)
+                                viewModel.recallMessage(msgId, message)
                                 // 动画会在消息状态更新时自动触发
                             },
                             onEdit = { message ->
@@ -1069,31 +1067,49 @@ fun ChatScreen(
                         )
                     }
 
-                    // 加载更多指示器
-                    if (messages.isNotEmpty()) {
-                        item {
-                            LaunchedEffect(Unit) {
-                                viewModel.loadMoreMessages()
+                    when (pagingItems.loadState.append) {
+                        is LoadState.Loading -> item(
+                            key = "chat-paging-append-loading",
+                            contentType = "paging-loading"
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(24.dp))
                             }
+                        }
+                        is LoadState.Error -> item(
+                            key = "chat-paging-append-error",
+                            contentType = "paging-error"
+                        ) {
+                            TextButton(
+                                onClick = { pagingItems.retry() },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("加载更早消息失败，点击重试")
+                            }
+                        }
+                        else -> Unit
+                    }
 
-                            if (uiState.isLoading) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(16.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                }
+                    val refreshError = pagingItems.loadState.refresh as? LoadState.Error
+                    if (refreshError != null) {
+                        item(key = "chat-paging-refresh-error", contentType = "paging-error") {
+                            TextButton(
+                                onClick = { pagingItems.retry() },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("消息加载失败，点击重试：${refreshError.error.message ?: \"未知错误\"}")
                             }
                         }
                     }
 
-                    // 空状态
-                    if (messages.isEmpty() && !uiState.isLoading) {
-                        item {
+                    // 空状态仅在首屏加载成功且没有实时消息时显示。
+                    if (messages.isEmpty() && pagingItems.loadState.refresh is LoadState.NotLoading) {
+                        item(key = "chat-empty-state", contentType = "empty-state") {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1243,7 +1259,11 @@ fun ChatScreen(
                     onRecall = {
                         // 批量撤回
                         if (selectedMessageIds.isNotEmpty()) {
-                            viewModel.recallMessagesBatch(selectedMessageIds.toList())
+                            val selectedMessages = messages.filter { it.msgId in selectedMessageIds }
+                            viewModel.recallMessagesBatch(
+                                msgIds = selectedMessageIds.toList(),
+                                originalMessages = selectedMessages
+                            )
                             Toast.makeText(context, "正在撤回 ${selectedMessageIds.size} 条消息...", Toast.LENGTH_SHORT).show()
                             isMultiSelectMode = false
                             selectedMessageIds = emptySet()
@@ -1332,6 +1352,7 @@ fun ChatScreen(
                                 quoteImageUrl = editing.content.quoteImageUrl, quoteImageName = editing.content.quoteImageName,
                                 quoteVideoUrl = editing.content.quoteVideoUrl, quoteVideoTime = editing.content.quoteVideoTime,
                                 buttons = editing.content.buttons,
+                                originalMessage = editing,
                                 onFinished = { success ->
                                     editSubmitting = false
                                     if (success && messageToEdit?.msgId == editing.msgId) finishEditing()
@@ -1732,6 +1753,41 @@ fun ChatScreen(
     )
     
     
+}
+
+private data class RenderedChatMessage(
+    val message: ChatMessage,
+    val pagingIndex: Int?
+)
+
+private fun mergePagedAndLiveMessages(
+    pagedMessages: List<ChatMessage>,
+    liveMessages: List<ChatMessage>,
+    deletedMessageIds: Set<String>
+): List<RenderedChatMessage> {
+    val byIdentity = linkedMapOf<String, RenderedChatMessage>()
+    pagedMessages.forEachIndexed { index, message ->
+        if (message.msgId !in deletedMessageIds) {
+            byIdentity.putIfAbsent(
+                buildStableMessageIdentity(message),
+                RenderedChatMessage(message, pagingIndex = index)
+            )
+        }
+    }
+    liveMessages.forEach { message ->
+        if (message.msgId !in deletedMessageIds) {
+            val identity = buildStableMessageIdentity(message)
+            val existing = byIdentity[identity]
+            byIdentity[identity] = RenderedChatMessage(
+                message = message,
+                pagingIndex = existing?.pagingIndex
+            )
+        }
+    }
+    return byIdentity.values.sortedWith(
+        compareByDescending<RenderedChatMessage> { it.message.sendTime }
+            .thenByDescending { buildStableMessageIdentity(it.message) }
+    )
 }
 
 private data class ListAnchorSnapshot(

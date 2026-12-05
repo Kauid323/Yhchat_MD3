@@ -6,6 +6,9 @@ import com.yhchat.canary.data.model.Conversation
 import com.yhchat.canary.data.model.DismissNotificationRequest
 import com.yhchat.canary.data.model.RemoveConversationRequest
 import com.yhchat.canary.data.protobuf.ConversationProtoParser
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 /**
@@ -29,21 +32,25 @@ class ConversationRepository @Inject constructor(
     /**
      * 获取会话列表
      */
-    suspend fun getConversations(): Result<List<Conversation>> {
+    suspend fun getConversations(token: String? = null): Result<List<Conversation>> {
         return try {
-            val token = getToken() ?: return Result.failure(Exception("未登录"))
-            val response = apiService.listConversations(token)
+            val requestToken = token ?: getToken() ?: return Result.failure(Exception("未登录"))
+            val response = apiService.listConversations(requestToken)
             if (response.isSuccessful) {
                 val responseBody = response.body()
                 if (responseBody != null) {
-                    val protoBytes = responseBody.bytes()
-                    ConversationProtoParser.parseConversationList(protoBytes)
+                    withContext(Dispatchers.IO) {
+                        val protoBytes = responseBody.use { it.bytes() }
+                        ConversationProtoParser.parseConversationList(protoBytes)
+                    }
                 } else {
                     Result.failure(Exception("响应体为空"))
                 }
             } else {
                 Result.failure(Exception("获取会话列表失败: ${response.code()}"))
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Result.failure(e)
         }

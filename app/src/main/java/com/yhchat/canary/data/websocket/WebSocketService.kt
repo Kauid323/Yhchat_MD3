@@ -21,6 +21,7 @@ import androidx.core.app.TaskStackBuilder
 import androidx.core.graphics.drawable.IconCompat
 import coil.request.ImageRequest
 import coil.request.SuccessResult
+import com.google.protobuf.CodedInputStream
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.yhchat.canary.AppForegroundTracker
@@ -29,11 +30,11 @@ import com.yhchat.canary.R
 import com.yhchat.canary.data.model.ChatMessage
 import com.yhchat.canary.data.repository.CacheRepository
 import com.yhchat.canary.data.repository.TokenRepository
+import com.yhchat.canary.proto.chat_ws_go.INFO
 import com.yhchat.canary.proto.chat_ws_go.WsMsg
 import com.yhchat.canary.proto.chat_ws_go.bot_board_message
 import com.yhchat.canary.proto.chat_ws_go.draft_input
 import com.yhchat.canary.proto.chat_ws_go.edit_message
-import com.yhchat.canary.proto.chat_ws_go.heartbeat_ack
 import com.yhchat.canary.proto.chat_ws_go.push_message
 import com.yhchat.canary.proto.chat_ws_go.stream_message
 import com.yhchat.canary.ui.chat.ChatActivity
@@ -462,14 +463,26 @@ class WebSocketService @Inject constructor(
         }
     }
 
+    /** Read the shared INFO header without materializing unknown payload fields. */
+    private fun parseCommandInfo(bytes: ByteArray): INFO? {
+        val input = CodedInputStream.newInstance(bytes)
+        while (true) {
+            val tag = input.readTag()
+            if (tag == 0) return null
+            // Field 1 is INFO (length-delimited); all other fields are skipped as raw wire data.
+            if (tag == 10) return INFO.parseFrom(input.readByteArray())
+            if (!input.skipField(tag)) return null
+        }
+    }
+
     /**
      * 处理二进制消息 - 参考yh_user_sdk/core/ws.py的decode方法
      */
     private fun handleBinaryMessage(bytes: ByteArray) {
         try {
-            // 按照yh_user_sdk的方式，首先尝试解析为heartbeat_ack获取命令类型
-            val tempMsg = heartbeat_ack.parseFrom(bytes)
-            val cmd = tempMsg.info.cmd
+            // INFO 是每类 WS 消息共用的头部字段；只解析该字段，避免先按 heartbeat_ack 扫描整帧。
+            val info = parseCommandInfo(bytes) ?: return
+            val cmd = info.cmd
             
             
             when (cmd) {
@@ -490,6 +503,7 @@ class WebSocketService @Inject constructor(
                         
                         // 详细日志用于调试
                         
+                        val notificationUserId = currentUserId
                         scope.launch {
                             val senderId = chatMessage.sender.chatId
                             if (blocklistRepository.isUserBlocked(senderId)) {
@@ -503,7 +517,7 @@ class WebSocketService @Inject constructor(
                             _conversationUpdates.emit(ConversationUpdate.NewMessage(chatMessage))
                             
                             // 显示通知（在协程中）
-                            showMessageNotificationAsync(chatMessage)
+                            showMessageNotificationAsync(chatMessage, notificationUserId)
                         }
                         
                     }
@@ -737,30 +751,13 @@ class WebSocketService @Inject constructor(
     }
     
     /**
-     * 获取会话头像URL（从数据库）
-     */
-    private suspend fun getConversationAvatarUrl(chatId: String, chatType: Int): String? {
-        return try {
-            val cacheRepository = CacheRepository(context)
-            val conversation = cacheRepository.getCachedConversationsSync()
-                .firstOrNull { it.chatId == chatId && it.chatType == chatType }
-            
-            conversation?.avatarUrl?.also {
-                Log.d(tag, "✅ 从数据库获取会话头像: $it")
-            }
-        } catch (e: Exception) {
-            Log.e(tag, "❌ 获取会话头像失败", e)
-            null
-        }
-    }
-    
-    /**
      * 显示消息通知（异步版本，支持加载头像）
      */
-    private suspend fun showMessageNotificationAsync(message: ChatMessage) {
+    private suspend fun showMessageNotificationAsync(message: ChatMessage, notificationUserId: String?) {
         withContext(Dispatchers.IO) {
+            if (notificationUserId != currentUserId) return@withContext
             try {
-                showMessageNotification(message)
+                showMessageNotification(message, notificationUserId)
             } catch (e: Exception) {
                 Log.e(tag, "Error showing notification", e)
             }
@@ -770,10 +767,10 @@ class WebSocketService @Inject constructor(
     /**
      * 显示消息通知
      */
-    private suspend fun showMessageNotification(message: ChatMessage) {
+    private suspend fun showMessageNotification(message: ChatMessage, notificationUserId: String?) {
         try {
             // 不为自己的消息显示通知
-            if (message.sender.chatId == currentUserId) {
+            if (message.sender.chatId == notificationUserId) {
                 return
             }
 
@@ -795,18 +792,18 @@ class WebSocketService @Inject constructor(
                 message.chatType ?: message.sender.chatType
             }
 
-            // 黑名单过滤：被屏蔽用户的消息不弹出通知
-            if (blocklistRepository.isUserBlocked(message.sender.chatId) || (isPrivateChat && blocklistRepository.isUserBlocked(targetChatId))) {
+            // 私聊时 targetChatId 与 sender.chatId 相同，避免重复读取同一黑名单项。
+            if (blocklistRepository.isUserBlocked(message.sender.chatId)) {
                 return
             }
 
-            // 免打扰：不弹出该会话的系统通知
-            val cacheRepository = CacheRepository(context)
-            val isMuted = cacheRepository.getCachedConversationsSync()
-                .firstOrNull { it.chatId == targetChatId && it.chatType == targetChatType }
-                ?.doNotDisturb == 1
-            
-            if (isMuted) {
+            // chatId 是缓存表主键；只读目标行，避免每条通知扫描并映射整张会话表。
+            val cachedTitleConversation = CacheRepository(context)
+                .getCachedConversationSync(targetChatId, notificationUserId)
+            val cachedConversation = cachedTitleConversation
+                ?.takeIf { it.chatType == targetChatType }
+
+            if (cachedConversation?.doNotDisturb == 1) {
                 return
             }
             
@@ -828,13 +825,14 @@ class WebSocketService @Inject constructor(
                 }
             }
             
-            // 确定会话名称和头像 - 尝试从缓存获取真实信息
-            val conversationTitle = getConversationTitle(targetChatId, targetChatType, senderName)
-            
-            // 获取会话头像URL（用于通知的大图标）
-            // 1. 对于私聊和机器人，使用对方的头像
-            // 2. 对于群聊，使用群头像
-            val conversationAvatarUrl = getConversationAvatarUrl(targetChatId, targetChatType)
+            // 优先使用同一会话缓存快照，缺失时保持原默认标题。
+            val conversationTitle = cachedTitleConversation?.name?.takeIf { it.isNotEmpty() }
+                ?: when (targetChatType) {
+                    1, 3 -> senderName
+                    2 -> "群聊"
+                    else -> "会话"
+                }
+            val conversationAvatarUrl = cachedConversation?.avatarUrl
             
             // 加载会话头像Bitmap（用于通知的大图标）
             val conversationAvatarBitmap = loadAvatarBitmap(context, conversationAvatarUrl)
@@ -1108,42 +1106,6 @@ class WebSocketService @Inject constructor(
      */
     fun getCacheStats(): String {
         return "消息历史: ${notificationMessageHistory.size} 个会话, 头像缓存: ${avatarBitmapCache.size} 个"
-    }
-    
-    /**
-     * 获取会话标题
-     */
-    private fun getConversationTitle(chatId: String, chatType: Int, senderName: String): String {
-        return try {
-            // 尝试从缓存中获取会话名称
-            val cacheRepository = CacheRepository(context)
-            val cachedConversations = runBlocking {
-                cacheRepository.getCachedConversationsSync()
-            }
-            
-            val cachedConversation = cachedConversations.find { it.chatId == chatId }
-            
-            if (cachedConversation != null && cachedConversation.name.isNotEmpty()) {
-                cachedConversation.name
-            } else {
-                // 缓存中没有找到，使用默认名称
-                when (chatType) {
-                    1 -> senderName // 私聊直接用发送者名称
-                    2 -> "群聊" // 群聊
-                    3 -> senderName // 机器人聊天用机器人名称
-                    else -> "会话"
-                }
-            }
-        } catch (e: Exception) {
-            Log.w(tag, "Failed to get conversation title from cache", e)
-            // 出错时使用默认名称
-            when (chatType) {
-                1 -> senderName // 私聊直接用发送者名称
-                2 -> "群聊" // 群聊
-                3 -> senderName // 机器人聊天用机器人名称
-                else -> "会话"
-            }
-        }
     }
     
     /**

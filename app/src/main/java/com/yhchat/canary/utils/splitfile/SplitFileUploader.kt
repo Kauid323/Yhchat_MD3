@@ -7,7 +7,10 @@ import com.yhchat.canary.data.model.SplitFileManifest
 import com.yhchat.canary.data.model.SplitPartEntry
 import com.yhchat.canary.data.model.SplitUploadProgress
 import com.yhchat.canary.utils.FileUploadUtil
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -44,13 +47,15 @@ object SplitFileUploader {
         context: Context,
         fileUri: Uri,
         uploadToken: String,
+        manifestDirectory: File,
         chunkSize: Long = SplitFileManifest.DEFAULT_CHUNK_SIZE,
         originalName: String? = null,
         mime: String? = null,
         onProgress: (SplitUploadProgress) -> Unit = {}
     ): Result<File> = withContext(Dispatchers.IO) {
-        val workDir = File(context.cacheDir, "split_upload_${System.currentTimeMillis()}")
-        workDir.mkdirs()
+        val coroutine = currentCoroutineContext()
+        val workDir = File(manifestDirectory, "parts")
+        check(workDir.mkdir()) { "无法创建分块缓存" }
 
         val chunkFiles = mutableListOf<File>()
 
@@ -84,23 +89,21 @@ object SplitFileUploader {
                     index++
                 }
 
-                openNewChunk()
-
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read <= 0) break
-                    written += read
-                    chunkOut!!.write(buffer, 0, read)
-                    chunkWritten += read
-
-                    // 当前块写满就换下一块
-                    if (chunkWritten >= chunkSize) {
-                        openNewChunk()
+                try {
+                    openNewChunk()
+                    while (true) {
+                        coroutine.ensureActive()
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        written += read
+                        chunkOut!!.write(buffer, 0, read)
+                        chunkWritten += read
+                        if (chunkWritten >= chunkSize) openNewChunk()
                     }
+                    chunkOut?.flush()
+                } finally {
+                    chunkOut?.close()
                 }
-
-                chunkOut?.flush()
-                chunkOut?.close()
                 // 最后一块：文件不为空才收进列表（避免多出一个 0 字节块）
                 chunkFile?.let { last ->
                     if (last.length() > 0) chunkFiles.add(last) else last.delete()
