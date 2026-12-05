@@ -167,6 +167,17 @@ import com.yhchat.canary.ui.base.BaseActivity
 import com.yhchat.canary.ui.components.ImageUtils
 import com.yhchat.canary.ui.components.ImageViewer
 import com.yhchat.canary.ui.components.MarkdownText
+import com.yhchat.canary.ui.components.LocalRenderedTextSearch
+import com.yhchat.canary.ui.components.RenderedTextSearchState
+import com.yhchat.canary.ui.components.rememberRenderedTextSearchBinding
+import com.yhchat.canary.ui.components.highlightRenderedText
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 import com.yhchat.canary.ui.share.SendToChatActivity
 import com.yhchat.canary.ui.share.SendToChatContent
 import com.yhchat.canary.ui.components.LocalPageScroll
@@ -253,7 +264,6 @@ fun PostContentCard(
     onRewardClick: () -> Unit = {},
     onReportClick: () -> Unit = {},
     searchQuery: String = "",
-    onSearchResultCountChanged: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -261,14 +271,6 @@ fun PostContentCard(
     var currentImageUrl by remember { mutableStateOf("") }
     val trimmedSearchQuery = searchQuery.trim()
 
-    LaunchedEffect(post.id, post.title, post.content, trimmedSearchQuery) {
-        val totalMatches = if (trimmedSearchQuery.isBlank()) {
-            0
-        } else {
-            countKeywordMatches(post.title, trimmedSearchQuery) + countKeywordMatches(post.content, trimmedSearchQuery)
-        }
-        onSearchResultCountChanged(totalMatches)
-    }
     
     // 版式照 Oolong 的 FirstPostContent：
     //   标题（22sp 粗体，行高 32sp）
@@ -477,6 +479,9 @@ fun PostBottomActionBarDuo3(
     isSearchExpanded: Boolean,
     searchText: String,
     searchResultCount: Int,
+    currentSearchResult: Int,
+    onPreviousSearchResult: () -> Unit,
+    onNextSearchResult: () -> Unit,
     onSearchTextChange: (String) -> Unit,
     onSearchToggle: () -> Unit,
     /** 嵌入详情中展开评论侧栏并发送草稿；默认弹起评论输入面板。 */
@@ -487,25 +492,6 @@ fun PostBottomActionBarDuo3(
     commentActionSending: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    var searchExpandSettled by remember { mutableStateOf(false) }
-    LaunchedEffect(isSearchExpanded) {
-        if (isSearchExpanded) {
-            searchExpandSettled = false
-            kotlinx.coroutines.delay(170)
-            searchExpandSettled = true
-        } else {
-            searchExpandSettled = false
-        }
-    }
-    val searchFieldWidth by animateDpAsState(
-        targetValue = when {
-            !isSearchExpanded -> 0.dp
-            searchExpandSettled -> 228.dp
-            else -> 196.dp
-        },
-        animationSpec = tween(170),
-        label = "postDetailSearchFieldWidth"
-    )
     val searchFieldAlpha by animateFloatAsState(
         targetValue = if (isSearchExpanded) 1f else 0f,
         animationSpec = tween(180),
@@ -591,7 +577,7 @@ fun PostBottomActionBarDuo3(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Box(
-            modifier = Modifier.weight(1f),
+            modifier = if (isSearchExpanded) Modifier.width(0.dp) else Modifier.weight(1f),
             contentAlignment = Alignment.CenterStart
         ) {
             androidx.compose.animation.AnimatedVisibility(
@@ -698,26 +684,25 @@ fun PostBottomActionBarDuo3(
 
         Row(
             modifier = Modifier
+                .then(if (isSearchExpanded) Modifier.weight(1f) else Modifier)
                 // 真悬浮：按钮自己是不透明的 + 阴影，内容从它下面/周围滚过去
                 .shadow(elevation = 8.dp, shape = RoundedCornerShape(50))
                 .clip(RoundedCornerShape(50))
                 .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                .height(40.dp)
+                .height(if (isSearchExpanded) 48.dp else 40.dp)
                 .padding(start = 4.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Box(
-                modifier = Modifier
-                    .width(searchFieldWidth)
-                    .height(32.dp),
+                modifier = (if (isSearchExpanded) Modifier.weight(1f) else Modifier.width(0.dp))
+                    .height(48.dp),
                 contentAlignment = Alignment.CenterEnd
             ) {
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(32.dp)
-                        .padding(end = 4.dp),
+                        .height(48.dp),
                     shape = RoundedCornerShape(16.dp),
                     color = Color.Transparent,
                     shadowElevation = 0.dp
@@ -749,12 +734,30 @@ fun PostBottomActionBarDuo3(
                                 innerTextField()
                             }
                         )
-                        Text(
-                            text = searchResultCount.toString(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.alpha(searchFieldAlpha)
-                        )
+                        if (isSearchExpanded) {
+                            Text(
+                                text = "$currentSearchResult/$searchResultCount",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.semantics {
+                                    stateDescription = "第 $currentSearchResult 个，共 $searchResultCount 个结果"
+                                }
+                            )
+                            IconButton(
+                                onClick = onPreviousSearchResult,
+                                enabled = searchText.isNotBlank(),
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(Icons.Default.KeyboardArrowUp, contentDescription = "上一个搜索结果")
+                            }
+                            IconButton(
+                                onClick = onNextSearchResult,
+                                enabled = searchText.isNotBlank(),
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(Icons.Default.KeyboardArrowDown, contentDescription = "下一个搜索结果")
+                            }
+                        }
                     }
                 }
             }
@@ -2178,7 +2181,8 @@ fun PostDetailScreen(
     // 评论输入状态
     var isSearchExpanded by remember { mutableStateOf(false) }
     var searchText by remember { mutableStateOf("") }
-    var searchResultCount by remember { mutableStateOf(0) }
+    val articleSearch = remember(postId, searchText.trim()) { RenderedTextSearchState(searchText.trim()) }
+    var searchNavigationJob by remember { mutableStateOf<Job?>(null) }
     // 评论输入面板是否弹起。底部「评论」按钮和评论区的回复图标都走这个开关
     var showCommentComposer by remember { mutableStateOf(false) }
     var replyTarget by remember(postId) { mutableStateOf<ReplyTarget?>(null) }
@@ -2209,6 +2213,25 @@ fun PostDetailScreen(
     val commentInputFocusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val coroutineScope = rememberCoroutineScope()
+    val navigateSearch: (Boolean) -> Unit = { forward ->
+        searchNavigationJob?.cancel()
+        searchNavigationJob = coroutineScope.launch {
+            focusManager.clearFocus()
+            if (listState.layoutInfo.visibleItemsInfo.none { it.index == 0 }) {
+                listState.scrollToItem(0)
+                withFrameNanos { }
+                withFrameNanos { }
+            }
+            articleSearch.move(forward)
+        }
+    }
+    LaunchedEffect(articleSearch, isSearchExpanded) {
+        searchNavigationJob?.cancel()
+        if (isSearchExpanded && listState.layoutInfo.totalItemsCount > 0) {
+            // Searching from the comments also restores the article's layout targets.
+            listState.scrollToItem(0)
+        }
+    }
     val closeCommentsSidebar: () -> Unit = {
         focusManager.clearFocus()
         showCommentsSidebar = false
@@ -2586,7 +2609,10 @@ fun PostDetailScreen(
                     commentActionSending = embeddedCommentsVisible && commentSending,
                     isSearchExpanded = isSearchExpanded,
                     searchText = searchText,
-                    searchResultCount = searchResultCount,
+                    searchResultCount = articleSearch.resultCount,
+                    currentSearchResult = articleSearch.currentResult,
+                    onPreviousSearchResult = { navigateSearch(false) },
+                    onNextSearchResult = { navigateSearch(true) },
                     onSearchTextChange = { searchText = it },
                     onSearchToggle = {
                         if (isSearchExpanded) {
@@ -2646,6 +2672,7 @@ fun PostDetailScreen(
                     val articleItems: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
                             // 文章内容
                             item {
+                                CompositionLocalProvider(LocalRenderedTextSearch provides articleSearch.takeIf { it.query.isNotBlank() }) {
                                 PostContentCard(
                                     post = post,
                                     board = postDetailState.board,
@@ -2666,11 +2693,9 @@ fun PostDetailScreen(
                                             title = "举报文章"
                                         )
                                     },
-                                    searchQuery = searchText,
-                                    onSearchResultCountChanged = { count ->
-                                        searchResultCount = count
-                                    }
+                                    searchQuery = searchText
                                 )
+                                }
                             }
 
                     }
@@ -3295,51 +3320,15 @@ private fun HighlightedArticleText(
 ) {
     val highlightColor = MaterialTheme.colorScheme.tertiaryContainer
     val highlighted = remember(text, keyword, highlightColor) {
-        buildAnnotatedString {
-            if (keyword.isBlank()) {
-                append(text)
-                return@buildAnnotatedString
-            }
-            val source = text
-            val lowerSource = source.lowercase()
-            val lowerKeyword = keyword.lowercase()
-            var cursor = 0
-            while (cursor < source.length) {
-                val idx = lowerSource.indexOf(lowerKeyword, cursor)
-                if (idx < 0) {
-                    append(source.substring(cursor))
-                    break
-                }
-                if (idx > cursor) {
-                    append(source.substring(cursor, idx))
-                }
-                withStyle(SpanStyle(background = highlightColor, fontWeight = FontWeight.SemiBold)) {
-                    append(source.substring(idx, idx + keyword.length))
-                }
-                cursor = idx + keyword.length
-            }
-        }
+        highlightRenderedText(AnnotatedString(text), keyword, highlightColor)
     }
+    val searchBinding = rememberRenderedTextSearchBinding()
     Text(
         text = highlighted,
         style = style,
-        modifier = modifier
+        modifier = modifier.then(searchBinding.modifier),
+        onTextLayout = searchBinding.onTextLayout
     )
-}
-
-private fun countKeywordMatches(text: String, keyword: String): Int {
-    if (keyword.isBlank() || text.isBlank()) return 0
-    val source = text.lowercase()
-    val target = keyword.lowercase()
-    var cursor = 0
-    var count = 0
-    while (cursor < source.length) {
-        val idx = source.indexOf(target, cursor)
-        if (idx < 0) break
-        count += 1
-        cursor = idx + target.length
-    }
-    return count
 }
 
 private fun formatRewardAmount(amount: Double): String {

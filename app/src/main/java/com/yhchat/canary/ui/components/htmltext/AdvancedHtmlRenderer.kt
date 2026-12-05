@@ -1,6 +1,9 @@
 package com.yhchat.canary.ui.components.htmltext
 
 import android.util.LruCache
+import com.yhchat.canary.ui.components.LocalRenderedTextSearch
+import com.yhchat.canary.ui.components.highlightRenderedText
+import com.yhchat.canary.ui.components.rememberRenderedTextSearchBinding
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
@@ -469,6 +472,8 @@ private fun HtmlNode.Element.isCheckbox(): Boolean = tag == "input" && attrs["ty
 private fun HtmlMarqueeNode(node: HtmlNode.Element, inheritedText: CssStyle) {
     val merged = htmlPresentationStyle(node).mergeText(inheritedText)
     val content = buildInlineAnnotated(node.children, merged, null, null)
+    val searchBinding = rememberRenderedTextSearchBinding()
+    val searchText = highlightRenderedText(content.annotated, LocalRenderedTextSearch.current?.query.orEmpty(), MaterialTheme.colorScheme.tertiaryContainer)
     val width = node.style.width ?: node.attrs["width"]?.let(::parseHtmlSizeAttr)
     val amount = node.attrs["scrollamount"]?.toIntOrNull()?.coerceIn(0, 50) ?: 6
     val delay = node.attrs["scrolldelay"]?.toIntOrNull()?.coerceIn(60, 60_000) ?: 85
@@ -495,18 +500,19 @@ private fun HtmlMarqueeNode(node: HtmlNode.Element, inheritedText: CssStyle) {
                     progress.animateTo(1f, repeatable(iterations, tween(duration, easing = LinearEasing), RepeatMode.Reverse))
                 }
                 val fromRight = !node.attrs["direction"].equals("right", true)
-                BasicText(content.annotated, modifier = Modifier.offset {
+                BasicText(searchText, modifier = Modifier.offset {
                     val fraction = if (fromRight) 1f - progress.value else progress.value
                     IntOffset((space * fraction).toInt(), 0)
-                }, style = content.style, maxLines = 1)
-            } else BasicText(content.annotated, marquee, style = content.style)
+                }.then(searchBinding.modifier), style = content.style, maxLines = 1, onTextLayout = searchBinding.onTextLayout)
+            } else BasicText(searchText, marquee.then(searchBinding.modifier), style = content.style, onTextLayout = searchBinding.onTextLayout)
         }
         return
     }
     BasicText(
-        text = content.annotated,
-        modifier = Modifier.htmlBoxModel(node.style.copy(width = width)).then(marquee),
-        style = content.style
+        text = searchText,
+        modifier = Modifier.htmlBoxModel(node.style.copy(width = width)).then(marquee).then(searchBinding.modifier),
+        style = content.style,
+        onTextLayout = searchBinding.onTextLayout
     )
 }
 
@@ -537,9 +543,18 @@ private fun RenderHtmlNode(
     if (node is HtmlNode.Element && node.isHiddenHtmlNode()) return
     when (node) {
         is HtmlNode.Text -> {
+            val renderedText = normalizeHtmlText(node.text, normalizedInheritedText.whiteSpace)
+            val searchBinding = rememberRenderedTextSearchBinding()
+            val searchableText = highlightRenderedText(
+                androidx.compose.ui.text.AnnotatedString(renderedText),
+                LocalRenderedTextSearch.current?.query.orEmpty(),
+                MaterialTheme.colorScheme.tertiaryContainer
+            )
             Text(
-                text = normalizeHtmlText(node.text, normalizedInheritedText.whiteSpace),
-                style = normalizedInheritedText.toComposeTextStyle()
+                text = searchableText,
+                style = normalizedInheritedText.toComposeTextStyle(),
+                modifier = searchBinding.modifier,
+                onTextLayout = searchBinding.onTextLayout
             )
         }
         is HtmlNode.Element -> {
@@ -869,7 +884,14 @@ private fun HtmlClickableText(content: InlineHtmlContent, onLinkClick: ((String)
             }
         }.toAnnotatedString()
     }
-    BasicText(text = annotated, style = content.style, inlineContent = inlineContent)
+    val searchBinding = rememberRenderedTextSearchBinding()
+    BasicText(
+        text = highlightRenderedText(annotated, LocalRenderedTextSearch.current?.query.orEmpty(), MaterialTheme.colorScheme.tertiaryContainer),
+        style = content.style,
+        inlineContent = inlineContent,
+        modifier = searchBinding.modifier,
+        onTextLayout = searchBinding.onTextLayout
+    )
 }
 
 internal fun buildHtmlInlineText(

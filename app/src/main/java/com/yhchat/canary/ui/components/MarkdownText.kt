@@ -129,14 +129,51 @@ private data class MarkdownPreparationKey(
     val enableEmojiShortcodes: Boolean
 )
 
+// Only pure data is shared: anchor targets/requesters belong to a composition instance.
 private data class PreparedMarkdown(
     val key: MarkdownPreparationKey,
     val normalizedMarkdown: String,
-    val segments: List<MarkdownSegment>,
-    val anchors: MarkdownAnchorRegistry
+    val segments: List<MarkdownSegment>
 )
 
-private fun prepareMarkdown(context: Context, key: MarkdownPreparationKey): PreparedMarkdown {
+private object MarkdownPreparationCache {
+    private const val MAX_ENTRIES = 64
+    private const val MAX_CHARACTERS = 1_000_000
+    private val entries = LinkedHashMap<MarkdownPreparationKey, PreparedMarkdown>(MAX_ENTRIES, 0.75f, true)
+    private var characters = 0
+
+    @Synchronized
+    fun get(key: MarkdownPreparationKey): PreparedMarkdown? = entries[key]
+
+    @Synchronized
+    fun put(prepared: PreparedMarkdown) {
+        val weight = prepared.key.source.length.toLong() + prepared.normalizedMarkdown.length
+        if (weight > MAX_CHARACTERS) return
+        entries.remove(prepared.key)?.let { characters -= it.key.source.length + it.normalizedMarkdown.length }
+        entries[prepared.key] = prepared
+        characters += weight.toInt()
+        val iterator = entries.entries.iterator()
+        while (entries.size > MAX_ENTRIES || characters > MAX_CHARACTERS) {
+            val entry = iterator.next().value
+            characters -= entry.key.source.length + entry.normalizedMarkdown.length
+            iterator.remove()
+        }
+    }
+}
+
+private class MarkdownWarmupBudget {
+    var remainingBodies = 24
+    var remainingCharacters = 200_000
+    var remainingCodeCharacters = 64_000
+}
+
+private fun prepareMarkdown(
+    context: Context,
+    key: MarkdownPreparationKey,
+    budget: MarkdownWarmupBudget = MarkdownWarmupBudget(),
+    depth: Int = 0
+): PreparedMarkdown {
+    MarkdownPreparationCache.get(key)?.let { return it }
     val emojiMap = if (key.enableEmojiShortcodes) loadEmojiShortcodes(context) else emptyMap()
     val emojiMarkdown = if (emojiMap.isEmpty()) key.source else replaceEmojiShortcodes(key.source, emojiMap)
     val footnoteMarkdown = if (key.enableVuePress) normalizeMarkdownFootnotes(emojiMarkdown) else emojiMarkdown
@@ -160,12 +197,37 @@ private fun prepareMarkdown(context: Context, key: MarkdownPreparationKey): Prep
         }
     }
 
-    return PreparedMarkdown(
-        key = key,
-        normalizedMarkdown = normalizedMarkdown,
-        segments = segments,
-        anchors = MarkdownAnchorRegistry(normalizedMarkdown)
-    )
+    // Use the already-normalized tab bodies and the exact flags used by recursive MarkdownText.
+    // Finish this bounded warmup before publishing the parent, including its initially hidden tabs.
+    for (segment in segments) {
+        when (segment) {
+            is MarkdownSegment.Tabs -> if (depth < 3) {
+                for (tab in segment.group.tabs) {
+                    val childKey = MarkdownPreparationKey(tab.content, false, false, false)
+                    if (MarkdownPreparationCache.get(childKey) != null) continue
+                    if (budget.remainingBodies <= 0 || tab.content.length > budget.remainingCharacters) continue
+                    budget.remainingBodies--
+                    budget.remainingCharacters -= tab.content.length
+                    try {
+                        prepareMarkdown(context, childKey, budget, depth + 1)
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // A failed speculative child must not replace the parent with a fallback.
+                    }
+                }
+            }
+            is MarkdownSegment.CodeBlock -> if (segment.code.length <= budget.remainingCodeCharacters) {
+                budget.remainingCodeCharacters -= segment.code.length
+                val language = parseMarkdownCodeOptions(segment.language).language
+                val code = markdownCodeLines(segment.code).joinToString("\n") { it.text }
+                warmMarkdownCodeHighlight(code, language)
+            }
+            else -> Unit
+        }
+    }
+
+    return PreparedMarkdown(key, normalizedMarkdown, segments).also(MarkdownPreparationCache::put)
 }
 
 /**
@@ -207,13 +269,18 @@ fun MarkdownText(
             enableEmojiShortcodes = enableEmojiShortcodes
         )
     }
-    var preparedMarkdown by remember { mutableStateOf<PreparedMarkdown?>(null) }
-    var visibleSegmentCount by remember(preparationKey) { mutableStateOf(0) }
+    val cachedPrepared = remember(preparationKey) { MarkdownPreparationCache.get(preparationKey) }
+    var preparedMarkdown by remember(preparationKey) { mutableStateOf(cachedPrepared) }
+    var visibleSegmentCount by remember(preparationKey) {
+        mutableStateOf(cachedPrepared?.segments?.size ?: 0)
+    }
+    val inheritedAnchors = LocalMarkdownAnchors.current
+    var instanceAnchors by remember(preparationKey) { mutableStateOf<MarkdownAnchorRegistry?>(null) }
 
     LaunchedEffect(preparationKey, applicationContext) {
-        preparedMarkdown = null
-        visibleSegmentCount = 0
-        val prepared = withContext(Dispatchers.Default) {
+        // A tab/cache hit is already visible in this composition, without a loading state reset.
+        val cached = preparedMarkdown ?: MarkdownPreparationCache.get(preparationKey)
+        val prepared = cached ?: withContext(Dispatchers.Default) {
             try {
                 prepareMarkdown(applicationContext, preparationKey)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -222,28 +289,32 @@ fun MarkdownText(
                 PreparedMarkdown(
                     key = preparationKey,
                     normalizedMarkdown = preparationKey.source,
-                    segments = listOf(MarkdownSegment.Text(preparationKey.source)),
-                    anchors = MarkdownAnchorRegistry("")
+                    segments = listOf(MarkdownSegment.Text(preparationKey.source))
                 )
             }
         }
         preparedMarkdown = prepared
-        if (prepared.segments.isNotEmpty()) {
-            // Keep a placeholder frame between parsing and the first heavy Markdown/HTML subtree.
+        visibleSegmentCount = if (cached != null) prepared.segments.size
+            else minOf(MARKDOWN_SEGMENT_BATCH_SIZE, prepared.segments.size)
+        // Publish the first batch immediately; only subsequent cold batches wait for a frame.
+        while (visibleSegmentCount < prepared.segments.size) {
             withFrameNanos { }
-            visibleSegmentCount = minOf(MARKDOWN_SEGMENT_BATCH_SIZE, prepared.segments.size)
-            while (visibleSegmentCount < prepared.segments.size) {
-                withFrameNanos { }
-                visibleSegmentCount = (visibleSegmentCount + MARKDOWN_SEGMENT_BATCH_SIZE)
-                    .coerceAtMost(prepared.segments.size)
-            }
+            visibleSegmentCount = (visibleSegmentCount + MARKDOWN_SEGMENT_BATCH_SIZE)
+                .coerceAtMost(prepared.segments.size)
         }
     }
 
     val activePrepared = preparedMarkdown?.takeIf { it.key == preparationKey }
     val normalizedMarkdown = activePrepared?.normalizedMarkdown.orEmpty()
-    val inheritedAnchors = LocalMarkdownAnchors.current
-    val anchors = inheritedAnchors ?: activePrepared?.anchors ?: remember { MarkdownAnchorRegistry("") }
+    LaunchedEffect(activePrepared, inheritedAnchors) {
+        if (inheritedAnchors == null && activePrepared != null && instanceAnchors == null) {
+            // Never cache live anchor targets, or parse a cached long document on the UI thread.
+            instanceAnchors = withContext(Dispatchers.Default) {
+                MarkdownAnchorRegistry(activePrepared.normalizedMarkdown)
+            }
+        }
+    }
+    val anchors = inheritedAnchors ?: instanceAnchors ?: remember { MarkdownAnchorRegistry("") }
     val anchorScope = rememberCoroutineScope()
     val openLink: (String) -> Unit = { url ->
         if (url.startsWith('#')) anchorScope.launch {
@@ -764,28 +835,32 @@ private fun MikepenzMarkdownText(
     )
     val defaults = com.mikepenz.markdown.compose.components.CurrentComponentsBridge
     val components = markdownComponents(
-        heading1 = { MarkdownAnchorHeading(it, defaults.heading1) },
-        heading2 = { MarkdownAnchorHeading(it, defaults.heading2) },
-        heading3 = { MarkdownAnchorHeading(it, defaults.heading3) },
-        heading4 = { MarkdownAnchorHeading(it, defaults.heading4) },
-        heading5 = { MarkdownAnchorHeading(it, defaults.heading5) },
-        heading6 = { MarkdownAnchorHeading(it, defaults.heading6) },
-        setextHeading1 = { MarkdownAnchorHeading(it, defaults.setextHeading1) },
-        setextHeading2 = { MarkdownAnchorHeading(it, defaults.setextHeading2) },
+        text = { MarkdownSearchComponent(it, defaults.text, it.typography.text) },
+        paragraph = { MarkdownSearchComponent(it, defaults.paragraph, it.typography.paragraph) },
+        heading1 = { model -> MarkdownAnchorHeading(model) { MarkdownSearchComponent(it, defaults.heading1, it.typography.h1, true, org.intellij.markdown.MarkdownTokenTypes.ATX_CONTENT) } },
+        heading2 = { model -> MarkdownAnchorHeading(model) { MarkdownSearchComponent(it, defaults.heading2, it.typography.h2, true, org.intellij.markdown.MarkdownTokenTypes.ATX_CONTENT) } },
+        heading3 = { model -> MarkdownAnchorHeading(model) { MarkdownSearchComponent(it, defaults.heading3, it.typography.h3, true, org.intellij.markdown.MarkdownTokenTypes.ATX_CONTENT) } },
+        heading4 = { model -> MarkdownAnchorHeading(model) { MarkdownSearchComponent(it, defaults.heading4, it.typography.h4, true, org.intellij.markdown.MarkdownTokenTypes.ATX_CONTENT) } },
+        heading5 = { model -> MarkdownAnchorHeading(model) { MarkdownSearchComponent(it, defaults.heading5, it.typography.h5, true, org.intellij.markdown.MarkdownTokenTypes.ATX_CONTENT) } },
+        heading6 = { model -> MarkdownAnchorHeading(model) { MarkdownSearchComponent(it, defaults.heading6, it.typography.h6, true, org.intellij.markdown.MarkdownTokenTypes.ATX_CONTENT) } },
+        setextHeading1 = { model -> MarkdownAnchorHeading(model) { MarkdownSearchComponent(it, defaults.setextHeading1, it.typography.h1, true, org.intellij.markdown.MarkdownTokenTypes.SETEXT_CONTENT) } },
+        setextHeading2 = { model -> MarkdownAnchorHeading(model) { MarkdownSearchComponent(it, defaults.setextHeading2, it.typography.h2, true, org.intellij.markdown.MarkdownTokenTypes.SETEXT_CONTENT) } },
         table = { model ->
             com.mikepenz.markdown.compose.elements.MarkdownTable(
                 content = model.content,
                 node = model.node,
                 style = model.typography.table,
                 headerBlock = { content, header, width, style ->
-                    com.mikepenz.markdown.compose.elements.MarkdownTableHeader(
+                    if (LocalRenderedTextSearch.current != null) MarkdownSearchTableRow(content, header, width, style, true)
+                    else com.mikepenz.markdown.compose.elements.MarkdownTableHeader(
                         content = content, header = header, tableWidth = width, style = style,
                         maxLines = Int.MAX_VALUE,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Clip
                     )
                 },
                 rowBlock = { content, row, width, style ->
-                    com.mikepenz.markdown.compose.elements.MarkdownTableRow(
+                    if (LocalRenderedTextSearch.current != null) MarkdownSearchTableRow(content, row, width, style, false)
+                    else com.mikepenz.markdown.compose.elements.MarkdownTableRow(
                         content = content, header = row, tableWidth = width, style = style,
                         maxLines = Int.MAX_VALUE,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Clip
@@ -1153,6 +1228,7 @@ private fun CodeBlockComponent(
             }
         }
         val codeText: @Composable () -> Unit = {
+            val searchBinding = rememberRenderedTextSearchBinding()
             Text(
                 text = highlightRenderedText(
                     annotatedCode,
@@ -1171,6 +1247,8 @@ private fun CodeBlockComponent(
                     .fillMaxWidth()
                     .horizontalScroll(scrollState)
                     .padding(16.dp)
+                    .then(searchBinding.modifier),
+                onTextLayout = searchBinding.onTextLayout
             )
         }
         if (enableTextSelection) SelectionContainer { codeText() } else codeText()
@@ -1550,6 +1628,7 @@ private fun MarkdownDetailsBlock(
                 tint = textColor.copy(alpha = 0.75f),
                 modifier = Modifier.size(20.dp).rotate(arrowRotation)
             )
+            val summarySearchBinding = rememberRenderedTextSearchBinding()
             Text(
                 text = highlightRenderedText(
                     androidx.compose.ui.text.AnnotatedString(summary), highlightKeyword,
@@ -1558,7 +1637,8 @@ private fun MarkdownDetailsBlock(
                 color = textColor,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f).then(summarySearchBinding.modifier),
+                onTextLayout = summarySearchBinding.onTextLayout
             )
         }
 

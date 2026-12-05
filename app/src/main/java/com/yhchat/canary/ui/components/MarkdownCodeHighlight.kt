@@ -3,7 +3,6 @@ package com.yhchat.canary.ui.components
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import com.hrm.codehigh.ast.TokenType
 import com.hrm.codehigh.lexer.LanguageRegistry
 import java.util.Locale
@@ -11,6 +10,37 @@ import java.util.Locale
 private const val MAX_HIGHLIGHT_CODE_LENGTH = 100_000
 private const val MAX_HIGHLIGHT_SPANS = 30_000
 private val codeHighLock = Any()
+
+private data class CodeHighlightKey(val code: String, val language: String)
+private data class PreparedCodeHighlight(val light: AnnotatedString, val dark: AnnotatedString, val weight: Int)
+
+private object MarkdownCodeHighlightCache {
+    private const val MAX_ENTRIES = 48
+    private const val MAX_WEIGHT = 1_000_000
+    private val entries = LinkedHashMap<CodeHighlightKey, PreparedCodeHighlight>(MAX_ENTRIES, 0.75f, true)
+    private var weight = 0
+
+    @Synchronized
+    fun get(key: CodeHighlightKey): PreparedCodeHighlight? = entries[key]
+
+    @Synchronized
+    fun put(key: CodeHighlightKey, prepared: PreparedCodeHighlight) {
+        if (prepared.weight > MAX_WEIGHT) return
+        entries.remove(key)?.let { weight -= it.weight }
+        entries[key] = prepared
+        weight += prepared.weight
+        val iterator = entries.entries.iterator()
+        while (entries.size > MAX_ENTRIES || weight > MAX_WEIGHT) {
+            weight -= iterator.next().value.weight
+            iterator.remove()
+        }
+    }
+}
+
+/** Populate both app palettes off the UI thread without caching any composition state. */
+internal fun warmMarkdownCodeHighlight(code: String, language: String?) {
+    highlightMarkdownCode(code, language, dark = false)
+}
 
 /**
  * CodeHigh 1.3.0 parser-only integration. The released Android AAR declares minSdk 23.
@@ -23,26 +53,39 @@ internal fun highlightMarkdownCode(code: String, language: String?, dark: Boolea
     val normalizedLanguage = language.orEmpty().trim().lowercase(Locale.ROOT)
         .takeWhile { !it.isWhitespace() && it != '{' && it != ':' }
     if (normalizedLanguage.isEmpty()) return AnnotatedString(code)
+    val key = CodeHighlightKey(code, normalizedLanguage)
+    MarkdownCodeHighlightCache.get(key)?.let { return if (dark) it.dark else it.light }
+    val plain = AnnotatedString(code)
     val tokens = try {
         // The published registry lazily mutates its defaults without synchronization.
         // Keep lookup and tokenization together for callers on different dispatchers.
         synchronized(codeHighLock) { LanguageRegistry.get(normalizedLanguage)?.tokenize(code) }
     } catch (_: Exception) {
-        return AnnotatedString(code)
-    } ?: return AnnotatedString(code)
-    if (tokens.size > MAX_HIGHLIGHT_SPANS) return AnnotatedString(code)
-    return buildAnnotatedString {
-        append(code)
+        // Do not retain a transient lexer failure as a successful warmup.
+        return plain
+    }
+    val light = AnnotatedString.Builder(code)
+    val darkTheme = AnnotatedString.Builder(code)
+    if (tokens != null && tokens.size <= MAX_HIGHLIGHT_SPANS) {
         tokens.forEach { token ->
-            val color = codeTokenColor(token.type, dark) ?: return@forEach
+            val lightColor = codeTokenColor(token.type, false) ?: return@forEach
+            val darkColor = codeTokenColor(token.type, true) ?: return@forEach
             val start = token.range.first
             val last = token.range.last
             // A partial/unknown lexer result must never rewrite or index beyond the source.
             if (start >= 0 && last >= start && last < code.length) {
-                addStyle(SpanStyle(color = color), start, last + 1)
+                light.addStyle(SpanStyle(color = lightColor), start, last + 1)
+                darkTheme.addStyle(SpanStyle(color = darkColor), start, last + 1)
             }
         }
     }
+    val lightText = light.toAnnotatedString()
+    val darkText = darkTheme.toAnnotatedString()
+    val prepared = PreparedCodeHighlight(
+        lightText, darkText, code.length * 2 + lightText.spanStyles.size * 32
+    )
+    MarkdownCodeHighlightCache.put(key, prepared)
+    return if (dark) prepared.dark else prepared.light
 }
 
 /** App-owned syntax palette; no duplicate CodeHigh renderer/theme dependency is needed. */
