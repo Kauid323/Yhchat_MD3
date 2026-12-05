@@ -175,6 +175,12 @@ class AvatarFrameStore private constructor(context: Context) {
         mutate(PendingMutation.Select(id))
     }
 
+    fun rename(id: String, name: String) {
+        val normalized = name.filterNot { it.isISOControl() }.trim().take(120)
+        if (normalized.isBlank()) return
+        mutate(PendingMutation.Rename(id, normalized))
+    }
+
     fun setScale(id: String, scale: Float) {
         if (scale.isNaN()) return
         mutate(PendingMutation.SetScale(id, scale.coerceIn(MIN_SCALE, MAX_SCALE)))
@@ -229,6 +235,11 @@ class AvatarFrameStore private constructor(context: Context) {
                 current.copy(selectedId = mutation.id)
             } else current
         }
+        is PendingMutation.Rename -> current.copy(
+            frames = current.frames.map { frame ->
+                if (frame.id == mutation.id) frame.copy(name = mutation.name) else frame
+            }
+        )
         is PendingMutation.SetScale -> current.copy(
             frames = current.frames.map { frame ->
                 if (frame.id == mutation.id) frame.copy(scale = mutation.scale) else frame
@@ -415,6 +426,7 @@ class AvatarFrameStore private constructor(context: Context) {
 
     private sealed interface PendingMutation {
         data class Select(val id: String?) : PendingMutation
+        data class Rename(val id: String, val name: String) : PendingMutation
         data class SetScale(val id: String, val scale: Float) : PendingMutation
     }
 

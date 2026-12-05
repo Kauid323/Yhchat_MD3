@@ -68,6 +68,8 @@ class AvatarFrameSettingsViewModel(application: Application) : AndroidViewModel(
 
     fun select(id: String?) = store.select(id)
 
+    fun rename(id: String, name: String) = store.rename(id, name)
+
     fun setScale(id: String, scale: Float) = store.setScale(id, scale)
 
     fun remove(id: String) {

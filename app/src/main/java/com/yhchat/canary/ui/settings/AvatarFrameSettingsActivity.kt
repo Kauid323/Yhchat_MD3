@@ -14,6 +14,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -39,7 +41,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddPhotoAlternate
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Person
@@ -56,6 +57,8 @@ import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -76,6 +79,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -137,6 +141,8 @@ private fun AvatarFrameSettingsScreen(model: AvatarFrameSettingsViewModel, onBac
     val busy = editor.importing || editor.deletingId != null
     var showSupport by rememberSaveable { mutableStateOf(false) }
     var removeId by rememberSaveable { mutableStateOf<String?>(null) }
+    var renameId by rememberSaveable { mutableStateOf<String?>(null) }
+    var renameDraft by rememberSaveable { mutableStateOf("") }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         model.importFrames(uris)
     }
@@ -255,7 +261,8 @@ private fun AvatarFrameSettingsScreen(model: AvatarFrameSettingsViewModel, onBac
                     }
                 }
             }
-            items(frames.frames, key = { it.id }, contentType = { "avatar_frame" }) { frame ->
+            items(frames.frames, key = { it.id }, contentType = { "avatar_frame" },
+                span = { GridItemSpan(maxLineSpan) }) { frame ->
                 AvatarFrameResourceCard(
                     frame = frame,
                     file = model.store.fileFor(frame),
@@ -263,6 +270,7 @@ private fun AvatarFrameSettingsScreen(model: AvatarFrameSettingsViewModel, onBac
                     editor = editor,
                     busy = busy,
                     onSelect = { model.select(frame.id) },
+                    onRename = { renameId = frame.id; renameDraft = frame.name },
                     onRemove = { removeId = frame.id }
                 )
             }
@@ -274,6 +282,31 @@ private fun AvatarFrameSettingsScreen(model: AvatarFrameSettingsViewModel, onBac
             title = { Text("头像框导入与管理") },
             text = { Text(message, modifier = Modifier.verticalScroll(rememberScrollState())) },
             confirmButton = { TextButton(onClick = model::dismissFeedback) { Text("知道了") } }
+        )
+    }
+    val renaming = frames.frames.firstOrNull { it.id == renameId }
+    if (renaming != null) {
+        AlertDialog(
+            onDismissRequest = { renameId = null },
+            title = { Text("修改头像框名称") },
+            text = {
+                OutlinedTextField(
+                    value = renameDraft,
+                    onValueChange = { renameDraft = it.filterNot { char -> char.isISOControl() }.take(120) },
+                    label = { Text("头像框名称") },
+                    singleLine = true,
+                    isError = renameDraft.isBlank(),
+                    supportingText = { Text(if (renameDraft.isBlank()) "名称不能为空" else "${renameDraft.length}/120") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { model.rename(renaming.id, renameDraft); renameId = null },
+                    enabled = !busy && renameDraft.isNotBlank()
+                ) { Text("保存") }
+            },
+            dismissButton = { TextButton(onClick = { renameId = null }) { Text("取消") } }
         )
     }
     val removing = frames.frames.firstOrNull { it.id == removeId }
@@ -296,7 +329,7 @@ private fun AvatarFrameSettingsScreen(model: AvatarFrameSettingsViewModel, onBac
                 Text("优先选透明 PNG 或静态 WebP，画面中间留出透明区域，头像会从下面透出来。白底或不透明素材会盖住头像。")
                 Text("推荐正方形 512 × 512 px 或 1024 × 1024 px；也支持等比完整显示的长方形。最长边不超过 2048 px，每个文件不超过 10 MiB，最多保存 50 个。")
                 Text("通过系统文件选择器可一次选中多个资源。图片会复制到应用私有目录，导入后不依赖原文件的位置；卸载应用或清除数据会删除这些副本。")
-                Text("支持多个已保存资源，每次使用一个。点击资源卡片切换，尺寸按每个资源分别保存；选择「不使用」可暂时取消。")
+                Text("资源列表左侧显示真实头像预览，中间显示名称，点击名称可修改并保存；最右侧单选按钮用于切换，每次使用一个。尺寸按每个资源分别保存，选择「不使用」可暂时取消。")
                 Text("尺寸从 75% 到 300% 连续调节，百分比表示头像框画布最长边相对头像直径的比例。原内置素材为 512 × 512 px，历史显示比例为 180%，可作为起点。")
                 Text("拖动时实时预览，松手自动保存。预览使用当前登录账号的真实头像；头像加载失败时会明确提示，可点击「刷新头像」重试。预览可在显示开关关闭时试配。")
                 Text("仅支持静态 PNG / WebP；不支持 GIF、SVG、视频或 ZIP 资源包。装饰只在本机自己的聊天消息头像上显示，不会上传或改变其他人看到的账号头像。")
@@ -365,29 +398,45 @@ private fun AvatarFrameResourceCard(
     editor: AvatarFrameEditorState,
     busy: Boolean,
     onSelect: () -> Unit,
+    onRename: () -> Unit,
     onRemove: () -> Unit
 ) {
     OutlinedCard(
-        onClick = onSelect,
         shape = MaterialTheme.shapes.large,
         border = BorderStroke(if (selected) 2.dp else 1.dp,
             if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)
     ) {
-        Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
-                AvatarFrameLayout(avatarSize = 36.dp, frameFile = file, frameScale = frame.scale) {
-                    CurrentUserAvatar(editor, 36.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth()
+                .selectable(selected = selected, onClick = onSelect, role = Role.RadioButton)
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(80.dp), contentAlignment = Alignment.Center) {
+                AvatarFrameLayout(avatarSize = 24.dp, frameFile = file, frameScale = frame.scale) {
+                    CurrentUserAvatar(editor, 24.dp)
                 }
             }
-            Text(frame.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-            Text("${frame.width} × ${frame.height} px", style = MaterialTheme.typography.labelMedium)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween) {
-                if (selected) Icon(Icons.Default.CheckCircle, "已选用", tint = MaterialTheme.colorScheme.primary)
-                else Text("点击选用", style = MaterialTheme.typography.labelMedium)
-                IconButton(onClick = onRemove, enabled = !busy) { Icon(Icons.Default.DeleteOutline, "移除 ${frame.name}") }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = frame.name,
+                    modifier = Modifier.fillMaxWidth()
+                        .clickable(enabled = !busy, role = Role.Button, onClickLabel = "修改头像框名称", onClick = onRename)
+                        .padding(vertical = 12.dp),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text("点击名称修改", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("${frame.width} × ${frame.height} px", style = MaterialTheme.typography.labelMedium)
             }
+            IconButton(onClick = onRemove, enabled = !busy) {
+                Icon(Icons.Default.DeleteOutline, "移除 ${frame.name}")
+            }
+            RadioButton(selected = selected, onClick = null)
         }
     }
 }
