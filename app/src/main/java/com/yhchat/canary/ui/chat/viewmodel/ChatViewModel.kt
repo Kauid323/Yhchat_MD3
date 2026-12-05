@@ -77,7 +77,9 @@ data class ChatUiState(
 private data class ChatPagingRequest(
     val chatId: String,
     val chatType: Int,
-    val generation: Long
+    val generation: Long,
+    val initialMessages: List<ChatMessage> = emptyList(),
+    val fetchLatestWithInitialMessages: Boolean = false
 )
 
 @HiltViewModel
@@ -139,6 +141,9 @@ class ChatViewModel @Inject constructor(
     private var pagingRequestGeneration = 0L
     @Volatile private var activeMessagePagingSource: ChatMessagePagingSource? = null
     private var latestPagedMessage: ChatMessage? = null
+    private var loadedPagedMessagesSnapshot: List<ChatMessage> = emptyList()
+    private val _loadedPagedMessages = MutableStateFlow<List<ChatMessage>>(emptyList())
+    val loadedPagedMessages: StateFlow<List<ChatMessage>> = _loadedPagedMessages.asStateFlow()
     private val loadedPagedMessageIds = mutableSetOf<String>()
     private val jumpLoadedMessageIds = mutableSetOf<String>()
     val deletedMessageIds: SnapshotStateList<String> = mutableStateListOf()
@@ -151,7 +156,7 @@ class ChatViewModel @Inject constructor(
                 config = PagingConfig(
                     pageSize = DEFAULT_MSG_COUNT,
                     initialLoadSize = DEFAULT_MSG_COUNT,
-                    prefetchDistance = 5,
+                    prefetchDistance = 0,
                     enablePlaceholders = false,
                     maxSize = DEFAULT_MSG_COUNT * 5
                 ),
@@ -160,7 +165,9 @@ class ChatViewModel @Inject constructor(
                         messageRepository = messageRepository,
                         chatId = request.chatId,
                         chatType = request.chatType,
-                        loadBlockedUserIds = blocklistRepository::getBlockedUserIdsSet
+                        loadBlockedUserIds = blocklistRepository::getBlockedUserIdsSet,
+                        initialMessages = request.initialMessages,
+                        fetchLatestWithInitialMessages = request.fetchLatestWithInitialMessages
                     ).also { source ->
                         if (pagingChat.value?.generation == request.generation) {
                             activeMessagePagingSource = source
@@ -172,7 +179,20 @@ class ChatViewModel @Inject constructor(
         .cachedIn(viewModelScope)
 
     /** Track only the loaded Paging window for message-jump membership checks. */
-    fun updateLoadedPagedMessages(messages: List<ChatMessage>) {
+    fun updateLoadedPagedMessages(messages: List<ChatMessage>, clearIfEmpty: Boolean = false) {
+        // A Pager generation switch briefly publishes an empty snapshot. Keep the
+        // last real window until the replacement page arrives.
+        if (messages.isEmpty()) {
+            if (clearIfEmpty) {
+                loadedPagedMessagesSnapshot = emptyList()
+                _loadedPagedMessages.value = emptyList()
+                loadedPagedMessageIds.clear()
+                latestPagedMessage = null
+            }
+            return
+        }
+        loadedPagedMessagesSnapshot = messages.toList()
+        _loadedPagedMessages.value = loadedPagedMessagesSnapshot
         loadedPagedMessageIds.clear()
         loadedPagedMessageIds.addAll(messages.map { it.msgId }.filter { it.isNotBlank() })
         handleAutoCollapseForMessages(messages)
@@ -338,6 +358,8 @@ class ChatViewModel @Inject constructor(
         streamingMessageSenders.clear()
         streamingMessageContentTypes.clear()
         loadedPagedMessageIds.clear()
+        loadedPagedMessagesSnapshot = emptyList()
+        _loadedPagedMessages.value = emptyList()
         jumpLoadedMessageIds.clear()
         latestPagedMessage = null
         deletedMessageIds.clear()
@@ -1618,7 +1640,13 @@ class ChatViewModel @Inject constructor(
                 }
 
                 if (accumulatedMessages.isNotEmpty()) {
-                    // 跳转结果可能与正常历史页不连续，不改写历史分页游标。
+                    // Keep the visible window and the fetched jump context in the
+                    // new Paging generation. The source can then append older pages
+                    // from the oldest seeded message instead of remaining anchored
+                    // at the latest page's cursor.
+                    val pagingSeed = (loadedPagedMessagesSnapshot + accumulatedMessages.values)
+                        .distinctBy { it.msgId }
+                        .sortedWith(compareByDescending<ChatMessage> { it.sendTime }.thenByDescending { it.msgId })
                     val existingOverlayIds = _messages.mapTo(mutableSetOf()) { it.msgId }
                     val combinedMessages = (_messages + accumulatedMessages.values)
                         .distinctBy { it.msgId }
@@ -1631,6 +1659,14 @@ class ChatViewModel @Inject constructor(
                         }
                     )
                     handleAutoCollapseForMessages(accumulatedMessages.values.toList())
+                    activeMessagePagingSource = null
+                    pagingChat.value = ChatPagingRequest(
+                        chatId = requestChatId,
+                        chatType = requestChatType,
+                        generation = ++pagingRequestGeneration,
+                        initialMessages = pagingSeed,
+                        fetchLatestWithInitialMessages = loadedPagedMessagesSnapshot.isEmpty()
+                    )
                 }
                 _uiState.value = _uiState.value.copy(scrollToMsgId = quoteMsgId)
             } catch (cancelled: CancellationException) {
@@ -2520,7 +2556,13 @@ class ChatViewModel @Inject constructor(
             return
         }
         activeMessagePagingSource = null
-        pagingChat.value = ChatPagingRequest(currentChatId, currentChatType, ++pagingRequestGeneration)
+        pagingChat.value = ChatPagingRequest(
+            chatId = currentChatId,
+            chatType = currentChatType,
+            generation = ++pagingRequestGeneration,
+            initialMessages = loadedPagedMessagesSnapshot,
+            fetchLatestWithInitialMessages = loadedPagedMessagesSnapshot.isNotEmpty()
+        )
     }
 
     /**

@@ -1,5 +1,7 @@
 package com.yhchat.canary.ui.components.htmltext
 
+import android.util.LruCache
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.LinearEasing
@@ -131,6 +133,30 @@ private data class PreparedHtmlRender(
     val visibleChildCount: Int = Int.MAX_VALUE
 )
 
+/** Parsed trees are read-only after construction; retain a bounded set across lazy-row disposal. */
+private object HtmlRenderSourceCache {
+    private const val MAX_CACHE_WEIGHT = 1_000_000
+    private val cache = object : LruCache<HtmlRenderRequest, HtmlRenderSource>(MAX_CACHE_WEIGHT) {
+        override fun sizeOf(key: HtmlRenderRequest, value: HtmlRenderSource): Int {
+            val characterCount = key.html.length.toLong() + key.externalStylesheets.entries.sumOf {
+                it.key.length.toLong() + it.value.length.toLong()
+            }
+            return (characterCount.coerceAtLeast(1L) * 4L)
+                .coerceAtMost(MAX_CACHE_WEIGHT.toLong())
+                .toInt()
+        }
+    }
+
+    fun get(request: HtmlRenderRequest): HtmlRenderSource? = synchronized(cache) { cache.get(request) }
+
+    fun getOrPrepare(request: HtmlRenderRequest, prepare: () -> HtmlRenderSource): HtmlRenderSource {
+        get(request)?.let { return it }
+        val source = prepare()
+        synchronized(cache) { cache.put(request, source) }
+        return source
+    }
+}
+
 private const val HTML_RENDER_BATCH_SIZE = 32
 
 /**
@@ -183,17 +209,26 @@ fun AdvancedHtmlRenderer(
     val viewportWidthDp = LocalConfiguration.current.screenWidthDp.toFloat()
     val viewportHeightDp = LocalConfiguration.current.screenHeightDp.toFloat()
     val request = HtmlRenderRequest(html, externalStylesheets, darkTheme, viewportWidthDp, viewportHeightDp)
-    var prepared by remember { mutableStateOf<PreparedHtmlRender?>(null) }
+    var prepared by remember(request) {
+        val cached = HtmlRenderSourceCache.get(request)
+        val firstBatch = (cached as? HtmlRenderSource.Tree)?.let {
+            minOf(progressiveHtmlChildCount(it.root), HTML_RENDER_BATCH_SIZE)
+        } ?: Int.MAX_VALUE
+        mutableStateOf(cached?.let { PreparedHtmlRender(request, it, firstBatch) })
+    }
     LaunchedEffect(request) {
-        prepared = null
+        val cached = HtmlRenderSourceCache.get(request)
+        if (cached == null) prepared = null
         val source = withContext(Dispatchers.Default) {
-            prepareHtmlRenderSource(
-                request.html,
-                request.externalStylesheets,
-                request.darkTheme,
-                request.viewportWidthDp,
-                request.viewportHeightDp
-            )
+            cached ?: HtmlRenderSourceCache.getOrPrepare(request) {
+                prepareHtmlRenderSource(
+                    request.html,
+                    request.externalStylesheets,
+                    request.darkTheme,
+                    request.viewportWidthDp,
+                    request.viewportHeightDp
+                )
+            }
         }
         when (source) {
             is HtmlRenderSource.PlainText -> prepared = PreparedHtmlRender(request, source)
@@ -201,7 +236,7 @@ fun AdvancedHtmlRenderer(
                 val childCount = progressiveHtmlChildCount(source.root)
                 val firstBatchSize = minOf(childCount, HTML_RENDER_BATCH_SIZE)
                 // Give the scroll frame that triggered parsing a chance to present before rendering the tree.
-                withFrameNanos { }
+                if (cached == null) withFrameNanos { }
                 prepared = PreparedHtmlRender(request, source, firstBatchSize)
                 var visibleCount = firstBatchSize
                 while (visibleCount < childCount) {

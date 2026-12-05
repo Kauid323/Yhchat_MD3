@@ -18,13 +18,31 @@ class ChatMessagePagingSource(
     private val messageRepository: MessageRepository,
     private val chatId: String,
     private val chatType: Int,
-    private val loadBlockedUserIds: suspend () -> Set<String>
+    private val loadBlockedUserIds: suspend () -> Set<String>,
+    private val initialMessages: List<ChatMessage> = emptyList(),
+    private val fetchLatestWithInitialMessages: Boolean = false
 ) : PagingSource<ChatMessagePageKey, ChatMessage>() {
 
     override suspend fun load(params: LoadParams<ChatMessagePageKey>): LoadResult<ChatMessagePageKey, ChatMessage> {
         val key = params.key
         val cursor = key?.beforeMsgId
         return try {
+            val blockedUserIds = loadBlockedUserIds()
+            if (cursor == null && initialMessages.isNotEmpty() && !fetchLatestWithInitialMessages) {
+                val initialCursor = initialMessages.minWithOrNull(
+                    compareBy<ChatMessage> { it.sendTime }.thenBy { it.msgId }
+                )?.msgId?.takeIf { it.isNotBlank() }
+                val visibleMessages = initialMessages
+                    .distinctBy { it.msgId }
+                    .filter { it.sender.chatId.isBlank() || it.sender.chatId !in blockedUserIds }
+                    .sortedWith(compareByDescending<ChatMessage> { it.sendTime }.thenByDescending { it.msgId })
+                return LoadResult.Page(
+                    data = visibleMessages,
+                    prevKey = null,
+                    nextKey = initialCursor?.let { ChatMessagePageKey(it) }
+                )
+            }
+
             val result = messageRepository.getMessages(
                 chatId = chatId,
                 chatType = chatType,
@@ -37,16 +55,29 @@ class ChatMessagePagingSource(
             } else {
                 responseMessages.filterNot { it.msgId == cursor }
             }
-            val nextCursor = pageMessages.minWithOrNull(
+            val preserveInitialWindow = cursor == null &&
+                fetchLatestWithInitialMessages && initialMessages.isNotEmpty()
+            val sourceMessages = if (preserveInitialWindow) {
+                LinkedHashMap<String, ChatMessage>().apply {
+                    initialMessages.forEach { put(it.msgId, it) }
+                    pageMessages.forEach { put(it.msgId, it) }
+                }.values.toList()
+            } else {
+                pageMessages
+            }
+            val nextCursor = sourceMessages.minWithOrNull(
                 compareBy<ChatMessage> { it.sendTime }.thenBy { it.msgId }
             )
                 ?.msgId
                 ?.takeIf { it.isNotBlank() && it != cursor }
-            val endReached = pageMessages.size < params.loadSize || nextCursor == null
-            val blockedUserIds = loadBlockedUserIds()
+            val endReached = if (preserveInitialWindow) {
+                nextCursor == null
+            } else {
+                pageMessages.size < params.loadSize || nextCursor == null
+            }
             val visibleMessages = buildList {
                 key?.includeMessage?.let(::add)
-                addAll(pageMessages)
+                addAll(sourceMessages)
             }
                 .distinctBy { it.msgId }
                 .filter { it.sender.chatId.isBlank() || it.sender.chatId !in blockedUserIds }

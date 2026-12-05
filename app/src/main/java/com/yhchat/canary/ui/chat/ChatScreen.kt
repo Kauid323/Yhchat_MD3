@@ -118,7 +118,19 @@ fun ChatScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val liveRoomsState by liveRoomsViewModel.uiState.collectAsStateWithLifecycle()
     val pagingItems = viewModel.pagedMessages.collectAsLazyPagingItems()
-    val pagingSnapshot: List<ChatMessage> = pagingItems.itemSnapshotList.items
+    val currentPagingSnapshot: List<ChatMessage> = pagingItems.itemSnapshotList.items
+    val pagingWindowKey = remember(currentPagingSnapshot) {
+        "${currentPagingSnapshot.size}:${currentPagingSnapshot.firstOrNull()?.msgId}:${currentPagingSnapshot.lastOrNull()?.msgId}"
+    }
+    val pagingRefreshState = pagingItems.loadState.refresh
+    val retainedPagingSnapshot by viewModel.loadedPagedMessages.collectAsStateWithLifecycle()
+    val completedEmptyPagingRefresh = currentPagingSnapshot.isEmpty() &&
+        pagingRefreshState is LoadState.NotLoading && pagingRefreshState.endOfPaginationReached
+    val pagingSnapshot = when {
+        currentPagingSnapshot.isNotEmpty() -> currentPagingSnapshot
+        completedEmptyPagingRefresh -> emptyList()
+        else -> retainedPagingSnapshot
+    }
     val liveMessages = viewModel.messages.toList()
     val deletedMessageIds = viewModel.deletedMessageIds.toSet()
     val renderedMessageEntries: List<RenderedChatMessage> = remember(
@@ -132,8 +144,11 @@ fun ChatScreen(
         renderedMessageEntries.map { it.message }
     }
     val messages = remember(reversedMessages) { reversedMessages.asReversed() }
-    LaunchedEffect(pagingSnapshot) {
-        viewModel.updateLoadedPagedMessages(pagingSnapshot)
+    LaunchedEffect(pagingSnapshot, pagingRefreshState) {
+        viewModel.updateLoadedPagedMessages(
+            pagingSnapshot,
+            clearIfEmpty = completedEmptyPagingRefresh
+        )
     }
     val collapsedMessageIds = viewModel.collapsedMessageIds
     val messageItemKeys = remember(reversedMessages) {
@@ -169,6 +184,7 @@ fun ChatScreen(
     var selectedMessageType by rememberSaveable(chatId) { mutableStateOf(defaultSendMessageType) } // 1-文本, 3-Markdown, 8-HTML
     var selectedInstruction by remember { mutableStateOf<com.yhchat.canary.data.model.Instruction?>(null) } // 选中的指令
     val listState = rememberLazyListState()
+    var lastAutoAppendWindowKey by remember(chatId, chatType) { mutableStateOf<String?>(null) }
     
     // @用户状态 (userId -> userName)
     var mentionedUsers by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
@@ -474,6 +490,45 @@ fun ChatScreen(
     fun isAtBottom(): Boolean {
         return listState.firstVisibleItemIndex == 0 &&
                 listState.firstVisibleItemScrollOffset <= 100
+    }
+
+    // Paging 以最新消息为 index=0；用户向上浏览至当前已加载窗口的 80% 时提示加载更早历史。
+    LaunchedEffect(listState, pagingItems, pagingWindowKey, renderedMessageEntries.size) {
+        var appendWasLoading = false
+        snapshotFlow {
+            Triple(
+                listState.firstVisibleItemIndex,
+                listState.isScrollInProgress,
+                pagingItems.loadState.append
+            )
+        }.collect { (firstVisibleIndex, isScrolling, appendState) ->
+            val loadedCount = renderedMessageEntries.size
+            val thresholdIndex = ((loadedCount * 8 + 9) / 10) - 1
+            if (appendState is LoadState.Loading) appendWasLoading = true
+            if (appendWasLoading && appendState is LoadState.NotLoading) {
+                appendWasLoading = false
+                lastAutoAppendWindowKey = null
+            }
+            val canAppend = when (appendState) {
+                is LoadState.Loading, is LoadState.Error -> false
+                is LoadState.NotLoading -> !appendState.endOfPaginationReached
+            }
+            if (loadedCount > 0 && firstVisibleIndex < thresholdIndex) {
+                lastAutoAppendWindowKey = null
+            }
+            if (
+                isScrolling &&
+                loadedCount > 0 &&
+                firstVisibleIndex >= thresholdIndex &&
+                currentPagingSnapshot.isNotEmpty() &&
+                canAppend &&
+                lastAutoAppendWindowKey != pagingWindowKey
+            ) {
+                lastAutoAppendWindowKey = pagingWindowKey
+                // get(index) emits a viewport hint; touching the final loaded item requests append.
+                pagingItems[currentPagingSnapshot.lastIndex]
+            }
+        }
     }
 
     // 监听滚动状态：更新“粘底”状态，并决定是否显示“回到最新消息”按钮
