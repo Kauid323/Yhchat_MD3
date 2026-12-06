@@ -25,6 +25,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -37,8 +38,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,6 +97,7 @@ fun ExpressionPicker(
     }
     
     val uiState by viewModel.uiState.collectAsState()
+    var showSearch by rememberSaveable { mutableStateOf(false) }
     val tabs = remember(uiState.stickerPacks) {
         buildList<ExpressionPickerTab> {
             add(ExpressionPickerTab.DefaultExpressions)
@@ -143,6 +146,13 @@ fun ExpressionPicker(
                     },
                     modifier = Modifier.weight(1f)
                 )
+
+                IconButton(onClick = { showSearch = true }) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = "搜索全部表情"
+                    )
+                }
             }
             
             // 内容区域
@@ -351,6 +361,27 @@ fun ExpressionPicker(
             }
         }
     }
+
+    if (showSearch) {
+        ExpressionSearchSheet(
+            uiState = uiState,
+            onDismiss = { showSearch = false },
+            onExpressionClick = onExpressionClick,
+            onStickerClick = onStickerClick,
+            onDefaultExpressionClick = onDefaultExpressionClick,
+            onPicked = {
+                if (autoDismissAfterPick) {
+                    showSearch = false
+                    onDismiss()
+                }
+            },
+            onRetry = {
+                viewModel.loadExpressions()
+                viewModel.loadStickerPacks()
+                viewModel.loadDefaultExpressions(context)
+            }
+        )
+    }
 }
 
 private sealed interface ExpressionPickerTab {
@@ -509,14 +540,20 @@ class ExpressionPickerViewModel : ViewModel() {
     
     fun loadStickerPacks() {
         viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoadingStickerPacks = true, stickerPacksError = null)
             stickerRepository.getStickerPackList().fold(
                 onSuccess = { stickerPacks ->
                     _uiState.value = _uiState.value.copy(
-                        stickerPacks = stickerPacks
+                        stickerPacks = stickerPacks,
+                        isLoadingStickerPacks = false
                     )
                 },
                 onFailure = { error ->
-                    // 表情包加载失败不影响个人表情的显示
+                    // 保留已加载的表情，并在搜索面板提供重试入口。
+                    _uiState.value = _uiState.value.copy(
+                        isLoadingStickerPacks = false,
+                        stickerPacksError = error.message ?: "表情包加载失败"
+                    )
                     android.util.Log.e("ExpressionPicker", "加载表情包失败: ${error.message}")
                 }
             )
@@ -547,5 +584,7 @@ data class ExpressionPickerUiState(
     val expressions: List<Expression> = emptyList(),
     val stickerPacks: List<StickerPack> = emptyList(),
     val defaultExpressions: List<String> = emptyList(),
-    val error: String? = null
+    val error: String? = null,
+    val isLoadingStickerPacks: Boolean = false,
+    val stickerPacksError: String? = null
 )
