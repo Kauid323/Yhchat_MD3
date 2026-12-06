@@ -2,11 +2,21 @@ package com.yhchat.canary.ui.webview
 
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.TextButton
-import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
+import kotlin.math.abs
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.Density
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
@@ -65,11 +75,30 @@ internal fun HtmlRendererTestScreen(
     onBack: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    val density = LocalDensity.current
-    var zoomPercent by rememberSaveable { mutableIntStateOf(100) }
+    var zoom by rememberSaveable { mutableFloatStateOf(1f) }
+    var pan by remember { mutableStateOf(Offset.Zero) }
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+    // Stays set until the NEXT gesture starts, including the last pointer-up:
+    // a pinch ending over a link must not dispatch a click.
+    var suppressLinkTap by remember { mutableStateOf(false) }
+    fun boundPan(value: Offset, scale: Float = zoom): Offset {
+        val maxX = viewportSize.width * (scale - 1f).coerceAtLeast(0f) / 2f
+        val maxY = viewportSize.height * (scale - 1f).coerceAtLeast(0f) / 2f
+        return Offset(value.x.coerceIn(-maxX, maxX), value.y.coerceIn(-maxY, maxY))
+    }
+    val transformState = rememberTransformableState { zoomChange, panChange, _ ->
+        if (zoomChange.isFinite() && zoomChange > 0f) {
+            val nextZoom = (zoom * zoomChange).coerceIn(1f, 5f)
+            pan = boundPan(pan * (nextZoom / zoom) + panChange, nextZoom)
+            zoom = nextZoom
+        }
+    }
     var reload by remember { mutableIntStateOf(0) }
     var input by remember(initialInput) { mutableStateOf(initialInput) }
     var renderedHtml by remember { mutableStateOf("") }
+    var rawSource by remember { mutableStateOf("") }
+    var staticParagraphs by remember { mutableStateOf<List<String>>(emptyList()) }
+    var showStaticText by remember { mutableStateOf(false) }
     var baseUrl by remember { mutableStateOf<String?>(null) }
     var pageTitle by remember { mutableStateOf("HTML渲染器测试") }
     var isLoading by remember { mutableStateOf(true) }
@@ -82,14 +111,31 @@ internal fun HtmlRendererTestScreen(
         onDispose { ownedSession?.close() }
     }
 
+    LaunchedEffect(rawSource) {
+        staticParagraphs = withContext(Dispatchers.Default) {
+            if (rawSource.isBlank()) emptyList() else {
+                val document = Jsoup.parse(rawSource)
+                document.select("script, style, template, head").remove()
+                document.body().wholeText().lineSequence().map(String::trim)
+                    .filter(String::isNotEmpty).flatMap { it.chunked(4_000).asSequence() }.toList()
+            }
+        }
+    }
+
     LaunchedEffect(input, reload) {
         jsSession?.close()
         jsSession = null
         isLoading = true
         renderedHtml = ""
+        rawSource = ""
+        staticParagraphs = emptyList()
+        showStaticText = false
+        zoom = 1f
+        pan = Offset.Zero
         baseUrl = null
         error = null
         diagnostics = emptyList()
+        pageTitle = "HTML渲染器测试"
         var uncommittedSession: NativeJavaScriptSession? = null
         try {
             val loaded = if (isHttpUrl(input)) {
@@ -97,22 +143,33 @@ internal fun HtmlRendererTestScreen(
             } else {
                 LoadedNativePage(input, null, null)
             }
+            // Publish the source before entering Rhino. Initialization failures must
+            // not discard a successfully downloaded document or its resource base.
+            rawSource = loaded.html
+            renderedHtml = loaded.html
+            baseUrl = loaded.baseUrl
+            pageTitle = loaded.title ?: withContext(Dispatchers.Default) {
+                Jsoup.parse(loaded.html).title().takeIf { it.isNotBlank() }
+            } ?: "HTML渲染器测试"
             val nextSession = NativeJavaScriptSession(loaded.html, loaded.baseUrl)
             uncommittedSession = nextSession
             val result = withContext(Dispatchers.Default) { nextSession.initialize() }
             jsSession = nextSession
             uncommittedSession = null
-            renderedHtml = result.html
-            diagnostics = result.diagnostics
-            baseUrl = loaded.baseUrl
-            pageTitle = withContext(Dispatchers.Default) {
-                runCatching { Jsoup.parse(result.html).title().takeIf { it.isNotBlank() } }.getOrNull()
-            } ?: loaded.title ?: "HTML渲染器测试"
+            if (result.html.isNotBlank()) renderedHtml = result.html
+            diagnostics = result.diagnostics + if (result.html.isBlank()) {
+                listOf("JavaScript 未生成页面内容，保留原始 HTML；可切换到静态正文")
+            } else emptyList()
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (_: LinkageError) {
+            diagnostics = diagnostics + "JavaScript 运行时加载失败，已保留静态 HTML；可点击显示静态正文"
         } catch (failure: Exception) {
-            error = failure.message ?: "页面加载失败"
-            renderedHtml = ""
+            if (rawSource.isNotBlank()) {
+                diagnostics = diagnostics + "JavaScript 初始化失败，已保留静态 HTML；可点击显示静态正文"
+            } else {
+                error = failure.message ?: "页面加载失败"
+            }
         } finally {
             uncommittedSession?.close()
             if (currentCoroutineContext().isActive) isLoading = false
@@ -145,13 +202,8 @@ internal fun HtmlRendererTestScreen(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(onClick = { zoomPercent = (zoomPercent - 25).coerceAtLeast(50) }, enabled = zoomPercent > 50) {
-                        Text("缩小")
-                    }
-                    TextButton(onClick = { zoomPercent = 100 }) { Text("${zoomPercent}% · 重置") }
-                    TextButton(onClick = { zoomPercent = (zoomPercent + 25).coerceAtMost(200) }, enabled = zoomPercent < 200) {
-                        Text("放大")
-                    }
+                    Text("双指缩放 · ${(zoom * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
+                    TextButton(onClick = { zoom = 1f; pan = Offset.Zero }) { Text("重置") }
                     TextButton(onClick = { reload++ }, enabled = !isLoading) { Text("重载") }
                 }
             }
@@ -173,35 +225,73 @@ internal fun HtmlRendererTestScreen(
                     CircularProgressIndicator()
                 }
             } else if (renderedHtml.isNotBlank()) {
-                LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    if (diagnostics.isNotEmpty()) {
-                        item(key = "diagnostics-title") {
-                            Text(
-                                "脚本提示（部分站点脚本可能不兼容）",
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        items(diagnostics.distinct().take(8), key = { "diagnostic:$it" }) { message ->
-                            Text(
-                                message.take(240),
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.error
-                            )
+                // Diagnostics and the escape hatch stay outside the transformed
+                // viewport, so CSS-hidden pages can always be recovered.
+                if (diagnostics.isNotEmpty()) {
+                    Text(
+                        diagnostics.distinct().take(3).joinToString("\n") { it.take(180) },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 4
+                    )
+                    if (rawSource.isNotBlank()) {
+                        TextButton(onClick = { showStaticText = !showStaticText }) {
+                            Text(if (showStaticText) "返回 HTML 页面" else "显示静态正文")
                         }
                     }
-                    item(key = "native-html-document") {
-                        val zoom = zoomPercent / 100f
-                        CompositionLocalProvider(LocalDensity provides Density(density.density * zoom, density.fontScale)) {
+                }
+                Box(
+                    Modifier.fillMaxWidth().weight(1f).clipToBounds()
+                        .onSizeChanged {
+                            viewportSize = it
+                            pan = boundPan(pan)
+                        }
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                suppressLinkTap = false
+                                do {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    if (event.changes.count { it.pressed || it.previousPressed } > 1) {
+                                        suppressLinkTap = true
+                                    }
+                                } while (event.changes.any { it.pressed })
+                            }
+                        }
+                        .transformable(
+                            state = transformState,
+                            // Leave vertical one-finger drags to LazyColumn even
+                            // while zoomed; horizontal drags pan the enlarged view.
+                            canPan = { delta -> zoom > 1f && abs(delta.x) > abs(delta.y) }
+                        )
+                ) {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize().graphicsLayer {
+                            scaleX = zoom
+                            scaleY = zoom
+                            translationX = pan.x
+                            translationY = pan.y
+                        }
+                    ) {
+                        if (showStaticText) {
+                            if (staticParagraphs.isEmpty()) {
+                                item {
+                                    Text("源码中没有可显示的静态正文", Modifier.padding(16.dp))
+                                }
+                            } else {
+                                items(staticParagraphs) { paragraph ->
+                                    Text(paragraph, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
+                                }
+                            }
+                        } else item(key = "native-html-document") {
                             AdvancedHtmlRenderer(
                                 html = renderedHtml,
                                 modifier = Modifier.fillMaxWidth(),
                                 baseUrl = baseUrl,
                                 parseLimits = HtmlParseLimits.TestPage,
-                                pageZoom = zoom,
-                                onLinkClick = { target ->
+                                onLinkClick = linkClick@{ target ->
+                                    if (suppressLinkTap || transformState.isTransformInProgress) return@linkClick
                                     if (target.startsWith("native-html-js:")) {
                                         val eventId = target.removePrefix("native-html-js:")
                                         val session = jsSession

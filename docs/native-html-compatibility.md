@@ -4,8 +4,23 @@
 
 Settings → HTML renderer test accepts an HTTP(S) URL or pasted HTML and opens
 an explicitly marked route in `WebViewActivity`. Ordinary URLs/HTML continue to
-use the platform WebView. The test page provides 50–200% native content zoom,
-reset and reload. Large pasted HTML travels through a temporary cache file.
+use the platform WebView. The test page provides 100–500% two-finger pinch zoom,
+clipped panning, reset and reload. Large pasted HTML travels through a temporary cache file.
+Downloaded HTML is displayed before JavaScript initialization. Runtime/linkage failures
+retain that static HTML; script diagnostics expose a static-text fallback outside the
+zoomed viewport, including for sites that initially hide their body with CSS.
+
+External classic scripts are fetched concurrently without a script-count or external-count
+quota. Ordinary scripts execute in document order; external defer scripts execute in order
+at interactive readiness, before DOMContentLoaded. External async scripts execute as they
+become ready after their script position is encountered, including while a preceding
+ordinary/defer download is pending. Load waits for async completion. Inline async/defer
+attributes do not change classic inline execution. JavaScript/DOM execution is serialized;
+Rhino contexts are exited before every suspension and re-entered for execution.
+A single external script may be up to 8 MiB (previously 128 KiB), with no aggregate script
+size quota. Network waits do not consume interpreter budgets; each script/event has its
+own execution budget. The DOM is built by jsoup before scripts run, so parser-blocking
+DOM visibility and document.write do not fully match an incremental browser parser.
 
 The independent `com.yhchat.canary.htmltext.javascript` package runs Rhino in
 interpreter mode, with a JSON-only jsoup DOM bridge. It supports bounded classic

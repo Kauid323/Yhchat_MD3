@@ -3,6 +3,10 @@ package com.yhchat.canary.htmltext.javascript
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -54,7 +58,7 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
     private var bridge: NativeDomBridge? = null
     private var lastHtml = ""
     private var budget: ExecutionBudget? = null
-    @Volatile private var connection: HttpURLConnection? = null
+    private val connections = java.util.concurrent.ConcurrentHashMap.newKeySet<HttpURLConnection>()
 
     private val factory = object : ContextFactory() {
         override fun makeContext(): Context = super.makeContext().apply {
@@ -112,15 +116,17 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
             val scripts = parsed.activeElements.filter { element ->
                 element.normalName() == "script" &&
                     element.attr("type").trim().lowercase() in CLASSIC_SCRIPT_TYPES
-            }.sortedBy { it.hasAttr("src") && it.hasAttr("defer") && !it.hasAttr("async") }
+            }
             if (parsed.activeElements.any { it.normalName() == "script" && it.attr("type") == "module" }) {
                 note("当前仅支持 classic scripts，module 脚本已跳过")
             }
-            if (scripts.any { it.hasAttr("async") }) note("async 脚本按受限顺序执行，不模拟浏览器并行下载")
-            if (scripts.size > MAX_SCRIPTS) note("脚本数量超过 16 个，其余脚本已跳过")
-            val started = System.nanoTime()
+            val staticHtml = lastHtml
+            var runtimeReady = false
             val job = currentCoroutineContext()[Job]
-            budget = ExecutionBudget(job, closed, started + INITIALIZE_TIMEOUT_NS)
+            fun resetExecutionBudget() {
+                budget = ExecutionBudget(job, closed, System.nanoTime() + SCRIPT_TIMEOUT_NS)
+            }
+            resetExecutionBudget()
             try {
                 inContext { cx ->
                     val global = cx.initSafeStandardObjects()
@@ -148,55 +154,113 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
                     scope = global
                     runtime = cx.evaluateString(global, NATIVE_DOM_BOOTSTRAP, "native-dom", 1, null) as Scriptable
                     global.delete("__nativeDom")
-                    var externalCount = 0
-                    var scriptChars = 0
-                    for ((index, element) in scripts.take(MAX_SCRIPTS).withIndex()) {
-                        checkBudget()
-                        if (element.hasAttr("src") && element.hasAttr("defer") && !element.hasAttr("async")) {
-                            dom.readyState = "interactive"
-                        }
-                        val text = if (element.hasAttr("src")) {
-                            if (++externalCount > MAX_EXTERNAL_SCRIPTS) {
-                                note("外部脚本超过 3 个，其余外链已跳过")
-                                continue
-                            }
+                    runtimeReady = true
+                }
+                // Fetch every external classic script concurrently. Only this coroutine
+                // enters Rhino: a Context must never remain entered across suspension.
+                coroutineScope {
+                    val readyAsync = Channel<Int>(Channel.UNLIMITED)
+                    val downloads = scripts.mapIndexed { index, element ->
+                        if (!element.hasAttr("src")) null else async(Dispatchers.IO) {
                             val url = safeHttpUrl(element.attr("src"), document.baseUri())
-                            if (url == null) {
+                            val text = if (url == null) {
                                 note("外部脚本地址无效或不是 HTTP(S)，已跳过")
-                                continue
-                            }
-                            fetchScript(url) ?: continue
-                        } else element.data()
-                        scriptChars += text.length
-                        if (text.length > MAX_SCRIPT_CHARS || scriptChars > MAX_TOTAL_SCRIPT_CHARS) {
-                            note("脚本大小超过执行限额，已跳过")
-                            continue
+                                null
+                            } else fetchScript(url, currentCoroutineContext()[Job])
+                            if (element.hasAttr("async")) readyAsync.send(index)
+                            text
                         }
-                        dom.currentScript = element
+                    }
+                    val pendingAsync = scripts.indices.filterTo(mutableSetOf()) {
+                        downloads[it] != null && scripts[it].hasAttr("async")
+                    }
+                    fun execute(index: Int, text: String?) {
+                        if (text == null) return
+                        job?.ensureActive()
+                        if (closed.get()) throw ExecutionLimit()
+                        resetExecutionBudget()
+                        dom.currentScript = scripts[index]
                         try {
-                            executeSafely("脚本 ${index + 1}") {
-                                cx.evaluateString(global, text, "script-${index + 1}", 1, null)
+                            inContext { cx -> executeSafely("脚本 ${index + 1}") {
+                                cx.evaluateString(scope, text, "script-${index + 1}", 1, null)
+                            } }
+                        } finally {
+                            dom.currentScript = null
+                            budget = null
+                        }
+                    }
+                    var parserIndex = -1
+                    val readyAhead = mutableListOf<Int>()
+                    suspend fun executeAsync(index: Int) {
+                        if (index > parserIndex) {
+                            readyAhead.add(index)
+                        } else if (pendingAsync.remove(index)) execute(index, downloads[index]?.await())
+                    }
+                    suspend fun drainAsync() {
+                        val eligible = readyAhead.filter { it <= parserIndex }
+                        readyAhead.removeAll(eligible.toSet())
+                        for (index in eligible) executeAsync(index)
+                        while (true) {
+                            val index = readyAsync.tryReceive().getOrNull() ?: break
+                            executeAsync(index)
+                        }
+                    }
+                    suspend fun awaitScript(index: Int): String? {
+                        val download = downloads[index] ?: return scripts[index].data()
+                        // A slow blocking/defer download must not hold up a ready async script.
+                        while (!download.isCompleted) {
+                            select<Unit> {
+                                readyAsync.onReceive { executeAsync(it) }
+                                download.onAwait { }
                             }
-                        } finally { dom.currentScript = null }
+                        }
+                        drainAsync()
+                        return download.await()
+                    }
+                    for (index in scripts.indices) {
+                        parserIndex = index
+                        val element = scripts[index]
+                        drainAsync()
+                        if (element.hasAttr("src") && (element.hasAttr("async") || element.hasAttr("defer"))) continue
+                        execute(index, awaitScript(index))
                     }
                     dom.readyState = "interactive"
-                    executeSafely("DOMContentLoaded") { invokeRuntime(cx, "ready", "DOMContentLoaded") }
+                    for (index in scripts.indices) {
+                        val element = scripts[index]
+                        if (element.hasAttr("src") && element.hasAttr("defer") && !element.hasAttr("async")) {
+                            execute(index, awaitScript(index))
+                        }
+                    }
+                    resetExecutionBudget()
+                    inContext { cx -> executeSafely("DOMContentLoaded") { invokeRuntime(cx, "ready", "DOMContentLoaded") } }
+                    budget = null
+                    while (pendingAsync.isNotEmpty()) executeAsync(readyAsync.receive())
                     dom.readyState = "complete"
-                    executeSafely("load") { invokeRuntime(cx, "ready", "load") }
+                    resetExecutionBudget()
+                    inContext { cx -> executeSafely("load") { invokeRuntime(cx, "ready", "load") } }
+                    readyAsync.close()
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: ExecutionLimit) {
                 note("JavaScript 已达到时间、指令或操作限额，后续脚本已停止")
+            } catch (_: LinkageError) {
+                note("JavaScript 运行时加载失败，显示静态 HTML")
+                runtimeReady = false
             } catch (_: Exception) {
                 note("JavaScript 初始化失败，显示已生成的 HTML")
             } finally {
                 budget = null
-                connection?.disconnect()
-                connection = null
+                connections.forEach { it.disconnect() }
+                connections.clear()
             }
             currentCoroutineContext().ensureActive()
-            if (!closed.get()) updateSnapshot(dom)
+            if (!runtimeReady) {
+                lastHtml = staticHtml
+                scope = null
+                runtime = null
+                bridge = null
+            } else if (!closed.get()) updateSnapshot(dom)
             result()
         }
     }
@@ -234,7 +298,7 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
     /** May be called from any thread; the next interpreter/DOM check aborts running code. */
     override fun close() {
         closed.set(true)
-        connection?.disconnect()
+        connections.forEach { it.disconnect() }
     }
 
     private fun invokeRuntime(cx: Context, name: String, argument: String): Any? {
@@ -279,63 +343,69 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
 
     private fun checkBudget() { budget?.check(0) }
 
-    private fun fetchScript(initialUrl: String): String? {
+    private fun fetchScript(initialUrl: String, job: Job?): String? {
+        fun checkDownload() {
+            job?.ensureActive()
+            if (closed.get()) throw CancellationException("JavaScript session closed")
+        }
         var address = initialUrl
-        repeat(3) {
-            checkBudget()
+        repeat(5) {
+            checkDownload()
             val http = URL(address).openConnection() as HttpURLConnection
-            connection = http
+            connections.add(http)
             try {
+                checkDownload()
                 http.instanceFollowRedirects = false
-                http.connectTimeout = 2_000
-                http.readTimeout = 2_000
+                http.connectTimeout = 10_000
+                http.readTimeout = 10_000
                 http.setRequestProperty("Accept", "text/javascript,application/javascript;q=0.9,*/*;q=0.1")
                 http.setRequestProperty("User-Agent", "Yhchat-NativeHTML/1.0")
                 val status = http.responseCode
-                checkBudget()
+                checkDownload()
                 if (status in setOf(301, 302, 303, 307, 308)) {
                     address = safeHttpUrl(http.getHeaderField("Location"), address) ?: return null
                 } else if (status in 200..299) {
-                    if (http.contentLengthLong > MAX_SCRIPT_CHARS) {
-                        note("外部脚本超过 128 KiB，已跳过")
+                    if (http.contentLengthLong > MAX_SCRIPT_BYTES) {
+                        note("单个外部脚本超过 8 MiB，已跳过")
                         return null
                     }
                     val bytes = ByteArrayOutputStream()
                     http.inputStream.use { input ->
-                        val buffer = ByteArray(4096)
+                        val buffer = ByteArray(16 * 1024)
                         while (true) {
-                            checkBudget()
+                            checkDownload()
                             val count = input.read(buffer)
                             if (count < 0) break
-                            if (bytes.size() + count > MAX_SCRIPT_CHARS) {
-                                note("外部脚本超过 128 KiB，已跳过")
+                            if (bytes.size() + count > MAX_SCRIPT_BYTES) {
+                                note("单个外部脚本超过 8 MiB，已跳过")
                                 return null
                             }
                             bytes.write(buffer, 0, count)
                         }
                     }
-                    checkBudget()
+                    checkDownload()
                     return bytes.toByteArray().toString(Charsets.UTF_8)
                 } else {
                     note("外部脚本加载失败（HTTP $status）")
                     return null
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (limit: ExecutionLimit) { throw limit }
             catch (_: Exception) {
-                checkBudget()
+                checkDownload()
                 note("外部脚本加载失败或超时")
                 return null
             } finally {
                 http.disconnect()
-                connection = null
+                connections.remove(http)
             }
         }
         note("外部脚本重定向次数超过限额")
         return null
     }
 
+    @Synchronized
     private fun note(text: String) { if (messages.size < 24 && text !in messages) messages += text.take(200) }
+    @Synchronized
     private fun result(extra: String? = null): JavaScriptRenderResult {
         if (extra != null) note(extra)
         return JavaScriptRenderResult(lastHtml, messages.toList())
@@ -363,11 +433,8 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
 
     private companion object {
         const val MAX_HTML_CHARS = 1024 * 1024
-        const val MAX_SCRIPTS = 16
-        const val MAX_EXTERNAL_SCRIPTS = 3
-        const val MAX_SCRIPT_CHARS = 128 * 1024
-        const val MAX_TOTAL_SCRIPT_CHARS = 512 * 1024
-        const val INITIALIZE_TIMEOUT_NS = 8_000_000_000L
+        const val MAX_SCRIPT_BYTES = 8 * 1024 * 1024
+        const val SCRIPT_TIMEOUT_NS = 8_000_000_000L
         const val EVENT_TIMEOUT_NS = 1_500_000_000L
         val CLASSIC_SCRIPT_TYPES = setOf("", "text/javascript", "application/javascript", "text/ecmascript", "application/ecmascript")
         val JAVA_GLOBALS = listOf("Packages", "java", "javax", "org", "com", "edu", "net", "JavaAdapter", "JavaImporter", "getClass", "importClass", "importPackage")

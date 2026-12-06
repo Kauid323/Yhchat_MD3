@@ -192,6 +192,84 @@ class NativeJavaScriptSessionTest {
     }
 
     @Test
+    fun scriptsAreNotTruncatedAtTheOldCountLimit() = runBlocking {
+        val session = NativeJavaScriptSession("<p id='result'></p>" + (1..24).joinToString("") {
+            "<script>document.getElementById('result').textContent += '$it,';</script>"
+        })
+        try {
+            val result = session.initialize()
+            assertEquals((1..24).joinToString("") { "$it," },
+                Jsoup.parse(result.html).getElementById("result")?.text())
+            assertEquals(emptyList<String>(), result.diagnostics)
+        } finally { session.close() }
+    }
+
+    @Test(timeout = 15_000)
+    fun externalDownloadsOverlapAndExecutionPreservesClassicAndDeferOrder() = runBlocking {
+        ServerSocket(0, 8, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 5_000
+            val allRequested = java.util.concurrent.CountDownLatch(6)
+            val workers = java.util.concurrent.CopyOnWriteArrayList<Thread>()
+            val acceptor = thread(isDaemon = true, name = "parallel-js-accept") {
+                repeat(6) {
+                    val socket = server.accept()
+                    workers += thread(isDaemon = true, name = "parallel-js-response") {
+                        socket.use {
+                            socket.soTimeout = 5_000
+                            val reader = socket.getInputStream().bufferedReader()
+                            val path = reader.readLine().split(' ')[1].removePrefix("/")
+                            while (!reader.readLine().isNullOrEmpty()) { }
+                            allRequested.countDown()
+                            // Sequential fetching cannot satisfy this barrier.
+                            val concurrent = allRequested.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                            val script = (if (concurrent) "order.push('$path');" else "throw Error('not parallel');").toByteArray()
+                            socket.getOutputStream().apply {
+                                write(("HTTP/1.1 200 OK\r\nContent-Type: text/javascript\r\n" +
+                                    "Content-Length: ${script.size}\r\nConnection: close\r\n\r\n").toByteArray())
+                                write(script)
+                                flush()
+                            }
+                        }
+                    }
+                }
+            }
+            val session = NativeJavaScriptSession("""
+                <p id='result'></p><script>
+                var order=[];
+                document.addEventListener('DOMContentLoaded',function(){order.push('dom');});
+                window.addEventListener('load',function(){
+                  order.push('load');document.getElementById('result').textContent=order.join(',');
+                });
+                </script>
+                <script src='defer1' defer></script>
+                <script src='blocking1'></script>
+                <script>order.push('inline');</script>
+                <script src='async1' async></script>
+                <script src='defer2' defer></script>
+                <script src='blocking2'></script>
+                <script src='async2' async defer></script>
+            """.trimIndent(), "http://127.0.0.1:${server.localPort}/")
+            try {
+                val result = session.initialize()
+                val order = Jsoup.parse(result.html).getElementById("result")!!.text().split(',')
+                assertEquals(emptyList<String>(), result.diagnostics)
+                assertEquals(0L, allRequested.count)
+                assertTrue(order.indexOf("blocking1") < order.indexOf("inline"))
+                assertTrue(order.indexOf("inline") < order.indexOf("blocking2"))
+                assertTrue(order.indexOf("blocking2") < order.indexOf("defer1"))
+                assertTrue(order.indexOf("defer1") < order.indexOf("defer2"))
+                assertTrue(order.indexOf("defer2") < order.indexOf("dom"))
+                assertTrue(order.containsAll(listOf("async1", "async2")))
+                assertEquals("load", order.last())
+            } finally {
+                session.close()
+                acceptor.join(1_000)
+                workers.forEach { it.join(1_000) }
+            }
+        }
+    }
+
+    @Test
     fun externalUrlResolverRejectsCredentialsAndNonHttpSchemes() {
         assertEquals("https://example.com/app/a.js", safeHttpUrl("a.js", "https://example.com/app/"))
         assertEquals(null, safeHttpUrl("file:///etc/passwd", null))
