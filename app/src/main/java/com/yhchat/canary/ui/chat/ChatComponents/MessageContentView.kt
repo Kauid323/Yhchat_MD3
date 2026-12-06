@@ -860,11 +860,19 @@ fun MessageContentView(
         // 引用消息
         content.quoteMsgText?.let { quoteText: String ->
             val safeQuoteText = quoteText.ifBlank { "[引用消息]" }
+            val quoteBubbleShape = remember(isMyMessage) {
+                RoundedCornerShape(
+                    topStart = if (isMyMessage) 16.dp else 4.dp,
+                    topEnd = if (isMyMessage) 4.dp else 16.dp,
+                    bottomStart = 16.dp,
+                    bottomEnd = 16.dp
+                )
+            }
             Spacer(modifier = Modifier.height(4.dp))
             Surface(
                 modifier = Modifier
                     .widthIn(max = 280.dp)
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(quoteBubbleShape)
                     .combinedClickable(
                         onClick = {
                             // 点击引用消息，跳转到该消息
@@ -883,7 +891,8 @@ fun MessageContentView(
                             }
                         }
                     ),
-                color = textColor.copy(alpha = 0.1f)
+                color = textColor.copy(alpha = 0.1f),
+                shape = quoteBubbleShape
             ) {
                 Row(
                     modifier = Modifier.padding(8.dp),
