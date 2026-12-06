@@ -648,7 +648,15 @@ private fun ZoomableImagePage(
                                 if (liveVideoFile != null) {
                                     detectTapGestures(
                                         onPress = {
-                                            try { tryAwaitRelease() } finally { isLivePhotoPlaying = false }
+                                            // Badge-started playback survives release/cancellation
+                                            // when transformable takes over a pan or pinch.
+                                            // Only a hold-to-preview press owns stopping playback.
+                                            val stopPreviewOnRelease = !isLivePhotoPlaying
+                                            try {
+                                                tryAwaitRelease()
+                                            } finally {
+                                                if (stopPreviewOnRelease) isLivePhotoPlaying = false
+                                            }
                                         },
                                         onLongPress = { isLivePhotoPlaying = true },
                                         onDoubleTap = { toggleZoom(it) },
