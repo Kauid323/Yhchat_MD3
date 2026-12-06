@@ -1,5 +1,31 @@
 # Native HTML compatibility update
 
+## Native renderer test route and JavaScript interpreter
+
+Settings → HTML renderer test accepts an HTTP(S) URL or pasted HTML and opens
+an explicitly marked route in `WebViewActivity`. Ordinary URLs/HTML continue to
+use the platform WebView. The test page provides 50–200% native content zoom,
+reset and reload. Large pasted HTML travels through a temporary cache file.
+
+The independent `com.yhchat.canary.htmltext.javascript` package runs Rhino in
+interpreter mode, with a JSON-only jsoup DOM bridge. It supports bounded classic
+scripts, basic DOM mutations, DOMContentLoaded/load, click capture/bubbling,
+once/passive listeners, cancellation and default HTTP(S) link navigation.
+This is not V8/JIT or a complete browser DOM: modules, timers, fetch/XHR, storage,
+layout-query APIs and full site-library compatibility are not implemented.
+
+The explicit page budget is 1 MiB, 12,000 nodes, depth 128, up to 12 stylesheets
+of 160 KiB each (512 KiB total). Chat message budgets remain separate. The
+renderer and script layer use HTML5 tree construction and context-aware fragment
+parsing. Script snapshots retain original element tags for CSS matching.
+
+Validation must use the GitHub-built APK installed on a phone; local Java/Gradle
+execution is not used. Device validation remains pending until that APK is built
+and installed. Check pasted DOM/click examples, the supplied Bilibili Wiki URL,
+relative resources, zoom/reset/reload, back navigation and ordinary WebView URLs.
+
+## Earlier compatibility notes
+
 This renderer uses jsoup for HTML5 tree construction and Compose for display. It is not Blink and does not claim browser conformance.
 
 Implemented in this update:

@@ -1,5 +1,6 @@
 package com.yhchat.canary.ui.components.htmltext
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
@@ -16,14 +17,48 @@ import org.jsoup.parser.Parser
 internal data class ParsedHtmlDocument(
     val document: Document,
     // Document order, excluding the inert contents of HTML template elements.
-    val activeElements: List<Element>
+    val activeElements: List<Element>,
+    val baseUrl: String? = null
 )
 
-internal fun parseNativeHtmlDocument(html: String): ParsedHtmlDocument {
-    require(html.length <= MAX_HTML_INPUT_LENGTH) { "HTML input limit exceeded" }
+/** Separate opt-in page budgets from untrusted, frequently repeated chat messages. */
+data class HtmlParseLimits(
+    val maxInputLength: Int,
+    val maxNodeCount: Int,
+    val maxNestingDepth: Int,
+    val maxStylesheetCount: Int = 3,
+    val maxStylesheetBytes: Int = 96 * 1024,
+    val maxTotalStylesheetBytes: Int = 512 * 1024
+) {
+    init {
+        require(maxInputLength > 0 && maxNodeCount > 0 && maxNestingDepth > 0)
+        require(maxStylesheetCount >= 0 && maxStylesheetBytes >= 0 && maxTotalStylesheetBytes >= 0)
+    }
+
+    companion object {
+        val Message = HtmlParseLimits(MAX_HTML_INPUT_LENGTH, MAX_HTML_NODE_COUNT, MAX_HTML_NESTING_DEPTH)
+        // The explicitly requested test page is larger, but remains bounded to one 1 MiB document.
+        val TestPage = HtmlParseLimits(
+            maxInputLength = 1024 * 1024,
+            maxNodeCount = 12_000,
+            maxNestingDepth = 128,
+            maxStylesheetCount = 12,
+            maxStylesheetBytes = 160 * 1024,
+            maxTotalStylesheetBytes = 512 * 1024
+        )
+    }
+}
+
+internal fun parseNativeHtmlDocument(
+    html: String,
+    limits: HtmlParseLimits = HtmlParseLimits.Message,
+    baseUrl: String? = null
+): ParsedHtmlDocument {
+    require(html.length <= limits.maxInputLength) { "HTML input limit exceeded" }
     val normalized = html.replace("\r\n", "\n").replace('\r', '\n')
+    val fallbackBase = baseUrl?.let { resolveHtmlHttpUrl(it, null) }
     // Parse strings only: this does not fetch URLs or execute scripts.
-    val document = Parser.htmlParser().parseInput(normalized, "")
+    val document = Parser.htmlParser().parseInput(normalized, fallbackBase.orEmpty())
     val elements = mutableListOf<Element>()
     data class Pending(val node: Node, val depth: Int, val active: Boolean)
     val pending = ArrayDeque<Pending>()
@@ -32,7 +67,7 @@ internal fun parseNativeHtmlDocument(html: String): ParsedHtmlDocument {
     while (pending.isNotEmpty()) {
         val (node, depth, active) = pending.removeLast()
         // Validate before recursive conversion / CSS matching, including inert nodes.
-        require(++count <= MAX_HTML_NODE_COUNT && depth <= MAX_HTML_NESTING_DEPTH) {
+        require(++count <= limits.maxNodeCount && depth <= limits.maxNestingDepth) {
             "HTML tree limit exceeded"
         }
         val element = node as? Element
@@ -43,7 +78,22 @@ internal fun parseNativeHtmlDocument(html: String): ParsedHtmlDocument {
             pending.addLast(Pending(node.childNode(index), depth + 1, childrenActive))
         }
     }
-    return ParsedHtmlDocument(document, elements)
+    // Only the first active HTML <base href> establishes a base. An invalid first
+    // value falls back to the document URL; a later base must not take over.
+    val authoredBase = elements.firstOrNull {
+        it.normalName() == "base" && it.tag().namespace() == Parser.NamespaceHtml && it.hasAttr("href")
+    }?.attr("href")
+    val effectiveBase = authoredBase?.let { resolveHtmlHttpUrl(it, fallbackBase) } ?: fallbackBase
+    document.setBaseUri(effectiveBase.orEmpty())
+    return ParsedHtmlDocument(document, elements, effectiveBase)
+}
+
+/** HTTP(S) URL resolution, including protocol-relative, Unicode and query-only references. */
+internal fun resolveHtmlHttpUrl(reference: String, base: String?): String? {
+    val raw = reference.trim()
+    val url = raw.toHttpUrlOrNull() ?: base?.toHttpUrlOrNull()?.resolve(raw) ?: return null
+    if (url.username.isNotEmpty() || url.password.isNotEmpty()) return null
+    return url.toString()
 }
 
 internal fun Element.htmlAttributes(): Map<String, String> = attributes().associate {

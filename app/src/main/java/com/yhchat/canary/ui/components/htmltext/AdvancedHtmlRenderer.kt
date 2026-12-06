@@ -98,14 +98,23 @@ private sealed interface HtmlRenderSource {
  *  - 节点数量过多的 HTML；
  *  - 嵌套层数过深的 HTML。
  */
-private fun prepareHtmlRenderSource(html: String, externalStylesheets: Map<String, String>, darkTheme: Boolean, viewportWidthDp: Float, viewportHeightDp: Float): HtmlRenderSource {
-    if (html.length > MAX_HTML_INPUT_LENGTH) {
-        return HtmlRenderSource.PlainText(buildPlainTextFallback(html))
+private fun prepareHtmlRenderSource(
+    html: String,
+    externalStylesheets: Map<String, String>,
+    darkTheme: Boolean,
+    viewportWidthDp: Float,
+    viewportHeightDp: Float,
+    parseLimits: HtmlParseLimits,
+    baseUrl: String?
+): HtmlRenderSource {
+    if (html.length > parseLimits.maxInputLength) {
+        return HtmlRenderSource.PlainText(buildPlainTextFallback(html, parseLimits))
     }
-    val root = runCatching { parseHtmlTree(html, externalStylesheets, darkTheme, viewportWidthDp, viewportHeightDp) }.getOrNull()
-        ?: return HtmlRenderSource.PlainText(buildPlainTextFallback(html))
-    if (isHtmlTreeTooComplex(root)) {
-        return HtmlRenderSource.PlainText(buildPlainTextFallback(html))
+    val root = runCatching {
+        parseHtmlTree(html, externalStylesheets, darkTheme, viewportWidthDp, viewportHeightDp, parseLimits, baseUrl = baseUrl)
+    }.getOrNull() ?: return HtmlRenderSource.PlainText(buildPlainTextFallback(html, parseLimits))
+    if (isHtmlTreeTooComplex(root, parseLimits)) {
+        return HtmlRenderSource.PlainText(buildPlainTextFallback(html, parseLimits))
     }
     return HtmlRenderSource.Tree(root)
 }
@@ -113,8 +122,8 @@ private fun prepareHtmlRenderSource(html: String, externalStylesheets: Map<Strin
 /**
  * 构造降级用的纯文本，最多处理一段有限的原始内容，避免对大字符串做正则替换。
  */
-private fun buildPlainTextFallback(html: String): String {
-    val rawLimit = MAX_HTML_INPUT_LENGTH
+private fun buildPlainTextFallback(html: String, parseLimits: HtmlParseLimits): String {
+    val rawLimit = parseLimits.maxInputLength
     val raw = truncateAtSafeBoundary(html, rawLimit)
     val text = runCatching { htmlToPlainText(raw, rawLimit) }.getOrDefault("")
     val truncated = html.length > rawLimit || text.length > HTML_PLAIN_TEXT_LIMIT
@@ -127,7 +136,9 @@ private data class HtmlRenderRequest(
     val externalStylesheets: Map<String, String>,
     val darkTheme: Boolean,
     val viewportWidthDp: Float,
-    val viewportHeightDp: Float
+    val viewportHeightDp: Float,
+    val parseLimits: HtmlParseLimits,
+    val baseUrl: String?
 )
 
 private data class PreparedHtmlRender(
@@ -202,16 +213,19 @@ fun AdvancedHtmlRenderer(
     onLinkClick: ((String) -> Unit)? = null,
     color: Color = MaterialTheme.colorScheme.onSurface,
     style: TextStyle = MaterialTheme.typography.bodyMedium,
-    baseUrl: String? = null
+    baseUrl: String? = null,
+    parseLimits: HtmlParseLimits = HtmlParseLimits.Message,
+    pageZoom: Float = 1f
 ) {
-    var externalStylesheets by remember(html, baseUrl) { mutableStateOf(emptyMap<String, String>()) }
-    LaunchedEffect(html, baseUrl) {
-        externalStylesheets = loadExternalStylesheets(html, baseUrl)
+    var externalStylesheets by remember(html, baseUrl, parseLimits) { mutableStateOf(emptyMap<String, String>()) }
+    LaunchedEffect(html, baseUrl, parseLimits) {
+        externalStylesheets = loadExternalStylesheets(html, baseUrl, parseLimits)
     }
     val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val viewportWidthDp = LocalConfiguration.current.screenWidthDp.toFloat()
-    val viewportHeightDp = LocalConfiguration.current.screenHeightDp.toFloat()
-    val request = HtmlRenderRequest(html, externalStylesheets, darkTheme, viewportWidthDp, viewportHeightDp)
+    val zoom = pageZoom.takeIf { it.isFinite() }?.coerceIn(0.5f, 2f) ?: 1f
+    val viewportWidthDp = LocalConfiguration.current.screenWidthDp.toFloat() / zoom
+    val viewportHeightDp = LocalConfiguration.current.screenHeightDp.toFloat() / zoom
+    val request = HtmlRenderRequest(html, externalStylesheets, darkTheme, viewportWidthDp, viewportHeightDp, parseLimits, baseUrl)
     var prepared by remember(request) {
         val cached = HtmlRenderSourceCache.get(request)
         val firstBatch = (cached as? HtmlRenderSource.Tree)?.let {
@@ -229,7 +243,9 @@ fun AdvancedHtmlRenderer(
                     request.externalStylesheets,
                     request.darkTheme,
                     request.viewportWidthDp,
-                    request.viewportHeightDp
+                    request.viewportHeightDp,
+                    request.parseLimits,
+                    request.baseUrl
                 )
             }
         }
@@ -541,6 +557,19 @@ private fun RenderHtmlNode(
     )
 
     if (node is HtmlNode.Element && node.isHiddenHtmlNode()) return
+    if (node is HtmlNode.Element) {
+        val eventHref = node.attrs["data-native-event-href"]?.takeIf { it.startsWith("native-html-js:") }
+        if (eventHref != null) {
+            Box(Modifier.clickable(enabled = "disabled" !in node.attrs) { onLinkClick?.invoke(eventHref) }) {
+                RenderHtmlNode(
+                    node.copy(attrs = node.attrs - "data-native-event-href" - "href"),
+                    inheritedText, onImageClick = { onLinkClick?.invoke(eventHref) },
+                    onLinkClick = onLinkClick, avoidFillMaxWidth = avoidFillMaxWidth
+                )
+            }
+            return
+        }
+    }
     when (node) {
         is HtmlNode.Text -> {
             val renderedText = normalizeHtmlText(node.text, normalizedInheritedText.whiteSpace)
@@ -921,8 +950,9 @@ internal fun buildHtmlInlineText(
                     else -> CssStyle()
                 }
                 var resolved = defaults.mergeWith(htmlPresentationStyle(node)).mergeText(parent)
-                val href = node.attrs["href"]?.takeIf { it.isNotBlank() && node.tag == "a" }
-                if (href != null) {
+                val eventHref = node.attrs["data-native-event-href"]?.takeIf { it.startsWith("native-html-js:") }
+                val href = eventHref ?: node.attrs["href"]?.takeIf { it.isNotBlank() && node.tag == "a" }
+                if (href != null && node.tag == "a") {
                     // Check authored values before inheritance; otherwise every link appears to
                     // have an explicit color and loses the default link color.
                     val link = buildLinkSpanStyle(node.style, parent, linkColor)

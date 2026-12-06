@@ -1,0 +1,383 @@
+package com.yhchat.canary.htmltext.javascript
+
+import com.google.gson.Gson
+import com.google.gson.JsonArray
+import com.google.gson.JsonParser
+import com.yhchat.canary.ui.components.htmltext.HtmlParseLimits
+import org.jsoup.nodes.DataNode
+import org.jsoup.nodes.Comment
+import org.jsoup.parser.Parser
+import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
+import org.jsoup.nodes.Node
+import org.jsoup.nodes.TextNode
+import java.util.IdentityHashMap
+import java.util.UUID
+
+/** Only JSON strings cross the boundary. No jsoup, Kotlin or Java object is visible to JavaScript. */
+internal class NativeDomBridge(
+    private val document: Document,
+    private val checkpoint: () -> Unit,
+    private val diagnostic: (String) -> Unit
+) {
+    var readyState: String = "loading"
+    var currentScript: Element? = null
+    private val gson = Gson()
+    private val nodes = linkedMapOf<String, Node>("0" to document)
+    private val ids = IdentityHashMap<Node, String>().apply { put(document, "0") }
+    private val clickable = mutableSetOf<String>()
+    private val events = mutableMapOf<String, String>()
+    private val nonce = UUID.randomUUID().toString()
+    private var nextId = 1
+    private var createdNodes = countNodes(document)
+    private var writtenChars = 0L
+
+    fun defaultNavigation(nodeId: String): String? {
+        var node = nodes[nodeId]
+        while (node != null) {
+            if (node is Element && node.normalName() == "a" && node.hasAttr("href")) {
+                val base = document.baseUri()
+                val href = node.attr("href").trim()
+                if (href.startsWith("#") && base.isBlank()) return href
+                return safeHttpUrl(href, base)
+            }
+            node = node.parentNode()
+        }
+        return null
+    }
+
+    fun eventNodeId(eventId: String): String? = events[eventId]
+
+    fun command(operation: String, encoded: String): String {
+        checkpoint()
+        require(encoded.length <= MAX_WRITE_CHARS) { "DOM arguments exceed limit" }
+        val args = JsonParser.parseString(encoded).asJsonArray
+        fun str(index: Int): String = args.getOrNull(index)?.let {
+            if (it.isJsonNull) "" else it.asString
+        }.orEmpty()
+        fun node(index: Int): Node = nodes[str(index)] ?: throw IllegalArgumentException("Unknown DOM node")
+        fun element(index: Int): Element = node(index) as? Element
+            ?: throw IllegalArgumentException("Expected element")
+        val value: Any? = when (operation) {
+            "get" -> get(node(0), str(1))
+            "set" -> {
+                val target = node(0)
+                val property = str(1)
+                val text = str(2)
+                reserveWrite(text)
+                when (property) {
+                    "textContent", "innerText" -> when (target) {
+                        is Document -> Unit
+                        is Element -> { reserveNodes(1); target.empty().appendChild(TextNode(text)) }
+                        is TextNode -> target.text(text)
+                        is DataNode -> target.setWholeData(text)
+                        is Comment -> target.setData(text)
+                        else -> Unit
+                    }
+                    "innerHTML" -> {
+                        val el = target as? Element ?: throw IllegalArgumentException("Expected element")
+                        val fragment = Parser.htmlParser().parseFragmentInput(text, el, document.baseUri())
+                        reserveNodes(fragment.sumOf(::countNodes))
+                        validateFragmentDepth(el, fragment)
+                        el.empty()
+                        fragment.toList().forEach { el.appendChild(it) }
+                    }
+                    "title" -> if (target === document) document.title(text) else (target as? Element)?.attr("title", text)
+                    "className" -> (target as? Element)?.attr("class", text)
+                    "checked", "disabled", "hidden" -> (target as? Element)?.let {
+                        if (text == "true") it.attr(property, "") else it.removeAttr(property)
+                    }
+                    "value" -> (target as? Element)?.let {
+                        if (it.normalName() == "textarea") it.text(text) else it.attr("value", text)
+                    }
+                    else -> if (property in ATTRIBUTE_PROPERTIES) (target as? Element)?.attr(property, text)
+                }
+                null
+            }
+            "query" -> query(element(0), str(1)).map(::id)
+            "byId" -> document.getElementById(str(0))?.let(::id)
+            "create" -> {
+                val tag = str(0).lowercase()
+                require(tag.matches(Regex("[a-z][a-z0-9-]{0,50}"))) { "Invalid tag" }
+                reserveNodes(1)
+                id(Element(tag))
+            }
+            "text" -> {
+                reserveNodes(1)
+                val text = str(0)
+                reserveWrite(text)
+                id(TextNode(text))
+            }
+            "attribute" -> element(0).let { el ->
+                val name = str(1).take(128)
+                when (str(2)) {
+                    "get" -> if (el.hasAttr(name)) el.attr(name) else null
+                    "has" -> el.hasAttr(name)
+                    "remove" -> { el.removeAttr(name); null }
+                    "set" -> {
+                        require(name.matches(Regex("[a-zA-Z_:][a-zA-Z0-9_:.-]*"))) { "Invalid attribute" }
+                        reserveWrite(str(3))
+                        el.attr(name, str(3))
+                        null
+                    }
+                    else -> null
+                }
+            }
+            "insert" -> {
+                val parent = element(0)
+                val child = node(1)
+                val reference = str(2).takeIf { it.isNotEmpty() }?.let { nodes[it] }
+                require(child !== document && child !== parent && parent.parents().none { it === child }) {
+                    "Invalid DOM hierarchy"
+                }
+                require(reference == null || reference.parentNode() === parent) { "Invalid reference node" }
+                validateFragmentDepth(parent, listOf(child))
+                if (reference == null) parent.appendChild(child) else reference.before(child)
+                id(child)
+            }
+            "remove" -> { node(0).takeUnless { it === document }?.remove(); null }
+            "clone" -> {
+                val original = node(0)
+                reserveNodes(countNodes(original))
+                val clone = original.clone()
+                if (str(1) == "false" && clone is Element) clone.empty()
+                id(clone)
+            }
+            "class" -> {
+                val el = element(0)
+                val token = str(2)
+                require(token.isNotEmpty() && token.none { it.isWhitespace() } && token.length <= 256) { "Invalid class" }
+                when (str(1)) {
+                    "contains" -> el.hasClass(token)
+                    "add" -> { el.addClass(token); true }
+                    "remove" -> { el.removeClass(token); false }
+                    "toggle" -> {
+                        val force = str(3)
+                        val enabled = if (force.isEmpty()) !el.hasClass(token) else force == "true"
+                        if (enabled) el.addClass(token) else el.removeClass(token)
+                        enabled
+                    }
+                    else -> false
+                }
+            }
+            "style" -> {
+                val el = element(0)
+                val action = str(1)
+                if (action == "all") el.attr("style")
+                else if (action == "replace") {
+                    reserveWrite(str(2)); el.attr("style", str(2)); null
+                } else {
+                    val property = str(2).lowercase()
+                    require(property.matches(Regex("--?[a-z][a-z0-9-]*|[a-z][a-z0-9-]*"))) { "Invalid CSS property" }
+                    val declarations = linkedMapOf<String, String>()
+                    el.attr("style").split(';').forEach { part ->
+                        val colon = part.indexOf(':')
+                        if (colon > 0) declarations[part.substring(0, colon).trim().lowercase()] = part.substring(colon + 1).trim()
+                    }
+                    val previous = declarations[property].orEmpty()
+                    if (action == "get") previous
+                    else {
+                        reserveWrite(str(3))
+                        if (action == "remove" || str(3).isEmpty()) declarations.remove(property)
+                        else declarations[property] = str(3)
+                        el.attr("style", declarations.entries.joinToString(";") { "${it.key}:${it.value}" })
+                        previous
+                    }
+                }
+            }
+            "listen" -> {
+                val targetId = str(0)
+                if (str(1) == "click") {
+                    if (str(2) == "true") clickable += targetId else clickable -= targetId
+                }
+                null
+            }
+            "write" -> {
+                val text = str(0)
+                reserveWrite(text)
+                val fragment = Parser.htmlParser().parseFragmentInput(text, document.body(), document.baseUri())
+                reserveNodes(fragment.sumOf(::countNodes))
+                validateFragmentDepth(document.body(), fragment)
+                fragment.toList().forEach { document.body().appendChild(it) }
+                null
+            }
+            "warn" -> { diagnostic("脚本使用了当前原生执行层不支持的浏览器 API"); null }
+            else -> throw IllegalArgumentException("Unsupported DOM operation")
+        }
+        checkpoint()
+        val result = gson.toJson(value)
+        require(result.length <= MAX_SNAPSHOT_CHARS) { "DOM result exceeds limit" }
+        return result
+    }
+
+    private fun get(node: Node, property: String): Any? {
+        val el = node as? Element
+        return when (property) {
+            "nodeType" -> when (node) { is Document -> 9; is TextNode -> 3; is Element -> 1; else -> 8 }
+            "nodeName", "tagName" -> if (node is Document) "#document" else if (el != null) el.tagName().uppercase() else "#text"
+            "textContent" -> textContent(node)
+            "innerText" -> if (el != null) el.wholeText() else if (node is TextNode) node.wholeText else ""
+            "innerHTML" -> el?.html().orEmpty()
+            "outerHTML" -> node.outerHtml()
+            "parentNode" -> node.parentNode()?.let(::id)
+            "parentElement" -> (node.parentNode() as? Element)?.takeUnless { it is Document }?.let(::id)
+            "currentScript" -> currentScript?.let(::id)
+            "children" -> el?.children()?.map(::id).orEmpty()
+            "childNodes" -> node.childNodes().map(::id)
+            "firstChild" -> node.childNodes().firstOrNull()?.let(::id)
+            "lastChild" -> node.childNodes().lastOrNull()?.let(::id)
+            "nextSibling" -> node.nextSibling()?.let(::id)
+            "previousSibling" -> node.previousSibling()?.let(::id)
+            "body" -> id(document.body())
+            "head" -> id(document.head())
+            "documentElement" -> document.selectFirst("html")?.let(::id)
+            "readyState" -> readyState
+            "URL", "baseURI" -> document.baseUri()
+            "title" -> if (node === document) document.title() else el?.attr("title").orEmpty()
+            "className" -> el?.className().orEmpty()
+            "checked", "disabled", "hidden" -> el?.hasAttr(property) == true
+            "value" -> el?.`val`().orEmpty()
+            "attributes" -> el?.attributes()?.associate { it.key to it.value }.orEmpty()
+            else -> if (property in ATTRIBUTE_PROPERTIES) el?.attr(property).orEmpty() else null
+        }
+    }
+
+    private fun textContent(root: Node): String? {
+        if (root is Document) return null
+        if (root is TextNode) return root.wholeText
+        if (root is DataNode) return root.wholeData
+        if (root is Comment) return root.data
+        val result = StringBuilder()
+        val stack = java.util.ArrayDeque<Node>()
+        root.childNodes().asReversed().forEach(stack::add)
+        while (stack.isNotEmpty()) {
+            val node = stack.removeLast()
+            when (node) {
+                is TextNode -> result.append(node.wholeText)
+                is DataNode -> result.append(node.wholeData)
+                is Comment -> Unit
+                else -> node.childNodes().asReversed().forEach(stack::add)
+            }
+            require(result.length <= MAX_SNAPSHOT_CHARS) { "DOM text exceeds limit" }
+        }
+        return result.toString()
+    }
+
+    private fun validateFragmentDepth(parent: Element, roots: List<Node>) {
+        var parentDepth = 0
+        var ancestor: Node? = parent
+        while (ancestor?.parentNode() != null) { parentDepth++; ancestor = ancestor.parentNode() }
+        val stack = java.util.ArrayDeque<Pair<Node, Int>>()
+        roots.forEach { stack.add(it to parentDepth + 1) }
+        var count = 0
+        while (stack.isNotEmpty()) {
+            val (node, depth) = stack.removeLast()
+            require(++count <= MAX_NODES && depth <= HtmlParseLimits.TestPage.maxNestingDepth) { "DOM tree limit" }
+            node.childNodes().forEach { stack.add(it to depth + 1) }
+        }
+    }
+
+    private fun query(element: Element, selector: String): List<Element> {
+        require(selector.length in 1..256) { "Selector exceeds limit" }
+        // jsoup regex/text extensions are not browser querySelector syntax and can be expensive.
+        require(!Regex(":(?:matches|contains|has)\\b|\\[[^]]*~=", RegexOption.IGNORE_CASE).containsMatchIn(selector)) {
+            "Unsupported selector"
+        }
+        return element.select(selector).take(MAX_NODES)
+    }
+
+    private fun id(node: Node): String = ids[node] ?: run {
+        require(nodes.size < MAX_NODES) { "DOM node handle limit" }
+        val id = (nextId++).toString()
+        ids[node] = id
+        nodes[id] = node
+        id
+    }
+
+    private fun reserveWrite(text: String) {
+        writtenChars += text.length
+        if (text.length > MAX_WRITE_CHARS || writtenChars > 2L * MAX_SNAPSHOT_CHARS) {
+            throw IllegalStateException("DOM write limit")
+        }
+    }
+
+    private fun reserveNodes(count: Int) {
+        createdNodes += count
+        require(createdNodes <= MAX_NODES) { "DOM node creation limit" }
+    }
+
+    private fun countNodes(root: Node): Int {
+        var count = 0
+        val stack = java.util.ArrayDeque<Node>()
+        stack.add(root)
+        while (stack.isNotEmpty()) {
+            val node = stack.removeLast()
+            if (++count > MAX_NODES) return count
+            node.childNodes().forEach(stack::add)
+        }
+        return count
+    }
+
+    fun snapshot(): String {
+        events.clear()
+        if (countNodes(document) > MAX_NODES) {
+            diagnostic("DOM 节点超过执行限额，已停止生成快照")
+            throw IllegalStateException("DOM node limit")
+        }
+        // Bound serialization before asking jsoup to allocate the full output string.
+        var size = 0L
+        val stack = java.util.ArrayDeque<Node>()
+        stack.add(document)
+        while (stack.isNotEmpty()) {
+            val node = stack.removeLast()
+            size += if (node is TextNode) node.wholeText.length.toLong() * 6 else 32L
+            if (node is Element) node.attributes().forEach { size += it.key.length + it.value.length.toLong() * 6 }
+            if (size > MAX_SNAPSHOT_CHARS) {
+                diagnostic("DOM 输出超过 1 MiB 限额")
+                throw IllegalStateException("DOM output limit")
+            }
+            node.childNodes().forEach(stack::add)
+        }
+        val clone = document.clone()
+        val originals = document.getAllElements()
+        val copies = clone.getAllElements()
+        val delegated = "0" in clickable || "window" in clickable
+        originals.zip(copies).forEach { (original, copy) ->
+            // Never alter tags or authored href: CSS ancestry and default navigation remain intact.
+            copy.removeAttr("data-native-event-href")
+            val nodeId = ids[original]
+            val hasHandler = nodeId in clickable || original.hasAttr("onclick")
+            val inheritedHandler = delegated || original.parents().any {
+                ids[it] in clickable || it.hasAttr("onclick")
+            }
+            val needsDispatch = hasHandler || (inheritedHandler && original.normalName() in setOf("a", "button", "input"))
+            if (needsDispatch && original !is Document && original.normalName() !in setOf("html", "head", "script", "style")) {
+                val eventId = "$nonce-${id(original)}"
+                events[eventId] = id(original)
+                copy.attr("data-native-event-href", "native-html-js:$eventId")
+            }
+            copy.attributes().asList().filter { it.key.startsWith("on", true) }.forEach { copy.removeAttr(it.key) }
+            for (attr in listOf("href", "src", "action")) {
+                if (copy.attr(attr).trimStart().startsWith("javascript:", true)) copy.removeAttr(attr)
+            }
+        }
+        // Keep inert script elements in place for sibling/nth-child CSS matching.
+        clone.select("script").forEach { it.empty() }
+        val html = clone.outerHtml()
+        if (html.length > MAX_SNAPSHOT_CHARS) {
+            diagnostic("DOM 输出超过 1 MiB 限额")
+            events.clear()
+            throw IllegalStateException("DOM output limit")
+        }
+        return html
+    }
+
+    private fun JsonArray.getOrNull(index: Int) = if (index in 0 until size()) get(index) else null
+
+    private companion object {
+        val MAX_NODES = HtmlParseLimits.TestPage.maxNodeCount
+        const val MAX_WRITE_CHARS = 128 * 1024
+        const val MAX_SNAPSHOT_CHARS = 1024 * 1024
+        val ATTRIBUTE_PROPERTIES = setOf("id", "href", "src", "name", "type", "title", "alt", "role")
+    }
+}

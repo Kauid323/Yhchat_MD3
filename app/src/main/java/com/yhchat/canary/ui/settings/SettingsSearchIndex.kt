@@ -80,6 +80,7 @@ private fun defaultSettingsHighlightSection(title: String, page: SettingsPage?):
     SettingsPage.Html -> when (title) {
         "启用JavaScript", "允许缩放", "加载图片" -> "基本设置"
         "缓存模式", "User Agent" -> "高级设置"
+        "HTML 渲染器测试" -> "渲染器测试"
         else -> null
     }
     SettingsPage.Navigation, SettingsPage.LocalApi, SettingsPage.Share, SettingsPage.AvatarFrames -> null
@@ -786,6 +787,7 @@ private fun htmlPageEntries(): List<SettingsEntry> {
     )
 
     return listOf(
+        entry("HTML 渲染器测试", "HTML", "渲染", "原生", "测试", "网页", "源码", "URL", "renderer", "战双", "Wiki"),
         entry("启用JavaScript", "javascript", "js", "脚本"),
         entry("允许缩放", "缩放", "手势缩放", "zoom"),
         entry("加载图片", "图片", "加载图片", "image"),

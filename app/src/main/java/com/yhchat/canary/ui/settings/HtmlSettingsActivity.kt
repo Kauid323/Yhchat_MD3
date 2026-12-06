@@ -20,6 +20,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Science
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -183,6 +186,12 @@ fun HtmlSettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            androidx.compose.runtime.key("renderer_test") {
+                HtmlSettingsCard(title = "渲染器测试", content = {
+                    HtmlRendererTestSettingItem()
+                })
+            }
+
             // 基本设置
             androidx.compose.runtime.key("basic") {
                 HtmlSettingsCard(
@@ -385,6 +394,87 @@ fun HtmlSettingsScreen(
         }
     }
 }
+
+/** 两个设置入口共用输入弹窗，输入仅保留在本次页面内存中。 */
+@Composable
+internal fun HtmlRendererTestSettingItem(modifier: Modifier = Modifier) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var showDialog by remember { mutableStateOf(false) }
+    var input by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    Column(modifier = modifier) {
+        SettingsItemCell(
+            icon = Icons.Default.Science,
+            title = "HTML 渲染器测试",
+            subtitle = "输入网页链接或 HTML，测试原生渲染效果",
+            onClick = {
+                error = null
+                showDialog = true
+            }
+        )
+    }
+    if (showDialog) {
+        AlertDialog(
+            onDismissRequest = { showDialog = false },
+            title = { Text("HTML 渲染器测试") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        "输入 HTTP(S) 网页地址或粘贴 HTML 源码。网页会先获取源码，再使用原生 HTML 渲染器显示。",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = {
+                            if (it.length <= HtmlRendererTestMaxInputLength) {
+                                input = it
+                                error = null
+                            } else {
+                                error = "输入最多支持 128,000 个字符"
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("网页链接或 HTML") },
+                        minLines = 3,
+                        maxLines = 8,
+                        isError = error != null,
+                        supportingText = { Text(error ?: "支持最多 128,000 个字符") }
+                    )
+                    TextButton(onClick = {
+                        input = HtmlRendererTestExampleUrl
+                        error = null
+                    }) { Text("填入测试链接：战双帕弥什 Wiki") }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val value = input.trim()
+                    when {
+                        value.isEmpty() -> error = "请输入网页链接或 HTML"
+                        value.length > HtmlRendererTestMaxInputLength -> error = "输入最多支持 128,000 个字符"
+                        else -> {
+                            try {
+                                com.yhchat.canary.ui.webview.WebViewActivity.startHtmlRendererTest(context, value)
+                                showDialog = false
+                            } catch (_: Exception) {
+                                error = "无法打开 HTML 渲染器测试，请重试"
+                            }
+                        }
+                    }
+                }) { Text("开始测试") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDialog = false }) { Text("取消") }
+            }
+        )
+    }
+}
+
+private const val HtmlRendererTestMaxInputLength = 128_000
+private const val HtmlRendererTestExampleUrl = "https://wiki.biligame.com/zspms/%E9%A6%96%E9%A1%B5"
 
 /**
  * HTML设置卡片组件

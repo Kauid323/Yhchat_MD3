@@ -81,9 +81,11 @@ internal fun parseHtmlTree(
     externalStylesheets: Map<String, String> = emptyMap(),
     darkTheme: Boolean = false,
     viewportWidthDp: Float? = null,
-    viewportHeightDp: Float? = null
+    viewportHeightDp: Float? = null,
+    limits: HtmlParseLimits = HtmlParseLimits.Message,
+    baseUrl: String? = null
 ): HtmlNode.Element {
-    val source = parseNativeHtmlDocument(html)
+    val source = parseNativeHtmlDocument(html, limits, baseUrl)
     val cssRules = parseCssRules(extractStyleBlocks(source, externalStylesheets), darkTheme, viewportWidthDp)
         .groupBy { it.pseudoElement }
     val elementRules = cssRules[null].orEmpty()
@@ -95,8 +97,15 @@ internal fun parseHtmlTree(
             val tag = node.normalName()
             val attrs = node.htmlAttributes().toMutableMap()
             val context = node.selectorContext(attrs.toMap())
+            // Selector matching sees authored attributes; URL resolution only changes render data.
+            for (attribute in listOf("src", "href", "poster", "data", "action", "xlink:href")) {
+                val value = attrs[attribute] ?: continue
+                if (value.startsWith('#') && node.tag().namespace() == Parser.NamespaceSvg) continue
+                resolveHtmlHttpUrl(value, source.baseUrl)?.let { attrs[attribute] = it }
+            }
+            attrs["srcset"]?.let { attrs["srcset"] = rebaseHtmlSrcset(it, source.baseUrl) }
             val declarations = resolveMatchedDeclarations(context, ancestors, elementRules)
-            val inlineStyle = attrs["style"].orEmpty()
+            val inlineStyle = rebaseCssUrls(attrs["style"].orEmpty(), source.baseUrl)
             val rawStyle = buildRawStyle(declarations, inlineStyle)
             val computed = resolveCssVariables(rawStyle, inheritedVariables)
             // Shiki exports theme tokens as custom properties rather than CSS color declarations.
@@ -160,6 +169,37 @@ internal fun parseHtmlTree(
     return root
 }
 
+/** Rebase the same bounded w/x candidate subset consumed by the native image adapter. */
+private fun rebaseHtmlSrcset(srcset: String, baseUrl: String?): String {
+    if (baseUrl == null || srcset.length > 65_536) return srcset
+    if (srcset.trimStart().startsWith("data:image/svg+xml,", true) &&
+        srcset.trimEnd().endsWith("</svg>", true)) return srcset
+    val candidates = mutableListOf<String>()
+    var index = 0
+    while (index < srcset.length && candidates.size < 64) {
+        while (index < srcset.length && (srcset[index].isWhitespace() || srcset[index] == ',')) index++
+        val start = index
+        val data = srcset.startsWith("data:", index, true)
+        while (index < srcset.length && !srcset[index].isWhitespace() && (data || srcset[index] != ',')) index++
+        val token = srcset.substring(start, index)
+        val raw = token.trimEnd(',')
+        if (raw.isEmpty()) continue
+        val resolved = resolveHtmlHttpUrl(raw, baseUrl) ?: raw
+        if (token.endsWith(',') || srcset.getOrNull(index) == ',') {
+            candidates.add(resolved)
+            if (srcset.getOrNull(index) == ',') index++
+            continue
+        }
+        while (index < srcset.length && srcset[index].isWhitespace()) index++
+        val descriptorStart = index
+        while (index < srcset.length && srcset[index] != ',') index++
+        val descriptor = srcset.substring(descriptorStart, index).trim()
+        candidates.add(resolved + if (descriptor.isEmpty()) "" else " $descriptor")
+        if (srcset.getOrNull(index) == ',') index++
+    }
+    return candidates.joinToString(", ")
+}
+
 /** Match styles only after HTML5 tree repair; template contents do not style the document. */
 private fun extractStyleBlocks(
     source: ParsedHtmlDocument,
@@ -179,7 +219,7 @@ private fun extractStyleBlocks(
                             }
                         }
                     }
-                    if (css.isNotBlank()) add(wrapStylesheetMedia(css, element.attr("media")))
+                    if (css.isNotBlank()) add(wrapStylesheetMedia(rebaseCssUrls(css, source.baseUrl), element.attr("media")))
                 }
             }
             "link" -> if (element.tag().namespace() == Parser.NamespaceHtml &&
@@ -514,14 +554,14 @@ internal fun htmlToPlainText(html: String, maxRawChars: Int = MAX_HTML_INPUT_LEN
  *
  * 使用显式栈遍历，避免递归本身造成栈溢出。
  */
-internal fun isHtmlTreeTooComplex(root: HtmlNode.Element): Boolean {
+internal fun isHtmlTreeTooComplex(root: HtmlNode.Element, limits: HtmlParseLimits = HtmlParseLimits.Message): Boolean {
     val stack = ArrayDeque<Pair<HtmlNode.Element, Int>>()
     stack.addLast(root to 0)
     var nodeCount = 0
     while (stack.isNotEmpty()) {
         val (node, depth) = stack.removeLast()
         nodeCount++
-        if (nodeCount > MAX_HTML_NODE_COUNT || depth > MAX_HTML_NESTING_DEPTH) return true
+        if (nodeCount > limits.maxNodeCount || depth > limits.maxNestingDepth) return true
         node.children.forEach { child ->
             if (child is HtmlNode.Element) stack.addLast(child to depth + 1)
         }

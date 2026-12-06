@@ -3015,6 +3015,9 @@ private fun ContentSettingsGroup(context: Context) {
                 )
             },
             {
+                HtmlRendererTestSettingItem()
+            },
+            {
                 SettingsSwitchItem(
                     icon = Icons.Default.Image,
                     title = "上传原图",

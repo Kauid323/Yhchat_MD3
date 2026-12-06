@@ -80,6 +80,12 @@ import com.yhchat.canary.utils.UnifiedLinkHandler
 
 class WebViewActivity : BaseActivity() {
     private val viewModel: WebViewViewModel by viewModels()
+    private var nativeTestSourceFile: java.io.File? = null
+
+    override fun onDestroy() {
+        if (isFinishing) nativeTestSourceFile?.delete()
+        super.onDestroy()
+    }
 
     companion object {
         private const val EXTRA_URL = "extra_url"
@@ -87,6 +93,7 @@ class WebViewActivity : BaseActivity() {
         private const val EXTRA_TOKEN = "extra_token"
         private const val EXTRA_HTML = "extra_html"
         private const val EXTRA_BASE_URL = "extra_base_url"
+        private const val EXTRA_NATIVE_HTML_TEST = "extra_native_html_test"
         const val EXTRA_IS_NCM_LOGIN = "extra_is_ncm_login"
         const val PC_DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
@@ -133,6 +140,29 @@ class WebViewActivity : BaseActivity() {
             context.startActivity(intent)
         }
 
+        /** Explicit opt-in: ordinary URLs and HTML keep using the platform WebView. */
+        fun startHtmlRendererTest(context: Context, input: String) {
+            val source = input.trim()
+            val sourceBytes = source.toByteArray(Charsets.UTF_8)
+            require(source.isNotEmpty() && sourceBytes.size <= 1_048_576) { "HTML input is empty or too large" }
+            val testIntent = Intent(context, WebViewActivity::class.java).apply {
+                putExtra(EXTRA_NATIVE_HTML_TEST, true)
+                putExtra(EXTRA_TITLE, "HTML渲染器测试")
+                if (source.startsWith("https://", true) || source.startsWith("http://", true)) {
+                    putExtra(EXTRA_URL, source)
+                } else {
+                    // Keep potentially large pasted HTML out of the Binder transaction.
+                    val file = java.io.File.createTempFile("html-renderer-test-", ".html", context.cacheDir)
+                    file.writeText(source)
+                    putExtra(EXTRA_HTML_TEST_FILE, file.name)
+                }
+                if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(testIntent)
+        }
+
+        private const val EXTRA_HTML_TEST_FILE = "extra_html_test_file"
+
         fun openInExternalBrowser(context: Context, url: String) {
             try {
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
@@ -158,24 +188,46 @@ class WebViewActivity : BaseActivity() {
         val baseUrl = intent.getStringExtra(EXTRA_BASE_URL)
 
         val isNcmLogin = intent.getBooleanExtra(EXTRA_IS_NCM_LOGIN, false)
+        val nativeHtmlTest = intent.getBooleanExtra(EXTRA_NATIVE_HTML_TEST, false)
+        val htmlTestFile = intent.getStringExtra(EXTRA_HTML_TEST_FILE)
+            ?.takeIf { it.startsWith("html-renderer-test-") && it.endsWith(".html") && '/' !in it && '\\' !in it }
+        val nativeTestInput = if (nativeHtmlTest) {
+            if (htmlTestFile != null) {
+                val file = java.io.File(cacheDir, htmlTestFile)
+                nativeTestSourceFile = file
+                runCatching {
+                    file.takeIf { it.isFile && it.length() <= 1_048_576L }?.readText()
+                }.getOrNull().orEmpty()
+            } else {
+                url
+            }
+        } else ""
 
-        if (url.isEmpty() && html.isNullOrEmpty()) {
+        if (nativeHtmlTest && nativeTestInput.isBlank() ||
+            !nativeHtmlTest && url.isEmpty() && html.isNullOrEmpty()) {
             finish()
             return
         }
 
         setContent {
             YhchatCanaryTheme {
-                WebViewScreen(
-                    initialUrl = url,
-                    initialHtml = html,
-                    initialBaseUrl = baseUrl,
-                    initialTitle = initialTitle,
-                    token = token,
-                    isNcmLogin = isNcmLogin,
-                    viewModel = viewModel,
-                    onBack = { finish() }
-                )
+                if (nativeHtmlTest) {
+                    HtmlRendererTestScreen(
+                        initialInput = nativeTestInput,
+                        onBack = { finish() }
+                    )
+                } else {
+                    WebViewScreen(
+                        initialUrl = url,
+                        initialHtml = html,
+                        initialBaseUrl = baseUrl,
+                        initialTitle = initialTitle,
+                        token = token,
+                        isNcmLogin = isNcmLogin,
+                        viewModel = viewModel,
+                        onBack = { finish() }
+                    )
+                }
             }
         }
     }
