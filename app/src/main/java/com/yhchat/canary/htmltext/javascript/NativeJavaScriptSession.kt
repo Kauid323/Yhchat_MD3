@@ -22,6 +22,7 @@ import org.mozilla.javascript.BaseFunction
 import org.mozilla.javascript.Context
 import org.mozilla.javascript.ContextFactory
 import org.mozilla.javascript.Function
+import org.mozilla.javascript.RhinoException
 import org.mozilla.javascript.Scriptable
 import org.mozilla.javascript.ScriptableObject
 import org.mozilla.javascript.Undefined
@@ -244,11 +245,11 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
                 throw cancelled
             } catch (_: ExecutionLimit) {
                 note("JavaScript 已达到时间、指令或操作限额，后续脚本已停止")
-            } catch (_: LinkageError) {
-                note("JavaScript 运行时加载失败，显示静态 HTML")
+            } catch (failure: LinkageError) {
+                noteFailure("JavaScript 运行时加载失败，显示静态 HTML", failure, first = true)
                 runtimeReady = false
-            } catch (_: Exception) {
-                note("JavaScript 初始化失败，显示已生成的 HTML")
+            } catch (failure: Exception) {
+                noteFailure("JavaScript 初始化失败，显示已生成的 HTML", failure, first = true)
             } finally {
                 budget = null
                 connections.forEach { it.disconnect() }
@@ -284,8 +285,10 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
                 throw cancelled
             } catch (_: ExecutionLimit) {
                 note("点击脚本达到执行限额，已停止")
-            } catch (_: Exception) {
-                note("点击脚本执行失败")
+            } catch (failure: LinkageError) {
+                noteFailure("点击脚本运行时加载失败", failure, first = true)
+            } catch (failure: Exception) {
+                noteFailure("点击脚本执行失败", failure)
             } finally {
                 budget = null
             }
@@ -338,7 +341,7 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
         try { block() }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (limit: ExecutionLimit) { throw limit }
-        catch (_: Exception) { note("$label 执行失败或使用了不支持的 API") }
+        catch (failure: Exception) { noteFailure("$label 执行失败", failure) }
     }
 
     private fun checkBudget() { budget?.check(0) }
@@ -404,6 +407,16 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
     }
 
     @Synchronized
+    private fun noteFailure(label: String, failure: Throwable, first: Boolean = false) {
+        val text = describeJavaScriptFailure(label, failure)
+        if (text in messages) return
+        if (first) {
+            messages.add(0, text)
+            if (messages.size > 24) messages.removeAt(messages.lastIndex)
+        } else if (messages.size < 24) messages.add(text)
+    }
+
+    @Synchronized
     private fun note(text: String) { if (messages.size < 24 && text !in messages) messages += text.take(200) }
     @Synchronized
     private fun result(extra: String? = null): JavaScriptRenderResult {
@@ -440,6 +453,19 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
         val JAVA_GLOBALS = listOf("Packages", "java", "javax", "org", "com", "edu", "net", "JavaAdapter", "JavaImporter", "getClass", "importClass", "importPackage")
     }
 }
+
+/** Preserve the exception and its cause chain for the on-screen error log. */
+internal fun describeJavaScriptFailure(label: String, failure: Throwable): String = buildString {
+    appendLine(label)
+    append(failure.stackTraceToString())
+    if (failure is RhinoException) {
+        val scriptStack = failure.scriptStackTrace
+        if (!scriptStack.isNullOrBlank()) {
+            appendLine("JavaScript stack:")
+            append(scriptStack)
+        }
+    }
+}.trimEnd()
 
 internal fun safeHttpUrl(reference: String?, base: String?): String? {
     if (reference.isNullOrBlank()) return null

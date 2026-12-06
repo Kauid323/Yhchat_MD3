@@ -1,5 +1,15 @@
 package com.yhchat.canary.ui.webview
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import com.yhchat.canary.htmltext.javascript.describeJavaScriptFailure
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -75,6 +85,7 @@ internal fun HtmlRendererTestScreen(
     onBack: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var zoom by rememberSaveable { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
@@ -162,11 +173,11 @@ internal fun HtmlRendererTestScreen(
             } else emptyList()
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: LinkageError) {
-            diagnostics = diagnostics + "JavaScript 运行时加载失败，已保留静态 HTML；可点击显示静态正文"
+        } catch (failure: LinkageError) {
+            diagnostics = listOf(describeJavaScriptFailure("JavaScript 运行时加载失败，已保留静态 HTML", failure)) + diagnostics
         } catch (failure: Exception) {
             if (rawSource.isNotBlank()) {
-                diagnostics = diagnostics + "JavaScript 初始化失败，已保留静态 HTML；可点击显示静态正文"
+                diagnostics = listOf(describeJavaScriptFailure("JavaScript 初始化失败，已保留静态 HTML", failure)) + diagnostics
             } else {
                 error = failure.message ?: "页面加载失败"
             }
@@ -228,13 +239,27 @@ internal fun HtmlRendererTestScreen(
                 // Diagnostics and the escape hatch stay outside the transformed
                 // viewport, so CSS-hidden pages can always be recovered.
                 if (diagnostics.isNotEmpty()) {
+                    val errorLog = remember(diagnostics) { diagnostics.distinct().joinToString("\n\n") }
                     Text(
-                        diagnostics.distinct().take(3).joinToString("\n") { it.take(180) },
+                        "JavaScript 日志",
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
-                        maxLines = 4
+                        style = MaterialTheme.typography.labelMedium
                     )
+                    SelectionContainer {
+                        Text(
+                            text = errorLog,
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 200.dp)
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    TextButton(onClick = {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("JavaScript 日志", errorLog))
+                    }) { Text("复制完整日志") }
                     if (rawSource.isNotBlank()) {
                         TextButton(onClick = { showStaticText = !showStaticText }) {
                             Text(if (showStaticText) "返回 HTML 页面" else "显示静态正文")
@@ -305,8 +330,10 @@ internal fun HtmlRendererTestScreen(
                                                 }
                                             } catch (cancelled: CancellationException) {
                                                 throw cancelled
-                                            } catch (_: Exception) {
-                                                if (jsSession === session) diagnostics = diagnostics + "点击脚本执行失败"
+                                            } catch (failure: Exception) {
+                                                if (jsSession === session) diagnostics = listOf(
+                                                    describeJavaScriptFailure("点击脚本执行失败", failure)
+                                                ) + diagnostics
                                             }
                                         }
                                     } else {
