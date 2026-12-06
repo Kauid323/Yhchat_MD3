@@ -189,6 +189,14 @@
 -dontwarn java.beans.Introspector
 -dontwarn java.beans.PropertyDescriptor
 
+# VMBridge.makeInstance loads this implementation by string name and invokes
+# its public no-argument constructor through Kit.newInstanceOrNull.
+# Standard 18d1a7fa mapping: gc8.<clinit>:46 -> VMBridge.makeInstance:32;
+# VMBridge_jdk18 was absent from the mapping and initialization crashed.
+-keep,allowoptimization class org.mozilla.javascript.jdk18.VMBridge_jdk18 {
+    public <init>();
+}
+
 # ---------------------------------------------------------------------------
 # Android 基础约定
 # ---------------------------------------------------------------------------
