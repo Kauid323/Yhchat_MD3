@@ -63,6 +63,10 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
             instructionObserverThreshold = 1_000
             maximumInterpreterStackDepth = 128
             setClassShutter { false }
+            // Android has no JavaBeans introspector. Never select Rhino's optional
+            // JavaToJSONConverters.BEAN (or initialize its converter class here).
+            // This hook only handles Java host objects; plain JS JSON is unaffected.
+            setJavaToJSONConverter { throw SecurityException("Java JSON conversion is disabled") }
             wrapFactory = object : WrapFactory() {
                 override fun wrapAsJavaObject(
                     cx: Context, scope: Scriptable, javaObject: Any, staticType: Class<*>?

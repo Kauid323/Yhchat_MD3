@@ -177,6 +177,19 @@
 -dontwarn com.thegrizzlylabs.sardineandroid.**
 
 # ---------------------------------------------------------------------------
+# Rhino 1.8.1: optional JavaBean-to-JSON conversion uses desktop-only classes.
+# NativeJavaScriptSession denies Java access and installs its own rejecting host
+# JSON converter. Plain JavaScript JSON.stringify does not use the BEAN converter.
+# Suppress only the five absent types reported by R8, not all java.beans/Rhino.
+# These rules do not provide JavaBeans support; do not enable BEAN on Android.
+# ---------------------------------------------------------------------------
+-dontwarn java.beans.BeanDescriptor
+-dontwarn java.beans.BeanInfo
+-dontwarn java.beans.IntrospectionException
+-dontwarn java.beans.Introspector
+-dontwarn java.beans.PropertyDescriptor
+
+# ---------------------------------------------------------------------------
 # Android 基础约定
 # ---------------------------------------------------------------------------
 # Parcelable 的 CREATOR 是反射取的

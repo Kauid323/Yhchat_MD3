@@ -14,6 +14,13 @@ once/passive listeners, cancellation and default HTTP(S) link navigation.
 This is not V8/JIT or a complete browser DOM: modules, timers, fetch/XHR, storage,
 layout-query APIs and full site-library compatibility are not implemented.
 
+Android does not provide the desktop JavaBeans introspection classes referenced
+by Rhino 1.8.1's optional `JavaToJSONConverters.BEAN`. Each native session installs
+a rejecting Java-host JSON converter alongside its Java-access restrictions;
+ordinary JavaScript `JSON.parse/stringify` remains available. Release rules ignore
+only the five missing JavaBeans types reported by R8; they do not add JavaBeans
+support or disable shrinking. Recheck this boundary before exposing host objects.
+
 The explicit page budget is 1 MiB, 12,000 nodes, depth 128, up to 12 stylesheets
 of 160 KiB each (512 KiB total). Chat message budgets remain separate. The
 renderer and script layer use HTML5 tree construction and context-aware fragment
