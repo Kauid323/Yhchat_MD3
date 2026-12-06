@@ -99,6 +99,7 @@
 ### [mdx](https://github.com/mdx-js/mdx/)
 ### [VuePress](https://github.com/vuepress)
 ### [yunhu-richkobe](https://github.com/yibanm/yunhu-richkobe)
+### [Rhino](https://github.com/mozilla/rhino)
 
 以及项目里用到的所有库
 
