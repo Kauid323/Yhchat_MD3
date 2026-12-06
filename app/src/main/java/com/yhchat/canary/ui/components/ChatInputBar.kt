@@ -349,17 +349,11 @@ fun ChatInputBar(
             exit = shrinkVertically() + fadeOut()
         ) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf(1 to "文本", 3 to "Markdown", 8 to "HTML", 14 to "A2UI").forEach { (type, label) ->
-                        androidx.compose.material3.FilterChip(
-                            selected = selectedMessageType == type,
-                            onClick = { onMessageTypeChange?.invoke(type) },
-                            enabled = !editSubmitting,
-                            label = { Text(label, style = MaterialTheme.typography.labelSmall) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
+                MessageTypeSelector(
+                    selectedType = selectedMessageType,
+                    onTypeSelected = { onMessageTypeChange?.invoke(it) },
+                    enabled = !editSubmitting && onMessageTypeChange != null
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,

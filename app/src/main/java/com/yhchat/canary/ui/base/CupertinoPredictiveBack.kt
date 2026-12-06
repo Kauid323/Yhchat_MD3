@@ -157,11 +157,13 @@ object CupertinoPredictiveBack {
             private var previewReady = false
             private var committing = false
             private var progress = 0f
+            private var latestGestureProgress = 0f
             private var direction = 1f
             private var ownTranslation = 0f
             private var targetTranslation = 0f
             private var animator: ValueAnimator? = null
             private var previewDraw: Pair<View, ViewTreeObserver.OnDrawListener>? = null
+            private var previewFrameCommit: Pair<View, Runnable>? = null
             private var gestureActive = false
             private var closeOverrideInstalled = false
             private var entryPending = false
@@ -198,8 +200,9 @@ object CupertinoPredictiveBack {
 
             val callback = object : OnBackPressedCallback(false) {
                 override fun handleOnBackStarted(backEvent: BackEventCompat) {
-                    if (committing) return
+                    if (committing || finishAfterPreviewReady) return
                     cancelAnimator()
+                    latestGestureProgress = 0f
                     gestureActive = true
                     direction = when {
                         animationsReversed() -> -1f
@@ -212,12 +215,15 @@ object CupertinoPredictiveBack {
                 }
 
                 override fun handleOnBackProgressed(backEvent: BackEventCompat) {
-                    if (gestureActive && !committing && previewReady) render(backEvent.progress)
+                    if (!gestureActive || committing) return
+                    latestGestureProgress = backEvent.progress.coerceIn(0f, 1f)
+                    if (previewReady) render(latestGestureProgress)
                 }
 
                 override fun handleOnBackCancelled() {
                     if (!gestureActive || committing) return
                     gestureActive = false
+                    latestGestureProgress = 0f
                     if (previewReady) {
                         settle(0f) { resetTransforms() }
                     } else {
@@ -244,6 +250,7 @@ object CupertinoPredictiveBack {
                 if (committing || finishAfterPreviewReady) return true
                 if (foreground !== this || owner.isFinishing || !animationsEnabled()) return false
                 if (previous(this) == null) return false
+                if (!fromGesture) latestGestureProgress = 0f
                 if (!previewReady || target !== previous(this)) {
                     deferFinishUntilPreviewReady(fromGesture)
                     return true
@@ -284,23 +291,14 @@ object CupertinoPredictiveBack {
 
             private fun finishWithoutPreview(owner: TransitionActivity, fromGesture: Boolean) {
                 if (committing || owner.isFinishing) return
-                cancelAnimator()
-                resetTransforms()
-                if (!fromGesture) direction = if (slidesLeft(owner)) -1f else 1f
-                val content = owner.findViewById<View>(android.R.id.content)
-                if (content == null || content.width <= 0) {
-                    applyCloseTransition(owner)
-                    owner.finishFromTransition()
-                    return
-                }
-                root = content
-                target = null
-                ownTranslation = content.translationX
-                targetTranslation = 0f
-                progress = 0f
-                gestureActive = false
-                committing = true
-                settle(1f) { finishCommit(owner) }
+                val finishDirection = if (fromGesture) direction else if (slidesLeft(owner)) -1f else 1f
+                clearEntryWait()
+                // setTranslucent(true) only requests conversion; without a submitted preview
+                // frame, moving content would expose its stationary opaque window background.
+                // Restore the window first, then let WindowManager animate both real windows.
+                release(keepCloseOverride = true, clearPendingFinish = true)
+                applyCloseTransition(owner, left = finishDirection < 0f)
+                owner.finishFromTransition()
             }
 
             private fun finishCommit(owner: TransitionActivity) {
@@ -326,7 +324,11 @@ object CupertinoPredictiveBack {
                 if (entryPending || (translucent && target === previous)) return
                 val content = owner.findViewById<View>(android.R.id.content) ?: return
                 val behind = previous.activity.get()?.findViewById<View>(android.R.id.content) ?: return
+                val activeGesture = gestureActive
+                val gestureProgress = latestGestureProgress
                 release(keepCloseOverride = true)
+                gestureActive = activeGesture
+                latestGestureProgress = gestureProgress
                 callback.isEnabled = true
                 root = content
                 target = previous
@@ -339,12 +341,20 @@ object CupertinoPredictiveBack {
                 if (oldContentBackground == null) {
                     content.background = oldWindowBackground?.constantState
                         ?.newDrawable(owner.resources, owner.theme)?.mutate()
-                        ?: ColorDrawable(Color.BLACK)
+                        ?: owner.obtainStyledAttributes(intArrayOf(android.R.attr.colorBackground)).let { colors ->
+                            try {
+                                ColorDrawable(colors.getColor(0, Color.WHITE))
+                            } finally {
+                                colors.recycle()
+                            }
+                        }
                 }
                 watchPreviewDraw(behind)
                 translucent = owner.setTranslucent(true)
                 if (!translucent) {
                     release(keepCloseOverride = true)
+                    gestureActive = activeGesture
+                    latestGestureProgress = gestureProgress
                     callback.isEnabled = true
                     return
                 }
@@ -352,9 +362,8 @@ object CupertinoPredictiveBack {
                 behind.invalidate()
             }
 
-            private fun applyCloseTransition(owner: TransitionActivity) {
+            private fun applyCloseTransition(owner: TransitionActivity, left: Boolean = slidesLeft(owner)) {
                 closeOverrideInstalled = true
-                val left = slidesLeft(owner)
                 owner.overrideActivityTransition(
                     Activity.OVERRIDE_TRANSITION_CLOSE,
                     if (left) R.anim.cupertino_back_enter_rtl else R.anim.cupertino_back_enter,
@@ -364,24 +373,45 @@ object CupertinoPredictiveBack {
 
             private fun watchPreviewDraw(view: View) {
                 val listener = object : ViewTreeObserver.OnDrawListener {
+                    private var frameScheduled = false
+
                     override fun onDraw() {
-                        // Remove listeners outside dispatchOnDraw and wait for the frame submission.
-                        view.postOnAnimation {
-                            if (previewDraw?.second !== this) return@postOnAnimation
-                            clearPreviewDraw()
-                            if (translucent && foreground === this@Page && !committing) {
-                                previewReady = true
-                                if (finishAfterPreviewReady) {
-                                    val owner = activity.get()
-                                    if (owner != null && !owner.isFinishing) {
-                                        val fromGesture = pendingFinishFromGesture
-                                        finishAfterPreviewReady = false
-                                        pendingFinishFromGesture = false
-                                        mainHandler.removeCallbacks(finishPreviewTimeout)
-                                        requestFinish(owner, fromGesture)
+                        if (frameScheduled) return
+                        frameScheduled = true
+                        val frameReady = Runnable {
+                            // Frame commit can be dispatched off the UI thread. Recheck ownership
+                            // on main so an abandoned preview cannot restart after pause/timeout.
+                            view.post {
+                                if (previewDraw?.second !== this) return@post
+                                clearPreviewDraw()
+                                if (translucent && foreground === this@Page && !committing) {
+                                    previewReady = true
+                                    if (gestureActive || (finishAfterPreviewReady && pendingFinishFromGesture)) {
+                                        render(latestGestureProgress)
+                                    }
+                                    if (finishAfterPreviewReady) {
+                                        val owner = activity.get()
+                                        if (owner != null && !owner.isFinishing) {
+                                            val fromGesture = pendingFinishFromGesture
+                                            finishAfterPreviewReady = false
+                                            pendingFinishFromGesture = false
+                                            mainHandler.removeCallbacks(finishPreviewTimeout)
+                                            requestFinish(owner, fromGesture)
+                                        }
                                     }
                                 }
                             }
+                        }
+                        val observer = view.viewTreeObserver
+                        if (view.isAttachedToWindow && view.isHardwareAccelerated && observer.isAlive) {
+                            // OnDraw precedes submission; a next-vsync callback alone does not
+                            // prove the previous Activity's surface is available to the compositor.
+                            previewFrameCommit = view to frameReady
+                            observer.registerFrameCommitCallback(frameReady)
+                            view.postInvalidateOnAnimation()
+                        } else {
+                            // Frame commit callbacks are unsupported with software rendering.
+                            view.postOnAnimation { view.postOnAnimation(frameReady) }
                         }
                     }
                 }
@@ -390,6 +420,10 @@ object CupertinoPredictiveBack {
             }
 
             private fun clearPreviewDraw() {
+                previewFrameCommit?.let { (view, callback) ->
+                    if (view.viewTreeObserver.isAlive) view.viewTreeObserver.unregisterFrameCommitCallback(callback)
+                }
+                previewFrameCommit = null
                 previewDraw?.let { (view, listener) ->
                     if (view.viewTreeObserver.isAlive) view.viewTreeObserver.removeOnDrawListener(listener)
                 }
@@ -444,6 +478,7 @@ object CupertinoPredictiveBack {
                 restoreTarget()
                 gestureActive = false
                 progress = 0f
+                latestGestureProgress = 0f
             }
 
             private fun clearPendingFinishRequest() {

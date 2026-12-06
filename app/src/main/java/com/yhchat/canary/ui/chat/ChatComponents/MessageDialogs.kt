@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -32,7 +31,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.yhchat.canary.data.model.ChatMessage
 import com.yhchat.canary.ui.chat.ChatViewModel
+import com.yhchat.canary.ui.components.MessageTypeSelector
 
 /**
  * 编辑历史弹窗
@@ -287,13 +286,6 @@ fun MessageEditDialog(
     var editedContent by remember { mutableStateOf(message.content.text ?: "") }
     var selectedContentType by remember { mutableStateOf(message.contentType) }
     
-    val contentTypeOptions = listOf(
-        1 to "文本",
-        3 to "Markdown", 
-        8 to "HTML",
-        14 to "A2UI"
-    )
-    
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -307,20 +299,10 @@ fun MessageEditDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // 消息类型选择器：沿用输入栏的直接点选样式，不增加下拉步骤
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    contentTypeOptions.forEach { option ->
-                        FilterChip(
-                            selected = selectedContentType == option.first,
-                            onClick = { selectedContentType = option.first },
-                            label = { Text(option.second) }
-                        )
-                    }
-                }
+                MessageTypeSelector(
+                    selectedType = selectedContentType,
+                    onTypeSelected = { selectedContentType = it }
+                )
                 
                 // 消息内容输入框
                 OutlinedTextField(
