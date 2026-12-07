@@ -197,6 +197,16 @@
     public <init>();
 }
 
+# Context.createInterpreter loads Interpreter by its string class name and
+# calls its public no-argument constructor through Kit.newInstanceOrNull.
+# Standard 96c4561: a53.H:2 -> Kit.newInstanceOrNull:47;
+# zd1.c:3 -> Context.createInterpreter:2648. A missing class yields null and
+# crashes before the native DOM bootstrap can execute. Keep this entry point,
+# while allowing optimization of the interpreter and its reachable methods.
+-keep,allowoptimization class org.mozilla.javascript.Interpreter {
+    public <init>();
+}
+
 # ---------------------------------------------------------------------------
 # Android 基础约定
 # ---------------------------------------------------------------------------
