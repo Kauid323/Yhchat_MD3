@@ -143,7 +143,7 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
                         global.defineProperty(name, Undefined.instance,
                             ScriptableObject.READONLY or ScriptableObject.PERMANENT)
                     }
-                    val native = object : BaseFunction() {
+                    val native = object : BaseFunction(global) {
                         override fun call(
                             cx: Context, scope: VarScope, thisObj: Any?, args: Array<out Any>
                         ): Any {
