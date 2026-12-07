@@ -88,7 +88,7 @@ internal class StylesheetLoader(private val limits: HtmlParseLimits) {
                 if (diagnostics.size < 100) diagnostics.add("CSS：$reason${url?.let { " · $it" }.orEmpty()}")
             }
             fun result() = StylesheetResult(sheets.toMap(), diagnostics.distinct(), loaded.size)
-            suspend fun fetch(url: String): FetchedStylesheet? {
+            suspend fun fetch(url: String, refererUrl: String?): FetchedStylesheet? {
                 if (url in failed) return null
                 if (url !in attempted && attempted.size >= limits.maxStylesheetCount) {
                     note(url, "超过 ${limits.maxStylesheetCount} 个样式表上限"); return null
@@ -97,7 +97,7 @@ internal class StylesheetLoader(private val limits: HtmlParseLimits) {
                 val preloaded = pending.remove(url)?.await()
                 preloaded?.second?.forEach { note(url, it) }
                 val sheet = cache[url] ?: if (preloaded != null) preloaded.first
-                    else fetchStylesheet(url, limits.maxStylesheetBytes) { note(url, it) }
+                    else fetchStylesheet(url, limits.maxStylesheetBytes, refererUrl) { note(url, it) }
                 if (sheet == null) { failed.add(url); return null }
                 if (url !in loaded) {
                     if (fetchedBytes + sheet.byteCount > limits.maxTotalStylesheetBytes) {
@@ -142,7 +142,7 @@ internal class StylesheetLoader(private val limits: HtmlParseLimits) {
                                     url in ancestors -> note(url, "循环 @import，已跳过")
                                     depth >= 8 -> note(url, "@import 嵌套超过 8 层")
                                     else -> {
-                                        val sheet = fetch(url)
+                                        val sheet = fetch(url, base)
                                         if (sheet != null && sheet.finalUrl.substringBefore('#') !in ancestors) {
                                             val nested = expand(sheet.css, sheet.finalUrl,
                                                 ancestors + url + sheet.finalUrl.substringBefore('#'), depth + 1)
@@ -173,7 +173,7 @@ internal class StylesheetLoader(private val limits: HtmlParseLimits) {
                     attempted.add(url)
                     pending[url] = async {
                         val failures = mutableListOf<String>()
-                        val sheet = fetchStylesheet(url, limits.maxStylesheetBytes) { failures.add(it) }
+                        val sheet = fetchStylesheet(url, limits.maxStylesheetBytes, request.baseUrl) { failures.add(it) }
                         sheet to failures.toList()
                     }
                 }
@@ -186,7 +186,7 @@ internal class StylesheetLoader(private val limits: HtmlParseLimits) {
                     if (url == null) {
                         note(source.href, "地址无法解析；相对路径需要页面地址或 <base href>")
                         null
-                    } else fetch(url)?.let { sheet ->
+                    } else fetch(url, request.baseUrl)?.let { sheet ->
                         expand(sheet.css, sheet.finalUrl, setOf(url, sheet.finalUrl.substringBefore('#')), 0)
                     }
                 }

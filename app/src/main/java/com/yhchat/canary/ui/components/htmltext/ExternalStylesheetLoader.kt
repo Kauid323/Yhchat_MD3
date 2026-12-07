@@ -28,6 +28,7 @@ internal data class FetchedStylesheet(val css: String, val finalUrl: String, val
 internal suspend fun fetchStylesheet(
     initialUrl: String,
     maximumBytes: Int,
+    refererUrl: String? = null,
     onFailure: (String) -> Unit = {}
 ): FetchedStylesheet? = withContext(Dispatchers.IO) {
     val startedAt = System.nanoTime()
@@ -47,6 +48,10 @@ internal suspend fun fetchStylesheet(
             connection.requestMethod = "GET"
             connection.setRequestProperty("Accept", "text/css,*/*;q=0.1")
             connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36")
+            refererUrl?.let { safeReferer(it, currentUrl) }?.let {
+                connection.setRequestProperty("Referer", it)
+            }
+            connection.setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
             connection.connect()
             ensureActiveIo()
             connection.readTimeout = remainingTimeout(startedAt, READ_TIMEOUT_MS)
@@ -126,6 +131,21 @@ private suspend fun ensureActiveIo() {
 }
 
 private fun resolveHttpUrl(reference: String, base: String?): String? = resolveHtmlHttpUrl(reference, base)
+
+private fun safeReferer(pageUrl: String, stylesheetUrl: String): String? = runCatching {
+    val page = URL(pageUrl)
+    val stylesheet = URL(stylesheetUrl)
+    if (page.protocol !in setOf("http", "https") || stylesheet.protocol !in setOf("http", "https") ||
+        page.userInfo != null || stylesheet.userInfo != null ||
+        (page.protocol == "https" && stylesheet.protocol == "http")) return@runCatching null
+    val sameOrigin = page.protocol.equals(stylesheet.protocol, true) &&
+        page.host.equals(stylesheet.host, true) && page.port == stylesheet.port
+    if (sameOrigin) {
+        URL(page.protocol, page.host, page.port, page.file.substringBefore('#')).toExternalForm()
+    } else {
+        URL(page.protocol, page.host, page.port, "/").toExternalForm()
+    }
+}.getOrNull()
 
 /** CSS byte decoding: a Unicode BOM wins, followed by HTTP charset / leading @charset. */
 private fun decodeStylesheet(bytes: ByteArray, contentType: String?): String {
