@@ -196,6 +196,11 @@
 # This intentionally trades Rhino size optimization for runtime compatibility.
 -keep class org.mozilla.javascript.** { *; }
 
+# Rhino 1.9.2 also contains its optional desktop Dynalink optimizer. Android runs
+# this app with optimizationLevel = -1 (interpreter), so these JDK-only types are
+# never loaded; suppress their missing-class diagnostics without dropping Rhino.
+-dontwarn jdk.dynalink.**
+
 # ---------------------------------------------------------------------------
 # Android 基础约定
 # ---------------------------------------------------------------------------
