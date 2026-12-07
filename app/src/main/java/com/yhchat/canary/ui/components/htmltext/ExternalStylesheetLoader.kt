@@ -2,9 +2,6 @@ package com.yhchat.canary.ui.components.htmltext
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -14,64 +11,25 @@ import java.net.URL
 import java.net.SocketTimeoutException
 import java.nio.charset.Charset
 
-private const val MAX_REDIRECTS = 3
-private const val CONNECT_TIMEOUT_MS = 4_000
-private const val READ_TIMEOUT_MS = 4_000
-private const val MAX_FETCH_DURATION_MS = 12_000L
+private const val MAX_REDIRECTS = 5
+private const val CONNECT_TIMEOUT_MS = 12_000
+private const val READ_TIMEOUT_MS = 12_000
+private const val MAX_FETCH_DURATION_MS = 30_000L
 
-/**
- * Fetches a small, bounded set of remote stylesheets referenced by HTML.
- *
- * The map key intentionally remains the href as written in the HTML. The
- * parser uses that key while walking the document, so stylesheet order stays
- * the same as the order of the corresponding <link> and <style> elements.
- */
+/** Convenience entry point for one-shot callers; the renderer retains a page-scoped loader. */
 internal suspend fun loadExternalStylesheets(
     html: String,
     baseUrl: String?,
     limits: HtmlParseLimits = HtmlParseLimits.Message
-): Map<String, String> =
-    withContext(Dispatchers.IO) {
-        ensureActiveIo()
-        val links = findExternalStylesheetLinks(html, baseUrl, limits)
-        if (links.isEmpty()) return@withContext emptyMap()
+): Map<String, String> = StylesheetLoader(limits).load(stylesheetRequest(html, baseUrl, limits)).sheets
 
-        coroutineScope {
-            val fetched = links.map { link ->
-                async {
-                    fetchStylesheet(link.resolvedUrl, limits.maxStylesheetBytes)
-                        ?.let { fetched -> link.rawHref to fetched }
-                }
-            }.awaitAll().filterNotNull()
+internal data class FetchedStylesheet(val css: String, val finalUrl: String, val byteCount: Int)
 
-            // Bound aggregate retained CSS as well as each response; preserve source order.
-            val retained = LinkedHashMap<String, String>()
-            var totalBytes = 0L
-            var retainedChars = 0L
-            for ((href, stylesheet) in fetched) {
-                val nextBytes = totalBytes + stylesheet.byteCount
-                if (nextBytes > limits.maxTotalStylesheetBytes) continue
-                // URL tokens belong to the stylesheet's final response URL, not the HTML URL.
-                val css = rebaseCssUrls(stylesheet.css, stylesheet.finalUrl)
-                val nextChars = retainedChars + css.length
-                if (nextChars <= limits.maxTotalStylesheetBytes) {
-                    retained[href] = css
-                    totalBytes = nextBytes
-                    retainedChars = nextChars
-                }
-            }
-            retained
-        }
-    }
-
-private data class StylesheetLink(
-    val rawHref: String,
-    val resolvedUrl: String
-)
-
-private data class FetchedStylesheet(val css: String, val finalUrl: String, val byteCount: Int)
-
-private suspend fun fetchStylesheet(initialUrl: String, maximumBytes: Int): FetchedStylesheet? = withContext(Dispatchers.IO) {
+internal suspend fun fetchStylesheet(
+    initialUrl: String,
+    maximumBytes: Int,
+    onFailure: (String) -> Unit = {}
+): FetchedStylesheet? = withContext(Dispatchers.IO) {
     val startedAt = System.nanoTime()
     var currentUrl = initialUrl
     var redirects = 0
@@ -79,7 +37,7 @@ private suspend fun fetchStylesheet(initialUrl: String, maximumBytes: Int): Fetc
         ensureActiveIo()
         val connection = runCatching {
             URL(currentUrl).openConnection() as? HttpURLConnection
-        }.getOrNull() ?: return@withContext null
+        }.getOrNull() ?: run { onFailure("无法创建 HTTP 连接"); return@withContext null }
         try {
             connection.connectTimeout = remainingTimeout(startedAt, CONNECT_TIMEOUT_MS)
             connection.readTimeout = remainingTimeout(startedAt, READ_TIMEOUT_MS)
@@ -88,7 +46,7 @@ private suspend fun fetchStylesheet(initialUrl: String, maximumBytes: Int): Fetc
             connection.instanceFollowRedirects = false
             connection.requestMethod = "GET"
             connection.setRequestProperty("Accept", "text/css,*/*;q=0.1")
-            connection.setRequestProperty("User-Agent", "Yhchat-HTML-Renderer/1.0")
+            connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36")
             connection.connect()
             ensureActiveIo()
             connection.readTimeout = remainingTimeout(startedAt, READ_TIMEOUT_MS)
@@ -96,7 +54,10 @@ private suspend fun fetchStylesheet(initialUrl: String, maximumBytes: Int): Fetc
             when (connection.responseCode) {
                 in 200..299 -> {
                     val advertisedLength = connection.getHeaderField("Content-Length")?.toLongOrNull()
-                    if (advertisedLength != null && advertisedLength > maximumBytes) return@withContext null
+                    if (advertisedLength != null && advertisedLength > maximumBytes) {
+                        onFailure("样式表超过 ${maximumBytes / 1024} KiB 上限")
+                        return@withContext null
+                    }
                     val bytes = ByteArrayOutputStream()
                     val buffer = ByteArray(8 * 1024)
                     connection.inputStream.use { input ->
@@ -105,7 +66,10 @@ private suspend fun fetchStylesheet(initialUrl: String, maximumBytes: Int): Fetc
                             connection.readTimeout = remainingTimeout(startedAt, READ_TIMEOUT_MS)
                             val count = input.read(buffer)
                             if (count < 0) break
-                            if (count > maximumBytes - bytes.size()) return@withContext null
+                            if (count > maximumBytes - bytes.size()) {
+                                onFailure("样式表超过 ${maximumBytes / 1024} KiB 上限")
+                                return@withContext null
+                            }
                             bytes.write(buffer, 0, count)
                         }
                     }
@@ -118,20 +82,27 @@ private suspend fun fetchStylesheet(initialUrl: String, maximumBytes: Int): Fetc
                 }
 
                 301, 302, 303, 307, 308 -> {
-                    if (redirects++ >= MAX_REDIRECTS) return@withContext null
-                    val location = connection.getHeaderField("Location") ?: return@withContext null
-                    currentUrl = resolveHttpUrl(location, currentUrl) ?: return@withContext null
+                    if (redirects++ >= MAX_REDIRECTS) {
+                        onFailure("重定向次数过多"); return@withContext null
+                    }
+                    val location = connection.getHeaderField("Location")
+                    val nextUrl = location?.let { resolveHttpUrl(it, currentUrl) }
+                    if (nextUrl == null) {
+                        onFailure("重定向地址无效"); return@withContext null
+                    }
+                    currentUrl = nextUrl
                 }
 
                 else -> {
-                    // Consume no error body: this keeps failure cheap and bounded.
+                    onFailure("HTTP ${connection.responseCode}")
                     return@withContext null
                 }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
             ensureActiveIo()
+            onFailure(if (failure is SocketTimeoutException) "请求超时" else failure.javaClass.simpleName)
             return@withContext null
         } finally {
             connection.disconnect()
@@ -152,29 +123,6 @@ private fun remainingTimeout(startedAt: Long, maximumMillis: Int): Int {
 /** A cancellation check that does not turn coroutine cancellation into a fetch failure. */
 private suspend fun ensureActiveIo() {
     currentCoroutineContext().ensureActive()
-}
-
-/** Extract stylesheet links using the same repaired tree, base and budgets as rendering. */
-private fun findExternalStylesheetLinks(
-    html: String,
-    baseUrl: String?,
-    limits: HtmlParseLimits
-): List<StylesheetLink> {
-    if (html.isBlank() || html.length > limits.maxInputLength || limits.maxStylesheetBytes == 0 ||
-        limits.maxTotalStylesheetBytes == 0 || limits.maxStylesheetCount == 0) return emptyList()
-    val source = runCatching { parseNativeHtmlDocument(html, limits, baseUrl) }
-        .getOrElse { return emptyList() }
-    return source.activeElements.asSequence()
-        .filter { it.tag().namespace() == org.jsoup.parser.Parser.NamespaceHtml &&
-            it.normalName() == "link" && isStylesheetLink(it.htmlAttributes()) }
-        .map { it.attr("href") }
-        .filter { it.isNotBlank() }
-        .mapNotNull { rawHref ->
-            resolveHtmlHttpUrl(rawHref, source.baseUrl)?.let { StylesheetLink(rawHref, it) }
-        }
-        .distinctBy { it.rawHref }
-        .take(limits.maxStylesheetCount)
-        .toList()
 }
 
 private fun resolveHttpUrl(reference: String, base: String?): String? = resolveHtmlHttpUrl(reference, base)
@@ -253,7 +201,7 @@ internal fun rebaseCssUrls(stylesheet: String, baseUrl: String?): String {
     return out.toString()
 }
 
-private fun decodeCssUrlEscapes(raw: String): String {
+internal fun decodeCssUrlEscapes(raw: String): String {
     val out = StringBuilder(raw.length)
     var index = 0
     while (index < raw.length) {

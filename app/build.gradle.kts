@@ -221,7 +221,7 @@ dependencies {
     implementation(libs.ksoup.html)
     implementation(libs.jsoup) // HTML5 tree construction for the native HTML renderer
     // Interpreter mode on Android; native HTML tests never expose the Java host to scripts.
-    implementation("org.mozilla:rhino:1.8.1")
+    implementation("org.mozilla:rhino:1.9.2")
     
     // HTML 文本渲染支持
     implementation("androidx.compose.ui:ui-text-google-fonts")

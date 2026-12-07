@@ -51,6 +51,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.Dispatchers
@@ -215,12 +216,33 @@ fun AdvancedHtmlRenderer(
     style: TextStyle = MaterialTheme.typography.bodyMedium,
     baseUrl: String? = null,
     parseLimits: HtmlParseLimits = HtmlParseLimits.Message,
-    pageZoom: Float = 1f
+    pageZoom: Float = 1f,
+    onStylesheetDiagnostics: ((List<String>) -> Unit)? = null
 ) {
-    var externalStylesheets by remember(html, baseUrl, parseLimits) { mutableStateOf(emptyMap<String, String>()) }
+    val reportStylesheets by rememberUpdatedState(onStylesheetDiagnostics)
+    val stylesheetLoader = remember(baseUrl, parseLimits) { StylesheetLoader(parseLimits) }
+    var stylesheetSources by remember(stylesheetLoader) { mutableStateOf<StylesheetRequest?>(null) }
+    var loadedSources by remember(stylesheetLoader) { mutableStateOf<StylesheetRequest?>(null) }
+    var stylesheetResult by remember(stylesheetLoader) { mutableStateOf(StylesheetResult()) }
     LaunchedEffect(html, baseUrl, parseLimits) {
-        externalStylesheets = loadExternalStylesheets(html, baseUrl, parseLimits)
+        stylesheetSources = withContext(Dispatchers.Default) { stylesheetRequest(html, baseUrl, parseLimits) }
     }
+    // DOM text/click snapshots with identical style sources do not cancel downloads.
+    LaunchedEffect(stylesheetSources, stylesheetLoader) {
+        val sources = stylesheetSources ?: return@LaunchedEffect
+        reportStylesheets?.invoke(listOf("CSS：正在加载样式表…"))
+        val result = stylesheetLoader.load(sources) { partial ->
+            withContext(Dispatchers.Main) {
+                loadedSources = sources
+                stylesheetResult = partial
+                reportStylesheets?.invoke(listOf("CSS：已加载 ${partial.loadedCount} 个外部样式表，继续加载…") + partial.diagnostics)
+            }
+        }
+        loadedSources = sources
+        stylesheetResult = result
+        reportStylesheets?.invoke(listOf("CSS：加载完成，${result.loadedCount} 个外部样式表") + result.diagnostics)
+    }
+    val externalStylesheets = if (loadedSources == stylesheetSources) stylesheetResult.sheets else emptyMap()
     val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val zoom = pageZoom.takeIf { it.isFinite() }?.coerceIn(0.5f, 2f) ?: 1f
     val viewportWidthDp = LocalConfiguration.current.screenWidthDp.toFloat() / zoom

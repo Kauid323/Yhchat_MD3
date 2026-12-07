@@ -42,9 +42,9 @@ data class HtmlParseLimits(
             maxInputLength = 1024 * 1024,
             maxNodeCount = 12_000,
             maxNestingDepth = 128,
-            maxStylesheetCount = 12,
-            maxStylesheetBytes = 160 * 1024,
-            maxTotalStylesheetBytes = 512 * 1024
+            maxStylesheetCount = 64,
+            maxStylesheetBytes = 2 * 1024 * 1024,
+            maxTotalStylesheetBytes = 16 * 1024 * 1024
         )
     }
 }

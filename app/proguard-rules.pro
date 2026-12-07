@@ -1,6 +1,6 @@
 # Yhchat Canary release R8 / ProGuard rules
 #
-# 减体积依靠 release minify/shrinkResources 和精确的反射边界，不增加整库 keep。
+# 默认依靠 release minify/shrinkResources 和精确反射边界减体积；Rhino 完整保留以保证兼容。
 # R8 不使用 ProGuard 的 optimizationpasses 控制优化遍数。
 # 本文件不添加 Compose / Markdown / Diagram / KoalaPlot / CodeHigh 整包 keep。
 # 保留生产崩溃 retrace 所需元信息；mapping.txt 随 release 归档。
@@ -177,7 +177,7 @@
 -dontwarn com.thegrizzlylabs.sardineandroid.**
 
 # ---------------------------------------------------------------------------
-# Rhino 1.8.1: optional JavaBean-to-JSON conversion uses desktop-only classes.
+# Rhino: optional JavaBean-to-JSON conversion uses desktop-only classes.
 # NativeJavaScriptSession denies Java access and installs its own rejecting host
 # JSON converter. Plain JavaScript JSON.stringify does not use the BEAN converter.
 # Suppress only the five absent types reported by R8, not all java.beans/Rhino.
@@ -189,23 +189,12 @@
 -dontwarn java.beans.Introspector
 -dontwarn java.beans.PropertyDescriptor
 
-# VMBridge.makeInstance loads this implementation by string name and invokes
-# its public no-argument constructor through Kit.newInstanceOrNull.
-# Standard 18d1a7fa mapping: gc8.<clinit>:46 -> VMBridge.makeInstance:32;
-# VMBridge_jdk18 was absent from the mapping and initialization crashed.
--keep,allowoptimization class org.mozilla.javascript.jdk18.VMBridge_jdk18 {
-    public <init>();
-}
-
-# Context.createInterpreter loads Interpreter by its string class name and
-# calls its public no-argument constructor through Kit.newInstanceOrNull.
-# Standard 96c4561: a53.H:2 -> Kit.newInstanceOrNull:47;
-# zd1.c:3 -> Context.createInterpreter:2648. A missing class yields null and
-# crashes before the native DOM bootstrap can execute. Keep this entry point,
-# while allowing optimization of the interpreter and its reachable methods.
--keep,allowoptimization class org.mozilla.javascript.Interpreter {
-    public <init>();
-}
+# Rhino uses string-based class loading for the interpreter, VM bridge, RegExp
+# implementation and other optional runtime components. Keep the entire Rhino
+# runtime, including constructors/members, so a new reflection path cannot break
+# only the minified build (e.g. "regular expressions not available").
+# This intentionally trades Rhino size optimization for runtime compatibility.
+-keep class org.mozilla.javascript.** { *; }
 
 # ---------------------------------------------------------------------------
 # Android 基础约定

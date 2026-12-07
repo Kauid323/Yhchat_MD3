@@ -7,8 +7,8 @@ an explicitly marked route in `WebViewActivity`. Ordinary URLs/HTML continue to
 use the platform WebView. The test page provides 100–500% two-finger pinch zoom,
 clipped panning, reset and reload. Large pasted HTML travels through a temporary cache file.
 Downloaded HTML is displayed before JavaScript initialization. Runtime/linkage failures
-retain that static HTML; script diagnostics expose a static-text fallback outside the
-zoomed viewport, including for sites that initially hide their body with CSS.
+retain that static HTML. The top bar provides Log and Copy actions; diagnostics and the
+static-text fallback toggle live in a dialog, leaving the content viewport to the document.
 
 External classic scripts are fetched concurrently without a script-count or external-count
 quota. Ordinary scripts execute in document order; external defer scripts execute in order
@@ -30,15 +30,26 @@ This is not V8/JIT or a complete browser DOM: modules, timers, fetch/XHR, storag
 layout-query APIs and full site-library compatibility are not implemented.
 
 Android does not provide the desktop JavaBeans introspection classes referenced
-by Rhino 1.8.1's optional `JavaToJSONConverters.BEAN`. Each native session installs
+by Rhino's optional `JavaToJSONConverters.BEAN`. The runtime now uses Rhino 1.9.2.
+Each native session installs
 a rejecting Java-host JSON converter alongside its Java-access restrictions;
 ordinary JavaScript `JSON.parse/stringify` remains available. Release rules ignore
 only the five missing JavaBeans types reported by R8; they do not add JavaBeans
 support or disable shrinking. Recheck this boundary before exposing host objects.
 
-The explicit page budget is 1 MiB, 12,000 nodes, depth 128, up to 12 stylesheets
-of 160 KiB each (512 KiB total). Chat message budgets remain separate. The
-renderer and script layer use HTML5 tree construction and context-aware fragment
+The explicit page budget is 1 MiB, 12,000 nodes, depth 128, up to 64 external
+stylesheets of 2 MiB each (16 MiB total). Chat message budgets remain separate.
+CSS loading starts independently of JavaScript, resolves links against the final
+page URL / first active base element, and rebases CSS resources against the final
+stylesheet response URL. Leading @import rules in external and inline styles load
+recursively, preserving order, media and layer wrappers; cycles and nesting beyond
+eight levels are reported. Import supports() conditions remain unsupported and are
+reported rather than applied unconditionally. HTTP errors, timeouts and limits appear
+in the top-bar log dialog. Successful responses are cached for the renderer lifetime;
+DOM-only updates do not cancel unchanged stylesheet requests. Reload clears the cache.
+Rhino's complete org.mozilla.javascript package is retained in release builds, including
+reflective RegExp / interpreter / VMBridge entry points and members.
+The renderer and script layer use HTML5 tree construction and context-aware fragment
 parsing. Script snapshots retain original element tags for CSS matching.
 
 Validation must use the GitHub-built APK installed on a phone; local Java/Gradle

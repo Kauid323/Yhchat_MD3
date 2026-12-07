@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -115,7 +116,17 @@ internal fun HtmlRendererTestScreen(
     var isLoading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var diagnostics by remember { mutableStateOf<List<String>>(emptyList()) }
+    var stylesheetDiagnostics by remember { mutableStateOf<List<String>>(emptyList()) }
     var jsSession by remember { mutableStateOf<NativeJavaScriptSession?>(null) }
+    var showLogs by remember { mutableStateOf(false) }
+    val pageLog = remember(diagnostics, stylesheetDiagnostics, error) {
+        (listOfNotNull(error?.let { "页面加载失败：$it" }) + stylesheetDiagnostics + diagnostics)
+            .distinct().joinToString("\n\n")
+    }
+    fun copyLogs() {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("页面加载日志", pageLog))
+    }
 
     DisposableEffect(jsSession) {
         val ownedSession = jsSession
@@ -146,6 +157,7 @@ internal fun HtmlRendererTestScreen(
         baseUrl = null
         error = null
         diagnostics = emptyList()
+        stylesheetDiagnostics = emptyList()
         pageTitle = "HTML渲染器测试"
         var uncommittedSession: NativeJavaScriptSession? = null
         try {
@@ -187,6 +199,33 @@ internal fun HtmlRendererTestScreen(
         }
     }
 
+    if (showLogs) {
+        AlertDialog(
+            onDismissRequest = { showLogs = false },
+            title = { Text("JS / CSS 日志") },
+            text = {
+                Column {
+                    SelectionContainer {
+                        Text(
+                            pageLog.ifBlank { "暂无日志" },
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)
+                                .verticalScroll(rememberScrollState()),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                    if (rawSource.isNotBlank()) {
+                        TextButton(onClick = { showStaticText = !showStaticText; showLogs = false }) {
+                            Text(if (showStaticText) "返回 HTML 页面" else "显示静态正文")
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { copyLogs() }, enabled = pageLog.isNotBlank()) { Text("复制") } },
+            dismissButton = { TextButton(onClick = { showLogs = false }) { Text("关闭") } }
+        )
+    }
+
     Scaffold(
         topBar = {
             Column {
@@ -206,6 +245,10 @@ internal fun HtmlRendererTestScreen(
                         IconButton(onClick = onBack) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                         }
+                    },
+                    actions = {
+                        TextButton(onClick = { showLogs = true }) { Text("日志") }
+                        TextButton(onClick = { copyLogs() }, enabled = pageLog.isNotBlank()) { Text("复制") }
                     }
                 )
                 Row(
@@ -236,36 +279,6 @@ internal fun HtmlRendererTestScreen(
                     CircularProgressIndicator()
                 }
             } else if (renderedHtml.isNotBlank()) {
-                // Diagnostics and the escape hatch stay outside the transformed
-                // viewport, so CSS-hidden pages can always be recovered.
-                if (diagnostics.isNotEmpty()) {
-                    val errorLog = remember(diagnostics) { diagnostics.distinct().joinToString("\n\n") }
-                    Text(
-                        "JavaScript 日志",
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                    SelectionContainer {
-                        Text(
-                            text = errorLog,
-                            modifier = Modifier.fillMaxWidth().heightIn(max = 200.dp)
-                                .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 12.dp, vertical = 4.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-                    TextButton(onClick = {
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        clipboard.setPrimaryClip(ClipData.newPlainText("JavaScript 日志", errorLog))
-                    }) { Text("复制完整日志") }
-                    if (rawSource.isNotBlank()) {
-                        TextButton(onClick = { showStaticText = !showStaticText }) {
-                            Text(if (showStaticText) "返回 HTML 页面" else "显示静态正文")
-                        }
-                    }
-                }
                 Box(
                     Modifier.fillMaxWidth().weight(1f).clipToBounds()
                         .onSizeChanged {
@@ -309,12 +322,13 @@ internal fun HtmlRendererTestScreen(
                                     Text(paragraph, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
                                 }
                             }
-                        } else item(key = "native-html-document") {
+                        } else item(key = "native-html-document:$reload:$input") {
                             AdvancedHtmlRenderer(
                                 html = renderedHtml,
                                 modifier = Modifier.fillMaxWidth(),
                                 baseUrl = baseUrl,
                                 parseLimits = HtmlParseLimits.TestPage,
+                                onStylesheetDiagnostics = { stylesheetDiagnostics = it },
                                 onLinkClick = linkClick@{ target ->
                                     if (suppressLinkTap || transformState.isTransformInProgress) return@linkClick
                                     if (target.startsWith("native-html-js:")) {

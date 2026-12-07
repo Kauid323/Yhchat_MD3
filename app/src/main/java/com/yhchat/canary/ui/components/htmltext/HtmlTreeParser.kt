@@ -205,21 +205,16 @@ private fun extractStyleBlocks(
     source: ParsedHtmlDocument,
     externalStylesheets: Map<String, String>
 ): List<String> = buildList {
+    var styleIndex = 0
     source.activeElements.forEach { element ->
         when (element.normalName()) {
             "style" -> {
+                val key = inlineStylesheetKey(styleIndex++)
                 val type = element.attr("type").trim()
                 if (type.isEmpty() || type.equals("text/css", ignoreCase = true)) {
-                    // Raw-text style contents are DataNodes; SVG style can contain TextNodes.
-                    val css = buildString {
-                        element.childNodes().forEach { child ->
-                            when (child) {
-                                is DataNode -> append(child.wholeData)
-                                is TextNode -> append(child.wholeText)
-                            }
-                        }
-                    }
-                    if (css.isNotBlank()) add(wrapStylesheetMedia(rebaseCssUrls(css, source.baseUrl), element.attr("media")))
+                    val css = externalStylesheets[key]
+                        ?: rebaseCssUrls(element.stylesheetText(), source.baseUrl)
+                    if (css.isNotBlank()) add(wrapStylesheetMedia(css, element.attr("media")))
                 }
             }
             "link" -> if (element.tag().namespace() == Parser.NamespaceHtml &&
