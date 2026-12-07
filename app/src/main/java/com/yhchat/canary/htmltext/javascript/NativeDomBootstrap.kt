@@ -6,7 +6,111 @@ internal val NATIVE_DOM_BOOTSTRAP = """
   'use strict';
   var cache = Object.create(null), listeners = Object.create(null), handlers = Object.create(null);
   var styleNames = 'display visibility color background backgroundColor backgroundImage width height minWidth maxWidth minHeight maxHeight margin marginTop marginRight marginBottom marginLeft padding paddingTop paddingRight paddingBottom paddingLeft border borderColor borderWidth borderRadius fontSize fontWeight fontFamily lineHeight textAlign textDecoration opacity position top right bottom left overflow transform flex flexDirection alignItems justifyContent gap gridTemplateColumns'.split(' ');
-  function call(op, args) { return JSON.parse(host(op, JSON.stringify(args))); }
+  function rawCall(op, args) { return JSON.parse(host(op, JSON.stringify(args))); }
+  var observers = [], deliveryPending = false;
+  var enqueueMicrotask = typeof queueMicrotask === 'function' ? queueMicrotask : function(fn) { Promise.resolve().then(fn); };
+  function ancestry(id) {
+    var result = [], current = id;
+    while (current !== null && current !== undefined && result.length < 128) {
+      result.push(String(current)); current = rawCall('get', [String(current), 'parentNode']);
+    }
+    return result;
+  }
+  function mutation(type, target, fields, ancestors) {
+    observers.slice().forEach(function(observer) {
+      var matched = false, oldValue = false;
+      observer.registrations.forEach(function(registration) {
+        var options = registration.options;
+        var inSubtree=options.subtree && (ancestors.indexOf(registration.id)>=0 ||
+          observer.transient.some(function(item) { return item.registration===registration && ancestors.indexOf(item.id)>=0; }));
+        if (registration.id !== target && !inSubtree) return;
+        if (options.subtree && type==='childList' && fields.removedNodes) fields.removedNodes.forEach(function(id) {
+          if (observer.transient.length>=2048) throw new RangeError('MutationObserver detached subtree limit');
+          observer.transient.push({id:String(id),registration:registration});
+        });
+        if (!options[type]) return;
+        if (type === 'attributes' && options.attributeFilter && options.attributeFilter.indexOf(fields.attributeName) < 0) return;
+        matched = true;
+        oldValue = oldValue || (type === 'attributes' ? options.attributeOldValue : options.characterDataOldValue);
+      });
+      if (!matched) return;
+      if (observer.records.length >= 2048) throw new RangeError('MutationObserver record limit');
+      observer.records.push({type:type,target:wrap(target),addedNodes:list(fields.addedNodes || []),removedNodes:list(fields.removedNodes || []),
+        previousSibling:wrap(fields.previousSibling),nextSibling:wrap(fields.nextSibling),attributeName:fields.attributeName || null,
+        attributeNamespace:null,oldValue:oldValue ? fields.oldValue : null});
+    });
+    if (!deliveryPending && observers.some(function(observer) { return observer.records.length || observer.transient.length; })) {
+      deliveryPending = true;
+      enqueueMicrotask(function() {
+        deliveryPending = false;
+        var batch = observers.slice();
+        batch.forEach(function(observer) {
+          var records=observer.takeRecords();
+          observer.transient=[];
+          if (records.length) {
+            try { observer.callback(records, observer); } catch(error) { rawCall('warn',[]); }
+          }
+        });
+      });
+    }
+  }
+  function call(op, args) {
+    if (!observers.length || ['attribute','class','style','set','insert','remove','write'].indexOf(op)<0 ||
+        (op==='attribute' && args[2]!=='set' && args[2]!=='remove') ||
+        (op==='class' && args[1]==='contains') || (op==='style' && (args[1]==='get' || args[1]==='all'))) return rawCall(op, args);
+    var id = String(args[0]), attribute = null, character = false, children = false;
+    if (op === 'insert' && String(args[1]) === String(args[2])) return rawCall(op,args);
+    if (op === 'write') { id=String(rawCall('get',['0','body'])); children=true; }
+    if (op === 'attribute' && (args[2] === 'set' || args[2] === 'remove')) attribute = String(args[1]).toLowerCase();
+    if (op === 'class' && args[1] !== 'contains') attribute = 'class';
+    if (op === 'style' && args[1] !== 'all' && args[1] !== 'get') attribute = 'style';
+    if (op === 'set') {
+      if (['textContent','innerText','innerHTML','nodeValue','data'].indexOf(args[1]) >= 0) {
+        character = rawCall('get', [id,'nodeType']) === 3 || rawCall('get', [id,'nodeType']) === 8;
+        children = !character && ['nodeValue','data'].indexOf(args[1])<0 && rawCall('get', [id,'nodeType']) !== 9;
+      } else attribute = args[1] === 'className' ? 'class' : args[1];
+    }
+    if (attribute && rawCall('get',[id,'nodeType']) !== 1) attribute=null;
+    var oldValue = attribute ? rawCall('attribute', [id,attribute,'get']) : character ? rawCall('get',[id,'textContent']) : null;
+    var parents = ancestry(id), before = children ? rawCall('get',[id,'childNodes']) : [];
+    var moving = op === 'insert' || op === 'remove', child = op === 'insert' ? String(args[1]) : id;
+    var oldParent = moving ? rawCall('get',[child,'parentNode']) : null;
+    var oldAncestors = oldParent === null ? [] : ancestry(String(oldParent));
+    var previous = moving ? rawCall('get',[child,'previousSibling']) : null;
+    var next = moving ? rawCall('get',[child,'nextSibling']) : null;
+    var result = rawCall(op, args);
+    if (attribute) mutation('attributes', id, {attributeName:attribute,oldValue:oldValue}, parents);
+    if (character) mutation('characterData', id, {oldValue:oldValue}, parents);
+    if (children) {
+      var after=rawCall('get',[id,'childNodes']);
+      mutation('childList', id, {removedNodes:op==='write' ? [] : before,addedNodes:op==='write' ? after.filter(function(child) { return before.indexOf(child)<0; }) : after,
+        previousSibling:op==='write' && before.length ? before[before.length-1] : null}, parents);
+    }
+    if (moving && oldParent !== null) mutation('childList', String(oldParent), {removedNodes:[child],previousSibling:previous,nextSibling:next}, oldAncestors);
+    if (op === 'insert') mutation('childList', id, {addedNodes:[child],previousSibling:rawCall('get',[child,'previousSibling']),nextSibling:rawCall('get',[child,'nextSibling'])}, parents);
+    return result;
+  }
+  function MutationObserver(callback) {
+    if (typeof callback !== 'function') throw new TypeError('MutationObserver callback must be a function');
+    if (observers.length >= 64) throw new RangeError('MutationObserver limit');
+    this.callback=callback; this.registrations=[]; this.records=[]; this.transient=[];
+  }
+  MutationObserver.prototype.observe = function(target, options) {
+    var id=keyOf(target), source=options || {}, normalized={childList:!!source.childList,subtree:!!source.subtree,
+      attributes:source.attributes === undefined ? source.attributeOldValue !== undefined || source.attributeFilter !== undefined : !!source.attributes,
+      characterData:source.characterData === undefined ? source.characterDataOldValue !== undefined : !!source.characterData,
+      attributeOldValue:!!source.attributeOldValue,characterDataOldValue:!!source.characterDataOldValue};
+    if ((!normalized.attributes && (normalized.attributeOldValue || source.attributeFilter !== undefined)) ||
+        (!normalized.characterData && normalized.characterDataOldValue) ||
+        !(normalized.childList || normalized.attributes || normalized.characterData)) throw new TypeError('Invalid MutationObserver options');
+    if (source.attributeFilter !== undefined) normalized.attributeFilter=Array.from(source.attributeFilter, String);
+    this.registrations=this.registrations.filter(function(item) { return item.id !== id; });
+    if (this.registrations.length >= 128) throw new RangeError('MutationObserver target limit');
+    this.registrations.push({id:id,options:normalized});
+    if (observers.indexOf(this)<0) { if(observers.length>=64) throw new RangeError('MutationObserver limit'); observers.push(this); }
+  };
+  MutationObserver.prototype.takeRecords = function() { var records=this.records; this.records=[]; return records; };
+  MutationObserver.prototype.disconnect = function() { this.registrations=[]; this.records=[]; this.transient=[]; var index=observers.indexOf(this); if(index>=0) observers.splice(index,1); };
   function own(obj, key) { return Object.prototype.hasOwnProperty.call(obj, key); }
   function define(obj, key, get, set) { Object.defineProperty(obj, key, {get:get, set:set, enumerable:true}); }
   function cssName(name) { return name.replace(/[A-Z]/g, function(c) { return '-' + c.toLowerCase(); }); }
@@ -66,13 +170,37 @@ internal val NATIVE_DOM_BOOTSTRAP = """
     return style;
   }
   function makeClasses(id) {
-    return {
+    function tokens() { return String(call('get',[id,'className']) || '').trim().split(/\s+/).filter(function(token,index,all) { return token && all.indexOf(token) === index; }); }
+    var classes = {
       add:function() { for (var i=0; i<arguments.length; i++) call('class', [id,'add',String(arguments[i])]); },
       remove:function() { for (var i=0; i<arguments.length; i++) call('class', [id,'remove',String(arguments[i])]); },
       contains:function(name) { return call('class', [id,'contains',String(name)]); },
       toggle:function(name, force) { return call('class', [id,'toggle',String(name),arguments.length > 1 ? String(!!force) : '']); },
+      item:function(index) { return tokens()[index] || null; },
+      forEach:function(callback, receiver) { tokens().forEach(function(token,index) { callback.call(receiver,token,index,classes); }); },
+      entries:function() { return tokens().entries(); },
+      keys:function() { return tokens().keys(); },
+      values:function() { return tokens().values(); },
       toString:function() { return call('get', [id,'className']); }
     };
+    define(classes,'length',function() { return tokens().length; });
+    define(classes,'value',classes.toString,function(value) { call('set',[id,'className',String(value)]); });
+    classes[Symbol.iterator] = classes.values;
+    return classes;
+  }
+  function makeDataset(id) {
+    function attribute(key) {
+      if (/-[a-z]/.test(key)) throw new SyntaxError('Invalid dataset key');
+      return 'data-' + key.replace(/[A-Z]/g,function(c) { return '-' + c.toLowerCase(); });
+    }
+    return new Proxy(Object.create(null), {
+      get:function(_,key) { if(typeof key !== 'string') return undefined; var value=call('attribute',[id,attribute(key),'get']); return value===null ? undefined : value; },
+      set:function(_,key,value) { call('attribute',[id,attribute(String(key)),'set',String(value)]); return true; },
+      deleteProperty:function(_,key) { call('attribute',[id,attribute(String(key)),'remove']); return true; },
+      ownKeys:function() { return Object.keys(call('get',[id,'attributes'])).filter(function(key) { return key.indexOf('data-')===0; }).map(function(key) { return key.slice(5).replace(/-([a-z])/g,function(_,c) { return c.toUpperCase(); }); }); },
+      has:function(_,key) { return typeof key==='string' && call('attribute',[id,attribute(key),'has']); },
+      getOwnPropertyDescriptor:function(_,key) { if(typeof key==='string' && call('attribute',[id,attribute(key),'has'])) return {enumerable:true,configurable:true,writable:true,value:call('attribute',[id,attribute(key),'get'])}; }
+    });
   }
   function wrap(id) {
     if (id === null || id === undefined) return null;
@@ -81,10 +209,10 @@ internal val NATIVE_DOM_BOOTSTRAP = """
     var node = Object.create(nodePrototype);
     Object.defineProperty(node, '__nodeId', {value:id});
     cache[id] = node;
-    ['nodeType','nodeName','tagName','outerHTML','readyState','URL','baseURI'].forEach(function(name) {
+    ['nodeType','nodeName','tagName','outerHTML','readyState','URL','baseURI','isConnected'].forEach(function(name) {
       define(node, name, function() { return call('get', [id,name]); });
     });
-    ['id','className','textContent','innerText','innerHTML','title','value','checked','disabled','hidden','href','src','name','type','alt','role'].forEach(function(name) {
+    ['id','className','textContent','innerText','innerHTML','nodeValue','data','title','value','checked','disabled','hidden','href','src','name','type','alt','role'].forEach(function(name) {
       define(node, name, function() { return call('get', [id,name]); }, function(value) { call('set', [id,name,String(value)]); });
     });
     ['parentNode','parentElement','firstChild','lastChild','nextSibling','previousSibling','body','head','documentElement','currentScript'].forEach(function(name) {
@@ -95,6 +223,8 @@ internal val NATIVE_DOM_BOOTSTRAP = """
     define(node,'lastElementChild',function() { var all=node.children; return all[all.length-1] || null; });
     Object.defineProperty(node, 'style', {value:makeStyle(id)});
     Object.defineProperty(node, 'classList', {value:makeClasses(id)});
+    Object.defineProperty(node, 'dataset', {value:makeDataset(id)});
+    define(node,'ownerDocument',function() { return id === '0' ? null : document; });
     eventMethods(node, id);
     return node;
   }
@@ -122,6 +252,18 @@ internal val NATIVE_DOM_BOOTSTRAP = """
   nodePrototype.prepend = function() {
     for (var i=arguments.length-1;i>=0;i--) this.insertBefore(typeof arguments[i] === 'string' ? document.createTextNode(arguments[i]) : arguments[i], this.firstChild);
   };
+  nodePrototype.after = function() {
+    var parent=this.parentNode, reference=this.nextSibling;
+    if (!parent) return;
+    for(var i=0;i<arguments.length;i++) parent.insertBefore(typeof arguments[i]==='string' ? document.createTextNode(arguments[i]) : arguments[i],reference);
+  };
+  nodePrototype.before = function() {
+    var parent=this.parentNode;
+    if (!parent) return;
+    for(var i=0;i<arguments.length;i++) parent.insertBefore(typeof arguments[i]==='string' ? document.createTextNode(arguments[i]) : arguments[i],this);
+  };
+  nodePrototype.contains = function(other) { return !!other && ancestry(keyOf(other)).indexOf(keyOf(this))>=0; };
+  nodePrototype.matches = function(selector) { return call('matches',[keyOf(this),String(selector)]); };
   nodePrototype.click = function() { click(keyOf(this)); };
   var document = wrap('0');
   document.getElementById = function(id) { return wrap(call('byId',[String(id)])); };
@@ -187,6 +329,9 @@ internal val NATIVE_DOM_BOOTSTRAP = """
   window = Function('return this')();
   Object.defineProperty(window,'window',{value:window});
   Object.defineProperty(window,'self',{value:window});
+  if (typeof globalThis === 'undefined') Object.defineProperty(window,'globalThis',{value:window});
+  if (typeof window.queueMicrotask !== 'function') Object.defineProperty(window,'queueMicrotask',{value:enqueueMicrotask});
+  Object.defineProperty(window,'MutationObserver',{value:MutationObserver});
   Object.defineProperty(window,'document',{value:document});
   eventMethods(window,'window');
   var console={log:function(){},info:function(){},debug:function(){},warn:function(){call('warn',[]);},error:function(){call('warn',[]);}};

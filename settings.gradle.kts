@@ -56,3 +56,4 @@ rootProject.name = "Yhchat Canary"
 include(":app")
 include(":player")
 include(":live")
+include(":rhino-android")

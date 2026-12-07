@@ -26,6 +26,9 @@ import org.mozilla.javascript.RhinoException
 import org.mozilla.javascript.Scriptable
 import org.mozilla.javascript.ScriptableObject
 import org.mozilla.javascript.Undefined
+import org.mozilla.javascript.TopLevel
+import org.mozilla.javascript.VarScope
+import org.mozilla.javascript.lc.type.TypeInfo
 import org.mozilla.javascript.WrapFactory
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
@@ -54,7 +57,10 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
     private val closed = AtomicBoolean(false)
     private val messages = mutableListOf<String>()
     private var initialized = false
-    private var scope: ScriptableObject? = null
+    private var scope: TopLevel? = null
+    // Re-enter the same context under mutex: Promise reactions retain their originating context.
+    // Never leave it associated with a coroutine thread across suspension.
+    private var sessionContext: Context? = null
     private var runtime: Scriptable? = null
     private var bridge: NativeDomBridge? = null
     private var lastHtml = ""
@@ -63,7 +69,8 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
 
     private val factory = object : ContextFactory() {
         override fun makeContext(): Context = super.makeContext().apply {
-            optimizationLevel = -1
+            setInterpretedMode(true)
+            setTrackUnhandledPromiseRejections(true)
             languageVersion = Context.VERSION_ES6
             instructionObserverThreshold = 1_000
             maximumInterpreterStackDepth = 128
@@ -74,7 +81,7 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
             setJavaToJSONConverter { throw SecurityException("Java JSON conversion is disabled") }
             wrapFactory = object : WrapFactory() {
                 override fun wrapAsJavaObject(
-                    cx: Context, scope: Scriptable, javaObject: Any, staticType: Class<*>?
+                    cx: Context, scope: VarScope, javaObject: Any, staticType: TypeInfo
                 ): Scriptable = throw SecurityException("Java access is disabled")
             }
         }
@@ -138,7 +145,7 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
                     }
                     val native = object : BaseFunction() {
                         override fun call(
-                            cx: Context, scope: Scriptable, thisObj: Scriptable, args: Array<out Any>
+                            cx: Context, scope: VarScope, thisObj: Any?, args: Array<out Any>
                         ): Any {
                             checkBudget()
                             val operation = args.getOrNull(0) as? String
@@ -244,6 +251,9 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: ExecutionLimit) {
+                scope = null
+                runtime = null
+                sessionContext = null
                 note("JavaScript 已达到时间、指令或操作限额，后续脚本已停止")
             } catch (failure: LinkageError) {
                 noteFailure("JavaScript 运行时加载失败，显示静态 HTML", failure, first = true)
@@ -260,6 +270,7 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
                 lastHtml = staticHtml
                 scope = null
                 runtime = null
+                sessionContext = null
                 bridge = null
             } else if (!closed.get()) updateSnapshot(dom)
             result()
@@ -284,6 +295,9 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: ExecutionLimit) {
+                scope = null
+                runtime = null
+                sessionContext = null
                 note("点击脚本达到执行限额，已停止")
             } catch (failure: LinkageError) {
                 noteFailure("点击脚本运行时加载失败", failure, first = true)
@@ -333,8 +347,22 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
     }
 
     private inline fun inContext(block: (Context) -> Unit) {
-        val cx = factory.enterContext()
-        try { block(cx) } finally { Context.exit() }
+        val cx = factory.enterContext(sessionContext)
+        sessionContext = cx
+        try {
+            block(cx)
+            // Direct Function.call (click/load) does not perform Rhino's script checkpoint.
+            // Drain observers and async continuations before taking the DOM snapshot.
+            executeSafely("异步任务") { cx.processMicrotasks() }
+        } finally {
+            try {
+                // Do not stringify script-supplied rejection objects: that could execute code
+                // after a budget failure or expose remote error bodies in diagnostics.
+                cx.unhandledPromiseTracker.process { note("JavaScript Promise 未处理的拒绝") }
+            } finally {
+                Context.exit()
+            }
+        }
     }
 
     private inline fun executeSafely(label: String, block: () -> Any?) {

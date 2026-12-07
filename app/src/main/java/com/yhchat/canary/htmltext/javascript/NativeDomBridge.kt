@@ -74,6 +74,12 @@ internal class NativeDomBridge(
                         is Comment -> target.setData(text)
                         else -> Unit
                     }
+                    "nodeValue", "data" -> when (target) {
+                        is TextNode -> target.text(text)
+                        is DataNode -> target.setWholeData(text)
+                        is Comment -> target.setData(text)
+                        else -> Unit
+                    }
                     "innerHTML" -> {
                         val el = target as? Element ?: throw IllegalArgumentException("Expected element")
                         val fragment = Parser.htmlParser().parseFragmentInput(text, el, document.baseUri())
@@ -95,6 +101,7 @@ internal class NativeDomBridge(
                 null
             }
             "query" -> query(element(0), str(1)).map(::id)
+            "matches" -> { validateSelector(str(1)); element(0).`is`(str(1)) }
             "byId" -> document.getElementById(str(0))?.let(::id)
             "create" -> {
                 val tag = str(0).lowercase()
@@ -126,13 +133,17 @@ internal class NativeDomBridge(
             "insert" -> {
                 val parent = element(0)
                 val child = node(1)
-                val reference = str(2).takeIf { it.isNotEmpty() }?.let { nodes[it] }
+                val reference = str(2).takeIf { it.isNotEmpty() }?.let {
+                    nodes[it] ?: throw IllegalArgumentException("Unknown reference node")
+                }
                 require(child !== document && child !== parent && parent.parents().none { it === child }) {
                     "Invalid DOM hierarchy"
                 }
                 require(reference == null || reference.parentNode() === parent) { "Invalid reference node" }
                 validateFragmentDepth(parent, listOf(child))
-                if (reference == null) parent.appendChild(child) else reference.before(child)
+                if (child !== reference) {
+                    if (reference == null) parent.appendChild(child) else reference.before(child)
+                }
                 id(child)
             }
             "remove" -> { node(0).takeUnless { it === document }?.remove(); null }
@@ -147,14 +158,17 @@ internal class NativeDomBridge(
                 val el = element(0)
                 val token = str(2)
                 require(token.isNotEmpty() && token.none { it.isWhitespace() } && token.length <= 256) { "Invalid class" }
+                // DOMTokenList is a case-sensitive ordered set; jsoup.hasClass is not.
+                val classes = LinkedHashSet(el.classNames())
                 when (str(1)) {
-                    "contains" -> el.hasClass(token)
-                    "add" -> { el.addClass(token); true }
-                    "remove" -> { el.removeClass(token); false }
+                    "contains" -> classes.contains(token)
+                    "add" -> { classes.add(token); el.classNames(classes); true }
+                    "remove" -> { classes.remove(token); el.classNames(classes); false }
                     "toggle" -> {
                         val force = str(3)
-                        val enabled = if (force.isEmpty()) !el.hasClass(token) else force == "true"
-                        if (enabled) el.addClass(token) else el.removeClass(token)
+                        val enabled = if (force.isEmpty()) !classes.contains(token) else force == "true"
+                        if (enabled) classes.add(token) else classes.remove(token)
+                        el.classNames(classes)
                         enabled
                     }
                     else -> false
@@ -213,9 +227,20 @@ internal class NativeDomBridge(
     private fun get(node: Node, property: String): Any? {
         val el = node as? Element
         return when (property) {
-            "nodeType" -> when (node) { is Document -> 9; is TextNode -> 3; is Element -> 1; else -> 8 }
+            "nodeType" -> when (node) { is Document -> 9; is TextNode, is DataNode -> 3; is Element -> 1; else -> 8 }
+            "isConnected" -> {
+                var root = node
+                while (root.parentNode() != null) root = root.parentNode()!!
+                root === document
+            }
             "nodeName", "tagName" -> if (node is Document) "#document" else if (el != null) el.tagName().uppercase() else "#text"
             "textContent" -> textContent(node)
+            "nodeValue", "data" -> when (node) {
+                is TextNode -> node.wholeText
+                is DataNode -> node.wholeData
+                is Comment -> node.data
+                else -> null
+            }
             "innerText" -> if (el != null) el.wholeText() else if (node is TextNode) node.wholeText else ""
             "innerHTML" -> el?.html().orEmpty()
             "outerHTML" -> node.outerHtml()
@@ -237,6 +262,10 @@ internal class NativeDomBridge(
             "className" -> el?.className().orEmpty()
             "checked", "disabled", "hidden" -> el?.hasAttr(property) == true
             "value" -> el?.`val`().orEmpty()
+            "href", "src" -> el?.let {
+                val raw = it.attr(property)
+                if (!it.hasAttr(property)) "" else safeHttpUrl(raw, document.baseUri()) ?: raw
+            }.orEmpty()
             "attributes" -> el?.attributes()?.associate { it.key to it.value }.orEmpty()
             else -> if (property in ATTRIBUTE_PROPERTIES) el?.attr(property).orEmpty() else null
         }
@@ -277,12 +306,16 @@ internal class NativeDomBridge(
         }
     }
 
-    private fun query(element: Element, selector: String): List<Element> {
+    private fun validateSelector(selector: String) {
         require(selector.length in 1..256) { "Selector exceeds limit" }
         // jsoup regex/text extensions are not browser querySelector syntax and can be expensive.
         require(!Regex(":(?:matches|contains|has)\\b|\\[[^]]*~=", RegexOption.IGNORE_CASE).containsMatchIn(selector)) {
             "Unsupported selector"
         }
+    }
+
+    private fun query(element: Element, selector: String): List<Element> {
+        validateSelector(selector)
         return element.select(selector).take(MAX_NODES)
     }
 
@@ -330,7 +363,12 @@ internal class NativeDomBridge(
         stack.add(document)
         while (stack.isNotEmpty()) {
             val node = stack.removeLast()
-            size += if (node is TextNode) node.wholeText.length.toLong() * 6 else 32L
+            size += when (node) {
+                is TextNode -> node.wholeText.length.toLong() * 6
+                is DataNode -> node.wholeData.length.toLong() * 6
+                is Comment -> node.data.length.toLong() * 6
+                else -> 32L
+            }
             if (node is Element) node.attributes().forEach { size += it.key.length + it.value.length.toLong() * 6 }
             if (size > MAX_SNAPSHOT_CHARS) {
                 diagnostic("DOM 输出超过 1 MiB 限额")
@@ -344,6 +382,11 @@ internal class NativeDomBridge(
         val delegated = "0" in clickable || "window" in clickable
         originals.zip(copies).forEach { (original, copy) ->
             // Never alter tags or authored href: CSS ancestry and default navigation remain intact.
+            // STYLE is raw text in HTML. jsoup TextNodes would entity-escape generated
+            // CSS (e.g. child selectors and quoted content), changing the next parse.
+            if (original.normalName() == "style") {
+                copy.empty().appendChild(DataNode(textContent(original).orEmpty()))
+            }
             copy.removeAttr("data-native-event-href")
             val nodeId = ids[original]
             val hasHandler = nodeId in clickable || original.hasAttr("onclick")

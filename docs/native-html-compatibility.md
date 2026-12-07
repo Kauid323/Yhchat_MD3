@@ -26,11 +26,19 @@ The independent `com.yhchat.canary.htmltext.javascript` package runs Rhino in
 interpreter mode, with a JSON-only jsoup DOM bridge. It supports bounded classic
 scripts, basic DOM mutations, DOMContentLoaded/load, click capture/bubbling,
 once/passive listeners, cancellation and default HTTP(S) link navigation.
+The DOM facade also provides iterable, case-sensitive classList and bounded
+MutationObserver queues (attributes, childList, characterData, subtree and old values).
+Sessions retain their Context between serialized script calls, exit it before suspension,
+and process Promise/observer jobs after direct event callbacks before snapshotting.
+Unhandled rejections are isolated per Context and reported without remote error bodies.
 This is not V8/JIT or a complete browser DOM: modules, timers, fetch/XHR, storage,
 layout-query APIs and full site-library compatibility are not implemented.
 
 Android does not provide the desktop JavaBeans introspection classes referenced
-by Rhino's optional `JavaToJSONConverters.BEAN`. The runtime now uses Rhino 1.9.2.
+by Rhino's optional `JavaToJSONConverters.BEAN`. The runtime uses the embedded
+pure-Java `:rhino-android` module pinned to upstream commit
+`e549e6c7ada775396953c061b0732b325f2c4ace`, including its class/async interpreter changes.
+Local Android patches and provenance are documented in [Rhino source notes](../rhino-android/README.md).
 Each native session installs
 a rejecting Java-host JSON converter alongside its Java-access restrictions;
 ordinary JavaScript `JSON.parse/stringify` remains available. Release rules ignore
