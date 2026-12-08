@@ -1345,7 +1345,7 @@ private fun HtmlTableNode(
     val hState = rememberScrollState()
     val screenWidth = LocalConfiguration.current.screenWidthDp.dp
 
-    Column(modifier = Modifier.fillMaxWidth().htmlBoxModel(table.style, table.cssDeclarations, nativeHtmlNodeModifier(table))) {
+    Column(modifier = Modifier.fillMaxWidth().htmlBoxModel(table.style, node.cssDeclarations, nativeHtmlNodeModifier(node))) {
         captions.forEach { caption ->
             RenderHtmlNode(caption, node.style.mergeText(inheritedText), onImageClick, onLinkClick)
         }
