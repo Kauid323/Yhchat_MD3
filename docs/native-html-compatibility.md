@@ -10,6 +10,12 @@ clipped panning, reset and reload. Large pasted HTML travels through a temporary
 Downloaded HTML is displayed before JavaScript initialization. Runtime/linkage failures
 retain that static HTML. The top bar provides Log and Copy actions; diagnostics and the
 static-text fallback toggle live in a dialog, leaving the content viewport to the document.
+The UI subscribes before script initialization finishes: snapshots after each executed script
+and DOMContentLoaded can appear while later downloads are pending. The loading indicator
+shows the current download/execution stage, also included when copying logs during loading.
+Successful downloads, script execution and total initialization report elapsed milliseconds.
+Static-text extraction runs only when that fallback is selected. Cancellation or failed
+initialization closes even a session whose Compose disposal effect has not yet committed.
 
 External classic scripts are fetched concurrently without a script-count or external-count
 quota. Ordinary scripts execute in document order; external defer scripts execute in order
@@ -53,7 +59,11 @@ while native scroll/open requests use a separate bounded action queue. Scroll li
 actual native viewport offsets. Measured block and inline-text bounds support
 `getBoundingClientRect()`; connected DOM changes invalidate measurements and version their
 layout tokens, so delayed reports from an older snapshot cannot restore stale geometry.
-Snapshot event/layout maps publish only after serialization succeeds. `scrollIntoView`
+Snapshot event/layout maps publish only after serialization succeeds. Unchanged viewport,
+scroll and animation tasks reuse the last successful serialized snapshot and its token maps;
+connected DOM mutations and click-listener changes invalidate that cache. This removes the
+whole-document clone/serialization from callbacks that do not change rendered content.
+`scrollIntoView`
 and vertical `scrollTo` use native scrolling, and
 `window.open` hands HTTP(S) links to Android without pretending to create a child Window.
 

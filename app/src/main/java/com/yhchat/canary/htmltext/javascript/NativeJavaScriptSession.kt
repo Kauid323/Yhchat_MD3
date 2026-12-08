@@ -94,6 +94,11 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
     private val clockOrigin = System.nanoTime()
     private val mutableUpdates = MutableStateFlow<JavaScriptRenderResult?>(null)
     val updates: StateFlow<JavaScriptRenderResult?> = mutableUpdates.asStateFlow()
+    private val mutableLoadingStage = MutableStateFlow("等待脚本初始化")
+    val loadingStage: StateFlow<String> = mutableLoadingStage.asStateFlow()
+    private fun loading(stage: String) {
+        mutableLoadingStage.value = stage
+    }
     private val actionQueue = Channel<JavaScriptUiActions>(32)
     val uiActions: Flow<JavaScriptUiActions> = actionQueue.receiveAsFlow()
     private val mutableFrameRequested = MutableStateFlow(false)
@@ -131,13 +136,16 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
             currentCoroutineContext().ensureActive()
             if (closed.get()) return@withLock result("JavaScript 会话已关闭")
             if (initialized) return@withLock result()
+            val initializationStartedAt = System.nanoTime()
             initialized = true
+            loading("正在解析页面脚本")
             if (sourceTruncated) {
                 note("HTML 超过 1 MiB，保留截断静态内容并停止脚本")
                 val fallback = Jsoup.parse(source, safeHttpUrl(baseUrl, null).orEmpty())
                 pruneStaticDocument(fallback)
                 lastHtml = fallback.outerHtml().take(HtmlParseLimits.TestPage.maxInputLength)
                 updateSnapshot(NativeDomBridge(fallback, {}, ::note))
+                loading("已保留静态页面，脚本已停止")
                 return@withLock result()
             }
             val parsed = try {
@@ -148,6 +156,7 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
                 pruneStaticDocument(fallback)
                 lastHtml = fallback.outerHtml().take(HtmlParseLimits.TestPage.maxInputLength)
                 updateSnapshot(NativeDomBridge(fallback, {}, ::note))
+                loading("已保留静态页面，脚本已停止")
                 return@withLock result()
             }
             val document = parsed.document
@@ -164,12 +173,14 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
                 note("当前仅支持 classic scripts，module 脚本已跳过")
             }
             val staticHtml = lastHtml
+            result()
             var runtimeReady = false
             val job = currentCoroutineContext()[Job]
             fun resetExecutionBudget() {
                 budget = ExecutionBudget(job, closed, System.nanoTime() + SCRIPT_TIMEOUT_NS)
             }
             resetExecutionBudget()
+            loading("正在初始化 JavaScript 引擎")
             try {
                 inContext { cx ->
                     val global = cx.initSafeStandardObjects()
@@ -262,6 +273,8 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
                         resetExecutionBudget()
                         dom.currentScript = scripts[index]
                         scriptSources[script.name] = script
+                        loading("正在执行脚本 ${index + 1}/${scripts.size}：${script.name}")
+                        val startedAt = System.nanoTime()
                         try {
                             inContext { cx -> executeSafely("脚本 ${index + 1}：${script.name}") {
                                 cx.evaluateString(scope, script.text, script.name, script.firstLine, null)
@@ -270,6 +283,11 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
                             dom.currentScript = null
                             budget = null
                         }
+                        note("脚本 ${index + 1} 执行耗时 ${(System.nanoTime() - startedAt) / 1_000_000} ms：${script.name}")
+                        // Publish completed script work before awaiting the next network response.
+                        // The bridge reuses its snapshot if the script did not change rendered DOM.
+                        updateSnapshot(dom)
+                        result()
                     }
                     var parserIndex = -1
                     val readyAhead = mutableListOf<Int>()
@@ -291,6 +309,7 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
                         val download = downloads[index] ?: return inlineSource(index)
                         // A slow blocking/defer download must not hold up a ready async script.
                         while (!download.isCompleted) {
+                            loading("正在下载脚本 ${index + 1}/${scripts.size}：${scripts[index].attr("src")}")
                             select<Unit> {
                                 readyAsync.onReceive { executeAsync(it) }
                                 download.onAwait { }
@@ -313,11 +332,18 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
                             execute(index, awaitScript(index))
                         }
                     }
+                    loading("正在执行 DOMContentLoaded 回调")
                     resetExecutionBudget()
                     inContext { cx -> executeSafely("DOMContentLoaded") { invokeRuntime(cx, "ready", "DOMContentLoaded") } }
                     budget = null
-                    while (pendingAsync.isNotEmpty()) executeAsync(readyAsync.receive())
+                    updateSnapshot(dom)
+                    result()
+                    while (pendingAsync.isNotEmpty()) {
+                        loading("页面内容已就绪，等待 ${pendingAsync.size} 个异步脚本")
+                        executeAsync(readyAsync.receive())
+                    }
                     dom.readyState = "complete"
+                    loading("正在执行 load 回调")
                     resetExecutionBudget()
                     inContext { cx -> executeSafely("load") { invokeRuntime(cx, "ready", "load") } }
                     readyAsync.close()
@@ -343,6 +369,8 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
                 stopRuntime()
                 bridge = null
             } else if (!closed.get()) updateSnapshot(dom)
+            note("脚本初始化总耗时 ${(System.nanoTime() - initializationStartedAt) / 1_000_000} ms（含下载）")
+            loading("脚本初始化结束")
             result()
         }
     }
@@ -589,6 +617,7 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
             job?.ensureActive()
             if (closed.get()) throw CancellationException("JavaScript session closed")
         }
+        val downloadStartedAt = System.nanoTime()
         var address = initialUrl
         repeat(5) {
             checkDownload()
@@ -625,6 +654,7 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
                         }
                     }
                     checkDownload()
+                    note("脚本下载完成：${bytes.size()} 字节，${(System.nanoTime() - downloadStartedAt) / 1_000_000} ms：$address")
                     return JavaScriptSource(address, bytes.toByteArray().toString(Charsets.UTF_8), requestedUrl = initialUrl)
                 } else {
                     note("外部脚本加载失败（HTTP $status）：$address\n请求地址：$initialUrl")

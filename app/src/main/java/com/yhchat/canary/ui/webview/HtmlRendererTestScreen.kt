@@ -136,6 +136,7 @@ internal fun HtmlRendererTestScreen(
     var baseUrl by remember { mutableStateOf<String?>(null) }
     var pageTitle by remember { mutableStateOf("HTML渲染器测试") }
     var isLoading by remember { mutableStateOf(true) }
+    var loadingStage by remember { mutableStateOf("正在读取页面") }
     var error by remember { mutableStateOf<String?>(null) }
     var diagnostics by remember { mutableStateOf<List<String>>(emptyList()) }
     var stylesheetDiagnostics by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -167,6 +168,12 @@ internal fun HtmlRendererTestScreen(
     LaunchedEffect(jsSession) {
         val session = jsSession ?: return@LaunchedEffect
         session.updates.collect { result -> result?.let { applyResult(session, it) } }
+    }
+    LaunchedEffect(jsSession) {
+        val session = jsSession ?: return@LaunchedEffect
+        session.loadingStage.collect { stage ->
+            if (jsSession === session) loadingStage = stage
+        }
     }
     LaunchedEffect(jsSession, showStaticText, density) {
         val session = jsSession ?: return@LaunchedEffect
@@ -236,8 +243,11 @@ internal fun HtmlRendererTestScreen(
         else pageScrollState.scrollToItem(0, offset)
     }
     var showLogs by remember { mutableStateOf(false) }
-    val pageLog = remember(navigationDiagnostics, diagnostics, stylesheetDiagnostics, error) {
-        (navigationDiagnostics + listOfNotNull(error?.let { "页面加载失败：$it" }) + stylesheetDiagnostics + diagnostics)
+    val pageLog = remember(navigationDiagnostics, diagnostics, stylesheetDiagnostics, error, isLoading, loadingStage) {
+        (navigationDiagnostics + listOfNotNull(
+            loadingStage.takeIf { isLoading }?.let { "当前加载阶段：$it" },
+            error?.let { "页面加载失败：$it" }
+        ) + stylesheetDiagnostics + diagnostics)
             .distinct().joinToString("\n\n")
     }
     fun copyLogs() {
@@ -250,7 +260,8 @@ internal fun HtmlRendererTestScreen(
         onDispose { ownedSession?.close() }
     }
 
-    LaunchedEffect(rawSource) {
+    LaunchedEffect(rawSource, showStaticText) {
+        if (!showStaticText) return@LaunchedEffect
         staticParagraphs = withContext(Dispatchers.Default) {
             if (rawSource.isBlank()) emptyList() else {
                 val document = Jsoup.parse(rawSource)
@@ -265,6 +276,7 @@ internal fun HtmlRendererTestScreen(
         jsSession?.close()
         jsSession = null
         isLoading = true
+        loadingStage = if (inputIsUrl) "正在下载 HTML 页面" else "正在读取 HTML 文本"
         renderedHtml = ""
         layoutBounds = emptyMap()
         acceptedRevision = -1L
@@ -280,7 +292,8 @@ internal fun HtmlRendererTestScreen(
         stylesheetDiagnostics = emptyList()
         navigationDiagnostics = listOf(if (inputIsUrl) "请求地址：$input" else "输入类型：HTML 文本")
         pageTitle = "HTML渲染器测试"
-        var uncommittedSession: NativeJavaScriptSession? = null
+        var initializingSession: NativeJavaScriptSession? = null
+        var initializationFinished = false
         try {
             val loaded = if (inputIsUrl) {
                 fetchNativeTestPage(input) { message ->
@@ -298,16 +311,18 @@ internal fun HtmlRendererTestScreen(
                 Jsoup.parse(loaded.html).title().takeIf { it.isNotBlank() }
             } ?: "HTML渲染器测试"
             val nextSession = NativeJavaScriptSession(loaded.html, loaded.baseUrl)
-            uncommittedSession = nextSession
+            initializingSession = nextSession
+            // Subscribe while initialize is suspended on downloads or running scripts, so
+            // completed snapshots and stage changes reach the UI before the load event.
+            jsSession = nextSession
             val result = withContext(Dispatchers.Default) {
                 nextSession.initialize(
                     viewportSize.width.toDouble() / density,
                     viewportSize.height.toDouble() / density
                 )
             }
-            jsSession = nextSession
-            uncommittedSession = null
             applyResult(nextSession, result)
+            initializationFinished = true
             if (result.html.isBlank()) diagnostics = diagnostics +
                 "JavaScript 未生成页面内容，保留原始 HTML；可切换到静态正文"
         } catch (cancelled: CancellationException) {
@@ -321,7 +336,12 @@ internal fun HtmlRendererTestScreen(
                 error = failure.message ?: "页面加载失败"
             }
         } finally {
-            uncommittedSession?.close()
+            // Also close a session published just before cancellation, even if Compose
+            // never committed the DisposableEffect that would otherwise own its cleanup.
+            if (!initializationFinished) {
+                initializingSession?.close()
+                if (jsSession === initializingSession) jsSession = null
+            }
             if (currentCoroutineContext().isActive) isLoading = false
         }
     }
@@ -394,7 +414,15 @@ internal fun HtmlRendererTestScreen(
             modifier = Modifier.fillMaxSize().padding(padding),
             verticalArrangement = Arrangement.Top
         ) {
-            if (isLoading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            if (isLoading) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Text(
+                    text = loadingStage,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 2
+                )
+            }
             if (error != null) {
                 Text(
                     text = "页面加载失败：$error",

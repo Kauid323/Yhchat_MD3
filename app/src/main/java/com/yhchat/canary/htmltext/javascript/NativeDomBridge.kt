@@ -52,6 +52,8 @@ internal class NativeDomBridge(
     private var nextId = 1
     private var createdNodes = countNodes(document)
     private var writtenChars = 0L
+    private var snapshotDirty = true
+    private var cachedSnapshot: String? = null
 
     fun defaultNavigation(nodeId: String): String? {
         var node = nodes[nodeId]
@@ -323,7 +325,8 @@ internal class NativeDomBridge(
             "listen" -> {
                 val targetId = str(0)
                 if (str(1) == "click") {
-                    if (str(2) == "true") clickable += targetId else clickable -= targetId
+                    val changed = if (str(2) == "true") clickable.add(targetId) else clickable.remove(targetId)
+                    if (changed) snapshotDirty = true
                 }
                 null
             }
@@ -361,6 +364,7 @@ internal class NativeDomBridge(
             if (mutationTarget != null && (wasConnected || isConnected(mutationTarget)) &&
                 beforeMutation != mutationState(mutationTarget)) {
                 layoutGeneration++
+                snapshotDirty = true
                 layoutBounds.clear()
             }
         }
@@ -495,6 +499,9 @@ internal class NativeDomBridge(
     }
 
     fun snapshot(): String {
+        // Viewport/rAF tasks commonly change no DOM. Reuse the successful snapshot and
+        // its token maps instead of cloning and serializing the whole document every frame.
+        cachedSnapshot?.takeUnless { snapshotDirty }?.let { return it }
         val nextEvents = mutableMapOf<String, String>()
         val nextLayoutTokens = mutableMapOf<String, String>()
         if (countNodes(document) > MAX_NODES) {
@@ -577,6 +584,8 @@ internal class NativeDomBridge(
         layoutTokens.putAll(nextLayoutTokens)
         publishedLayoutGeneration = layoutGeneration
         layoutBounds.keys.retainAll(layoutTokens.values.toSet())
+        cachedSnapshot = html
+        snapshotDirty = false
         return html
     }
 
