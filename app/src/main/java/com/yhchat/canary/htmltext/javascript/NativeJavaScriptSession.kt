@@ -22,7 +22,6 @@ import org.mozilla.javascript.BaseFunction
 import org.mozilla.javascript.Context
 import org.mozilla.javascript.ContextFactory
 import org.mozilla.javascript.Function
-import org.mozilla.javascript.RhinoException
 import org.mozilla.javascript.Scriptable
 import org.mozilla.javascript.ScriptableObject
 import org.mozilla.javascript.Undefined
@@ -35,7 +34,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** A snapshot for the native renderer; diagnostics never include script bodies or remote error bodies. */
+/** A snapshot for the native renderer, with bounded local source and call diagnostics. */
 data class JavaScriptRenderResult(
     val html: String,
     val diagnostics: List<String>,
@@ -56,6 +55,8 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
     private val mutex = Mutex()
     private val closed = AtomicBoolean(false)
     private val messages = mutableListOf<String>()
+    private val scriptSources = java.util.concurrent.ConcurrentHashMap<String, JavaScriptSource>()
+    private var omittedMessages = 0
     private var initialized = false
     private var scope: TopLevel? = null
     // Re-enter the same context under mutex: Promise reactions retain their originating context.
@@ -106,7 +107,7 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
                 return@withLock result()
             }
             val parsed = try {
-                parseNativeHtmlDocument(source, HtmlParseLimits.TestPage, baseUrl)
+                parseNativeHtmlDocument(source, HtmlParseLimits.TestPage, baseUrl, trackSourcePositions = true)
             } catch (_: IllegalArgumentException) {
                 note("HTML 超过节点或深度限额，保留受限静态内容并停止脚本")
                 val fallback = Jsoup.parse(source, safeHttpUrl(baseUrl, null).orEmpty())
@@ -152,7 +153,32 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
                                 ?: throw IllegalArgumentException("Invalid DOM operation")
                             val payload = args.getOrNull(1) as? CharSequence
                                 ?: throw IllegalArgumentException("Invalid DOM arguments")
-                            return dom.command(operation, payload.toString())
+                            if (operation == "compileHandler") {
+                                val arguments = com.google.gson.JsonParser.parseString(payload.toString()).asJsonArray
+                                val nodeId = arguments[0].asString
+                                val eventName = arguments[1].asString
+                                val code = arguments[2].asString
+                                val name = "${baseUrl ?: "inline-document"}#node-$nodeId.$eventName"
+                                val body = "function(event) {\n$code\n}"
+                                scriptSources[name] = JavaScriptSource(name, body)
+                                try {
+                                    return cx.compileFunction(global, body, name, 1, null)
+                                } catch (failure: Exception) {
+                                    noteFailure("内联事件编译失败：$name", failure)
+                                    throw failure
+                                }
+                            }
+                            try {
+                                return dom.command(operation, payload.toString())
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                val context = org.mozilla.javascript.EvaluatorException(
+                                    "DOM 操作：$operation；传入参数：${payload.take(2048)}")
+                                context.initCause(failure)
+                                noteFailure("DOM 桥接调用失败", context)
+                                throw failure
+                            }
                         }
                     }.apply {
                         parentScope = global
@@ -160,6 +186,7 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
                     }
                     global.defineProperty("__nativeDom", native, ScriptableObject.DONTENUM)
                     scope = global
+                    scriptSources["native-dom"] = JavaScriptSource("native-dom", NATIVE_DOM_BOOTSTRAP)
                     runtime = cx.evaluateString(global, NATIVE_DOM_BOOTSTRAP, "native-dom", 1, null) as Scriptable
                     global.delete("__nativeDom")
                     runtimeReady = true
@@ -172,7 +199,7 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
                         if (!element.hasAttr("src")) null else async(Dispatchers.IO) {
                             val url = safeHttpUrl(element.attr("src"), document.baseUri())
                             val text = if (url == null) {
-                                note("外部脚本地址无效或不是 HTTP(S)，已跳过")
+                                note("脚本 ${index + 1} 加载失败：地址无效或不是 HTTP(S)：${element.attr("src")}")
                                 null
                             } else fetchScript(url, currentCoroutineContext()[Job])
                             if (element.hasAttr("async")) readyAsync.send(index)
@@ -182,15 +209,24 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
                     val pendingAsync = scripts.indices.filterTo(mutableSetOf()) {
                         downloads[it] != null && scripts[it].hasAttr("async")
                     }
-                    fun execute(index: Int, text: String?) {
-                        if (text == null) return
+                    fun inlineSource(index: Int): JavaScriptSource {
+                        val element = scripts[index]
+                        val position = element.childNodes().firstOrNull()?.sourceRange()?.start()
+                        val name = "${baseUrl ?: "inline-document"}#inline-script-${index + 1}"
+                        return JavaScriptSource(name, element.data(),
+                            position?.lineNumber()?.coerceAtLeast(1) ?: 1,
+                            position?.columnNumber()?.coerceAtLeast(1) ?: 1)
+                    }
+                    fun execute(index: Int, script: JavaScriptSource?) {
+                        if (script == null) return
                         job?.ensureActive()
                         if (closed.get()) throw ExecutionLimit()
                         resetExecutionBudget()
                         dom.currentScript = scripts[index]
+                        scriptSources[script.name] = script
                         try {
-                            inContext { cx -> executeSafely("脚本 ${index + 1}") {
-                                cx.evaluateString(scope, text, "script-${index + 1}", 1, null)
+                            inContext { cx -> executeSafely("脚本 ${index + 1}：${script.name}") {
+                                cx.evaluateString(scope, script.text, script.name, script.firstLine, null)
                             } }
                         } finally {
                             dom.currentScript = null
@@ -213,8 +249,8 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
                             executeAsync(index)
                         }
                     }
-                    suspend fun awaitScript(index: Int): String? {
-                        val download = downloads[index] ?: return scripts[index].data()
+                    suspend fun awaitScript(index: Int): JavaScriptSource? {
+                        val download = downloads[index] ?: return inlineSource(index)
                         // A slow blocking/defer download must not hold up a ready async script.
                         while (!download.isCompleted) {
                             select<Unit> {
@@ -356,9 +392,27 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
             executeSafely("异步任务") { cx.processMicrotasks() }
         } finally {
             try {
-                // Do not stringify script-supplied rejection objects: that could execute code
-                // after a budget failure or expose remote error bodies in diagnostics.
-                cx.unhandledPromiseTracker.process { note("JavaScript Promise 未处理的拒绝") }
+                // Drain before inspecting: a page-defined stack accessor may reject another
+                // promise, which must not mutate the tracker's active iterator.
+                val rejections = mutableListOf<Any?>()
+                cx.unhandledPromiseTracker.process { reason ->
+                    if (rejections.size < 64) rejections.add(reason)
+                    else omittedMessages++
+                }
+                rejections.forEach { reason ->
+                    // Inspect only while the execution budget is still live. Never run a page
+                    // getter after timeout merely to format an error.
+                    if (budget?.canInspect() == true && runtime != null) {
+                        try {
+                            val reporter = ScriptableObject.getProperty(runtime, "rejection") as? Function
+                            reporter?.call(cx, scope, runtime, arrayOf(reason))
+                        } catch (_: ExecutionLimit) {
+                            note("Promise 未处理的拒绝：诊断达到执行限额，无法读取拒绝值")
+                        } catch (failure: Exception) {
+                            noteFailure("Promise 拒绝诊断失败", failure)
+                        }
+                    } else note("Promise 未处理的拒绝：执行预算已结束，未再执行对象取值")
+                }
             } finally {
                 Context.exit()
             }
@@ -374,7 +428,7 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
 
     private fun checkBudget() { budget?.check(0) }
 
-    private fun fetchScript(initialUrl: String, job: Job?): String? {
+    private fun fetchScript(initialUrl: String, job: Job?): JavaScriptSource? {
         fun checkDownload() {
             job?.ensureActive()
             if (closed.get()) throw CancellationException("JavaScript session closed")
@@ -397,7 +451,7 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
                     address = safeHttpUrl(http.getHeaderField("Location"), address) ?: return null
                 } else if (status in 200..299) {
                     if (http.contentLengthLong > MAX_SCRIPT_BYTES) {
-                        note("单个外部脚本超过 8 MiB，已跳过")
+                        note("外部脚本超过 8 MiB，已跳过：$address")
                         return null
                     }
                     val bytes = ByteArrayOutputStream()
@@ -408,48 +462,68 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
                             val count = input.read(buffer)
                             if (count < 0) break
                             if (bytes.size() + count > MAX_SCRIPT_BYTES) {
-                                note("单个外部脚本超过 8 MiB，已跳过")
+                                note("外部脚本超过 8 MiB，已跳过：$address")
                                 return null
                             }
                             bytes.write(buffer, 0, count)
                         }
                     }
                     checkDownload()
-                    return bytes.toByteArray().toString(Charsets.UTF_8)
+                    return JavaScriptSource(address, bytes.toByteArray().toString(Charsets.UTF_8), requestedUrl = initialUrl)
                 } else {
-                    note("外部脚本加载失败（HTTP $status）")
+                    note("外部脚本加载失败（HTTP $status）：$address\n请求地址：$initialUrl")
                     return null
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) {
+            catch (failure: Exception) {
                 checkDownload()
-                note("外部脚本加载失败或超时")
+                note("外部脚本加载失败：$address\n${failure.javaClass.simpleName}: ${failure.message}")
                 return null
             } finally {
                 http.disconnect()
                 connections.remove(http)
             }
         }
-        note("外部脚本重定向次数超过限额")
+        note("外部脚本重定向次数超过限额：$initialUrl → $address")
         return null
+    }
+
+    private fun enrichDiagnostic(text: String): String {
+        val caller = text.lineSequence().mapNotNull { frame ->
+            scriptSources.values.firstNotNullOfOrNull { script ->
+                if (script.name == "native-dom") null else {
+                    val match = Regex(Regex.escape(script.name) + ":(\\d+)(?::(\\d+))?").find(frame)
+                    match?.let { Triple(script, it.groupValues[1].toIntOrNull() ?: 0,
+                        it.groupValues[2].toIntOrNull() ?: 0) }
+                }
+            }
+        }.firstOrNull() ?: return text
+        return text + "\n调用处源码：${caller.first.name}:${caller.second}\n" +
+            caller.first.excerpt(caller.second, caller.third)
     }
 
     @Synchronized
     private fun noteFailure(label: String, failure: Throwable, first: Boolean = false) {
-        val text = describeJavaScriptFailure(label, failure)
+        val text = describeJavaScriptFailure(label, failure, scriptSources)
         if (text in messages) return
-        if (first) {
-            messages.add(0, text)
-            if (messages.size > 24) messages.removeAt(messages.lastIndex)
-        } else if (messages.size < 24) messages.add(text)
+        // Errors remain visible even after a noisy script fills the log.
+        if (messages.size >= 64) { messages.removeAt(messages.lastIndex); omittedMessages++ }
+        if (first) messages.add(0, text) else messages.add(text)
     }
 
     @Synchronized
-    private fun note(text: String) { if (messages.size < 24 && text !in messages) messages += text.take(200) }
+    private fun note(text: String) {
+        val detail = enrichDiagnostic(text)
+        if (detail in messages) return
+        if (messages.size < 64) messages += detail.take(12_000)
+        else omittedMessages++
+    }
+
     @Synchronized
     private fun result(extra: String? = null): JavaScriptRenderResult {
         if (extra != null) note(extra)
-        return JavaScriptRenderResult(lastHtml, messages.toList())
+        val overflow = if (omittedMessages > 0) listOf("日志限额：另有 $omittedMessages 条记录未展示") else emptyList()
+        return JavaScriptRenderResult(lastHtml, messages.toList() + overflow)
     }
 
     private class ExecutionBudget(
@@ -457,6 +531,8 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
     ) {
         private var instructions = 0L
         private var operations = 0
+        fun canInspect(): Boolean = job?.isActive != false && !closed.get() &&
+            instructions <= 1_000_000 && operations <= 20_000 && System.nanoTime() <= deadline
         fun check(count: Int) {
             // Throw an uncatchable stop signal inside Rhino; the suspend caller rechecks its
             // coroutine immediately afterwards and receives the original cancellation.
@@ -481,19 +557,6 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
         val JAVA_GLOBALS = listOf("Packages", "java", "javax", "org", "com", "edu", "net", "JavaAdapter", "JavaImporter", "getClass", "importClass", "importPackage")
     }
 }
-
-/** Preserve the exception and its cause chain for the on-screen error log. */
-internal fun describeJavaScriptFailure(label: String, failure: Throwable): String = buildString {
-    appendLine(label)
-    append(failure.stackTraceToString())
-    if (failure is RhinoException) {
-        val scriptStack = failure.scriptStackTrace
-        if (!scriptStack.isNullOrBlank()) {
-            appendLine("JavaScript stack:")
-            append(scriptStack)
-        }
-    }
-}.trimEnd()
 
 internal fun safeHttpUrl(reference: String?, base: String?): String? {
     if (reference.isNullOrBlank()) return null

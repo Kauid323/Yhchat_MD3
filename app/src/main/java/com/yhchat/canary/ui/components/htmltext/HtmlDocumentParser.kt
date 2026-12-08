@@ -52,13 +52,15 @@ data class HtmlParseLimits(
 internal fun parseNativeHtmlDocument(
     html: String,
     limits: HtmlParseLimits = HtmlParseLimits.Message,
-    baseUrl: String? = null
+    baseUrl: String? = null,
+    trackSourcePositions: Boolean = false
 ): ParsedHtmlDocument {
     require(html.length <= limits.maxInputLength) { "HTML input limit exceeded" }
     val normalized = html.replace("\r\n", "\n").replace('\r', '\n')
     val fallbackBase = baseUrl?.let { resolveHtmlHttpUrl(it, null) }
     // Parse strings only: this does not fetch URLs or execute scripts.
-    val document = Parser.htmlParser().parseInput(normalized, fallbackBase.orEmpty())
+    val document = Parser.htmlParser().setTrackPosition(trackSourcePositions)
+        .parseInput(normalized, fallbackBase.orEmpty())
     val elements = mutableListOf<Element>()
     data class Pending(val node: Node, val depth: Int, val active: Boolean)
     val pending = ArrayDeque<Pending>()

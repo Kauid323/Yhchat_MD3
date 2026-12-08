@@ -1,12 +1,79 @@
 package com.yhchat.canary.htmltext.javascript
 
-/** A deliberately small browser facade. The only host function accepts/returns JSON strings. */
+/** Small browser facade. DOM data crosses as JSON; compileHandler returns a Rhino function. */
 internal val NATIVE_DOM_BOOTSTRAP = """
 (function (host) {
   'use strict';
   var cache = Object.create(null), listeners = Object.create(null), handlers = Object.create(null);
   var styleNames = 'display visibility color background backgroundColor backgroundImage width height minWidth maxWidth minHeight maxHeight margin marginTop marginRight marginBottom marginLeft padding paddingTop paddingRight paddingBottom paddingLeft border borderColor borderWidth borderRadius fontSize fontWeight fontFamily lineHeight textAlign textDecoration opacity position top right bottom left overflow transform flex flexDirection alignItems justifyContent gap gridTemplateColumns'.split(' ');
-  function rawCall(op, args) { return JSON.parse(host(op, JSON.stringify(args))); }
+  // Capture intrinsics before page scripts can replace them. Preview never serializes user objects.
+  var jsonParse=JSON.parse, jsonStringify=JSON.stringify, DiagnosticError=Error;
+  var ownDescriptor=Object.getOwnPropertyDescriptor, ownNames=Object.getOwnPropertyNames, prototypeOf=Object.getPrototypeOf;
+  var functionSource=Function.prototype.call.bind(Function.prototype.toString);
+  var invokeFunction=Function.prototype.call.bind(Function.prototype.apply);
+  var primitiveString=String, stringSlice=Function.prototype.call.bind(String.prototype.slice);
+  function rawCall(op, args) { return jsonParse(host(op, jsonStringify(args))); }
+  function bounded(text, limit) { return text.length > limit ? stringSlice(text,0,limit) + '…' : text; }
+  function preview(value) {
+    var seen=[], remaining=32;
+    function visit(item, depth) {
+      try {
+        if (--remaining < 0) return '[preview limit]';
+        if (item === null) return 'null';
+        var type=typeof item;
+        if (type === 'string') return '"' + bounded(item,512) + '"';
+        if (type !== 'object' && type !== 'function') return bounded(primitiveString(item),512);
+        if (type === 'function') {
+          var name=ownDescriptor(item,'name');
+          return '[Function ' + (name && typeof name.value === 'string' ? bounded(name.value,80) : '<anonymous>') +
+            ': ' + bounded(functionSource(item),160) + ']';
+        }
+        if (seen.indexOf(item)>=0) return '[Circular]';
+        if (depth>=3) return '[Object]';
+        seen.push(item);
+        var keys=ownNames(item), parts=[];
+        for (var i=0;i<keys.length && i<8 && remaining>0;i++) {
+          var descriptor=ownDescriptor(item,keys[i]);
+          parts.push(bounded(keys[i],80) + ': ' + (descriptor && 'value' in descriptor ? visit(descriptor.value,depth+1) : '[Accessor]'));
+        }
+        if (keys.length>parts.length) parts.push('…');
+        seen.pop();
+        return bounded('{' + parts.join(', ') + '}',1024);
+      } catch (_) { return '[Uninspectable]'; }
+    }
+    try { return bounded(visit(value,0),1024); } catch (_) { return '[Preview unavailable]'; }
+  }
+  function errorField(error, name) {
+    // Error.name is normally inherited. Do not invoke page-defined accessors for details.
+    try {
+      for (var item=error, depth=0; item && depth<8; item=prototypeOf(item),depth++) {
+        var descriptor=ownDescriptor(item,name);
+        if (descriptor) return 'value' in descriptor ? descriptor.value : '[Accessor]';
+      }
+    } catch (_) {}
+    return undefined;
+  }
+  function stackOf(error) {
+    // Rhino materializes Error.stack lazily; this one intentional read is independently guarded.
+    try { var stack=error && error.stack; return typeof stack === 'string' ? bounded(stack,4096) : ''; }
+    catch (_) { return ''; }
+  }
+  function diagnostic(kind, api, args, error) {
+    // Reporting must not replace an original callback error or abort delivery to later listeners.
+    try {
+      var details='', stack='';
+      if (arguments.length>3) {
+        details='name=' + preview(errorField(error,'name')) + '; message=' + preview(errorField(error,'message')) + '; thrown=' + preview(error);
+        stack=stackOf(error);
+        if (!stack) stack='[Original stack unavailable; reporting stack]\n' + stackOf(new DiagnosticError());
+      } else stack=stackOf(new DiagnosticError());
+      rawCall('diagnostic',[kind,bounded(api,1024),preview(args),bounded(details,2048),bounded(stack,4096)]);
+    } catch (_) { /* A failed diagnostic must not change the facade's callback/control flow. */ }
+  }
+  function eventApi(id, method) { return (id==='window' ? 'window' : id==='0' ? 'document' : 'node(' + id + ')') + '.' + method; }
+  function callbackError(api, callback, args, error) {
+    diagnostic('callback-error',api + ' callback=' + preview(callback),args,error);
+  }
   var observers = [], deliveryPending = false;
   var enqueueMicrotask = typeof queueMicrotask === 'function' ? queueMicrotask : function(fn) { Promise.resolve().then(fn); };
   function ancestry(id) {
@@ -48,7 +115,9 @@ internal val NATIVE_DOM_BOOTSTRAP = """
           var records=observer.takeRecords();
           observer.transient=[];
           if (records.length) {
-            try { observer.callback(records, observer); } catch(error) { rawCall('warn',[]); }
+            var callback;
+            try { callback=observer.callback; invokeFunction(callback,observer,[records,observer]); }
+            catch(error) { callbackError('MutationObserver',callback,[records,observer],error); }
           }
         });
       });
@@ -132,7 +201,10 @@ internal val NATIVE_DOM_BOOTSTRAP = """
   function add(id, type, fn, options) {
     if (typeof fn !== 'function' && !(fn && typeof fn.handleEvent === 'function')) return;
     type = String(type);
-    if (type !== 'click' && type !== 'DOMContentLoaded' && type !== 'load') return;
+    if (type !== 'click' && type !== 'DOMContentLoaded' && type !== 'load') {
+      diagnostic('unsupported',eventApi(id,'addEventListener'),[type,fn,options]);
+      return;
+    }
     if (!listeners[id]) listeners[id] = Object.create(null);
     var items = listeners[id][type] || (listeners[id][type] = []), capture = captureOption(options);
     if (!items.some(function(item) { return item.fn === fn && item.capture === capture; }) && items.length < 32) {
@@ -279,9 +351,9 @@ internal val NATIVE_DOM_BOOTSTRAP = """
       stopImmediatePropagation:function() { this.__stopped=true; this.__immediate=true; }
     };
   }
-  function protectedCallback(callback,target,event) {
+  function protectedCallback(callback,target,event,api) {
     try { return callback.call(target,event); }
-    catch (error) { call('warn',[]); }
+    catch (error) { callbackError(api,callback,[event],error); }
   }
   function fire(id,type,event,capture,phase) {
     var target = id === 'window' ? window : wrap(id);
@@ -291,8 +363,8 @@ internal val NATIVE_DOM_BOOTSTRAP = """
       if(event.__immediate || item.capture !== capture || queue.indexOf(item)<0) return;
       if(item.once) remove(id,type,item.fn,{capture:item.capture});
       event.__passive=item.passive;
-      if(typeof item.fn === 'function') protectedCallback(item.fn,target,event);
-      else protectedCallback(item.fn.handleEvent,item.fn,event);
+      if(typeof item.fn === 'function') protectedCallback(item.fn,target,event,eventApi(id,'addEventListener') + '(' + type + ')');
+      else protectedCallback(item.fn.handleEvent,item.fn,event,eventApi(id,'handleEvent') + '(' + type + ')');
       event.__passive=false;
     });
     if(!capture && !event.__immediate) {
@@ -300,10 +372,11 @@ internal val NATIVE_DOM_BOOTSTRAP = """
       if(!fn && target && target.getAttribute) {
         var code=target.getAttribute('on'+type);
         if(code) {
-          try { fn=new Function('event',code); } catch(error) { call('warn',[]); }
+          try { fn=host('compileHandler',jsonStringify([id,'on'+type,code])); }
+          catch(error) { diagnostic('handler-compile-error',eventApi(id,'on'+type),[code],error); }
         }
       }
-      if(fn && protectedCallback(fn,target,event) === false) event.preventDefault();
+      if(fn && protectedCallback(fn,target,event,eventApi(id,'on'+type)) === false) event.preventDefault();
     }
   }
   function click(id) {
@@ -334,13 +407,17 @@ internal val NATIVE_DOM_BOOTSTRAP = """
   Object.defineProperty(window,'MutationObserver',{value:MutationObserver});
   Object.defineProperty(window,'document',{value:document});
   eventMethods(window,'window');
-  var console={log:function(){},info:function(){},debug:function(){},warn:function(){call('warn',[]);},error:function(){call('warn',[]);}};
+  var console={};
+  ['log','info','debug','warn','error'].forEach(function(level) {
+    console[level]=function() { diagnostic('console','console.'+level,arguments); };
+  });
   Object.defineProperty(window,'console',{value:console});
   Object.defineProperty(window,'location',{value:Object.freeze({href:document.URL})});
   Object.defineProperty(window,'navigator',{value:Object.freeze({userAgent:'Yhchat Native HTML (Rhino interpreter)',language:'zh-CN'})});
-  Object.defineProperty(window,'alert',{value:function(){call('warn',[]);}});
+  Object.defineProperty(window,'alert',{value:function(){diagnostic('unsupported','window.alert',arguments);}});
   return {
     click:click,
+    rejection:function(reason) { diagnostic('promise-rejection','Promise rejection',[reason],reason); },
     ready:function(type) {
       var event=makeEvent(type,document);
       if (type === 'DOMContentLoaded') {

@@ -138,6 +138,8 @@ public class Parser {
 
     protected int nestingOfFunction;
     protected int nestingOfFunctionParams;
+    // Unlike the nesting count, this identifies whose parameter defaults are being parsed.
+    private FunctionNode currentParameterFunction;
     private LabeledStatement currentLabel;
     private boolean inDestructuringAssignment;
     protected boolean inUseStrictDirective;
@@ -501,6 +503,13 @@ public class Parser {
                 && ((FunctionNode) currentScriptOrFn).isAsync();
     }
 
+    private boolean insideES6GeneratorBody() {
+        return insideFunctionBody()
+                && currentScriptOrFn instanceof FunctionNode
+                && ((FunctionNode) currentScriptOrFn).isES6Generator()
+                && currentScriptOrFn != currentParameterFunction;
+    }
+
     boolean insideFunctionParams() {
         return nestingOfFunctionParams != 0;
     }
@@ -797,6 +806,8 @@ public class Parser {
 
     private void parseFunctionParams(FunctionNode fnNode) throws IOException {
         ++nestingOfFunctionParams;
+        FunctionNode savedParameterFunction = currentParameterFunction;
+        currentParameterFunction = fnNode;
         try {
             if (matchToken(Token.RP, true)) {
                 fnNode.setRp(ts.tokenBeg - fnNode.getPosition());
@@ -951,6 +962,7 @@ public class Parser {
                 fnNode.setRp(ts.tokenBeg - fnNode.getPosition());
             }
         } finally {
+            currentParameterFunction = savedParameterFunction;
             --nestingOfFunctionParams;
         }
     }
@@ -1923,8 +1935,20 @@ public class Parser {
                 return pn;
 
             case Token.RETURN:
-            case Token.YIELD:
                 pn = returnOrYield(tt, false);
+                break;
+
+            case Token.YIELD:
+                if (insideES6GeneratorBody()) {
+                    // A YieldExpression is an AssignmentExpression; a statement may
+                    // continue with comma-separated expressions after its operand.
+                    lineno = ts.getLineno();
+                    column = ts.getTokenColumn();
+                    pn = new ExpressionStatement(expr(false));
+                    pn.setLineColumnNumber(lineno, column);
+                } else {
+                    pn = returnOrYield(tt, false);
+                }
                 break;
 
             case Token.DEBUGGER:
@@ -2738,37 +2762,59 @@ public class Parser {
         if (!insideFunctionBody()) {
             reportError(tt == Token.RETURN ? "msg.bad.return" : "msg.bad.yield");
         }
+        boolean es6Yield = tt == Token.YIELD && insideES6GeneratorBody();
+        if (tt == Token.YIELD
+                && compilerEnv.getLanguageVersion() >= Context.VERSION_ES6
+                && !es6Yield) {
+            // Do not turn ordinary/nested functions or parameter defaults into generators.
+            reportError("msg.bad.yield");
+        }
         consumeToken();
         int lineno = lineNumber(), column = columnNumber(), pos = ts.tokenBeg, end = ts.tokenEnd;
 
         boolean yieldStar = false;
         if ((tt == Token.YIELD)
                 && (compilerEnv.getLanguageVersion() >= Context.VERSION_ES6)
-                && (peekToken() == Token.MUL)) {
+                && ((es6Yield ? peekTokenOrEOL() : peekToken()) == Token.MUL)) {
             yieldStar = true;
             consumeToken();
         }
 
         AstNode e = null;
-        // This is ugly, but we don't want to require a semicolon.
-        switch (peekTokenOrEOL()) {
-            case Token.SEMI:
-            case Token.RC:
-            case Token.RB:
-            case Token.RP:
-            case Token.EOF:
-            case Token.EOL:
-            case Token.ERROR:
-                break;
-            case Token.YIELD:
-                if (compilerEnv.getLanguageVersion() < Context.VERSION_ES6) {
-                    // Take extra care to preserve language compatibility
+        if (es6Yield && yieldStar) {
+            // Delegation always requires an operand; a newline AFTER '*' is permitted.
+            e = assignExpr();
+            end = getNodeEnd(e);
+        } else {
+            // This is ugly, but we don't want to require a semicolon.
+            switch (peekTokenOrEOL()) {
+                case Token.SEMI:
+                case Token.RC:
+                case Token.RB:
+                case Token.RP:
+                case Token.EOF:
+                case Token.EOL:
+                case Token.ERROR:
                     break;
-                }
-            // fallthrough
-            default:
-                e = expr(false);
-                end = getNodeEnd(e);
+                case Token.COMMA:
+                case Token.COLON:
+                    // Bare yield is valid before an argument separator or ternary colon.
+                    if (es6Yield) break;
+                    e = expr(false);
+                    end = getNodeEnd(e);
+                    break;
+                case Token.YIELD:
+                    if (compilerEnv.getLanguageVersion() < Context.VERSION_ES6) {
+                        // Take extra care to preserve language compatibility
+                        break;
+                    }
+                // fallthrough
+                default:
+                    // Return and legacy yield retain Expression operands. ES6 yield
+                    // must not swallow a surrounding comma expression/argument list.
+                    e = es6Yield ? assignExpr() : expr(false);
+                    end = getNodeEnd(e);
+            }
         }
 
         int before = endFlags;
@@ -3361,7 +3407,8 @@ public class Parser {
             int opPos = ts.tokenBeg;
             if (compilerEnv.isStrictMode() && !pn.hasSideEffects())
                 addStrictWarning("msg.no.side.effects", "", pos, nodeEnd(pn) - pos);
-            if (peekToken() == Token.YIELD) reportError("msg.yield.parenthesized");
+            if (peekToken() == Token.YIELD && !insideES6GeneratorBody())
+                reportError("msg.yield.parenthesized");
             if (allowTrailingComma && peekToken() == Token.RP) {
                 pn.putIntProp(Node.TRAILING_COMMA, 1);
                 return pn;
@@ -3841,7 +3888,7 @@ public class Parser {
                     // Quick fix to handle scenario like f1(a,); but not f1(a,b
                     break;
                 }
-                if (peekToken() == Token.YIELD) {
+                if (peekToken() == Token.YIELD && !insideES6GeneratorBody()) {
                     reportError("msg.yield.parenthesized");
                 }
                 AstNode en = assignExpr();

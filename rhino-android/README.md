@@ -26,6 +26,16 @@ It is an unmerged upstream snapshot, not the released Rhino 1.9.2 artifact.
 3. `Context.processMicrotasks`: invoke the embedding's instruction observer for
    every microtask when observation is enabled, so native Promise jobs also obey
    the host's deadline/cancellation budget.
+4. `Parser`: parse ES6 generator `yield`/`yield*` operands as AssignmentExpression,
+   retaining surrounding comma-expression and argument-list boundaries. Relax the
+   old parenthesization guards only in the current ES6 generator body; its yield
+   statements use the normal expression-statement path. Bare yield accepts comma
+   and ternary-colon delimiters, delegation requires an operand, and a line break
+   between yield and `*` cannot start delegation. ES6 yield outside a generator
+   body (including parameter defaults) is rejected; nested functions do not
+   inherit generator permission. Pre-ES6 return/yield parsing remains unchanged.
+   This is a local grammar correction to the pinned upstream snapshot, reviewed
+   statically only; it is not evidence that a complete bundle executes successfully.
 
 ## Android embedding
 

@@ -215,7 +215,24 @@ internal class NativeDomBridge(
                 fragment.toList().forEach { document.body().appendChild(it) }
                 null
             }
-            "warn" -> { diagnostic("脚本使用了当前原生执行层不支持的浏览器 API"); null }
+            "diagnostic" -> {
+                val kind = str(0)
+                diagnostic(buildString {
+                    appendLine(when (kind) {
+                        "unsupported" -> "未实现的浏览器行为"
+                        "callback-error" -> "JavaScript 回调异常"
+                        "promise-rejection" -> "Promise 未处理的拒绝"
+                        "handler-compile-error" -> "内联事件编译失败"
+                        "console" -> "JavaScript 控制台"
+                        else -> "JavaScript 诊断（$kind）"
+                    })
+                    appendLine("API / 回调：${str(1).take(1024)}")
+                    appendLine("传入参数：${str(2).take(1024)}")
+                    if (str(3).isNotBlank()) appendLine("异常：${str(3).take(2048)}")
+                    if (str(4).isNotBlank()) appendLine("JavaScript 调用链：\n${str(4).take(4096)}")
+                }.trimEnd())
+                null
+            }
             else -> throw IllegalArgumentException("Unsupported DOM operation")
         }
         checkpoint()
