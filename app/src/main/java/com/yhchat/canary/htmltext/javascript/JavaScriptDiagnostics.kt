@@ -52,7 +52,13 @@ internal fun describeJavaScriptFailure(
             val source = sources[name]
             if (source != null) appendLine(source.excerpt(line, column))
             else if (cause.lineSource() != null) appendLine(JavaScriptSource(name.orEmpty(), cause.lineSource(), line).excerpt(line, column))
-            val frames = cause.getScriptStack(16, null)
+            val frames = try {
+                cause.getScriptStack(16, null)
+            } catch (stackFailure: RuntimeException) {
+                // A broken engine stack must not replace the error being diagnosed.
+                appendLine("JavaScript 调用链读取失败：${stackFailure.javaClass.simpleName}: ${stackFailure.message}")
+                emptyArray<org.mozilla.javascript.ScriptStackElement>()
+            }
             if (frames.isNotEmpty()) {
                 appendLine("JavaScript 调用链：")
                 frames.forEach { frame ->
@@ -68,5 +74,17 @@ internal fun describeJavaScriptFailure(
         cause = cause.cause
     }
     appendLine("原生异常链：")
-    append(failure.stackTraceToString().take(24_000))
+    try {
+        append(failure.stackTraceToString().take(24_000))
+    } catch (stackFailure: RuntimeException) {
+        appendLine("原生异常格式化失败：${stackFailure.javaClass.simpleName}: ${stackFailure.message}")
+        // Bypass RhinoException.printStackTrace, which also reads interpreter snapshots.
+        var original: Throwable? = failure
+        val visited = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Throwable, Boolean>())
+        while (original != null && visited.add(original)) {
+            appendLine(original.javaClass.name + ": " + original.message)
+            original.stackTrace.take(64).forEach { appendLine("  at $it") }
+            original = original.cause
+        }
+    }
 }.trimEnd()

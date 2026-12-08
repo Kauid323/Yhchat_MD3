@@ -2541,11 +2541,19 @@ public class Parser {
                 CatchClause catchNode = new CatchClause(catchPos);
                 catchNode.setLineColumnNumber(catchLine, catchColumn);
                 pushScope(catchScope);
+                // Catch has a braced StatementList even when the enclosing try is
+                // an unbraced if/loop body. Match block()'s context boundary.
+                boolean savedInSingleStatementContext = inSingleStatementContext;
+                boolean savedInSingleStatementDeclContext = inSingleStatementDeclContext;
+                inSingleStatementContext = false;
+                inSingleStatementDeclContext = false;
                 try {
                     statements(catchScope);
                 } finally {
                     hasUndefinedBeenRedefined = previous;
                     popScope();
+                    inSingleStatementContext = savedInSingleStatementContext;
+                    inSingleStatementDeclContext = savedInSingleStatementDeclContext;
                 }
 
                 tryEnd = getNodeEnd(catchScope);

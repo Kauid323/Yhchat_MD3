@@ -37,6 +37,18 @@ It is an unmerged upstream snapshot, not the released Rhino 1.9.2 artifact.
    This is a local grammar correction to the pinned upstream snapshot, reviewed
    statically only; it is not evidence that a complete bundle executes successfully.
 
+5. `Parser`: clear and restore the single-statement context flags around braced
+   catch bodies, as for ordinary blocks. This permits lexical declarations inside
+   `if (...) try { ... } catch (...) { let ... }` without weakening restrictions
+   on declarations in unbraced statement bodies.
+6. `CodeGenerator`: record the first LINE instruction's operand offset in
+   `firstLinePC`, not its source line number. Fresh generator frames can expose
+   this value to stack capture before executing a LINE instruction. `Interpreter`
+   validates diagnostic line offsets before reading the two-byte operand; invalid
+   offsets retain the frame's source/function with an unknown line instead of
+   throwing during stack formatting. These changes were reviewed statically;
+   Java/Gradle and runtime regression tests were not run locally.
+
 ## Android embedding
 
 The app explicitly selects interpreter mode and the ES6 language setting. Its

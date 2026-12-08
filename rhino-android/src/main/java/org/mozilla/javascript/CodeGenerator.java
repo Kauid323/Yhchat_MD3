@@ -274,11 +274,12 @@ class CodeGenerator<T extends ScriptOrFn<T>> extends Icode {
     private void updateLineNumber(Node node) {
         int lineno = node.getLineno();
         if (lineno != lineNumber && lineno >= 0) {
-            if (itsData.firstLinePC < 0) {
-                itsData.firstLinePC = lineno;
-            }
             lineNumber = lineno;
             addIcode(Icode_LINE);
+            if (itsData.firstLinePC < 0) {
+                // CallFrame needs the operand offset, not the source line number.
+                itsData.firstLinePC = iCodeTop;
+            }
             addUint16(lineno & 0xFFFF);
         }
     }

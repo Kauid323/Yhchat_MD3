@@ -1031,16 +1031,22 @@ public final class Interpreter extends Icode implements Evaluator {
         }
     }
 
+    private static int getSourceLine(InterpreterData idata, int pc) {
+        // Stack snapshots store the two-byte operand offset of Icode_LINE.
+        // Invalid metadata must not replace the original exception while formatting it.
+        byte[] code = idata.itsICode;
+        if (pc <= 0 || pc >= code.length - 1 || code[pc - 1] != Icode_LINE) {
+            return -1;
+        }
+        return getIndex(code, pc);
+    }
+
     @Override
     public String getSourcePositionFromStack(Context cx, int[] linep) {
         CallFrame frame = (CallFrame) cx.lastInterpreterFrame;
         InterpreterData idata = frame.idata;
         JSDescriptor desc = frame.fnOrScript.getDescriptor();
-        if (frame.pcSourceLineStart >= 0) {
-            linep[0] = getIndex(idata.itsICode, frame.pcSourceLineStart);
-        } else {
-            linep[0] = 0;
-        }
+        linep[0] = Math.max(0, getSourceLine(idata, frame.pcSourceLineStart));
         return desc.getSourceName();
     }
 
@@ -1084,10 +1090,11 @@ public final class Interpreter extends Icode implements Evaluator {
                 sb.append('(');
                 sb.append(desc.getSourceName());
                 int pc = calleeFrame == null ? ex.interpreterLineData : calleeFrame.parentPC;
-                if (pc >= 0) {
+                int lineNumber = getSourceLine(idata, pc);
+                if (lineNumber >= 0) {
                     // Include line info only if available
                     sb.append(':');
-                    sb.append(getIndex(idata.itsICode, pc));
+                    sb.append(lineNumber);
                 }
                 sb.append(')');
                 calleeFrame = callerFrame;
@@ -1133,11 +1140,8 @@ public final class Interpreter extends Icode implements Evaluator {
                 JSDescriptor desc = callerFrame.fnOrScript.getDescriptor();
                 String fileName = desc.getSourceName();
                 String functionName = null;
-                int lineNumber = -1;
                 int pc = calleeFrame == null ? ex.interpreterLineData : calleeFrame.parentPC;
-                if (pc >= 0) {
-                    lineNumber = getIndex(idata.itsICode, pc);
-                }
+                int lineNumber = getSourceLine(idata, pc);
                 if (desc.getName() != null && desc.getName().length() != 0) {
                     functionName = desc.getName();
                 }
