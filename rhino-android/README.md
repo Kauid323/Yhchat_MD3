@@ -49,6 +49,24 @@ It is an unmerged upstream snapshot, not the released Rhino 1.9.2 artifact.
    throwing during stack formatting. These changes were reviewed statically;
    Java/Gradle and runtime regression tests were not run locally.
 
+7. `Parser`: recognize single-binding async arrows (`async i => ...`) at the
+   assignment-expression boundary and enter the existing async function scope
+   before parsing the body. Preserve the `async` identifier and its source position
+   across scanner lookahead, including ordinary calls, properties, labels and
+   synchronous `async => async`. The arrow's source range includes its async prefix.
+   Enforce both no-LineTerminator boundaries, including multiline comments and
+   recorded comments; a newline after `async` can still separate ordinary statements
+   by ASI. Parenthesized async arrows cannot cross a newline after `async`, and
+   constructor calls, optional calls, parenthesized callees and escaped spellings
+   of the contextual async keyword are not reinterpreted as async arrow heads.
+   A simple async-arrow parameter named `await` is rejected. Contextual `let` and
+   `yield` bindings retain strict-mode/enclosing-generator restrictions.
+   Reference: Chromium's [V8 parser-base.h](https://raw.githubusercontent.com/v8/v8/main/src/parsing/parser-base.h),
+   `ParsePrimaryExpression` and `ParseLeftHandSideContinuation` (source inspected
+   2026-12-08). This is a static source review, not a Rhino execution result or a
+   claim of full ECMAScript/async-parameter conformance. No Java/Gradle execution
+   or local regression-test files were added for this patch.
+
 ## Android embedding
 
 The app explicitly selects interpreter mode and the ES6 language setting. Its

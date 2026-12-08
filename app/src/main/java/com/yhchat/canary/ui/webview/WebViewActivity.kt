@@ -140,15 +140,25 @@ class WebViewActivity : BaseActivity() {
             context.startActivity(intent)
         }
 
-        /** Explicit opt-in: ordinary URLs and HTML keep using the platform WebView. */
-        fun startHtmlRendererTest(context: Context, input: String) {
-            val source = input.trim()
+        /** Explicit entry points: input type is selected by the user, never inferred. */
+        fun startHtmlRendererTestUrl(context: Context, address: String) {
+            val source = address.trim()
+            require(isNativeTestHttpUrl(source)) { "请输入完整的 HTTP(S) 网址" }
+            startHtmlRendererTest(context, source, isUrl = true)
+        }
+
+        fun startHtmlRendererTestHtml(context: Context, html: String) {
+            startHtmlRendererTest(context, html, isUrl = false)
+        }
+
+        private fun startHtmlRendererTest(context: Context, source: String, isUrl: Boolean) {
             val sourceBytes = source.toByteArray(Charsets.UTF_8)
-            require(source.isNotEmpty() && sourceBytes.size <= 1_048_576) { "HTML input is empty or too large" }
+            require(source.isNotBlank() && sourceBytes.size <= 1_048_576) { "输入不能为空，且不能超过 1 MiB" }
             val testIntent = Intent(context, WebViewActivity::class.java).apply {
                 putExtra(EXTRA_NATIVE_HTML_TEST, true)
+                putExtra(EXTRA_NATIVE_HTML_TEST_IS_URL, isUrl)
                 putExtra(EXTRA_TITLE, "HTML渲染器测试")
-                if (source.startsWith("https://", true) || source.startsWith("http://", true)) {
+                if (isUrl) {
                     putExtra(EXTRA_URL, source)
                 } else {
                     // Keep potentially large pasted HTML out of the Binder transaction.
@@ -160,6 +170,8 @@ class WebViewActivity : BaseActivity() {
             }
             context.startActivity(testIntent)
         }
+
+        private const val EXTRA_NATIVE_HTML_TEST_IS_URL = "extra_native_html_test_is_url"
 
         private const val EXTRA_HTML_TEST_FILE = "extra_html_test_file"
 
@@ -214,6 +226,7 @@ class WebViewActivity : BaseActivity() {
                 if (nativeHtmlTest) {
                     HtmlRendererTestScreen(
                         initialInput = nativeTestInput,
+                        initialInputIsUrl = intent.getBooleanExtra(EXTRA_NATIVE_HTML_TEST_IS_URL, htmlTestFile == null),
                         onBack = { finish() }
                     )
                 } else {

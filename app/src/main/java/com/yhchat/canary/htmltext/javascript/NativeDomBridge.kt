@@ -14,6 +14,20 @@ import org.jsoup.nodes.TextNode
 import java.util.IdentityHashMap
 import java.util.UUID
 
+data class JavaScriptScrollRequest(
+    val x: Double? = null,
+    val y: Double? = null,
+    val nodeToken: String? = null,
+    val behavior: String = "auto",
+    val block: String = "start",
+    val inline: String = "nearest"
+)
+
+data class JavaScriptUiActions(
+    val scrollRequest: JavaScriptScrollRequest? = null,
+    val externalOpenUrl: String? = null
+)
+
 /** Only JSON strings cross the boundary. No jsoup, Kotlin or Java object is visible to JavaScript. */
 internal class NativeDomBridge(
     private val document: Document,
@@ -27,6 +41,13 @@ internal class NativeDomBridge(
     private val ids = IdentityHashMap<Node, String>().apply { put(document, "0") }
     private val clickable = mutableSetOf<String>()
     private val events = mutableMapOf<String, String>()
+    private val layoutTokens = mutableMapOf<String, String>()
+    private val layoutBounds = mutableMapOf<String, List<Double>>()
+    private var layoutGeneration = 0L
+    private var publishedLayoutGeneration = -1L
+    private var scrollNodeId: String? = null
+    private var scrollRequest: JavaScriptScrollRequest? = null
+    private var externalOpenUrl: String? = null
     private val nonce = UUID.randomUUID().toString()
     private var nextId = 1
     private var createdNodes = countNodes(document)
@@ -48,6 +69,63 @@ internal class NativeDomBridge(
 
     fun eventNodeId(eventId: String): String? = events[eventId]
 
+    fun drainUiActions(): JavaScriptUiActions {
+        val pendingNode = scrollNodeId
+        val scroll = if (pendingNode == null) scrollRequest else {
+            // Resolve after snapshot publication, including later mutations in the same task.
+            layoutTokens.entries.firstOrNull { it.value == pendingNode }?.key?.let { token ->
+                scrollRequest?.copy(nodeToken = token)
+            }
+        }
+        val actions = JavaScriptUiActions(scroll, externalOpenUrl)
+        scrollRequest = null
+        scrollNodeId = null
+        externalOpenUrl = null
+        return actions
+    }
+
+    /** UI-provided document coordinates in CSS pixels; tokens originate only in our snapshot. */
+    fun updateLayout(bounds: Map<String, List<Double>>) {
+        // Each UI report is a complete measured set; hidden/disappeared boxes must not
+        // inherit a rectangle from an earlier frame merely because the DOM stays attached.
+        if (publishedLayoutGeneration != layoutGeneration) return
+        // A delayed report from an older snapshot must not erase a newer measured set.
+        if (bounds.isNotEmpty() && bounds.keys.none { it in layoutTokens }) return
+        layoutBounds.clear()
+        for ((token, rect) in bounds) {
+            val nodeId = layoutTokens[token] ?: continue
+            val node = nodes[nodeId] ?: continue
+            if (rect.size != 4 || rect.any { !it.isFinite() } || rect[2] < 0.0 || rect[3] < 0.0) continue
+            if (isConnected(node)) layoutBounds[nodeId] = rect.toList()
+        }
+    }
+
+    private fun isConnected(node: Node): Boolean {
+        var root = node
+        while (root.parentNode() != null) root = root.parentNode()!!
+        return root === document
+    }
+
+    private data class MutationState(
+        val parent: Node?,
+        val children: List<Node>,
+        val attributes: Map<String, String>,
+        val characterData: String?,
+        val documentTitle: String?
+    )
+
+    private fun mutationState(node: Node) = MutationState(
+        node.parentNode(), node.childNodes().toList(),
+        (node as? Element)?.attributes()?.associate { it.key to it.value }.orEmpty(),
+        when (node) {
+            is TextNode -> node.wholeText
+            is DataNode -> node.wholeData
+            is Comment -> node.data
+            else -> null
+        },
+        (node as? Document)?.title()
+    )
+
     fun command(operation: String, encoded: String): String {
         checkpoint()
         require(encoded.length <= MAX_WRITE_CHARS) { "DOM arguments exceed limit" }
@@ -58,8 +136,47 @@ internal class NativeDomBridge(
         fun node(index: Int): Node = nodes[str(index)] ?: throw IllegalArgumentException("Unknown DOM node")
         fun element(index: Int): Element = node(index) as? Element
             ?: throw IllegalArgumentException("Expected element")
-        val value: Any? = when (operation) {
+        val mutationTarget = when {
+            operation == "write" -> document.body()
+            operation in setOf("set", "insert", "remove") -> node(0)
+            operation == "attribute" && str(2) in setOf("set", "remove") -> node(0)
+            operation == "class" && str(1) != "contains" -> node(0)
+            operation == "style" && str(1) !in setOf("get", "all") -> node(0)
+            else -> null
+        }
+        val beforeMutation = mutationTarget?.let(::mutationState)
+        val wasConnected = mutationTarget?.let(::isConnected) == true ||
+            (operation == "insert" && isConnected(node(1)))
+        val value: Any? = try { when (operation) {
             "get" -> get(node(0), str(1))
+            "geometry" -> {
+                val target = node(0)
+                if (!isConnected(target)) listOf(0.0, 0.0, 0.0, 0.0)
+                else layoutBounds[str(0)] ?: throw IllegalStateException("Layout measurement is not available for this element")
+            }
+            "scrollTo" -> {
+                val x = str(0).toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0
+                val y = str(1).toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0
+                require(str(2) in setOf("auto", "instant", "smooth")) { "Invalid scroll behavior" }
+                scrollNodeId = null
+                scrollRequest = JavaScriptScrollRequest(x = x, y = y, behavior = str(2))
+                null
+            }
+            "scrollIntoView" -> {
+                val target = element(0)
+                require(str(1) in setOf("start", "center", "end", "nearest") && str(2) in setOf("start", "center", "end", "nearest")) { "Invalid scroll alignment" }
+                require(str(3) in setOf("auto", "instant", "smooth")) { "Invalid scroll behavior" }
+                if (isConnected(target)) {
+                    scrollNodeId = id(target)
+                    scrollRequest = JavaScriptScrollRequest(block = str(1), inline = str(2), behavior = str(3))
+                }
+                null
+            }
+            "open" -> {
+                externalOpenUrl = safeHttpUrl(str(0), document.baseUri())
+                    ?: throw IllegalArgumentException("window.open supports only HTTP(S) URLs")
+                null
+            }
             "set" -> {
                 val target = node(0)
                 val property = str(1)
@@ -68,7 +185,11 @@ internal class NativeDomBridge(
                 when (property) {
                     "textContent", "innerText" -> when (target) {
                         is Document -> Unit
-                        is Element -> { reserveNodes(1); target.empty().appendChild(TextNode(text)) }
+                        is Element -> {
+                            if (text.isNotEmpty()) reserveNodes(1)
+                            target.empty()
+                            if (text.isNotEmpty()) target.appendChild(TextNode(text))
+                        }
                         is TextNode -> target.text(text)
                         is DataNode -> target.setWholeData(text)
                         is Comment -> target.setData(text)
@@ -234,6 +355,14 @@ internal class NativeDomBridge(
                 null
             }
             else -> throw IllegalArgumentException("Unsupported DOM operation")
+        } } finally {
+            // Invalidate only an actual connected-tree change, including partial mutations
+            // before a host exception. Repeated same-value setAttribute/style calls stay stable.
+            if (mutationTarget != null && (wasConnected || isConnected(mutationTarget)) &&
+                beforeMutation != mutationState(mutationTarget)) {
+                layoutGeneration++
+                layoutBounds.clear()
+            }
         }
         checkpoint()
         val result = gson.toJson(value)
@@ -245,11 +374,7 @@ internal class NativeDomBridge(
         val el = node as? Element
         return when (property) {
             "nodeType" -> when (node) { is Document -> 9; is TextNode, is DataNode -> 3; is Element -> 1; else -> 8 }
-            "isConnected" -> {
-                var root = node
-                while (root.parentNode() != null) root = root.parentNode()!!
-                root === document
-            }
+            "isConnected" -> isConnected(node)
             "nodeName", "tagName" -> if (node is Document) "#document" else if (el != null) el.tagName().uppercase() else "#text"
             "textContent" -> textContent(node)
             "nodeValue", "data" -> when (node) {
@@ -333,7 +458,8 @@ internal class NativeDomBridge(
 
     private fun query(element: Element, selector: String): List<Element> {
         validateSelector(selector)
-        return element.select(selector).take(MAX_NODES)
+        // jsoup select() includes its receiver; DOM querySelector(All) searches descendants.
+        return element.select(selector).filter { it !== element }.take(MAX_NODES)
     }
 
     private fun id(node: Node): String = ids[node] ?: run {
@@ -369,7 +495,8 @@ internal class NativeDomBridge(
     }
 
     fun snapshot(): String {
-        events.clear()
+        val nextEvents = mutableMapOf<String, String>()
+        val nextLayoutTokens = mutableMapOf<String, String>()
         if (countNodes(document) > MAX_NODES) {
             diagnostic("DOM 节点超过执行限额，已停止生成快照")
             throw IllegalStateException("DOM node limit")
@@ -386,12 +513,19 @@ internal class NativeDomBridge(
                 is Comment -> node.data.length.toLong() * 6
                 else -> 32L
             }
-            if (node is Element) node.attributes().forEach { size += it.key.length + it.value.length.toLong() * 6 }
+            if (node is Element) {
+                node.attributes().forEach { size += it.key.length + it.value.length.toLong() * 6 }
+                // The snapshot writes STYLE as raw text and empties SCRIPT. Counting either
+                // as escaped text rejects legitimate large SSR stylesheets (e.g. the post page).
+                if (node.normalName() == "style") size += textContent(node).orEmpty().length
+            }
             if (size > MAX_SNAPSHOT_CHARS) {
                 diagnostic("DOM 输出超过 1 MiB 限额")
                 throw IllegalStateException("DOM output limit")
             }
-            node.childNodes().forEach(stack::add)
+            if (node !is Element || node.normalName() !in setOf("style", "script")) {
+                node.childNodes().forEach(stack::add)
+            }
         }
         val clone = document.clone()
         val originals = document.getAllElements()
@@ -405,6 +539,14 @@ internal class NativeDomBridge(
                 copy.empty().appendChild(DataNode(textContent(original).orEmpty()))
             }
             copy.removeAttr("data-native-event-href")
+            // Strip authored markers before issuing an opaque token for a measured native box.
+            copy.removeAttr("data-native-html-node")
+            if (original !is Document && original.normalName() !in setOf("head", "script", "style", "meta", "link", "title", "template")) {
+                val nodeId = id(original)
+                val token = "$nonce-$layoutGeneration-$nodeId"
+                nextLayoutTokens[token] = nodeId
+                copy.attr("data-native-html-node", token)
+            }
             val nodeId = ids[original]
             val hasHandler = nodeId in clickable || original.hasAttr("onclick")
             val inheritedHandler = delegated || original.parents().any {
@@ -413,7 +555,7 @@ internal class NativeDomBridge(
             val needsDispatch = hasHandler || (inheritedHandler && original.normalName() in setOf("a", "button", "input"))
             if (needsDispatch && original !is Document && original.normalName() !in setOf("html", "head", "script", "style")) {
                 val eventId = "$nonce-${id(original)}"
-                events[eventId] = id(original)
+                nextEvents[eventId] = id(original)
                 copy.attr("data-native-event-href", "native-html-js:$eventId")
             }
             copy.attributes().asList().filter { it.key.startsWith("on", true) }.forEach { copy.removeAttr(it.key) }
@@ -426,9 +568,15 @@ internal class NativeDomBridge(
         val html = clone.outerHtml()
         if (html.length > MAX_SNAPSHOT_CHARS) {
             diagnostic("DOM 输出超过 1 MiB 限额")
-            events.clear()
             throw IllegalStateException("DOM output limit")
         }
+        // Publish atomically only after serialization and every bound check succeeds.
+        events.clear()
+        events.putAll(nextEvents)
+        layoutTokens.clear()
+        layoutTokens.putAll(nextLayoutTokens)
+        publishedLayoutGeneration = layoutGeneration
+        layoutBounds.keys.retainAll(layoutTokens.values.toSet())
         return html
     }
 

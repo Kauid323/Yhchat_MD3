@@ -400,7 +400,9 @@ fun HtmlSettingsScreen(
 internal fun HtmlRendererTestSettingItem(modifier: Modifier = Modifier) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var showDialog by remember { mutableStateOf(false) }
-    var input by remember { mutableStateOf("") }
+    var urlInput by remember { mutableStateOf("") }
+    var htmlInput by remember { mutableStateOf("") }
+    var inputIsUrl by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     Column(modifier = modifier) {
         SettingsItemCell(
@@ -422,43 +424,65 @@ internal fun HtmlRendererTestSettingItem(modifier: Modifier = Modifier) {
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    androidx.compose.foundation.layout.Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        androidx.compose.material3.FilterChip(
+                            selected = inputIsUrl,
+                            onClick = { inputIsUrl = true; error = null },
+                            label = { Text("输入网址") }
+                        )
+                        androidx.compose.material3.FilterChip(
+                            selected = !inputIsUrl,
+                            onClick = { inputIsUrl = false; error = null },
+                            label = { Text("输入 HTML 文本") }
+                        )
+                    }
                     Text(
-                        "输入 HTTP(S) 网页地址或粘贴 HTML 源码。网页会先获取源码，再使用原生 HTML 渲染器显示。",
+                        if (inputIsUrl) "按完整 HTTP(S) 地址加载网页，服务器跳转会记录在页面日志中。"
+                        else "直接渲染粘贴的 HTML 文本。",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     OutlinedTextField(
-                        value = input,
+                        value = if (inputIsUrl) urlInput else htmlInput,
                         onValueChange = {
                             if (it.length <= HtmlRendererTestMaxInputLength) {
-                                input = it
+                                if (inputIsUrl) urlInput = it else htmlInput = it
                                 error = null
                             } else {
                                 error = "输入最多支持 128,000 个字符"
                             }
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("网页链接或 HTML") },
-                        minLines = 3,
-                        maxLines = 8,
+                        label = { Text(if (inputIsUrl) "网址" else "HTML 文本") },
+                        singleLine = inputIsUrl,
+                        minLines = if (inputIsUrl) 1 else 3,
+                        maxLines = if (inputIsUrl) 1 else 8,
                         isError = error != null,
-                        supportingText = { Text(error ?: "支持最多 128,000 个字符") }
+                        supportingText = { Text(error ?: if (inputIsUrl) "包含完整路径，例如 https://yhchat.com/c/p/10778" else "支持最多 128,000 个字符") }
                     )
-                    TextButton(onClick = {
-                        input = HtmlRendererTestExampleUrl
+                    if (inputIsUrl) TextButton(onClick = {
+                        urlInput = HtmlRendererTestExampleUrl
                         error = null
                     }) { Text("填入测试链接：战双帕弥什 Wiki") }
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val value = input.trim()
+                    val value = if (inputIsUrl) urlInput.trim() else htmlInput
                     when {
-                        value.isEmpty() -> error = "请输入网页链接或 HTML"
+                        value.isBlank() -> error = if (inputIsUrl) "请输入网址" else "请输入 HTML 文本"
                         value.length > HtmlRendererTestMaxInputLength -> error = "输入最多支持 128,000 个字符"
                         else -> {
                             try {
-                                com.yhchat.canary.ui.webview.WebViewActivity.startHtmlRendererTest(context, value)
+                                if (inputIsUrl) {
+                                    com.yhchat.canary.ui.webview.WebViewActivity.startHtmlRendererTestUrl(context, value)
+                                } else {
+                                    com.yhchat.canary.ui.webview.WebViewActivity.startHtmlRendererTestHtml(context, value)
+                                }
                                 showDialog = false
+                            } catch (failure: IllegalArgumentException) {
+                                error = failure.message ?: "输入格式不正确"
                             } catch (_: Exception) {
                                 error = "无法打开 HTML 渲染器测试，请重试"
                             }

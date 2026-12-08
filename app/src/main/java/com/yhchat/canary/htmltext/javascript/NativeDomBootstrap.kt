@@ -74,8 +74,28 @@ internal val NATIVE_DOM_BOOTSTRAP = """
   function callbackError(api, callback, args, error) {
     diagnostic('callback-error',api + ' callback=' + preview(callback),args,error);
   }
-  var observers = [], deliveryPending = false;
+  var observers = [], activeObservers = [], nextObserverPriority = 0, deliveryPending = false;
   var enqueueMicrotask = typeof queueMicrotask === 'function' ? queueMicrotask : function(fn) { Promise.resolve().then(fn); };
+  // Blink snapshots only active observers, then delivers in construction order. An observer
+  // first activated by a callback belongs to the next microtask, after already queued jobs.
+  function activateObserver(observer) {
+    if (activeObservers.indexOf(observer)<0) activeObservers.push(observer);
+    if (deliveryPending) return;
+    deliveryPending=true;
+    enqueueMicrotask(function() {
+      deliveryPending=false;
+      var batch=activeObservers; activeObservers=[];
+      batch.sort(function(a,b) { return a.priority-b.priority; });
+      batch.forEach(function(item) {
+        var records=item.takeRecords();
+        item.transient=[];
+        if (!records.length) return;
+        var callback;
+        try { callback=item.callback; invokeFunction(callback,item,[records,item]); }
+        catch(error) { callbackError('MutationObserver',callback,[records,item],error); }
+      });
+    });
+  }
   function ancestry(id) {
     var result = [], current = id;
     while (current !== null && current !== undefined && result.length < 128) {
@@ -94,6 +114,7 @@ internal val NATIVE_DOM_BOOTSTRAP = """
         if (options.subtree && type==='childList' && fields.removedNodes) fields.removedNodes.forEach(function(id) {
           if (observer.transient.length>=2048) throw new RangeError('MutationObserver detached subtree limit');
           observer.transient.push({id:String(id),registration:registration});
+          activateObserver(observer);
         });
         if (!options[type]) return;
         if (type === 'attributes' && options.attributeFilter && options.attributeFilter.indexOf(fields.attributeName) < 0) return;
@@ -105,23 +126,8 @@ internal val NATIVE_DOM_BOOTSTRAP = """
       observer.records.push({type:type,target:wrap(target),addedNodes:list(fields.addedNodes || []),removedNodes:list(fields.removedNodes || []),
         previousSibling:wrap(fields.previousSibling),nextSibling:wrap(fields.nextSibling),attributeName:fields.attributeName || null,
         attributeNamespace:null,oldValue:oldValue ? fields.oldValue : null});
+      activateObserver(observer);
     });
-    if (!deliveryPending && observers.some(function(observer) { return observer.records.length || observer.transient.length; })) {
-      deliveryPending = true;
-      enqueueMicrotask(function() {
-        deliveryPending = false;
-        var batch = observers.slice();
-        batch.forEach(function(observer) {
-          var records=observer.takeRecords();
-          observer.transient=[];
-          if (records.length) {
-            var callback;
-            try { callback=observer.callback; invokeFunction(callback,observer,[records,observer]); }
-            catch(error) { callbackError('MutationObserver',callback,[records,observer],error); }
-          }
-        });
-      });
-    }
   }
   function call(op, args) {
     if (!observers.length || ['attribute','class','style','set','insert','remove','write'].indexOf(op)<0 ||
@@ -152,7 +158,10 @@ internal val NATIVE_DOM_BOOTSTRAP = """
     if (character) mutation('characterData', id, {oldValue:oldValue}, parents);
     if (children) {
       var after=rawCall('get',[id,'childNodes']);
-      mutation('childList', id, {removedNodes:op==='write' ? [] : before,addedNodes:op==='write' ? after.filter(function(child) { return before.indexOf(child)<0; }) : after,
+      var added=op==='write' ? after.filter(function(child) { return before.indexOf(child)<0; }) : after;
+      var removed=op==='write' ? [] : before;
+      // Replacing an already empty container with empty text produces no child-list record.
+      if (added.length || removed.length) mutation('childList', id, {removedNodes:removed,addedNodes:added,
         previousSibling:op==='write' && before.length ? before[before.length-1] : null}, parents);
     }
     if (moving && oldParent !== null) mutation('childList', String(oldParent), {removedNodes:[child],previousSibling:previous,nextSibling:next}, oldAncestors);
@@ -163,6 +172,7 @@ internal val NATIVE_DOM_BOOTSTRAP = """
     if (typeof callback !== 'function') throw new TypeError('MutationObserver callback must be a function');
     if (observers.length >= 64) throw new RangeError('MutationObserver limit');
     this.callback=callback; this.registrations=[]; this.records=[]; this.transient=[];
+    Object.defineProperty(this,'priority',{value:nextObserverPriority++});
   }
   MutationObserver.prototype.observe = function(target, options) {
     var id=keyOf(target), source=options || {}, normalized={childList:!!source.childList,subtree:!!source.subtree,
@@ -173,6 +183,7 @@ internal val NATIVE_DOM_BOOTSTRAP = """
         (!normalized.characterData && normalized.characterDataOldValue) ||
         !(normalized.childList || normalized.attributes || normalized.characterData)) throw new TypeError('Invalid MutationObserver options');
     if (source.attributeFilter !== undefined) normalized.attributeFilter=Array.from(source.attributeFilter, String);
+    this.transient=this.transient.filter(function(item) { return item.registration.id !== id; });
     this.registrations=this.registrations.filter(function(item) { return item.id !== id; });
     if (this.registrations.length >= 128) throw new RangeError('MutationObserver target limit');
     this.registrations.push({id:id,options:normalized});
@@ -201,7 +212,7 @@ internal val NATIVE_DOM_BOOTSTRAP = """
   function add(id, type, fn, options) {
     if (typeof fn !== 'function' && !(fn && typeof fn.handleEvent === 'function')) return;
     type = String(type);
-    if (type !== 'click' && type !== 'DOMContentLoaded' && type !== 'load') {
+    if (type !== 'click' && type !== 'DOMContentLoaded' && type !== 'load' && type !== 'scroll') {
       diagnostic('unsupported',eventApi(id,'addEventListener'),[type,fn,options]);
       return;
     }
@@ -228,7 +239,7 @@ internal val NATIVE_DOM_BOOTSTRAP = """
   function eventMethods(target, id) {
     target.addEventListener = function(type, fn, options) { add(id, type, fn, options); };
     target.removeEventListener = function(type, fn, options) { remove(id, type, fn, options); };
-    propertyHandler(target, id, 'click'); propertyHandler(target, id, 'load');
+    propertyHandler(target, id, 'click'); propertyHandler(target, id, 'load'); propertyHandler(target, id, 'scroll');
   }
   function makeStyle(id) {
     var style = Object.create(null);
@@ -297,6 +308,10 @@ internal val NATIVE_DOM_BOOTSTRAP = """
     Object.defineProperty(node, 'classList', {value:makeClasses(id)});
     Object.defineProperty(node, 'dataset', {value:makeDataset(id)});
     define(node,'ownerDocument',function() { return id === '0' ? null : document; });
+    define(node,'offsetTop',function() {
+      diagnostic('unsupported','Element.offsetTop',[id]);
+      throw new TypeError('offsetTop requires native offset-parent layout measurements');
+    });
     eventMethods(node, id);
     return node;
   }
@@ -315,7 +330,12 @@ internal val NATIVE_DOM_BOOTSTRAP = """
     if (child.parentNode !== this) throw new Error('Not a child');
     call('remove',[keyOf(child)]); return child;
   };
-  nodePrototype.replaceChild = function(child,old) { this.insertBefore(child,old); return this.removeChild(old); };
+  nodePrototype.replaceChild = function(child,old) {
+    keyOf(child); keyOf(old);
+    if (old.parentNode !== this) throw new Error('Not a child');
+    if (child === old) return old;
+    this.insertBefore(child,old); return this.removeChild(old);
+  };
   nodePrototype.remove = function() { call('remove',[keyOf(this)]); };
   nodePrototype.cloneNode = function(deep) { return wrap(call('clone',[keyOf(this),String(!!deep)])); };
   nodePrototype.append = function() {
@@ -336,6 +356,33 @@ internal val NATIVE_DOM_BOOTSTRAP = """
   };
   nodePrototype.contains = function(other) { return !!other && ancestry(keyOf(other)).indexOf(keyOf(this))>=0; };
   nodePrototype.matches = function(selector) { return call('matches',[keyOf(this),String(selector)]); };
+  nodePrototype.closest = function(selector) {
+    selector=String(selector);
+    // Match the receiver first, including detached elements, as SelectorQuery::Closest does.
+    for (var element=this; element; element=element.parentElement) {
+      if (element.matches(selector)) return element;
+    }
+    return null;
+  };
+  var viewportWidth=0, viewportHeight=0, viewportX=0, viewportY=0;
+  nodePrototype.getBoundingClientRect = function() {
+    var bounds=call('geometry',[keyOf(this)]);
+    var left=bounds[0]-viewportX, top=bounds[1]-viewportY, width=bounds[2], height=bounds[3];
+    // A disconnected element has no layout box, regardless of the document's scroll.
+    if (!this.isConnected) left=top=0;
+    return {x:left,y:top,left:left,top:top,width:width,height:height,right:left+width,bottom:top+height,
+      toJSON:function() { return {x:left,y:top,left:left,top:top,width:width,height:height,right:left+width,bottom:top+height}; }};
+  };
+  nodePrototype.scrollIntoView = function(options) {
+    var block='start', inline='nearest', behavior='auto';
+    if (options === false) block='end';
+    else if (options && typeof options === 'object') {
+      if (options.block !== undefined) block=String(options.block);
+      if (options.inline !== undefined) inline=String(options.inline);
+      if (options.behavior !== undefined) behavior=String(options.behavior);
+    }
+    call('scrollIntoView',[keyOf(this),block,inline,behavior]);
+  };
   nodePrototype.click = function() { click(keyOf(this)); };
   var document = wrap('0');
   document.getElementById = function(id) { return wrap(call('byId',[String(id)])); };
@@ -406,7 +453,30 @@ internal val NATIVE_DOM_BOOTSTRAP = """
   if (typeof window.queueMicrotask !== 'function') Object.defineProperty(window,'queueMicrotask',{value:enqueueMicrotask});
   Object.defineProperty(window,'MutationObserver',{value:MutationObserver});
   Object.defineProperty(window,'document',{value:document});
+  define(window,'innerWidth',function() { return viewportWidth; });
+  define(window,'innerHeight',function() { return viewportHeight; });
+  define(window,'scrollX',function() { return viewportX; });
+  define(window,'scrollY',function() { return viewportY; });
+  define(window,'pageXOffset',function() { return viewportX; });
+  define(window,'pageYOffset',function() { return viewportY; });
   eventMethods(window,'window');
+  function scrollTo(x,y) {
+    var behavior='auto';
+    if (x === undefined || x === null || typeof x === 'object') {
+      var options=x || {};
+      x=options.left === undefined ? viewportX : Number(options.left);
+      y=options.top === undefined ? viewportY : Number(options.top);
+      if (options.behavior !== undefined) behavior=String(options.behavior);
+    } else { x=Number(x); y=Number(y); }
+    call('scrollTo',[isFinite(x) ? x : 0,isFinite(y) ? y : 0,behavior]);
+  }
+  Object.defineProperty(window,'scrollTo',{value:scrollTo});
+  Object.defineProperty(window,'scroll',{value:scrollTo});
+  Object.defineProperty(window,'open',{value:function(url,target) {
+    call('open',[url === undefined ? '' : String(url),target === undefined ? '_blank' : String(target)]);
+    // Navigation is delegated to native UI; there is no scriptable child browsing context.
+    return null;
+  }});
   var console={};
   ['log','info','debug','warn','error'].forEach(function(level) {
     console[level]=function() { diagnostic('console','console.'+level,arguments); };
@@ -417,6 +487,19 @@ internal val NATIVE_DOM_BOOTSTRAP = """
   Object.defineProperty(window,'alert',{value:function(){diagnostic('unsupported','window.alert',arguments);}});
   return {
     click:click,
+    viewport:function(width,height,x,y) {
+      width=Number(width); height=Number(height); x=Number(x); y=Number(y);
+      if (!isFinite(width) || !isFinite(height) || !isFinite(x) || !isFinite(y) || width<0 || height<0) throw new TypeError('Invalid viewport measurements');
+      var scrolled=x!==viewportX || y!==viewportY;
+      viewportWidth=width; viewportHeight=height; viewportX=x; viewportY=y;
+      if (!scrolled) return;
+      // CSSOM View queues a noncancelable document scroll event, which bubbles to Window.
+      var event=makeEvent('scroll',document); event.bubbles=true;
+      fire('window','scroll',event,true,1);
+      if (!event.__stopped) { fire('0','scroll',event,true,2); if (!event.__immediate) fire('0','scroll',event,false,2); }
+      if (!event.__stopped) fire('window','scroll',event,false,3);
+      event.currentTarget=null; event.eventPhase=0;
+    },
     rejection:function(reason) { diagnostic('promise-rejection','Promise rejection',[reason],reason); },
     ready:function(type) {
       var event=makeEvent(type,document);

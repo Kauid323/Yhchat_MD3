@@ -1,6 +1,16 @@
 package com.yhchat.canary.htmltext.javascript
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -38,14 +48,18 @@ import java.util.concurrent.atomic.AtomicBoolean
 data class JavaScriptRenderResult(
     val html: String,
     val diagnostics: List<String>,
-    val navigationUrl: String? = null
+    val navigationUrl: String? = null,
+    val revision: Long = 0,
+    val scrollRequest: JavaScriptScrollRequest? = null,
+    val externalOpenUrl: String? = null
 )
 
 /**
  * Small classic-script runtime for native HTML rendering, not a browser or a JIT.
  *
- * Rhino runs in interpreted mode (-1), with no Java/Android objects, modules, network APIs,
- * timers or persistent storage exposed to scripts. Execution is serialized and cancellable.
+ * Rhino runs in interpreted mode (-1), with no Java/Android objects, modules or persistent
+ * storage exposed to scripts. Bounded Fetch/timers and UI-driven animation frames are provided.
+ * Execution is serialized and cancellable.
  * Instruction/deadline checks stop interpreted loops; this in-process runtime does not offer
  * an OS-enforced heap limit or preempt arbitrary native built-in operations.
  */
@@ -67,6 +81,26 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
     private var lastHtml = ""
     private var budget: ExecutionBudget? = null
     private val connections = java.util.concurrent.ConcurrentHashMap.newKeySet<HttpURLConnection>()
+    private val taskScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private sealed interface Task {
+        data class Fetch(val event: NativeFetch.Event) : Task
+        data class Timer(val id: Int) : Task
+    }
+    // Eight fetches can each queue headers+body; at most 32 timers can wait for delivery.
+    private val tasks = Channel<Task>(64)
+    private var fetch: NativeFetch? = null
+    private var asyncRuntime: Scriptable? = null
+    private val timers = java.util.concurrent.ConcurrentHashMap<Int, Job>()
+    private val clockOrigin = System.nanoTime()
+    private val mutableUpdates = MutableStateFlow<JavaScriptRenderResult?>(null)
+    val updates: StateFlow<JavaScriptRenderResult?> = mutableUpdates.asStateFlow()
+    private val actionQueue = Channel<JavaScriptUiActions>(32)
+    val uiActions: Flow<JavaScriptUiActions> = actionQueue.receiveAsFlow()
+    private val mutableFrameRequested = MutableStateFlow(false)
+    val animationFrameRequested: StateFlow<Boolean> = mutableFrameRequested.asStateFlow()
+    private var revision = 0L
+    private var lastFrameNanos = Long.MIN_VALUE
+    private var deliveredTasks = 0
 
     private val factory = object : ContextFactory() {
         override fun makeContext(): Context = super.makeContext().apply {
@@ -92,7 +126,7 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
         }
     }
 
-    suspend fun initialize(): JavaScriptRenderResult = withContext(Dispatchers.IO) {
+    suspend fun initialize(viewportWidth: Double = 0.0, viewportHeight: Double = 0.0): JavaScriptRenderResult = withContext(Dispatchers.IO) {
         mutex.withLock {
             currentCoroutineContext().ensureActive()
             if (closed.get()) return@withLock result("JavaScript 会话已关闭")
@@ -189,6 +223,10 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
                     scriptSources["native-dom"] = JavaScriptSource("native-dom", NATIVE_DOM_BOOTSTRAP)
                     runtime = cx.evaluateString(global, NATIVE_DOM_BOOTSTRAP, "native-dom", 1, null) as Scriptable
                     global.delete("__nativeDom")
+                    installAsyncRuntime(cx, global)
+                    if (viewportWidth > 0 && viewportHeight > 0) {
+                        invokeRuntime(cx, "viewport", viewportWidth, viewportHeight, 0.0, 0.0)
+                    }
                     runtimeReady = true
                 }
                 // Fetch every external classic script concurrently. Only this coroutine
@@ -287,9 +325,7 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: ExecutionLimit) {
-                scope = null
-                runtime = null
-                sessionContext = null
+                stopRuntime()
                 note("JavaScript 已达到时间、指令或操作限额，后续脚本已停止")
             } catch (failure: LinkageError) {
                 noteFailure("JavaScript 运行时加载失败，显示静态 HTML", failure, first = true)
@@ -304,9 +340,7 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
             currentCoroutineContext().ensureActive()
             if (!runtimeReady) {
                 lastHtml = staticHtml
-                scope = null
-                runtime = null
-                sessionContext = null
+                stopRuntime()
                 bridge = null
             } else if (!closed.get()) updateSnapshot(dom)
             result()
@@ -331,9 +365,7 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: ExecutionLimit) {
-                scope = null
-                runtime = null
-                sessionContext = null
+                stopRuntime()
                 note("点击脚本达到执行限额，已停止")
             } catch (failure: LinkageError) {
                 noteFailure("点击脚本运行时加载失败", failure, first = true)
@@ -344,20 +376,144 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
             }
             currentCoroutineContext().ensureActive()
             if (!closed.get()) updateSnapshot(dom)
-            result().copy(navigationUrl = navigationUrl)
+            result(navigationUrl = navigationUrl)
         }
+    }
+
+    /** Publishes actual native layout before firing viewport/scroll listeners in the same task. */
+    suspend fun updateViewport(width: Double, height: Double, scrollX: Double, scrollY: Double,
+                               bounds: Map<String, List<Double>>): JavaScriptRenderResult =
+        runAsyncTask("viewport") { cx ->
+            bridge?.updateLayout(bounds)
+            invokeRuntime(cx, "viewport", width, height, scrollX, scrollY)
+        }
+
+    /** UI calls this from its frame clock, only after measured layout is available. */
+    suspend fun dispatchAnimationFrame(frameTimeNanos: Long): JavaScriptRenderResult =
+        runAsyncTask("animation frame") { cx ->
+            if (mutableFrameRequested.value && frameTimeNanos > lastFrameNanos) {
+                lastFrameNanos = frameTimeNanos
+                invokeAsync(cx, "frame", ((frameTimeNanos - clockOrigin).coerceAtLeast(0) / 1_000_000.0))
+            }
+        }
+
+    private suspend fun runAsyncTask(label: String, action: (Context) -> Unit): JavaScriptRenderResult =
+        withContext(Dispatchers.Default) {
+            mutex.withLock {
+                currentCoroutineContext().ensureActive()
+                if (closed.get() || runtime == null) return@withLock result()
+                budget = ExecutionBudget(currentCoroutineContext()[Job], closed, System.nanoTime() + EVENT_TIMEOUT_NS)
+                try {
+                    if (++deliveredTasks > MAX_ASYNC_TASKS) throw ExecutionLimit()
+                    inContext { cx -> executeSafely(label) { action(cx) } }
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: ExecutionLimit) {
+                    stopRuntime()
+                    note("异步脚本达到执行限额，已停止")
+                } catch (failure: LinkageError) { noteFailure("$label 运行时加载失败", failure) }
+                catch (failure: Exception) { noteFailure("$label 执行失败", failure) }
+                finally { budget = null }
+                currentCoroutineContext().ensureActive()
+                if (!closed.get()) bridge?.let(::updateSnapshot)
+                result()
+            }
+        }
+
+    private fun installAsyncRuntime(cx: Context, global: TopLevel) {
+        val transport = NativeFetch(baseUrl) { event ->
+            if (!closed.get() && tasks.trySend(Task.Fetch(event)).isFailure) {
+                // The active-request/timer limits make overflow unreachable unless a future
+                // producer violates its quota. Never silently report a fabricated success.
+                note("异步事件队列超过限额，停止会话")
+                close()
+            }
+        }
+        fetch = transport
+        val host = object : BaseFunction(global) {
+            override fun call(cx: Context, scope: VarScope, thisObj: Any?, args: Array<out Any>): Any {
+                checkBudget()
+                return when (args.getOrNull(0) as? String) {
+                    "fetch" -> transport.start((args.getOrNull(1) as? CharSequence)?.toString()
+                        ?: throw IllegalArgumentException("Invalid fetch arguments"))
+                    "now" -> (System.nanoTime() - clockOrigin) / 1_000_000.0
+                    "frame" -> { mutableFrameRequested.value = args.getOrNull(1) == true; true }
+                    "timer" -> {
+                        val id = (args.getOrNull(1) as? Number)?.toInt()
+                            ?: throw IllegalArgumentException("Invalid timer id")
+                        val wait = (args.getOrNull(2) as? Number)?.toLong()?.coerceIn(4, 60_000) ?: 4L
+                        require(timers.size < 32) { "Timer limit exceeded" }
+                        timers[id] = taskScope.launch {
+                            delay(wait)
+                            if (tasks.trySend(Task.Timer(id)).isFailure && !closed.get()) {
+                                note("计时器队列超过限额，停止会话")
+                                close()
+                            }
+                        }
+                        true
+                    }
+                    "clearTimer" -> {
+                        val id = (args.getOrNull(1) as? Number)?.toInt()
+                        if (id != null) timers.remove(id)?.cancel()
+                        true
+                    }
+                    else -> throw IllegalArgumentException("Unknown asynchronous operation")
+                }
+            }
+        }.apply { parentScope = global; prototype = ScriptableObject.getFunctionPrototype(global) }
+        global.defineProperty("__nativeFetch", host, ScriptableObject.DONTENUM)
+        scriptSources["native-fetch"] = JavaScriptSource("native-fetch", NATIVE_FETCH_BOOTSTRAP)
+        try {
+            asyncRuntime = cx.evaluateString(global, NATIVE_FETCH_BOOTSTRAP, "native-fetch", 1, null) as Scriptable
+        } finally { global.delete("__nativeFetch") }
+        taskScope.launch {
+            for (task in tasks) {
+                runAsyncTask("异步回调") { taskContext ->
+                    when (task) {
+                        is Task.Fetch -> {
+                            if (task.event.terminal) transport.acknowledge(task.event.id)
+                            invokeAsync(taskContext, "complete", task.event.json)
+                        }
+                        is Task.Timer -> {
+                            if (timers.remove(task.id) != null) invokeAsync(taskContext, "timer", task.id)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun invokeAsync(cx: Context, name: String, vararg arguments: Any): Any? {
+        val target = asyncRuntime ?: return null
+        val function = ScriptableObject.getProperty(target, name) as? Function ?: return null
+        return function.call(cx, scope, target, arguments)
+    }
+
+    private fun stopRuntime() {
+        scope = null
+        runtime = null
+        asyncRuntime = null
+        sessionContext = null
+        fetch?.close()
+        timers.values.forEach { it.cancel() }
+        timers.clear()
+        mutableFrameRequested.value = false
     }
 
     /** May be called from any thread; the next interpreter/DOM check aborts running code. */
     override fun close() {
         closed.set(true)
+        fetch?.close()
+        taskScope.cancel()
+        tasks.close()
+        actionQueue.close()
+        mutableFrameRequested.value = false
         connections.forEach { it.disconnect() }
     }
 
-    private fun invokeRuntime(cx: Context, name: String, argument: String): Any? {
+    private fun invokeRuntime(cx: Context, name: String, vararg arguments: Any): Any? {
         val objectScope = runtime ?: return null
         val function = ScriptableObject.getProperty(objectScope, name) as? Function ?: return null
-        return function.call(cx, scope, objectScope, arrayOf(argument))
+        return function.call(cx, scope, objectScope, arguments)
     }
 
     private fun updateSnapshot(dom: NativeDomBridge) {
@@ -520,10 +676,16 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
     }
 
     @Synchronized
-    private fun result(extra: String? = null): JavaScriptRenderResult {
+    private fun result(extra: String? = null, navigationUrl: String? = null): JavaScriptRenderResult {
         if (extra != null) note(extra)
+        val actions = bridge?.drainUiActions()
+        if (actions != null && (actions.scrollRequest != null || actions.externalOpenUrl != null) &&
+            actionQueue.trySend(actions).isFailure && !closed.get()) {
+            note("原生界面操作队列超过限额，操作已丢弃")
+        }
         val overflow = if (omittedMessages > 0) listOf("日志限额：另有 $omittedMessages 条记录未展示") else emptyList()
-        return JavaScriptRenderResult(lastHtml, messages.toList() + overflow)
+        return JavaScriptRenderResult(lastHtml, messages.toList() + overflow, navigationUrl,
+            ++revision, actions?.scrollRequest, actions?.externalOpenUrl).also { mutableUpdates.value = it }
     }
 
     private class ExecutionBudget(
@@ -552,6 +714,7 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
         const val MAX_HTML_CHARS = 1024 * 1024
         const val MAX_SCRIPT_BYTES = 8 * 1024 * 1024
         const val SCRIPT_TIMEOUT_NS = 8_000_000_000L
+        const val MAX_ASYNC_TASKS = 16_384
         const val EVENT_TIMEOUT_NS = 1_500_000_000L
         val CLASSIC_SCRIPT_TYPES = setOf("", "text/javascript", "application/javascript", "text/ecmascript", "application/ecmascript")
         val JAVA_GLOBALS = listOf("Packages", "java", "javax", "org", "com", "edu", "net", "JavaAdapter", "JavaImporter", "getClass", "importClass", "importPackage")

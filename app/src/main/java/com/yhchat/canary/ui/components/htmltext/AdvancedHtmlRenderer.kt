@@ -62,6 +62,7 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -217,8 +218,10 @@ fun AdvancedHtmlRenderer(
     baseUrl: String? = null,
     parseLimits: HtmlParseLimits = HtmlParseLimits.Message,
     pageZoom: Float = 1f,
-    onStylesheetDiagnostics: ((List<String>) -> Unit)? = null
+    onStylesheetDiagnostics: ((List<String>) -> Unit)? = null,
+    onLayoutBounds: ((Map<String, List<Double>>) -> Unit)? = null
 ) {
+    val nativeLayout = rememberNativeHtmlLayout(onLayoutBounds)
     val reportStylesheets by rememberUpdatedState(onStylesheetDiagnostics)
     val stylesheetLoader = remember(baseUrl, parseLimits) { StylesheetLoader(parseLimits) }
     var stylesheetSources by remember(stylesheetLoader) { mutableStateOf<StylesheetRequest?>(null) }
@@ -248,7 +251,8 @@ fun AdvancedHtmlRenderer(
     val viewportWidthDp = LocalConfiguration.current.screenWidthDp.toFloat() / zoom
     val viewportHeightDp = LocalConfiguration.current.screenHeightDp.toFloat() / zoom
     val request = HtmlRenderRequest(html, externalStylesheets, darkTheme, viewportWidthDp, viewportHeightDp, parseLimits, baseUrl)
-    var prepared by remember(request) {
+    // Keep the previous layout while a DOM snapshot parses; collapsing it resets native scroll.
+    var prepared by remember(baseUrl, parseLimits) {
         val cached = HtmlRenderSourceCache.get(request)
         val firstBatch = (cached as? HtmlRenderSource.Tree)?.let {
             minOf(progressiveHtmlChildCount(it.root), HTML_RENDER_BATCH_SIZE)
@@ -257,7 +261,7 @@ fun AdvancedHtmlRenderer(
     }
     LaunchedEffect(request) {
         val cached = HtmlRenderSourceCache.get(request)
-        if (cached == null) prepared = null
+        val replacingLayout = prepared != null
         val source = withContext(Dispatchers.Default) {
             cached ?: HtmlRenderSourceCache.getOrPrepare(request) {
                 prepareHtmlRenderSource(
@@ -275,7 +279,7 @@ fun AdvancedHtmlRenderer(
             is HtmlRenderSource.PlainText -> prepared = PreparedHtmlRender(request, source)
             is HtmlRenderSource.Tree -> {
                 val childCount = progressiveHtmlChildCount(source.root)
-                val firstBatchSize = minOf(childCount, HTML_RENDER_BATCH_SIZE)
+                val firstBatchSize = if (replacingLayout) childCount else minOf(childCount, HTML_RENDER_BATCH_SIZE)
                 // Give the scroll frame that triggered parsing a chance to present before rendering the tree.
                 if (cached == null) withFrameNanos { }
                 prepared = PreparedHtmlRender(request, source, firstBatchSize)
@@ -288,7 +292,7 @@ fun AdvancedHtmlRenderer(
             }
         }
     }
-    val currentPrepared = prepared?.takeIf { it.request == request }
+    val currentPrepared = prepared
     val source = currentPrepared?.source
     if (source == null) {
         SelectionContainer(modifier) { Text("…", color = color, style = style) }
@@ -305,9 +309,12 @@ fun AdvancedHtmlRenderer(
                 fontWeight = style.fontWeight,
                 color = color.takeIf { it != Color.Unspecified } ?: MaterialTheme.colorScheme.onSurface
             )
-            androidx.compose.runtime.CompositionLocalProvider(LocalHtmlMediaBaseUrl provides (baseUrl ?: LocalHtmlMediaBaseUrl.current)) {
+            CompositionLocalProvider(
+                LocalHtmlMediaBaseUrl provides (baseUrl ?: LocalHtmlMediaBaseUrl.current),
+                LocalNativeHtmlLayout provides nativeLayout
+            ) {
                 SelectionContainer(modifier) {
-                    Column {
+                    Column(if (nativeLayout == null) Modifier else Modifier.onGloballyPositioned { nativeLayout.root = it }) {
                         RenderInlineFlow(
                             source.root.withProgressiveChildren(currentPrepared.visibleChildCount).children,
                             defaultText,
@@ -427,7 +434,7 @@ private fun HtmlFlexNode(
     }
     if (isRow && node.style.flexWrap?.equals("wrap", ignoreCase = true) == true) {
         FlowRow(
-            modifier = Modifier.htmlBoxModel(node.style, node.cssDeclarations)
+            modifier = Modifier.htmlBoxModel(node.style, node.cssDeclarations, nativeHtmlNodeModifier(node))
                 .then(if (node.style.width == null && node.style.widthPercent == null) fillWidth else Modifier),
             horizontalArrangement = horizontalArrangement,
             verticalArrangement = Arrangement.spacedBy(gap)
@@ -436,7 +443,7 @@ private fun HtmlFlexNode(
         }
     } else if (isRow) {
         Row(
-            modifier = Modifier.htmlBoxModel(node.style, node.cssDeclarations)
+            modifier = Modifier.htmlBoxModel(node.style, node.cssDeclarations, nativeHtmlNodeModifier(node))
                 .then(if (node.style.width == null && node.style.widthPercent == null) fillWidth else Modifier),
             horizontalArrangement = horizontalArrangement,
             verticalAlignment = verticalAlignment
@@ -453,7 +460,7 @@ private fun HtmlFlexNode(
         }
     } else {
         Column(
-            modifier = Modifier.htmlBoxModel(node.style, node.cssDeclarations)
+            modifier = Modifier.htmlBoxModel(node.style, node.cssDeclarations, nativeHtmlNodeModifier(node))
                 .then(if (node.style.width == null && node.style.widthPercent == null) fillWidth else Modifier),
             verticalArrangement = when (node.style.justifyContent?.lowercase()) {
                 "center" -> Arrangement.spacedBy(gap, Alignment.CenterVertically)
@@ -687,14 +694,14 @@ private fun HtmlGenericNode(
     }
     val fillWidth = htmlFillWidth()
     if (hasHtmlTypographyColumns(css)) {
-        HtmlTypographyColumns(css, fillWidth.htmlBoxModel(effectiveStyle, css),
+        HtmlTypographyColumns(css, fillWidth.htmlBoxModel(effectiveStyle, css, nativeHtmlNodeModifier(node)),
             merged.color ?: MaterialTheme.colorScheme.onSurface, htmlFlexItems(node.children, merged.whiteSpace)) { child ->
             RenderHtmlNode(child, merged, onImageClick, onLinkClick)
         }
         return
     }
     if (node.tag == "label" && node.children.any { it is HtmlNode.Element && it.isCheckbox() && !it.isHiddenHtmlNode() }) {
-        Row(Modifier.htmlBoxModel(effectiveStyle, node.cssDeclarations), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.htmlBoxModel(effectiveStyle, node.cssDeclarations, nativeHtmlNodeModifier(node)), verticalAlignment = Alignment.CenterVertically) {
             RenderInlineFlow(node.children, merged, onImageClick, onLinkClick)
         }
         return
@@ -703,7 +710,7 @@ private fun HtmlGenericNode(
         val preserveLineWidth = merged.whiteSpace?.lowercase() in setOf("pre", "nowrap")
         Column(fillWidth
             .then(if (preserveLineWidth) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
-            .htmlBoxModel(effectiveStyle, node.cssDeclarations)) {
+            .htmlBoxModel(effectiveStyle, node.cssDeclarations, nativeHtmlNodeModifier(node))) {
             RenderInlineFlow(node.children, merged, onImageClick, onLinkClick)
         }
         return
@@ -732,7 +739,7 @@ private fun HtmlGenericNode(
 
     if (displayMode == "inline-block") {
         Box(
-            modifier = Modifier.htmlBoxModel(effectiveStyle, node.cssDeclarations)
+            modifier = Modifier.htmlBoxModel(effectiveStyle, node.cssDeclarations, nativeHtmlNodeModifier(node))
         ) {
             HtmlShrinkToFit(true) {
                 RenderInlineFlow(node.children, merged, onImageClick, onLinkClick)
@@ -758,14 +765,14 @@ private fun HtmlGenericNode(
         Column(
             modifier = Modifier
                 .then(clickableModifier)
-                .htmlBoxModel(effectiveStyle, node.cssDeclarations)
+                .htmlBoxModel(effectiveStyle, node.cssDeclarations, nativeHtmlNodeModifier(node))
                 .then(if (avoidFillMaxWidth || effectiveStyle.width != null || effectiveStyle.widthPercent != null) Modifier else fillWidth)
         ) {
             RenderInlineFlow(node.children, merged, onImageClick, onLinkClick, node.firstLetterDeclarations)
         }
     } else {
         if (hasHtmlVisualEffects(node)) {
-            Box(Modifier.htmlBoxModel(effectiveStyle, css)) {
+            Box(Modifier.htmlBoxModel(effectiveStyle, css, nativeHtmlNodeModifier(node))) {
                 RenderInlineFlow(node.children, merged, onImageClick, onLinkClick, node.firstLetterDeclarations)
             }
             return
@@ -936,12 +943,18 @@ private fun HtmlClickableText(content: InlineHtmlContent, onLinkClick: ((String)
         }.toAnnotatedString()
     }
     val searchBinding = rememberRenderedTextSearchBinding()
+    val nativeLayout = LocalNativeHtmlLayout.current
+    val layoutOwner = remember { Any() }
+    val layoutModifier = if (nativeLayout == null) Modifier else nativeHtmlLayoutModifier(nativeLayout, layoutOwner)
     BasicText(
         text = highlightRenderedText(annotated, LocalRenderedTextSearch.current?.query.orEmpty(), MaterialTheme.colorScheme.tertiaryContainer),
         style = content.style,
         inlineContent = inlineContent,
-        modifier = searchBinding.modifier,
-        onTextLayout = searchBinding.onTextLayout
+        modifier = searchBinding.modifier.then(layoutModifier),
+        onTextLayout = {
+            searchBinding.onTextLayout(it)
+            nativeLayout?.text(layoutOwner, it)
+        }
     )
 }
 
@@ -988,7 +1001,10 @@ internal fun buildHtmlInlineText(
                     ) ?: return
                     val id = "html-svg-${inlineSvgAssets.size}"
                     inlineSvgAssets[id] = asset
+                    val token = node.attrs[NATIVE_LAYOUT_ATTRIBUTE]
+                    if (token != null) pushStringAnnotation(NATIVE_LAYOUT_ANNOTATION, token)
                     appendInlineContent(id)
+                    if (token != null) pop()
                     return
                 }
                 val span = resolved.toComposeTextStyle().toSpanStyle().copy(
@@ -1000,6 +1016,8 @@ internal fun buildHtmlInlineText(
                     }
                 )
                 if (href != null) pushStringAnnotation("URL", href)
+                val token = node.attrs[NATIVE_LAYOUT_ATTRIBUTE]
+                if (token != null) pushStringAnnotation(NATIVE_LAYOUT_ANNOTATION, token)
                 withStyle(span) {
                     if (node.tag == "q") append('「')
                     if (node.tag == "bdi") append('\u2068')
@@ -1009,6 +1027,7 @@ internal fun buildHtmlInlineText(
                     if (node.tag == "bdo") append('\u202c')
                     if (node.tag == "q") append('」')
                 }
+                if (token != null) pop()
                 if (href != null) pop()
             }
         }
@@ -1170,7 +1189,7 @@ private fun HtmlDetailsNode(
         ?: MaterialTheme.colorScheme.primary
 
     val fillWidth = htmlFillWidth()
-    Column(modifier = fillWidth.htmlBoxModel(detailsStyle)) {
+    Column(modifier = fillWidth.htmlBoxModel(detailsStyle, node.cssDeclarations, nativeHtmlNodeModifier(node))) {
         Row(
             modifier = fillWidth
                 .clickable { expanded = !expanded },
@@ -1233,12 +1252,12 @@ private fun HtmlListNode(
     val hideMarker = node.style.listStyleType?.equals("none", ignoreCase = true) == true
 
     val fillWidth = htmlFillWidth()
-    Column(modifier = fillWidth.htmlBoxModel(node.style, node.cssDeclarations)) {
+    Column(modifier = fillWidth.htmlBoxModel(node.style, node.cssDeclarations, nativeHtmlNodeModifier(node))) {
         if (items.isNotEmpty()) {
             items.forEachIndexed { index, item ->
                 val marker = if (ordered) "${start + index}." else "•"
                 Row(
-                    modifier = fillWidth.htmlBoxModel(item.style),
+                    modifier = fillWidth.htmlBoxModel(item.style, item.cssDeclarations, nativeHtmlNodeModifier(item)),
                     verticalAlignment = Alignment.Top
                 ) {
                     if (!hideMarker) {
@@ -1326,7 +1345,7 @@ private fun HtmlTableNode(
     val hState = rememberScrollState()
     val screenWidth = LocalConfiguration.current.screenWidthDp.dp
 
-    Column(modifier = Modifier.fillMaxWidth().htmlBoxModel(table.style)) {
+    Column(modifier = Modifier.fillMaxWidth().htmlBoxModel(table.style, table.cssDeclarations, nativeHtmlNodeModifier(table))) {
         captions.forEach { caption ->
             RenderHtmlNode(caption, node.style.mergeText(inheritedText), onImageClick, onLinkClick)
         }

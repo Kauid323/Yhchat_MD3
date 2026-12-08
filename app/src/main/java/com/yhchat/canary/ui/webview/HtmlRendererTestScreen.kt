@@ -3,6 +3,11 @@ package com.yhchat.canary.ui.webview
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import com.yhchat.canary.htmltext.javascript.JavaScriptScrollRequest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -38,6 +43,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.flow.conflate
+import com.yhchat.canary.htmltext.javascript.JavaScriptRenderResult
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -83,10 +94,15 @@ private const val MAX_PAGE_REDIRECTS = 5
 @Composable
 internal fun HtmlRendererTestScreen(
     initialInput: String,
+    initialInputIsUrl: Boolean,
     onBack: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val density = LocalDensity.current.density
+    val pageScrollState = rememberLazyListState()
+    var layoutBounds by remember { mutableStateOf<Map<String, List<Double>>>(emptyMap()) }
+    var acceptedRevision by remember { mutableStateOf(-1L) }
     var zoom by rememberSaveable { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
@@ -107,6 +123,12 @@ internal fun HtmlRendererTestScreen(
     }
     var reload by remember { mutableIntStateOf(0) }
     var input by remember(initialInput) { mutableStateOf(initialInput) }
+    var inputIsUrl by remember(initialInput, initialInputIsUrl) { mutableStateOf(initialInputIsUrl) }
+    var navigationDiagnostics by remember { mutableStateOf<List<String>>(emptyList()) }
+    fun navigateTo(address: String) {
+        inputIsUrl = true
+        input = address
+    }
     var renderedHtml by remember { mutableStateOf("") }
     var rawSource by remember { mutableStateOf("") }
     var staticParagraphs by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -118,9 +140,104 @@ internal fun HtmlRendererTestScreen(
     var diagnostics by remember { mutableStateOf<List<String>>(emptyList()) }
     var stylesheetDiagnostics by remember { mutableStateOf<List<String>>(emptyList()) }
     var jsSession by remember { mutableStateOf<NativeJavaScriptSession?>(null) }
+    var scrollAction by remember {
+        mutableStateOf<Triple<NativeJavaScriptSession, Long, JavaScriptScrollRequest>?>(null)
+    }
+    fun applyResult(session: NativeJavaScriptSession, result: JavaScriptRenderResult) {
+        if (jsSession !== session || result.revision <= acceptedRevision) return
+        acceptedRevision = result.revision
+        if (result.html.isNotBlank()) renderedHtml = result.html
+        diagnostics = result.diagnostics
+    }
+    LaunchedEffect(jsSession) {
+        val session = jsSession ?: return@LaunchedEffect
+        var actionSequence = 0L
+        session.uiActions.collect { action ->
+            if (jsSession !== session) return@collect
+            action.scrollRequest?.let { scrollAction = Triple(session, ++actionSequence, it) }
+            action.externalOpenUrl?.takeIf(::isNativeTestHttpUrl)?.let { address ->
+                try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(address)))
+                } catch (failure: Exception) {
+                    diagnostics = diagnostics + "无法打开外部链接：${failure.message}"
+                }
+            }
+        }
+    }
+    LaunchedEffect(jsSession) {
+        val session = jsSession ?: return@LaunchedEffect
+        session.updates.collect { result -> result?.let { applyResult(session, it) } }
+    }
+    LaunchedEffect(jsSession, showStaticText, density) {
+        val session = jsSession ?: return@LaunchedEffect
+        if (showStaticText) return@LaunchedEffect
+        snapshotFlow { Triple(viewportSize, pageScrollState.firstVisibleItemScrollOffset, layoutBounds) }
+            .conflate().collect { (size, offset, bounds) ->
+                if (size.width <= 0 || size.height <= 0) return@collect
+                withFrameNanos { }
+                applyResult(session, session.updateViewport(
+                    size.width.toDouble() / density, size.height.toDouble() / density,
+                    0.0, offset.toDouble() / density, bounds
+                ))
+            }
+    }
+    LaunchedEffect(jsSession, showStaticText, density) {
+        val session = jsSession ?: return@LaunchedEffect
+        if (showStaticText) return@LaunchedEffect
+        session.animationFrameRequested.collect { requested ->
+            if (requested) {
+                while (session.animationFrameRequested.value) {
+                    snapshotFlow { viewportSize.width > 0 && viewportSize.height > 0 }.first { it }
+                    val frameTime = withFrameNanos { it }
+                    // Publish available bounds first; empty/hidden documents still receive frames.
+                    applyResult(session, session.updateViewport(
+                        viewportSize.width.toDouble() / density,
+                        viewportSize.height.toDouble() / density,
+                        0.0, pageScrollState.firstVisibleItemScrollOffset.toDouble() / density,
+                        layoutBounds
+                    ))
+                    applyResult(session, session.dispatchAnimationFrame(frameTime))
+                }
+            }
+        }
+    }
+    LaunchedEffect(scrollAction, jsSession, showStaticText) {
+        val (session, _, request) = scrollAction ?: return@LaunchedEffect
+        if (jsSession !== session || showStaticText) return@LaunchedEffect
+        val currentY = pageScrollState.firstVisibleItemScrollOffset.toDouble() / density
+        val height = viewportSize.height.toDouble() / density
+        val bounds = request.nodeToken?.let { token ->
+            withTimeoutOrNull(2_000) { snapshotFlow { layoutBounds[token] }.first { it != null } }
+                ?: run {
+                    diagnostics = diagnostics + "滚动目标尚无可用布局，未执行脚本滚动"
+                    return@LaunchedEffect
+                }
+        }
+        val target = if (bounds != null) {
+            val top = bounds[1]
+            val bottom = top + bounds[3]
+            when (request.block) {
+                "center" -> top - (height - bounds[3]) / 2
+                "end" -> bottom - height
+                "nearest" -> when {
+                    top >= currentY && bottom <= currentY + height -> currentY
+                    top < currentY && bottom > currentY + height -> currentY
+                    bounds[3] <= height -> if (top < currentY) top else bottom - height
+                    else -> if (top < currentY) bottom - height else top
+                }
+                else -> top
+            }
+        } else request.y ?: currentY
+        if (request.x != null && request.x != 0.0) {
+            diagnostics = diagnostics + "当前原生页面仅支持纵向脚本滚动"
+        }
+        val offset = (target * density).coerceIn(0.0, Int.MAX_VALUE.toDouble()).toInt()
+        if (request.behavior == "smooth") pageScrollState.animateScrollToItem(0, offset)
+        else pageScrollState.scrollToItem(0, offset)
+    }
     var showLogs by remember { mutableStateOf(false) }
-    val pageLog = remember(diagnostics, stylesheetDiagnostics, error) {
-        (listOfNotNull(error?.let { "页面加载失败：$it" }) + stylesheetDiagnostics + diagnostics)
+    val pageLog = remember(navigationDiagnostics, diagnostics, stylesheetDiagnostics, error) {
+        (navigationDiagnostics + listOfNotNull(error?.let { "页面加载失败：$it" }) + stylesheetDiagnostics + diagnostics)
             .distinct().joinToString("\n\n")
     }
     fun copyLogs() {
@@ -144,11 +261,14 @@ internal fun HtmlRendererTestScreen(
         }
     }
 
-    LaunchedEffect(input, reload) {
+    LaunchedEffect(input, inputIsUrl, reload) {
         jsSession?.close()
         jsSession = null
         isLoading = true
         renderedHtml = ""
+        layoutBounds = emptyMap()
+        acceptedRevision = -1L
+        pageScrollState.scrollToItem(0)
         rawSource = ""
         staticParagraphs = emptyList()
         showStaticText = false
@@ -158,11 +278,14 @@ internal fun HtmlRendererTestScreen(
         error = null
         diagnostics = emptyList()
         stylesheetDiagnostics = emptyList()
+        navigationDiagnostics = listOf(if (inputIsUrl) "请求地址：$input" else "输入类型：HTML 文本")
         pageTitle = "HTML渲染器测试"
         var uncommittedSession: NativeJavaScriptSession? = null
         try {
-            val loaded = if (isHttpUrl(input)) {
-                fetchNativeTestPage(input)
+            val loaded = if (inputIsUrl) {
+                fetchNativeTestPage(input) { message ->
+                    withContext(Dispatchers.Main) { navigationDiagnostics = navigationDiagnostics + message }
+                }
             } else {
                 LoadedNativePage(input, null, null)
             }
@@ -176,13 +299,17 @@ internal fun HtmlRendererTestScreen(
             } ?: "HTML渲染器测试"
             val nextSession = NativeJavaScriptSession(loaded.html, loaded.baseUrl)
             uncommittedSession = nextSession
-            val result = withContext(Dispatchers.Default) { nextSession.initialize() }
+            val result = withContext(Dispatchers.Default) {
+                nextSession.initialize(
+                    viewportSize.width.toDouble() / density,
+                    viewportSize.height.toDouble() / density
+                )
+            }
             jsSession = nextSession
             uncommittedSession = null
-            if (result.html.isNotBlank()) renderedHtml = result.html
-            diagnostics = result.diagnostics + if (result.html.isBlank()) {
-                listOf("JavaScript 未生成页面内容，保留原始 HTML；可切换到静态正文")
-            } else emptyList()
+            applyResult(nextSession, result)
+            if (result.html.isBlank()) diagnostics = diagnostics +
+                "JavaScript 未生成页面内容，保留原始 HTML；可切换到静态正文"
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: LinkageError) {
@@ -305,6 +432,7 @@ internal fun HtmlRendererTestScreen(
                         )
                 ) {
                     LazyColumn(
+                        state = pageScrollState,
                         modifier = Modifier.fillMaxSize().graphicsLayer {
                             scaleX = zoom
                             scaleY = zoom
@@ -329,6 +457,7 @@ internal fun HtmlRendererTestScreen(
                                 baseUrl = baseUrl,
                                 parseLimits = HtmlParseLimits.TestPage,
                                 onStylesheetDiagnostics = { stylesheetDiagnostics = it },
+                                onLayoutBounds = { layoutBounds = it },
                                 onLinkClick = linkClick@{ target ->
                                     if (suppressLinkTap || transformState.isTransformInProgress) return@linkClick
                                     if (target.startsWith("native-html-js:")) {
@@ -337,11 +466,9 @@ internal fun HtmlRendererTestScreen(
                                         if (session != null) scope.launch {
                                             try {
                                                 val result = session.dispatch(eventId)
-                                                if (jsSession === session) {
-                                                    renderedHtml = result.html
-                                                    diagnostics = result.diagnostics
-                                                    result.navigationUrl?.takeIf(::isHttpUrl)?.let { input = it }
-                                                }
+                                                applyResult(session, result)
+                                                if (jsSession === session) result.navigationUrl
+                                                    ?.takeIf(::isNativeTestHttpUrl)?.let(::navigateTo)
                                             } catch (cancelled: CancellationException) {
                                                 throw cancelled
                                             } catch (failure: Exception) {
@@ -354,7 +481,7 @@ internal fun HtmlRendererTestScreen(
                                         val resolved = runCatching {
                                             baseUrl?.let { URI(it).resolve(target).toString() } ?: target
                                         }.getOrNull()
-                                        if (resolved != null && isHttpUrl(resolved)) input = resolved
+                                        if (resolved != null && isNativeTestHttpUrl(resolved)) navigateTo(resolved)
                                     }
                                 }
                             )
@@ -372,13 +499,17 @@ private data class LoadedNativePage(
     val title: String?
 )
 
-private fun isHttpUrl(value: String): Boolean {
+internal fun isNativeTestHttpUrl(value: String): Boolean {
     val uri = runCatching { URI(value.trim()) }.getOrNull() ?: return false
-    return uri.scheme.equals("https", true) || uri.scheme.equals("http", true)
+    return (uri.scheme.equals("https", true) || uri.scheme.equals("http", true)) &&
+        !uri.host.isNullOrBlank() && uri.userInfo == null
 }
 
 /** Explicit user-requested fetch with bounded bytes, redirects and wall-clock network timeouts. */
-private suspend fun fetchNativeTestPage(address: String): LoadedNativePage = withContext(Dispatchers.IO) {
+private suspend fun fetchNativeTestPage(
+    address: String,
+    onNavigation: suspend (String) -> Unit
+): LoadedNativePage = withContext(Dispatchers.IO) {
     var current = address.trim()
     var redirects = 0
     val deadline = System.nanoTime() + 30_000_000_000L
@@ -400,7 +531,9 @@ private suspend fun fetchNativeTestPage(address: String): LoadedNativePage = wit
             connection.instanceFollowRedirects = false
             connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36")
             connection.setRequestProperty("Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5")
-            when (connection.responseCode) {
+            val status = connection.responseCode
+            onNavigation("HTTP $status：$current")
+            when (status) {
                 in 200..299 -> {
                     val length = connection.getHeaderField("Content-Length")?.toLongOrNull()
                     require(length == null || length <= MAX_TEST_PAGE_BYTES) { "页面超过 1 MiB 测试上限" }
@@ -426,12 +559,15 @@ private suspend fun fetchNativeTestPage(address: String): LoadedNativePage = wit
                     val html = sink.toByteArray().toString(charset)
                     val finalUrl = connection.url.toString()
                     val title = runCatching { Jsoup.parse(html).title().takeIf { it.isNotBlank() } }.getOrNull()
+                    onNavigation("最终地址：$finalUrl")
                     return@withContext LoadedNativePage(html, finalUrl, title)
                 }
                 301, 302, 303, 307, 308 -> {
                     require(redirects++ < MAX_PAGE_REDIRECTS) { "页面重定向次数过多" }
                     val location = connection.getHeaderField("Location") ?: error("页面重定向缺少目标地址")
-                    current = URI(current).resolve(location).toString()
+                    val destination = URI(current).resolve(location).toString()
+                    onNavigation("重定向（HTTP $status）：$current → $destination")
+                    current = destination
                 }
                 else -> error("页面请求失败（HTTP ${connection.responseCode}）")
             }

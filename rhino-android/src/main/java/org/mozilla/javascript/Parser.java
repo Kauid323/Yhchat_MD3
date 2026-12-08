@@ -403,6 +403,8 @@ public class Parser {
                 sawEOL = true;
                 tt = ts.getToken();
             } else {
+                // A multiline comment is a LineTerminator for restricted productions too.
+                sawEOL |= ts.getLineno() != ts.getTokenStartLineno();
                 if (compilerEnv.isRecordingComments()) {
                     String comment = ts.getAndResetCurrentComment();
                     recordComment(ts.getTokenStartLineno(), ts.getTokenColumn(), comment);
@@ -1550,11 +1552,10 @@ public class Parser {
         return paren;
     }
 
-    private AstNode arrowFunction(AstNode params, int startLine, int startColumn, boolean isAsync)
+    private AstNode arrowFunction(
+            AstNode params, int functionSourceStart, int startLine, int startColumn, boolean isAsync)
             throws IOException {
-        int baseLineno = lineNumber(); // line number where source starts
-        int functionSourceStart =
-                params != null ? params.getPosition() : -1; // start of "function" kwd
+        int baseLineno = startLine;
 
         FunctionNode fnNode = new FunctionNode(functionSourceStart);
         fnNode.setFunctionType(FunctionNode.ARROW_FUNCTION);
@@ -1574,7 +1575,8 @@ public class Parser {
         // function or scope
         try {
             if (params instanceof ParenthesizedExpression) {
-                fnNode.setParens(0, params.getLength());
+                int lp = params.getPosition() - functionSourceStart;
+                fnNode.setParens(lp, lp + params.getLength());
                 if (params.getIntProp(Node.TRAILING_COMMA, 0) == 1) {
                     fnNode.putIntProp(Node.TRAILING_COMMA, 1);
                 }
@@ -1663,6 +1665,9 @@ public class Parser {
         } else if (params instanceof Name) {
             fnNode.addParam(params);
             String paramName = ((Name) params).getIdentifier();
+            if (fnNode.isAsync() && "await".equals(paramName)) {
+                reportError("msg.reserved.id", "await");
+            }
             defineSymbol(Token.LP, paramName);
 
             // disallow duplicates in arrow fns
@@ -2226,10 +2231,13 @@ public class Parser {
     }
 
     private int peekUntilNonComment(int tt) throws IOException {
+        int flags = 0;
         while (tt == Token.COMMENT) {
+            flags |= currentFlaggedToken & TI_AFTER_EOL;
             consumeToken();
             tt = peekToken();
         }
+        currentFlaggedToken |= flags;
         return tt;
     }
 
@@ -3437,9 +3445,30 @@ public class Parser {
 
         // Intentionally not calling lineNumber/columnNumber here!
         // We have not consumed any token yet, so the position would be invalid
-        int startLine = ts.lineno, startColumn = ts.getTokenColumn();
+        int startLine = ts.getTokenStartLineno(), startColumn = ts.getTokenColumn();
+        int startPos = ts.tokenBeg;
+        boolean startsWithAsync =
+                tt == Token.NAME
+                        && "async".equals(ts.getString())
+                        && ts.getCursor() - startPos == 5;
 
         AstNode pn = condExpr();
+        // AsyncArrowBindingIdentifier is only allowed at the start of an assignment
+        // expression, not as a primary expression in e.g. `a + async x => x`.
+        if (startsWithAsync
+                && pn instanceof Name
+                && "async".equals(((Name) pn).getIdentifier())
+                && isAsyncArrowBindingIdentifier(peekTokenOrEOL())) {
+            consumeToken();
+            Name param = createNameNode();
+            peekUntilNonComment(peekToken());
+            if (peekTokenOrEOL() != Token.ARROW) {
+                reportError("msg.syntax");
+                return makeErrorNode();
+            }
+            consumeToken();
+            return arrowFunction(param, startPos, startLine, startColumn, true);
+        }
         boolean hasEOL = false;
         tt = peekTokenOrEOL();
         if (tt == Token.EOL) {
@@ -3472,20 +3501,37 @@ public class Parser {
             consumeToken();
             boolean isAsyncArrow = false;
             AstNode arrowParams = pn;
-            if (pn instanceof FunctionCall) {
+            if (startsWithAsync && pn.getType() == Token.CALL && pn instanceof FunctionCall) {
                 FunctionCall call = (FunctionCall) pn;
                 AstNode target = call.getTarget();
-                if (target instanceof Name && "async".equals(((Name) target).getIdentifier())) {
+                if (!call.isOptionalCall()
+                        && target instanceof Name
+                        && "async".equals(((Name) target).getIdentifier())) {
                     isAsyncArrow = true;
                     arrowParams = callArgsToArrowParams(call);
                 }
             }
-            pn = arrowFunction(arrowParams, startLine, startColumn, isAsyncArrow);
+            pn = arrowFunction(arrowParams, startPos, startLine, startColumn, isAsyncArrow);
         } else if (pn.getIntProp(Node.OBJECT_LITERAL_DESTRUCTURING, 0) == 1
                 && !inDestructuringAssignment) {
             reportError("msg.syntax");
         }
         return pn;
+    }
+
+    private boolean isAsyncArrowBindingIdentifier(int tt) {
+        if (tt == Token.NAME || tt == Token.UNDEFINED) {
+            return true;
+        }
+        // Rhino tokenizes these contextual identifiers separately. Yield still
+        // inherits the enclosing generator restriction at an arrow head.
+        if (inUseStrictDirective) {
+            return false;
+        }
+        return tt == Token.LET
+                || (tt == Token.YIELD
+                        && !(currentScriptOrFn instanceof FunctionNode
+                                && ((FunctionNode) currentScriptOrFn).isGenerator()));
     }
 
     private static boolean isNotValidSimpleAssignmentTarget(AstNode pn) {
@@ -4041,12 +4087,7 @@ public class Parser {
                 case Token.COMMENT:
                     // Ignoring all the comments, because previous statement may not be terminated
                     // properly.
-                    int currentFlagTOken = currentFlaggedToken;
                     peekUntilNonComment(tt);
-                    currentFlaggedToken =
-                            (currentFlaggedToken & TI_AFTER_EOL) != 0
-                                    ? currentFlaggedToken
-                                    : currentFlagTOken;
                     break;
                 case Token.TEMPLATE_LITERAL:
                     consumeToken();
@@ -4061,6 +4102,10 @@ public class Parser {
 
     private FunctionCall makeFunctionCall(AstNode pn, int pos, boolean isOptionalChain)
             throws IOException {
+        boolean asyncLineBreak =
+                pn instanceof Name
+                        && "async".equals(((Name) pn).getIdentifier())
+                        && pn.getLineno() != ts.getTokenStartLineno();
         consumeToken();
         checkCallRequiresActivation(pn);
         if (pn.getType() == Token.SUPER && !insideClassConstructor) {
@@ -4076,6 +4121,13 @@ public class Parser {
         f.setLength(ts.tokenEnd - pos);
         if (isOptionalChain) {
             f.markIsOptionalCall();
+        }
+        // `async\n(x)` remains an ordinary call, but cannot be an async arrow head.
+        if (asyncLineBreak) {
+            peekUntilNonComment(peekToken());
+            if (peekTokenOrEOL() == Token.ARROW) {
+                reportError("msg.syntax");
+            }
         }
         return f;
     }
@@ -4425,15 +4477,21 @@ public class Parser {
                 return attributeAccess();
 
             case Token.NAME:
-                consumeToken();
-                if ("async".equals(ts.getString())) {
-                    int nextTT = peekTokenOrEOL();
-                    if (nextTT == Token.FUNCTION) {
-                        consumeToken();
-                        return function(FunctionNode.FUNCTION_EXPRESSION, false, true);
+                {
+                    consumeToken();
+                    String identifier = ts.getString();
+                    int namePos = ts.tokenBeg, nameLine = lineNumber(), nameColumn = columnNumber();
+                    // Capture the name before lookahead changes the scanner's string and bounds.
+                    // A contextual keyword cannot contain Unicode escapes.
+                    if ("async".equals(identifier) && ts.getCursor() - namePos == 5) {
+                        peekUntilNonComment(peekToken());
+                        if (peekTokenOrEOL() == Token.FUNCTION) {
+                            consumeToken();
+                            return function(FunctionNode.FUNCTION_EXPRESSION, false, true);
+                        }
                     }
+                    return name(ttFlagged, tt, identifier, namePos, nameLine, nameColumn);
                 }
-                return name(ttFlagged, tt);
 
             case Token.NUMBER:
             case Token.BIGINT:
@@ -4593,9 +4651,9 @@ public class Parser {
         }
     }
 
-    private AstNode name(int ttFlagged, int tt) throws IOException {
-        String nameString = ts.getString();
-        int namePos = ts.tokenBeg, nameLineno = lineNumber(), nameColumn = columnNumber();
+    private AstNode name(
+            int ttFlagged, int tt, String nameString, int namePos, int nameLineno, int nameColumn)
+            throws IOException {
         if (0 != (ttFlagged & TI_CHECK_LABEL) && peekToken() == Token.COLON) {
             // Do not consume colon.  It is used as an unwind indicator
             // to return to statementHelper.

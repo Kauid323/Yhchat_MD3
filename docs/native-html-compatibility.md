@@ -2,8 +2,9 @@
 
 ## Native renderer test route and JavaScript interpreter
 
-Settings → HTML renderer test accepts an HTTP(S) URL or pasted HTML and opens
-an explicitly marked route in `WebViewActivity`. Ordinary URLs/HTML continue to
+Settings → HTML renderer test has separate HTTP(S) URL and pasted-HTML inputs and opens
+an explicitly marked route in `WebViewActivity`. The selected input type is preserved;
+request URL, redirect hops, HTTP status and final address appear in page diagnostics. Ordinary URLs/HTML continue to
 use the platform WebView. The test page provides 100–500% two-finger pinch zoom,
 clipped panning, reset and reload. Large pasted HTML travels through a temporary cache file.
 Downloaded HTML is displayed before JavaScript initialization. Runtime/linkage failures
@@ -27,12 +28,54 @@ interpreter mode, with a JSON-only jsoup DOM bridge. It supports bounded classic
 scripts, basic DOM mutations, DOMContentLoaded/load, click capture/bubbling,
 once/passive listeners, cancellation and default HTTP(S) link navigation.
 The DOM facade also provides iterable, case-sensitive classList and bounded
-MutationObserver queues (attributes, childList, characterData, subtree and old values).
+MutationObserver queues (attributes, childList, characterData, subtree and old values),
+active-observer delivery snapshots in construction order, and transient-registration cleanup
+on re-observation. `closest()` checks the receiver and its ancestors. Empty text replacement
+emits only actual removal/insertion records. Snapshot budgeting counts raw stylesheet data
+without HTML-escaping multiplication and omits script bodies.
 Sessions retain their Context between serialized script calls, exit it before suspension,
 and process Promise/observer jobs after direct event callbacks before snapshotting.
 Unhandled rejections are isolated per Context and reported without remote error bodies.
-This is not V8/JIT or a complete browser DOM: modules, timers, fetch/XHR, storage,
-layout-query APIs and full site-library compatibility are not implemented.
+
+Fetch supports HTTP(S) GET/HEAD URL strings with asynchronous headers and body completion,
+`ok/status/url/headers`, and single-consumption `text()`/`json()`. HTTP error responses resolve;
+network/CORS/body failures reject. Its independent transport forwards no app credentials,
+checks CORS and every redirect, and limits requests to eight concurrent / 64 per session,
+2 MiB per body / 8 MiB total, five redirects and 20 seconds per request. Custom headers,
+uploads, AbortSignal, streams, cloning, credential inclusion and opaque/manual modes are
+explicitly unsupported. Completion tasks wait until initialization releases its session mutex.
+Closing a session cancels outstanding transport and timer jobs.
+
+Bounded `setTimeout`/`clearTimeout`, `requestAnimationFrame`/`cancelAnimationFrame` and
+monotonic `performance.now()` are available. Animation callbacks use the Compose frame clock;
+callbacks scheduled inside a frame run in a later frame. Revisioned snapshots update the UI,
+while native scroll/open requests use a separate bounded action queue. Scroll listeners receive
+actual native viewport offsets. Measured block and inline-text bounds support
+`getBoundingClientRect()`; connected DOM changes invalidate measurements and version their
+layout tokens, so delayed reports from an older snapshot cannot restore stale geometry.
+Snapshot event/layout maps publish only after serialization succeeds. `scrollIntoView`
+and vertical `scrollTo` use native scrolling, and
+`window.open` hands HTTP(S) links to Android without pretending to create a child Window.
+
+This remains an asynchronous Compose/jsoup layout bridge, not synchronous Blink layout.
+Unmeasured geometry and `offsetTop` (offset-parent layout) fail explicitly. The homepage's
+anchor handler that reads `offsetTop` after cancelling the default click remains unsupported;
+this update does not claim that every homepage interaction works. Horizontal scripted
+scrolling, full inline box geometry, CSS positioning and browser layout conformance remain
+limited. Grid/media-specific boxes, individual table rows/cells, empty inline nodes and br/wbr
+are not yet measured by this bridge and report missing geometry instead of invented boxes.
+Pinch zoom is a visual transformation of the layout viewport. Modules, XHR,
+setInterval, persistent storage and full site-library compatibility are not implemented.
+The fetched Nuxt post still depends on unsupported module execution. Tailwind pages that
+rely solely on parser mutation notifications for initial compilation remain limited; the
+verified homepage supplies a configuration assignment that triggers compilation.
+
+External Node harnesses verified the complete unmodified Tailwind 3.4.16 bundle (407,279
+bytes), config/dynamic-class/authored-style compilation, observer ordering and cleanup,
+callback exception isolation, viewport/scroll/geometry facade behavior, Fetch body semantics,
+and timer/frame scheduling. These are host-mock checks, not Rhino or device execution.
+The real homepage version endpoint returned HTTP 200 and Access-Control-Allow-Origin: *.
+Android build validation is performed remotely; device behavior still requires the built APK.
 
 Android does not provide the desktop JavaBeans introspection classes referenced
 by Rhino's optional `JavaToJSONConverters.BEAN`. The runtime uses the embedded
