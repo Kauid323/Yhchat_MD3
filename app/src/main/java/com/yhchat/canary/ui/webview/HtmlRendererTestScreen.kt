@@ -33,7 +33,6 @@ import kotlin.math.abs
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -81,13 +80,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jsoup.Jsoup
-import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
 import java.net.URI
-import java.net.URL
-
-private const val MAX_TEST_PAGE_BYTES = 1_048_576
-private const val MAX_PAGE_REDIRECTS = 5
 
 /** Dedicated, explicit native-renderer route; regular WebView navigation never enters here. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -100,7 +93,15 @@ internal fun HtmlRendererTestScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val density = LocalDensity.current.density
-    val pageScrollState = rememberLazyListState()
+    var reload by remember { mutableIntStateOf(0) }
+    var input by remember(initialInput) { mutableStateOf(initialInput) }
+    var inputIsUrl by remember(initialInput, initialInputIsUrl) { mutableStateOf(initialInputIsUrl) }
+    var navigationDiagnostics by remember { mutableStateOf<List<String>>(emptyList()) }
+    // A new document owns a fresh scroll state. Never await scrollToItem before
+    // the conditional LazyColumn exists: that would block the download itself.
+    val pageScrollState = androidx.compose.runtime.key(input, inputIsUrl, reload) {
+        rememberLazyListState()
+    }
     var layoutBounds by remember { mutableStateOf<Map<String, List<Double>>>(emptyMap()) }
     var acceptedRevision by remember { mutableStateOf(-1L) }
     var zoom by rememberSaveable { mutableFloatStateOf(1f) }
@@ -121,10 +122,6 @@ internal fun HtmlRendererTestScreen(
             zoom = nextZoom
         }
     }
-    var reload by remember { mutableIntStateOf(0) }
-    var input by remember(initialInput) { mutableStateOf(initialInput) }
-    var inputIsUrl by remember(initialInput, initialInputIsUrl) { mutableStateOf(initialInputIsUrl) }
-    var navigationDiagnostics by remember { mutableStateOf<List<String>>(emptyList()) }
     fun navigateTo(address: String) {
         inputIsUrl = true
         input = address
@@ -175,7 +172,7 @@ internal fun HtmlRendererTestScreen(
             if (jsSession === session) loadingStage = stage
         }
     }
-    LaunchedEffect(jsSession, showStaticText, density) {
+    LaunchedEffect(jsSession, showStaticText, density, pageScrollState) {
         val session = jsSession ?: return@LaunchedEffect
         if (showStaticText) return@LaunchedEffect
         snapshotFlow { Triple(viewportSize, pageScrollState.firstVisibleItemScrollOffset, layoutBounds) }
@@ -188,7 +185,7 @@ internal fun HtmlRendererTestScreen(
                 ))
             }
     }
-    LaunchedEffect(jsSession, showStaticText, density) {
+    LaunchedEffect(jsSession, showStaticText, density, pageScrollState) {
         val session = jsSession ?: return@LaunchedEffect
         if (showStaticText) return@LaunchedEffect
         session.animationFrameRequested.collect { requested ->
@@ -208,7 +205,7 @@ internal fun HtmlRendererTestScreen(
             }
         }
     }
-    LaunchedEffect(scrollAction, jsSession, showStaticText) {
+    LaunchedEffect(scrollAction, jsSession, showStaticText, pageScrollState, density) {
         val (session, _, request) = scrollAction ?: return@LaunchedEffect
         if (jsSession !== session || showStaticText) return@LaunchedEffect
         val currentY = pageScrollState.firstVisibleItemScrollOffset.toDouble() / density
@@ -279,8 +276,8 @@ internal fun HtmlRendererTestScreen(
         loadingStage = if (inputIsUrl) "正在下载 HTML 页面" else "正在读取 HTML 文本"
         renderedHtml = ""
         layoutBounds = emptyMap()
+        scrollAction = null
         acceptedRevision = -1L
-        pageScrollState.scrollToItem(0)
         rawSource = ""
         staticParagraphs = emptyList()
         showStaticText = false
@@ -296,9 +293,17 @@ internal fun HtmlRendererTestScreen(
         var initializationFinished = false
         try {
             val loaded = if (inputIsUrl) {
-                fetchNativeTestPage(input) { message ->
-                    withContext(Dispatchers.Main) { navigationDiagnostics = navigationDiagnostics + message }
-                }
+                fetchNativeTestPage(
+                    input,
+                    onNavigation = { message ->
+                        withContext(Dispatchers.Main) { navigationDiagnostics = navigationDiagnostics + message }
+                    },
+                    onStage = { stage ->
+                        withContext(Dispatchers.Main) {
+                            if (currentCoroutineContext().isActive) loadingStage = stage
+                        }
+                    }
+                )
             } else {
                 LoadedNativePage(input, null, null)
             }
@@ -521,88 +526,8 @@ internal fun HtmlRendererTestScreen(
     }
 }
 
-private data class LoadedNativePage(
-    val html: String,
-    val baseUrl: String?,
-    val title: String?
-)
-
 internal fun isNativeTestHttpUrl(value: String): Boolean {
     val uri = runCatching { URI(value.trim()) }.getOrNull() ?: return false
     return (uri.scheme.equals("https", true) || uri.scheme.equals("http", true)) &&
         !uri.host.isNullOrBlank() && uri.userInfo == null
-}
-
-/** Explicit user-requested fetch with bounded bytes, redirects and wall-clock network timeouts. */
-private suspend fun fetchNativeTestPage(
-    address: String,
-    onNavigation: suspend (String) -> Unit
-): LoadedNativePage = withContext(Dispatchers.IO) {
-    var current = address.trim()
-    var redirects = 0
-    val deadline = System.nanoTime() + 30_000_000_000L
-    fun remainingTimeout(): Int {
-        val remaining = (deadline - System.nanoTime()) / 1_000_000L
-        if (remaining <= 0) throw java.net.SocketTimeoutException("页面加载超时")
-        return remaining.coerceIn(1L, 12_000L).toInt()
-    }
-    while (true) {
-        currentCoroutineContext().ensureActive()
-        remainingTimeout()
-        val uri = runCatching { URI(current) }.getOrElse { throw IllegalArgumentException("链接格式不正确") }
-        require((uri.scheme.equals("https", true) || uri.scheme.equals("http", true)) &&
-            !uri.host.isNullOrBlank() && uri.userInfo == null) { "只支持普通 HTTP/HTTPS 链接" }
-        val connection = URL(current).openConnection() as HttpURLConnection
-        try {
-            connection.connectTimeout = remainingTimeout()
-            connection.readTimeout = remainingTimeout()
-            connection.instanceFollowRedirects = false
-            connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36")
-            connection.setRequestProperty("Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5")
-            val status = connection.responseCode
-            onNavigation("HTTP $status：$current")
-            when (status) {
-                in 200..299 -> {
-                    val length = connection.getHeaderField("Content-Length")?.toLongOrNull()
-                    require(length == null || length <= MAX_TEST_PAGE_BYTES) { "页面超过 1 MiB 测试上限" }
-                    val sink = ByteArrayOutputStream()
-                    val buffer = ByteArray(8192)
-                    connection.inputStream.use { stream ->
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
-                            connection.readTimeout = remainingTimeout()
-                            val read = stream.read(buffer)
-                            if (read < 0) break
-                            require(sink.size() + read <= MAX_TEST_PAGE_BYTES) { "页面超过 1 MiB 测试上限" }
-                            sink.write(buffer, 0, read)
-                        }
-                    }
-                    val charset = connection.contentType
-                        ?.substringAfter("charset=", "")
-                        ?.substringBefore(';')
-                        ?.trim()
-                        ?.takeIf { it.isNotEmpty() }
-                        ?.let { runCatching { java.nio.charset.Charset.forName(it) }.getOrNull() }
-                        ?: Charsets.UTF_8
-                    val html = sink.toByteArray().toString(charset)
-                    val finalUrl = connection.url.toString()
-                    val title = runCatching { Jsoup.parse(html).title().takeIf { it.isNotBlank() } }.getOrNull()
-                    onNavigation("最终地址：$finalUrl")
-                    return@withContext LoadedNativePage(html, finalUrl, title)
-                }
-                301, 302, 303, 307, 308 -> {
-                    require(redirects++ < MAX_PAGE_REDIRECTS) { "页面重定向次数过多" }
-                    val location = connection.getHeaderField("Location") ?: error("页面重定向缺少目标地址")
-                    val destination = URI(current).resolve(location).toString()
-                    onNavigation("重定向（HTTP $status）：$current → $destination")
-                    current = destination
-                }
-                else -> error("页面请求失败（HTTP ${connection.responseCode}）")
-            }
-        } finally {
-            connection.disconnect()
-        }
-    }
-    @Suppress("UNREACHABLE_CODE")
-    LoadedNativePage("", null, null)
 }
