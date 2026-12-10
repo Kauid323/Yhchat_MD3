@@ -1483,6 +1483,7 @@ public final class Interpreter extends Icode implements Evaluator {
         instructionObjs[base + Token.DEL_REF] = new DoDelRef();
         instructionObjs[base + Icode_REF_INC_DEC] = new DoRefIncDec();
         instructionObjs[base + Token.LOCAL_LOAD] = new DoLocalLoad();
+        instructionObjs[base + Icode_SAVE_RETURN] = new DoSaveReturn();
         instructionObjs[base + Icode_LOCAL_CLEAR] = new DoLocalClear();
         instructionObjs[base + Icode_NAME_AND_THIS] = new DoNameAndThis();
         instructionObjs[base + Icode_NAME_AND_THIS_OPTIONAL] = new DoNameAndThisOptional();
@@ -1531,6 +1532,7 @@ public final class Interpreter extends Icode implements Evaluator {
         instructionObjs[base + Token.TRUE] = new DoTrue();
         instructionObjs[base + Icode_UNDEF] = new DoUndef();
         instructionObjs[base + Token.ENTERWITH] = new DoEnterWith();
+        instructionObjs[base + Icode_ENTER_CONST_LOOP_SCOPE] = new DoEnterConstLoopScope();
         instructionObjs[base + Token.ENTER_SCOPE] = new DoEnterScope();
         instructionObjs[base + Token.LEAVE_SCOPE] = new DoLeaveScope();
         instructionObjs[base + Token.CATCH_SCOPE] = new DoCatchScope();
@@ -3252,6 +3254,17 @@ public final class Interpreter extends Icode implements Evaluator {
         }
     }
 
+    private static class DoSaveReturn extends InstructionClass {
+        @Override
+        NewState execute(Context cx, CallFrame frame, InterpreterState state, int op) {
+            int local = frame.idata.itsMaxVars + state.indexReg;
+            frame.stack[local] = frame.stack[state.stackTop];
+            frame.sDbl[local] = frame.sDbl[state.stackTop];
+            frame.stack[state.stackTop--] = null;
+            return null;
+        }
+    }
+
     private static class DoLocalLoad extends InstructionClass {
         @Override
         NewState execute(Context cx, CallFrame frame, InterpreterState state, int op) {
@@ -4292,6 +4305,21 @@ public final class Interpreter extends Icode implements Evaluator {
             frame.scope = ScriptRuntime.enterWith(lhs, cx, frame.scope);
             state.stackTop--;
             return null;
+        }
+    }
+
+    private static class DoEnterConstLoopScope extends InstructionClass {
+        @Override
+        NewState execute(Context cx, CallFrame frame, InterpreterState state, int op) {
+            Object[] names = (Object[]) frame.idata.literalIds[state.indexReg];
+            frame.scope = new ConstLoopScope(frame.scope, names);
+            return null;
+        }
+
+        @Override
+        void dumpICode(int op, String tname, ICodeDumpContext ctx) {
+            ctx.out.println(tname + " " + Arrays.toString(
+                    (Object[]) ctx.idata.literalIds[ctx.indexReg]));
         }
     }
 

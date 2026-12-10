@@ -76,7 +76,8 @@ limited. Grid/media-specific boxes, individual table rows/cells, empty inline no
 are not yet measured by this bridge and report missing geometry instead of invented boxes.
 Pinch zoom is a visual transformation of the layout viewport. Modules, XHR,
 setInterval, persistent storage and full site-library compatibility are not implemented.
-The fetched Nuxt post still depends on unsupported module execution. Tailwind pages that
+The fetched Nuxt post uses classic deferred bundles; successful hydration and its full
+browser-API requirements have not been verified in Rhino. Tailwind pages that
 rely solely on parser mutation notifications for initial compilation remain limited; the
 verified homepage supplies a configuration assignment that triggers compilation.
 
@@ -89,9 +90,16 @@ Android build validation is performed remotely; device behavior still requires t
 
 Android does not provide the desktop JavaBeans introspection classes referenced
 by Rhino's optional `JavaToJSONConverters.BEAN`. The runtime uses the embedded
-pure-Java `:rhino-android` module pinned to upstream commit
+Java/Kotlin `:rhino-android` module pinned to upstream commit
 `e549e6c7ada775396953c061b0732b325f2c4ace`, including its class/async interpreter changes.
 Local Android patches and provenance are documented in [Rhino source notes](../rhino-android/README.md).
+The local loop patch accepts ES6 `const` heads with separate immutable lexical bindings
+per `for-in/of` round, RHS temporal-dead-zone checks, destructuring and classic-for
+initializer validation. The new scope implementation is Kotlin; the imported runtime
+and its compiler edits remain Java. Generator return expressions are evaluated before
+scope unwinding and preserved across suspension in `finally`. Java/Kotlin syntax and
+Node/V8 reference checks pass; Rhino execution and page hydration remain unverified.
+Existing iterator-close and legacy let-loop limitations remain.
 Each native session installs
 a rejecting Java-host JSON converter alongside its Java-access restrictions;
 ordinary JavaScript `JSON.parse/stringify` remains available. Release rules ignore

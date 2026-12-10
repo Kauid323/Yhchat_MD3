@@ -2312,11 +2312,19 @@ public class Parser {
                 isForOf = true;
                 inPos = ts.tokenBeg - forPos;
                 markDestructuring(init);
-                cond = expr(false); // object over which we're iterating
+                cond = assignExpr(); // for-of accepts AssignmentExpression, not a bare comma list
             } else { // ordinary for-loop
                 // For ordinary for loops, destructuring declarations must have initializers
                 if (init instanceof VariableDeclaration) {
                     VariableDeclaration varDecl = (VariableDeclaration) init;
+                    if (varDecl.getType() == Token.CONST) {
+                        for (VariableInitializer vi : varDecl.getVariables()) {
+                            if (vi.getInitializer() == null) {
+                                reportError("msg.const.decl.no.init");
+                            }
+                        }
+                    }
+                    // For ordinary for-loops, destructuring declarations must have initializers
                     for (VariableInitializer vi : varDecl.getVariables()) {
                         if (vi.isDestructuring() && vi.getInitializer() == null) {
                             reportError("msg.destruct.assign.no.init");
@@ -2350,6 +2358,14 @@ public class Parser {
             if (isForIn || isForOf) {
                 ForInLoop fis = new ForInLoop(forPos);
                 if (init instanceof VariableDeclaration) {
+                    VariableDeclaration varDecl = (VariableDeclaration) init;
+                    if (varDecl.getType() == Token.CONST) {
+                        for (VariableInitializer vi : varDecl.getVariables()) {
+                            if (vi.getInitializer() != null) {
+                                reportError("msg.for.const.initializer");
+                            }
+                        }
+                    }
                     // check that there was only one variable given
                     if (((VariableDeclaration) init).getVariables().size() > 1) {
                         reportError("msg.mult.index");
@@ -2418,7 +2434,10 @@ public class Parser {
                 init = new EmptyExpression(ts.tokenBeg, 1);
                 // We haven't consumed the token, so we need the CURRENT lexer position
                 init.setLineColumnNumber(ts.getLineno(), ts.getTokenColumn());
-            } else if (tt == Token.VAR || tt == Token.LET) {
+            } else if (tt == Token.VAR
+                    || tt == Token.LET
+                    || (tt == Token.CONST
+                            && compilerEnv.getLanguageVersion() >= Context.VERSION_ES6)) {
                 consumeToken();
                 init = variables(tt, ts.tokenBeg, false);
             } else {

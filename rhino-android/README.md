@@ -1,6 +1,6 @@
 # Embedded Rhino source
 
-This module vendors the pure-Java runtime from
+This module vendors the Java runtime from
 https://github.com/mozilla/rhino/tree/e549e6c7ada775396953c061b0732b325f2c4ace
 (the class-support branch, including its async/await and async-generator prerequisites).
 It is an unmerged upstream snapshot, not the released Rhino 1.9.2 artifact.
@@ -12,8 +12,9 @@ It is an unmerged upstream snapshot, not the released Rhino 1.9.2 artifact.
 - Runtime resources and `META-INF/services/org.mozilla.javascript.RegExpLoader` retained.
 - Upstream MPL 2.0 license is retained in `LICENSE.txt` and source headers.
 - `upstream-files.sha256.json` records the imported bytes **before** local patches.
-- Build is a Java-library module with Java 17 bytecode; the app handles Android
-  desugaring. No JNI, C/C++, QuickJS, Babel, or external transpiler is used.
+- Build is a Java/Kotlin JVM library with JVM 17 bytecode; the app handles Android
+  desugaring. Kotlin uses the project's shared version catalog. No JNI, C/C++,
+  QuickJS, Babel, or external transpiler is used.
 
 ## Local patches
 
@@ -66,6 +67,34 @@ It is an unmerged upstream snapshot, not the released Rhino 1.9.2 artifact.
    2026-12-08). This is a static source review, not a Rhino execution result or a
    claim of full ECMAScript/async-parameter conformance. No Java/Gradle execution
    or local regression-test files were added for this patch.
+
+8. `Parser` / `IRFactory`: accept ES6 `const` loop heads; require initializers
+   in classic `for` and reject initializers/multiple declarations in `for-in/of`.
+   `for-of` parses its RHS as AssignmentExpression, including parenthesized comma
+   expressions but rejecting a bare comma list. `ConstLoopScope.kt` supplies TDZ
+   reads and writes, one-time initialization and immutable bindings in both strict
+   and non-strict code. Classic `for` shares one head environment; `for-in/of` and
+   `for-await-of` create a fresh environment each round, after evaluating the RHS
+   under separate uninitialized head bindings. Compiler temporaries retain their
+   existing scope. Both interpreter and optimizer emit the new scope operation;
+   the embedding continues to select the interpreter. Const `for-in` patterns
+   destructure the property key; other declarations retain Rhino's legacy pair
+   extension. References: V8 [parser-base.h](https://raw.githubusercontent.com/v8/v8/main/src/parsing/parser-base.h)
+   (`ParseForEachStatementWithDeclarations`) and
+   [parser.cc](https://raw.githubusercontent.com/v8/v8/main/src/parsing/parser.cc)
+   (`DesugarBindingInForEachStatement`, `CreateForEachStatementTDZ`), inspected
+   2026-12-10.
+9. `NodeTransformer`: evaluate a generator's pending return expression before
+   unwinding lexical environments or running outer `finally` blocks. Keep the
+   value in a dedicated local, including the interpreter's numeric payload, so
+   `yield`/`await` inside `finally` cannot overwrite it. The optimizer stores and
+   restores the same local through its existing generator-local machinery.
+
+Static Java/Kotlin syntax checks and external Node/V8 reference cases cover the
+loop grammar, closure capture, TDZ, immutable writes, destructuring and generator
+return/finally ordering. These do not execute Rhino. Existing gaps include iterator
+closing for abrupt `for-of` completion, legacy `let` loop semantics and other
+browser/runtime requirements; this patch does not claim full language conformance.
 
 ## Android embedding
 

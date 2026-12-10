@@ -250,8 +250,14 @@ abstract class Icode {
             Icode_DEFINE_STATIC_CLASS_COMPUTED_SETTER =
                     Icode_DEFINE_STATIC_CLASS_COMPUTED_GETTER - 1,
 
+            // Enter a lexical scope with TDZ const loop bindings. indexReg indexes literalIds.
+            Icode_ENTER_CONST_LOOP_SCOPE = Icode_DEFINE_STATIC_CLASS_COMPUTED_SETTER - 1,
+
+            // Save a pending generator return across finally suspension. indexReg is a local.
+            Icode_SAVE_RETURN = Icode_ENTER_CONST_LOOP_SCOPE - 1,
+
             // Last icode
-            MIN_ICODE = Icode_DEFINE_STATIC_CLASS_COMPUTED_SETTER;
+            MIN_ICODE = Icode_SAVE_RETURN;
 
     static String bytecodeName(int bytecode) {
         if (!validBytecode(bytecode)) {
@@ -493,6 +499,10 @@ abstract class Icode {
                 return "DEFINE_STATIC_CLASS_COMPUTED_GETTER";
             case Icode_DEFINE_STATIC_CLASS_COMPUTED_SETTER:
                 return "DEFINE_STATIC_CLASS_COMPUTED_SETTER";
+            case Icode_ENTER_CONST_LOOP_SCOPE:
+                return "ENTER_CONST_LOOP_SCOPE";
+            case Icode_SAVE_RETURN:
+                return "SAVE_RETURN";
         }
 
         // icode without name

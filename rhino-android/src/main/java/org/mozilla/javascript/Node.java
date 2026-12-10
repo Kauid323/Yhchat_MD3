@@ -83,7 +83,8 @@ public class Node implements Iterable<Node> {
             CLASS_METHOD_KINDS_PROP = 43, // int[] per-method kind: 0=method,1=getter,2=setter
             CLASS_STATIC_METHOD_KINDS_PROP = 44, // int[] per-static-method kind
             FIELD_KIND_PROP = 45, // 0=value, 1=getter, 2=setter (for DEFINE_FIELD)
-            LAST_PROP = FIELD_KIND_PROP,
+            CONST_LOOP_NAMES_PROP = 46, // const bindings initialized by a per-iteration scope
+            LAST_PROP = CONST_LOOP_NAMES_PROP,
             FIRST_PROP = FUNCTION_PROP;
 
     // values of ISNUMBER_PROP to specify

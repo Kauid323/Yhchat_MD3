@@ -964,10 +964,14 @@ class BodyCodegen {
 
             case Token.EXPR_RESULT:
                 generateExpression(child, node);
-                if (popvLocal < 0) {
-                    popvLocal = getNewWordLocal();
+                if (node.getProp(Node.LOCAL_BLOCK_PROP) != null) {
+                    cfw.addAStore(getLocalBlockRegister(node));
+                } else {
+                    if (popvLocal < 0) {
+                        popvLocal = getNewWordLocal();
+                    }
+                    cfw.addAStore(popvLocal);
                 }
-                cfw.addAStore(popvLocal);
                 break;
 
             case Token.TARGET:
@@ -2533,6 +2537,28 @@ class BodyCodegen {
     }
 
     private void visitEnterScope(Node node, Node child) {
+        Object[] constNames = (Object[]) node.getProp(Node.CONST_LOOP_NAMES_PROP);
+        if (constNames != null) {
+            cfw.add(ByteCode.NEW, "org/mozilla/javascript/ConstLoopScope");
+            cfw.add(ByteCode.DUP);
+            cfw.addALoad(variableObjectLocal);
+            cfw.addPush(constNames.length);
+            cfw.add(ByteCode.ANEWARRAY, "java/lang/Object");
+            for (int i = 0; i < constNames.length; i++) {
+                cfw.add(ByteCode.DUP);
+                cfw.addPush(i);
+                cfw.addPush((String) constNames[i]);
+                cfw.add(ByteCode.AASTORE);
+            }
+            cfw.addInvoke(
+                    ByteCode.INVOKESPECIAL,
+                    "org/mozilla/javascript/ConstLoopScope",
+                    "<init>",
+                    "(Lorg/mozilla/javascript/VarScope;[Ljava/lang/Object;)V");
+            cfw.addAStore(variableObjectLocal);
+            incReferenceWordLocal(variableObjectLocal);
+            return;
+        }
         Object[] properties = (Object[]) node.getProp(Node.OBJECT_IDS_PROP);
 
         cfw.addALoad(variableObjectLocal);

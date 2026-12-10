@@ -651,6 +651,10 @@ public final class IRFactory {
             AstNode iter = loop.getIterator();
             if (iter instanceof VariableDeclaration) {
                 declType = iter.getType();
+                if (declType == Token.CONST) {
+                    // These bindings live in runtime lexical environments, never in frame slots.
+                    parser.setRequiresActivation();
+                }
             }
             Node lhs = transform(iter);
             Node obj = transform(loop.getIteratedObject());
@@ -677,6 +681,9 @@ public final class IRFactory {
         Scope savedScope = parser.currentScope;
         parser.currentScope = loop;
         try {
+            if (loop.getInitializer().getType() == Token.CONST) {
+                parser.setRequiresActivation();
+            }
             Node init = transform(loop.getInitializer());
             Node test = transform(loop.getCondition());
             Node incr = transform(loop.getIncrement());
@@ -2134,7 +2141,41 @@ public final class IRFactory {
         return result;
     }
 
+    /** Names belonging to the const loop head, excluding compiler-generated temporaries. */
+    private static Object[] constLoopNames(Scope loop) {
+        List<Object> names = new ArrayList<>();
+        if (loop.getSymbolTable() != null) {
+            for (Symbol symbol : loop.getSymbolTable().values()) {
+                if (symbol.getDeclType() == Token.CONST) {
+                    names.add(symbol.getName());
+                }
+            }
+        }
+        return names.toArray();
+    }
+
+    /** Use SCOPE_BLOCK so break/continue/return lowering can unwind this environment. */
+    private static Node withConstLoopScope(Node body, Object[] names) {
+        Node enter = new Node(Token.ENTER_SCOPE);
+        enter.putProp(Node.CONST_LOOP_NAMES_PROP, names);
+        return new Node(
+                Token.BLOCK, enter, new Node(Token.SCOPE_BLOCK, body), new Node(Token.LEAVE_SCOPE));
+    }
+
     private static Node createFor(Scope loop, Node init, Node test, Node incr, Node body) {
+        if (init.getType() == Token.CONST) {
+            Object[] names = constLoopNames(loop);
+            // Keep the compile-time symbol table for nested scopes, but prevent the legacy
+            // let lowering from allocating a second, mutable copy of these bindings.
+            loop.putProp(Node.CONST_LOOP_NAMES_PROP, names);
+            Node statements = new Node(Token.BLOCK);
+            statements.addChildToBack(init);
+            statements.addChildToBack(
+                    createLoop(loop, LOOP_FOR, body, test, new Node(Token.EMPTY), incr));
+            // Unlike let, a const classic-for head has no per-iteration bindings. Its
+            // initializer, test, increment and body all share this one lexical environment.
+            return withConstLoopScope(statements, names);
+        }
         if (init.getType() == Token.LET) {
             // rewrite "for (let i=s; i < N; i++)..." as
             // "let (i=s) { for (; i < N; i++)..." so that "s" is evaluated
@@ -2215,7 +2256,7 @@ public final class IRFactory {
             int destructuringLen = 0;
             Node lvalue;
             int type = lhs.getType();
-            if (type == Token.VAR || type == Token.LET) {
+            if (type == Token.VAR || type == Token.LET || type == Token.CONST) {
                 Node kid = lhs.getLastChild();
                 int kidType = kid.getType();
                 if (kidType == Token.ARRAYLIT || kidType == Token.OBJECTLIT) {
@@ -2253,7 +2294,12 @@ public final class IRFactory {
             } else if (isForOf) {
                 initType = Token.ENUM_INIT_VALUES_IN_ORDER;
             } else {
-                initType = destructuring != -1 ? Token.ENUM_INIT_ARRAY : Token.ENUM_INIT_KEYS;
+                // ES6 const destructures the property key itself; legacy for-in
+                // array patterns retain Rhino's key/value-pair extension.
+                initType =
+                        destructuring != -1 && declType != Token.CONST
+                                ? Token.ENUM_INIT_ARRAY
+                                : Token.ENUM_INIT_KEYS;
             }
             Node init = new Node(initType, obj);
             init.putProp(Node.LOCAL_BLOCK_PROP, localBlock);
@@ -2280,17 +2326,32 @@ public final class IRFactory {
                         parser.createDestructuringAssignment(declType, lvalue, id, this::transform);
                 if (!isForEach
                         && !isForOf
+                        && declType != Token.CONST
                         && (destructuring == Token.OBJECTLIT || destructuringLen != 2)) {
                     // destructuring assignment is only allowed in for..each or
                     // with an array type of length 2 (to hold key and value)
                     parser.reportError("msg.bad.for.in.destruct");
                 }
+            } else if (declType == Token.CONST) {
+                lvalue.setType(Token.BINDNAME);
+                assign = new Node(Token.SETCONST, lvalue, id);
             } else {
                 assign = parser.simpleAssignment(lvalue, id);
             }
             newBody.addChildToBack(new Node(Token.EXPR_VOID, assign));
             newBody.addChildToBack(body);
 
+            if (declType == Token.CONST) {
+                Object[] names = constLoopNames((Scope) loop);
+                loop.putProp(Node.CONST_LOOP_NAMES_PROP, names);
+                // Evaluate the RHS under uninitialized head bindings, then leave that
+                // environment before acquiring/advancing the iterator. Closures created
+                // by the RHS retain this TDZ environment independently of later rounds.
+                Node rhsScope = withConstLoopScope(obj, names);
+                rhsScope.setType(Token.SCOPEEXPR);
+                init.replaceChild(obj, rhsScope);
+                newBody = withConstLoopScope(newBody, names);
+            }
             loop = createLoop((Jump) loop, LOOP_WHILE, newBody, cond, null, null);
             loop.addChildToFront(init);
             if (type == Token.VAR || type == Token.LET) loop.addChildToFront(lhs);

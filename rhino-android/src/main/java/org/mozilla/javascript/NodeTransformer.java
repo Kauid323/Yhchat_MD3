@@ -99,7 +99,8 @@ public class NodeTransformer {
             int type = node.getType();
             if (createScopeObjects
                     && (type == Token.BLOCK || type == Token.LOOP || type == Token.ARRAYCOMP)
-                    && (node instanceof Scope)) {
+                    && (node instanceof Scope)
+                    && node.getProp(Node.CONST_LOOP_NAMES_PROP) == null) {
                 Scope newScope = (Scope) node;
                 if (newScope.getSymbolTable() != null) {
                     // transform to let statement so we get a with statement
@@ -219,8 +220,24 @@ public class NodeTransformer {
                             Node returnNode = node;
                             Node returnExpr = returnNode.getFirstChild();
                             node = replaceCurrent(parent, previous, node, unwindBlock);
-                            if (returnExpr == null || isGenerator) {
+                            if (returnExpr == null) {
                                 unwindBlock.addChildToBack(returnNode);
+                            } else if (isGenerator) {
+                                // Evaluate before leaving lexical environments. Keep the value
+                                // in a local across yields/awaits in finally, which reuse result.
+                                Node localBlock = new Node(Token.LOCAL_BLOCK);
+                                Node store = new Node(Token.EXPR_RESULT, returnExpr);
+                                store.putProp(Node.LOCAL_BLOCK_PROP, localBlock);
+                                Node load = new Node(Token.LOCAL_LOAD);
+                                load.putProp(Node.LOCAL_BLOCK_PROP, localBlock);
+                                returnNode.replaceChild(returnExpr, load);
+                                unwindBlock.addChildToFront(store);
+                                unwindBlock.addChildToBack(returnNode);
+                                parent.replaceChild(unwindBlock, localBlock);
+                                localBlock.addChildToBack(unwindBlock);
+                                node = localBlock;
+                                transformCompilationUnit_r(
+                                        tree, store, scope, createScopeObjects, inStrictMode);
                             } else {
                                 Node store = new Node(Token.EXPR_RESULT, returnExpr);
                                 unwindBlock.addChildToFront(store);

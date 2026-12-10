@@ -470,7 +470,11 @@ class CodeGenerator<T extends ScriptOrFn<T>> extends Icode {
             case Token.EXPR_RESULT:
                 updateLineNumber(node);
                 visitExpression(child, 0);
-                addIcode((type == Token.EXPR_VOID) ? Icode_POP : Icode_POP_RESULT);
+                if (node.getProp(Node.LOCAL_BLOCK_PROP) != null) {
+                    addIndexOp(Icode_SAVE_RETURN, getLocalBlockRef(node));
+                } else {
+                    addIcode((type == Token.EXPR_VOID) ? Icode_POP : Icode_POP_RESULT);
+                }
                 stackChange(-1);
                 break;
 
@@ -630,6 +634,13 @@ class CodeGenerator<T extends ScriptOrFn<T>> extends Icode {
     }
 
     private void visitEnterScope(Node node, Node child) {
+        Object constLoopNames = node.getProp(Node.CONST_LOOP_NAMES_PROP);
+        if (constLoopNames != null) {
+            int index = literalIds.size();
+            literalIds.add(constLoopNames);
+            addIndexOp(Icode_ENTER_CONST_LOOP_SCOPE, index);
+            return;
+        }
         addToken(Token.ENTER_SCOPE);
         stackChange(1);
         Object[] names = (Object[]) node.getProp(Node.OBJECT_IDS_PROP);
