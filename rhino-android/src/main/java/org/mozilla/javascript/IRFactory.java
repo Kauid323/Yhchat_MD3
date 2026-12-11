@@ -1184,23 +1184,28 @@ public final class IRFactory {
         astNodePos.push(node);
         try {
             AstNode target = node.getTarget();
-            Node transformedTarget = transform(target);
+            List<AstNode> args = node.getArguments();
 
+            Node transformedTarget = transform(target);
             // super() in a derived class constructor
             if (target.getType() == Token.SUPER && insideClassConstructor) {
                 // Replace the super keyword with THISFN so the interpreter can
                 // get the homeObject (superclass) from the current function.
                 Node call = createCallOrNew(Token.CALL, new Node(Token.THISFN));
                 call.setLineColumnNumber(node.getLineno(), node.getColumn());
-                List<AstNode> args = node.getArguments();
-                if (args.size() == 1 && args.get(0) instanceof Spread) {
-                    // super(...expr): evaluate expr and spread its elements at runtime.
-                    Spread spread = (Spread) args.get(0);
-                    call.addChildToBack(transform(spread.getExpression()));
+                if (args.stream().anyMatch(arg -> arg instanceof Spread)) {
+                    Node argumentArray = new Node(Token.ARRAYLIT);
+                    int spreadCount = 0;
+                    for (AstNode arg : args) {
+                        argumentArray.addChildToBack(transform(arg));
+                        if (arg instanceof Spread) spreadCount++;
+                    }
+                    argumentArray.putIntProp(Node.NUMBER_OF_SPREAD, spreadCount);
+                    call.addChildToBack(argumentArray);
                     call.putIntProp(Node.SUPER_CONSTRUCTOR_SPREAD_CALL, 1);
                 } else {
-                    for (int i = 0; i < args.size(); i++) {
-                        call.addChildToBack(transform(args.get(i)));
+                    for (AstNode arg : args) {
+                        call.addChildToBack(transform(arg));
                     }
                 }
                 call.putIntProp(Node.SUPER_CONSTRUCTOR_CALL, 1);
@@ -1209,11 +1214,7 @@ public final class IRFactory {
 
             Node call = createCallOrNew(Token.CALL, transformedTarget);
             call.setLineColumnNumber(node.getLineno(), node.getColumn());
-            List<AstNode> args = node.getArguments();
-            for (int i = 0; i < args.size(); i++) {
-                AstNode arg = args.get(i);
-                call.addChildToBack(transform(arg));
-            }
+            addCallArguments(call, args);
             if (node.isOptionalCall()) {
                 call.putIntProp(Node.OPTIONAL_CHAINING, 1);
             }
@@ -1223,6 +1224,24 @@ public final class IRFactory {
             return call;
         } finally {
             astNodePos.pop();
+        }
+    }
+
+    private void addCallArguments(Node call, List<AstNode> args) {
+        if (args.stream().anyMatch(arg -> arg instanceof Spread)) {
+            Node array = new Node(Token.ARRAYLIT);
+            int spreads = 0;
+            for (AstNode arg : args) {
+                array.addChildToBack(transform(arg));
+                if (arg instanceof Spread) spreads++;
+            }
+            array.putIntProp(Node.NUMBER_OF_SPREAD, spreads);
+            call.addChildToBack(array);
+            call.putIntProp(Node.NUMBER_OF_SPREAD, spreads);
+            // A spread argument list makes eval an ordinary (indirect) call.
+            call.removeProp(Node.SPECIALCALL_PROP);
+        } else {
+            for (AstNode arg : args) call.addChildToBack(transform(arg));
         }
     }
 
@@ -1434,13 +1453,15 @@ public final class IRFactory {
     private Node transformNewExpr(NewExpression node) {
         Node nx = createCallOrNew(Token.NEW, transform(node.getTarget()));
         nx.setLineColumnNumber(node.getLineno(), node.getColumn());
-        List<AstNode> args = node.getArguments();
-        for (int i = 0; i < args.size(); i++) {
-            AstNode arg = args.get(i);
-            nx.addChildToBack(transform(arg));
-        }
+        addCallArguments(nx, node.getArguments());
         if (node.getInitializer() != null) {
-            nx.addChildToBack(transformObjectLiteral(node.getInitializer()));
+            Node initializer = transformObjectLiteral(node.getInitializer());
+            if (nx.getIntProp(Node.NUMBER_OF_SPREAD, 0) > 0) {
+                // Rhino's legacy new-expression initializer is an extra final argument.
+                nx.getLastChild().addChildToBack(initializer);
+            } else {
+                nx.addChildToBack(initializer);
+            }
         }
         return nx;
     }

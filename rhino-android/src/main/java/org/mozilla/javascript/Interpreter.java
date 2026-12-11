@@ -263,9 +263,9 @@ public final class Interpreter extends Icode implements Evaluator {
                 int argCount,
                 Scriptable homeObject) {
             var desc = fnOrScript.getDescriptor();
-            if (useActivation) {
-                // Copy args to new array to pass to enterActivationFunction
-                // or debuggerFrame.onEnter
+            if (useActivation || desc.hasRestArg()) {
+                // Rest parameters also need a contiguous array when arguments came from spread,
+                // bind or apply instead of the caller's fixed-size operand stack.
                 if (argsDbl != null || boundArgs != null) {
                     int blen = boundArgs == null ? 0 : boundArgs.length;
                     args = getArgsArray(args, argsDbl, boundArgs, blen, argShift, argCount);
@@ -1503,6 +1503,9 @@ public final class Interpreter extends Icode implements Evaluator {
         instructionObjs[base + Icode_TAIL_CALL] = new DoCallByteCode();
         instructionObjs[base + Token.REF_CALL] = new DoCallByteCode();
         instructionObjs[base + Token.NEW] = new DoNew();
+        instructionObjs[base + Icode_CALL_SPREAD] = new DoCallByteCode();
+        instructionObjs[base + Icode_CALL_ON_SUPER_SPREAD] = new DoCallByteCode();
+        instructionObjs[base + Icode_NEW_SPREAD] = new DoNew();
         instructionObjs[base + Token.TYPEOF] = new DoTypeOf();
         instructionObjs[base + Token.TO_OBJECT_COERCIBLE] = new DoToObjectCoercible();
         instructionObjs[base + Token.ITERATOR_CLOSE_ABRUPT] = new DoIteratorCloseAbrupt();
@@ -3469,7 +3472,16 @@ public final class Interpreter extends Icode implements Evaluator {
             }
             // stack change: lookup_result arg0 .. argN -> result
             // indexReg: number of arguments
-            state.stackTop -= state.indexReg;
+            // Expanded arguments stay off the fixed-size caller stack. Reuse the bound-argument
+            // path so interpreted functions, apply/call and continuations keep their normal frames.
+            if (op == Icode_CALL_SPREAD || op == Icode_CALL_ON_SUPER_SPREAD) {
+                boundArgs = ScriptRuntime.getApplyArguments(cx, stack[state.stackTop--]);
+                blen = boundArgs.length;
+                state.indexReg = blen;
+                op = op == Icode_CALL_ON_SUPER_SPREAD ? Icode_CALL_ON_SUPER : Token.CALL;
+            } else {
+                state.stackTop -= state.indexReg;
+            }
             ScriptRuntime.LookupResult result = (ScriptRuntime.LookupResult) stack[state.stackTop];
             // Check if the lookup result is a function and throw if it's not
             // must not be done sooner according to the spec
@@ -3679,6 +3691,8 @@ public final class Interpreter extends Icode implements Evaluator {
                 // of continuation call
                 if (state.indexReg == 0) {
                     cjump.result = undefined;
+                } else if (blen > 0) {
+                    cjump.result = boundArgs[0];
                 } else {
                     cjump.result = stack[state.stackTop + 1];
                     cjump.resultDbl = sDbl[state.stackTop + 1];
@@ -3730,7 +3744,14 @@ public final class Interpreter extends Icode implements Evaluator {
             }
             // stack change: function arg0 .. argN -> newResult
             // state.indexReg: number of arguments
-            state.stackTop -= state.indexReg;
+            Object[] spreadArgs = null;
+            if (op == Icode_NEW_SPREAD) {
+                spreadArgs = ScriptRuntime.getApplyArguments(cx, frame.stack[state.stackTop--]);
+                state.indexReg = spreadArgs.length;
+                op = Token.NEW;
+            } else {
+                state.stackTop -= state.indexReg;
+            }
 
             Object lhs = frame.stack[state.stackTop];
             if (lhs instanceof JSFunction
@@ -3760,7 +3781,7 @@ public final class Interpreter extends Icode implements Evaluator {
                                     newInstance,
                                     frame.stack,
                                     frame.sDbl,
-                                    null,
+                                    spreadArgs,
                                     state.stackTop + 1,
                                     state.indexReg,
                                     f,
@@ -3789,8 +3810,8 @@ public final class Interpreter extends Icode implements Evaluator {
             }
             Constructable ctor = (Constructable) lhs;
 
-            Object[] outArgs =
-                    getArgsArray(frame.stack, frame.sDbl, state.stackTop + 1, state.indexReg);
+            Object[] outArgs = spreadArgs != null ? spreadArgs
+                    : getArgsArray(frame.stack, frame.sDbl, state.stackTop + 1, state.indexReg);
             frame.stack[state.stackTop] = ctor.construct(cx, frame.scope, outArgs);
             return null;
         }

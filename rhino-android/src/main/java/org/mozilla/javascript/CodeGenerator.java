@@ -926,7 +926,12 @@ class CodeGenerator<T extends ScriptOrFn<T>> extends Icode {
                         ++argCount;
                     }
                     int callType = node.getIntProp(Node.SPECIALCALL_PROP, Node.NON_SPECIALCALL);
-                    if (type != Token.REF_CALL && callType != Node.NON_SPECIALCALL) {
+                    if (node.getIntProp(Node.NUMBER_OF_SPREAD, 0) > 0) {
+                        int spreadOp = type == Token.NEW ? Icode_NEW_SPREAD
+                                : node.getIntProp(Node.SUPER_PROPERTY_ACCESS, 0) == 1
+                                        ? Icode_CALL_ON_SUPER_SPREAD : Icode_CALL_SPREAD;
+                        addIcode(spreadOp);
+                    } else if (type != Token.REF_CALL && callType != Node.NON_SPECIALCALL) {
                         // embed line number and source filename
                         addIndexOp(Icode_CALLSPECIAL, argCount);
                         addUint8(callType);

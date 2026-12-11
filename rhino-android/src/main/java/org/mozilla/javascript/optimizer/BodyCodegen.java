@@ -1392,7 +1392,7 @@ class BodyCodegen {
                         OptFunctionNode target;
                         target = (OptFunctionNode) node.getProp(Node.DIRECTCALL_PROP);
 
-                        if (target != null) {
+                        if (target != null && node.getIntProp(Node.NUMBER_OF_SPREAD, 0) == 0) {
                             visitOptimizedCall(node, target, type, child);
                         } else if (type == Token.CALL) {
                             visitStandardCall(node, child);
@@ -3538,6 +3538,14 @@ class BodyCodegen {
     }
 
     private void generateCallArgArray(Node node, Node argChild, boolean directCall) {
+        if (node.getIntProp(Node.NUMBER_OF_SPREAD, 0) > 0) {
+            cfw.addALoad(contextLocal);
+            generateExpression(argChild, node);
+            addScriptRuntimeInvoke(
+                    "getApplyArguments",
+                    "(Lorg/mozilla/javascript/Context;Ljava/lang/Object;)[Ljava/lang/Object;");
+            return;
+        }
         int argCount = countArguments(argChild);
         // load array object to set arguments
         if (argCount == 1 && itsOneArgArray >= 0) {

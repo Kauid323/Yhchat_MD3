@@ -40,6 +40,8 @@ class OptTransformer extends NodeTransformer {
     }
 
     private void detectDirectCall(Node node, ScriptNode tree) {
+        // The single array child represents a dynamic argument count, not one argument.
+        if (node.getIntProp(Node.NUMBER_OF_SPREAD, 0) > 0) return;
         if (tree.getType() == Token.FUNCTION) {
             Node left = node.getFirstChild();
 

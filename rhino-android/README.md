@@ -90,6 +90,22 @@ It is an unmerged upstream snapshot, not the released Rhino 1.9.2 artifact.
    `yield`/`await` inside `finally` cannot overwrite it. The optimizer stores and
    restores the same local through its existing generator-local machinery.
 
+10. `IRFactory` / `CodeGenerator` / `Interpreter`: compile spread arguments in ordinary
+    calls and `new` expressions as an internal expanded array plus dedicated call
+    instructions. Keep the existing callee/receiver lookup and optional-call jumps;
+    do not look up page-visible `Reflect.apply` or `Reflect.construct`. Expanded
+    arguments use the existing off-stack argument path, including bound functions,
+    apply/call and interpreted frames. Normalize rest-parameter input before slicing
+    so expanded arguments are not read from the caller's fixed-size stack. Mixed and
+    multiple spread arguments in `super(...)` use the same array-spread machinery.
+    The optimizer converts the array to arguments and skips fixed-arity direct-call
+    detection. Spread `eval` uses the ordinary indirect-call path, matching Node 24.
+    Reference: V8 [bytecode-generator.cc](https://raw.githubusercontent.com/v8/v8/main/src/interpreter/bytecode-generator.cc),
+    `VisitCall`, `VisitCallSuper` and `VisitCallNew`, inspected 2026-12-11. V8 also
+    separates receiver lookup from argument expansion and uses internal spread call
+    operations / intrinsics. Java syntax parsing and 20 Node/V8 reference assertions
+    passed; they do not execute the patched Rhino or verify page hydration.
+
 Static Java/Kotlin syntax checks and external Node/V8 reference cases cover the
 loop grammar, closure capture, TDZ, immutable writes, destructuring and generator
 return/finally ordering. These do not execute Rhino. Existing gaps include iterator

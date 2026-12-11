@@ -256,8 +256,13 @@ abstract class Icode {
             // Save a pending generator return across finally suspension. indexReg is a local.
             Icode_SAVE_RETURN = Icode_ENTER_CONST_LOOP_SCOPE - 1,
 
+            // Calls whose argument list has already been expanded into an array.
+            Icode_CALL_SPREAD = Icode_SAVE_RETURN - 1,
+            Icode_CALL_ON_SUPER_SPREAD = Icode_CALL_SPREAD - 1,
+            Icode_NEW_SPREAD = Icode_CALL_ON_SUPER_SPREAD - 1,
+
             // Last icode
-            MIN_ICODE = Icode_SAVE_RETURN;
+            MIN_ICODE = Icode_NEW_SPREAD;
 
     static String bytecodeName(int bytecode) {
         if (!validBytecode(bytecode)) {
@@ -503,6 +508,12 @@ abstract class Icode {
                 return "ENTER_CONST_LOOP_SCOPE";
             case Icode_SAVE_RETURN:
                 return "SAVE_RETURN";
+            case Icode_CALL_SPREAD:
+                return "CALL_SPREAD";
+            case Icode_CALL_ON_SUPER_SPREAD:
+                return "CALL_ON_SUPER_SPREAD";
+            case Icode_NEW_SPREAD:
+                return "NEW_SPREAD";
         }
 
         // icode without name

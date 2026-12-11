@@ -101,6 +101,13 @@ and its compiler edits remain Java. Generator return expressions are evaluated b
 scope unwinding and preserved across suspension in `finally`. Java/Kotlin syntax and
 Node/V8 reference checks pass; Rhino execution and page hydration remain unverified.
 Existing iterator-close and legacy let-loop limitations remain.
+Function/new argument spread (`...`, token 197) now uses internal expanded-argument
+call instructions instead of sending a spread node to the ordinary expression compiler.
+The conversion preserves callee/receiver lookup and optional-call short-circuiting,
+reuses array iteration for mixed/multiple spreads, handles mixed `super(...)` arguments,
+and normalizes off-stack rest arguments. Optimizer calls also consume expanded arrays.
+Static Java parsing and 20 Node/V8 reference assertions passed; these are not patched
+Rhino execution or confirmation that the supplied Nuxt page hydrates successfully.
 Each native session installs
 a rejecting Java-host JSON converter alongside its Java-access restrictions;
 ordinary JavaScript `JSON.parse/stringify` remains available. Release rules ignore
