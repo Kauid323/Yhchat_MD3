@@ -106,6 +106,24 @@ It is an unmerged upstream snapshot, not the released Rhino 1.9.2 artifact.
     operations / intrinsics. Java syntax parsing and 20 Node/V8 reference assertions
     passed; they do not execute the patched Rhino or verify page hydration.
 
+11. `UnicodeProperties` / `UnicodeXidProperties`: support `XID_Start` / `XIDS` and
+    `XID_Continue` / `XIDC` as binary regular-expression properties. Exact, inclusive
+    code-point ranges come from Unicode 17.0.0
+    [DerivedCoreProperties.txt](https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt),
+    with aliases from [PropertyAliases.txt](https://www.unicode.org/Public/17.0.0/ucd/PropertyAliases.txt).
+    The generated source records the data SHA-256 and Unicode license. A binary
+    search handles BMP and supplementary code points independently of Android/JDK
+    `Character` tables; neither Java identifier predicates nor a normalization
+    heuristic approximates XID membership. These properties do not add ECMAScript's
+    extra identifier characters (`$`, `_` as a start, etc.). Names/aliases match
+    exactly; binary `name=value` syntax remains rejected. `NativeRegExp` requires
+    a nonempty body and closing brace before looking up an escape and keeps
+    `p`/`P` as identity escapes outside Unicode mode.
+    Reference: V8 [regexp-parser.cc](https://raw.githubusercontent.com/v8/v8/main/src/regexp/regexp-parser.cc),
+    `IsSupportedBinaryProperty`, `ParsePropertyClassName` and `AddPropertyClassRange`,
+    inspected 2026-12-11. This does not update the other existing Java-backed
+    Unicode properties, add all ECMAScript properties, or implement `/v` mode.
+
 Static Java/Kotlin syntax checks and external Node/V8 reference cases cover the
 loop grammar, closure capture, TDZ, immutable writes, destructuring and generator
 return/finally ordering. These do not execute Rhino. Existing gaps include iterator

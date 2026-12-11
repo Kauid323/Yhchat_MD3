@@ -1772,39 +1772,40 @@ public class NativeRegExp extends ScriptableObject {
 
     // only in the format \p{X} or \P{X}. Assume the \ has been consumed.
     // depending on p or P choose PROP_UPROP or PROP_UPROP_NOT.
-    // X is ASCII letter, decimal or underscore
+    // Property names/values and aliases are validated by UnicodeProperties.lookup.
     public static boolean parseUnicodePropertyEscape(CompilerState state) {
         char[] src = state.cpbegin;
         int termBegin = state.cp;
-        int contentBegin;
-        int contentEnd;
+        if (state.cp >= state.cpend) {
+            return false;
+        }
         char c = src[state.cp++];
-        boolean sense;
 
         if (c != 'p' && c != 'P') {
             state.cp = termBegin;
             return false;
         }
 
-        sense = c == 'p';
+        boolean sense = c == 'p';
 
-        if (state.cp == state.cpend || src[state.cp++] != '{') {
+        if (state.cp >= state.cpend || src[state.cp++] != '{') {
             state.cp = termBegin;
             return false;
         }
-        contentBegin = state.cp;
-        while (state.cp != state.cpend) {
-            c = src[state.cp++];
-            if (c == '}') break;
+        int contentBegin = state.cp;
+        while (state.cp < state.cpend && src[state.cp] != '}') {
+            state.cp++;
         }
 
-        contentEnd = state.cp;
-        if (contentBegin == contentEnd) {
+        // Require a nonempty, terminated body before constructing its substring.
+        // Otherwise an unterminated name could lose its last character and match an alias.
+        if (state.cp == state.cpend || state.cp == contentBegin) {
             state.cp = termBegin;
             return false;
         }
+        int contentEnd = state.cp++;
 
-        String content = new String(src, contentBegin, contentEnd - contentBegin - 1);
+        String content = new String(src, contentBegin, contentEnd - contentBegin);
         int encodedProp = UnicodeProperties.lookup(content);
         if (encodedProp == -1) {
             reportError("msg.invalid.escape", "");
@@ -1952,6 +1953,9 @@ public class NativeRegExp extends ScriptableObject {
             case 'p':
             case 'P':
                 state.cp--;
+                if (!params.unicodeMode) {
+                    return parseIdentityEscape(state, params);
+                }
                 if (!parseUnicodePropertyEscape(state)) {
                     reportError("msg.invalid.property", "");
                 }

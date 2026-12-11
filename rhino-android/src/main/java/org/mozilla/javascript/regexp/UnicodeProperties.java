@@ -24,6 +24,10 @@ public class UnicodeProperties {
     public static final byte GENERAL_CATEGORY = WHITE_SPACE + 1;
     public static final byte SCRIPT = GENERAL_CATEGORY + 1;
 
+    // Additional binary properties; preserve the existing encoded property numbers.
+    public static final byte XID_START = SCRIPT + 1;
+    public static final byte XID_CONTINUE = XID_START + 1;
+
     // Property Values for General Category (from PropertyValueAliases.txt)
     // OTHER
     public static final byte OTHER = 1;
@@ -88,6 +92,10 @@ public class UnicodeProperties {
                     Map.entry("IDC", ID_CONTINUE),
                     Map.entry("ID_Start", ID_START),
                     Map.entry("IDS", ID_START),
+                    Map.entry("XID_Start", XID_START),
+                    Map.entry("XIDS", XID_START),
+                    Map.entry("XID_Continue", XID_CONTINUE),
+                    Map.entry("XIDC", XID_CONTINUE),
                     Map.entry("Lowercase", LOWERCASE),
                     Map.entry("Lower", LOWERCASE),
                     Map.entry("Uppercase", UPPERCASE),
@@ -306,6 +314,12 @@ public class UnicodeProperties {
 
             case ID_START:
                 return Character.isUnicodeIdentifierStart(codePoint) == (valueByte == TRUE);
+
+            case XID_START:
+                return UnicodeXidProperties.isStart(codePoint) == (valueByte == TRUE);
+
+            case XID_CONTINUE:
+                return UnicodeXidProperties.isContinue(codePoint) == (valueByte == TRUE);
 
             case LOWERCASE:
                 return Character.isLowerCase(codePoint) == (valueByte == TRUE);

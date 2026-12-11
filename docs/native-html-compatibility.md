@@ -108,6 +108,14 @@ reuses array iteration for mixed/multiple spreads, handles mixed `super(...)` ar
 and normalizes off-stack rest arguments. Optimizer calls also consume expanded arrays.
 Static Java parsing and 20 Node/V8 reference assertions passed; these are not patched
 Rhino execution or confirmation that the supplied Nuxt page hydrates successfully.
+The `8156f4f8` revision compiled successfully in remote CI for Standard Debug and
+Standard/Live/Full/Player Release. Device logs subsequently reached the main Nuxt
+bundle and exposed unsupported `XID_Start` / `XID_Continue` regular-expression
+properties; successful APK compilation did not establish successful hydration.
+The follow-up adds exact Unicode 17.0.0 `XID_Start` / `XID_Continue` tables and their
+`XIDS` / `XIDC` aliases, plus validation of property-escape termination. Both tables
+match Node/V8's Unicode 17 data over every code point; this is a generated-data and
+reference check, not patched Rhino execution or page hydration validation.
 Each native session installs
 a rejecting Java-host JSON converter alongside its Java-access restrictions;
 ordinary JavaScript `JSON.parse/stringify` remains available. Release rules ignore
