@@ -3,9 +3,7 @@ package com.yhchat.canary.data.websocket
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
 import android.content.LocusId
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
@@ -24,9 +22,6 @@ import coil.request.SuccessResult
 import com.google.protobuf.CodedInputStream
 import com.google.gson.Gson
 import com.google.gson.JsonObject
-import com.yhchat.canary.AppForegroundTracker
-import com.yhchat.canary.MainActivity
-import com.yhchat.canary.R
 import com.yhchat.canary.data.model.ChatMessage
 import com.yhchat.canary.data.repository.CacheRepository
 import com.yhchat.canary.data.repository.TokenRepository
@@ -37,7 +32,6 @@ import com.yhchat.canary.proto.chat_ws_go.draft_input
 import com.yhchat.canary.proto.chat_ws_go.edit_message
 import com.yhchat.canary.proto.chat_ws_go.push_message
 import com.yhchat.canary.proto.chat_ws_go.stream_message
-import com.yhchat.canary.ui.chat.ChatActivity
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -791,8 +785,9 @@ class WebSocketService @Inject constructor(
                 return
             }
 
+            val host = WebSocketHostRegistry.requireHost()
             // 应用在前台时不弹出系统通知
-            if (AppForegroundTracker.isInForeground) {
+            if (host.isInForeground) {
                 return
             }
 
@@ -854,15 +849,11 @@ class WebSocketService @Inject constructor(
             // 加载会话头像Bitmap（用于通知的大图标）
             val conversationAvatarBitmap = loadAvatarBitmap(context, conversationAvatarUrl)
             
-            val chatIntent = Intent(context, ChatActivity::class.java).apply {
-                putExtra("chatId", targetChatId)
-                putExtra("chatType", targetChatType)
-                putExtra("chatName", conversationTitle)
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
+            val target = ChatNotificationTarget(targetChatId, targetChatType, conversationTitle)
+            val chatIntent = host.chatIntent(context, target, ChatNotificationEntry.CONTENT)
 
             val pendingIntent = TaskStackBuilder.create(context).run {
-                addNextIntent(Intent(context, MainActivity::class.java))
+                addNextIntent(host.mainActivityIntent(context))
                 addNextIntent(chatIntent)
                 getPendingIntent(
                     targetChatId.hashCode(),
@@ -871,18 +862,13 @@ class WebSocketService @Inject constructor(
             }
             
             // 创建快捷回复输入框
-            val remoteInput = RemoteInput.Builder(com.yhchat.canary.receiver.NotificationReplyReceiver.KEY_TEXT_REPLY)
+            val remoteInput = RemoteInput.Builder(host.replyInputKey)
                 .setLabel("输入消息...")
                 .build()
             
             // 创建快捷回复Intent
             val notificationId = NOTIFICATION_ID_BASE + targetChatId.hashCode()
-            val replyIntent = Intent(context, com.yhchat.canary.receiver.NotificationReplyReceiver::class.java).apply {
-                putExtra(com.yhchat.canary.receiver.NotificationReplyReceiver.EXTRA_CHAT_ID, targetChatId)
-                putExtra(com.yhchat.canary.receiver.NotificationReplyReceiver.EXTRA_CHAT_TYPE, targetChatType)
-                putExtra(com.yhchat.canary.receiver.NotificationReplyReceiver.EXTRA_CHAT_NAME, conversationTitle)
-                putExtra(com.yhchat.canary.receiver.NotificationReplyReceiver.EXTRA_NOTIFICATION_ID, notificationId)
-            }
+            val replyIntent = host.replyIntent(context, target, notificationId)
             
             val replyPendingIntent = PendingIntent.getBroadcast(
                 context,
@@ -977,11 +963,7 @@ class WebSocketService @Inject constructor(
             val unreadCount = messageHistory.size
             
             // 创建"标记为已读"动作
-            val markReadIntent = Intent(context, com.yhchat.canary.receiver.NotificationReplyReceiver::class.java).apply {
-                action = "ACTION_MARK_AS_READ"
-                putExtra(com.yhchat.canary.receiver.NotificationReplyReceiver.EXTRA_CHAT_ID, targetChatId)
-                putExtra(com.yhchat.canary.receiver.NotificationReplyReceiver.EXTRA_NOTIFICATION_ID, notificationId)
-            }
+            val markReadIntent = host.markReadIntent(context, targetChatId, notificationId)
             
             val markReadPendingIntent = PendingIntent.getBroadcast(
                 context,
@@ -1000,7 +982,7 @@ class WebSocketService @Inject constructor(
             
             // 构建通知
             val notificationBuilder = NotificationCompat.Builder(context, NOTIFICATION_CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setSmallIcon(host.notificationSmallIcon)
                 .setStyle(messagingStyle)
                 .setContentIntent(pendingIntent)
                 .setAutoCancel(true)
@@ -1025,17 +1007,11 @@ class WebSocketService @Inject constructor(
                 val conversationShortcutBuilder =
                     ShortcutInfo.Builder(context, conversationShortcutId)
                         .setLocusId(LocusId(conversationShortcutLocusId))
-                        .setActivity(ComponentName(context, MainActivity::class.java))
+                        .setActivity(host.shortcutActivity(context))
                         .setShortLabel(conversationTitle)
                         .setLongLived(true)
                         .setIntent(
-                            Intent(context, ChatActivity::class.java).apply {
-                                putExtra("chatId", targetChatId)
-                                putExtra("chatType", targetChatType)
-                                putExtra("chatName", conversationTitle)
-                                action = "com.yhchat.canary.action.OPEN_CHAT_SHORTCUT_$targetChatId"
-                                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                            }
+                            host.chatIntent(context, target, ChatNotificationEntry.SHORTCUT)
                         )
                 if (conversationAvatarBitmap != null)
                     conversationShortcutBuilder.setIcon(Icon.createWithAdaptiveBitmap(conversationAvatarBitmap))
@@ -1045,15 +1021,7 @@ class WebSocketService @Inject constructor(
                 notificationBuilder.setShortcutId(conversationShortcutId)
 
                 // 通知气泡（悬浮窗）
-                val bubbleIntent = Intent(context, ChatActivity::class.java).apply {
-                    putExtra("chatId", targetChatId)
-                    putExtra("chatType", targetChatType)
-                    putExtra("chatName", conversationTitle)
-                    putExtra("fromBubble", true)
-                    action = "com.yhchat.canary.action.OPEN_CHAT_BUBBLE_$targetChatId"
-                    setPackage(context.packageName)
-                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                }
+                val bubbleIntent = host.chatIntent(context, target, ChatNotificationEntry.BUBBLE)
                 val bubbleHeight = (context.resources.displayMetrics.density * 640).toInt()
                 val notificationBubbleMetadata = NotificationCompat.BubbleMetadata.Builder(
                     PendingIntent.getActivity(
@@ -1065,7 +1033,7 @@ class WebSocketService @Inject constructor(
                     if (conversationAvatarBitmap != null) {
                         IconCompat.createWithAdaptiveBitmap(conversationAvatarBitmap)
                     } else {
-                        IconCompat.createWithResource(context, R.mipmap.ic_launcher)
+                        IconCompat.createWithResource(context, host.notificationBubbleIcon)
                     }
                 ).setDesiredHeight(bubbleHeight).build()
                 notificationBuilder.setBubbleMetadata(notificationBubbleMetadata)
@@ -1081,7 +1049,7 @@ class WebSocketService @Inject constructor(
             // 放在系统通知之后：本机通知是主路径，ntfy 是"进程被杀掉之后还能收到"的备胎。
             // 开关和 topic 都在设置里，这里只做一次读取，没开就立刻返回。
             // 走的是异步 HTTP，不会拖住 WS 的收包协程。
-            com.yhchat.canary.utils.NtfyNotifier.notify(
+            host.forwardNotification(
                 context = context,
                 title = conversationTitle,
                 message = "$senderName：$messageContent"

@@ -31,6 +31,10 @@ class CanaryApplication : Application() {
         com.yhchat.canary.ui.base.SystemBarUtils.installNavigationBarPolicy(this)
         com.yhchat.canary.ui.base.CupertinoPredictiveBack.install(this)
         AppForegroundTracker.init(this)
+        com.yhchat.canary.data.websocket.WebSocketHostRegistry.install(DataWebSocketHost)
+        com.yhchat.canary.data.local.SecureTokenStorage.onAccountChanged = { context ->
+            com.yhchat.canary.plugin.PluginSystem.dispatchAccountChanged(context)
+        }
         // Do not run imported plugins in the separate crash-report process.
         val processName = if (android.os.Build.VERSION.SDK_INT >= 28) getProcessName() else {
             (getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).runningAppProcesses

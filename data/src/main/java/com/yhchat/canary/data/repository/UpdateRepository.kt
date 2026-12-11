@@ -21,6 +21,7 @@ class UpdateRepository @Inject constructor(
 ) {
     
     companion object {
+        const val DEFAULT_VERSION_TAG = "v0.0.21-5"
         private const val PREFS_NAME = "update_prefs"
         private const val KEY_CURRENT_VERSION = "current_version"
         private const val GITHUB_API_BASE_URL = "https://api.github.com/"
@@ -69,9 +70,7 @@ class UpdateRepository @Inject constructor(
                 }
                 
                 val latestRelease = releases.first()
-                // 这里需要传入默认版本，但在这个方法中我们无法直接访问 AppInfoActivity
-                // 所以我们需要通过参数传递或者其他方式获取
-                val currentVersion = getCurrentVersion(com.yhchat.canary.ui.settings.AppInfoActivity.DEFAULT_VERSION_TAG)
+                val currentVersion = getCurrentVersion(DEFAULT_VERSION_TAG)
                 val latestTag = normalizeTag(latestRelease.tagName)
                 val currentTag = normalizeTag(currentVersion)
                 

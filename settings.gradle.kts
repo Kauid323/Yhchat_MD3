@@ -59,6 +59,7 @@ dependencyResolutionManagement {
 rootProject.name = "Yhchat Canary"
 
 include(":app")
+include(":data")
 include(":player")
 include(":live")
 include(":rhino-android")

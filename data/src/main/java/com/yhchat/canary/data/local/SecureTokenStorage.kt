@@ -18,6 +18,10 @@ class SecureTokenStorage(context: Context) {
         private const val KEY_USER_ID = "user_id"
         private const val KEY_LAST_LOGIN_TIME = "last_login_time"
 
+        /** Installed by the application; data does not depend on its plugin runtime. */
+        @Volatile
+        var onAccountChanged: (Context) -> Unit = {}
+
         @Volatile
         private var INSTANCE: SecureTokenStorage? = null
 
@@ -109,7 +113,7 @@ class SecureTokenStorage(context: Context) {
         if (userId.isNotEmpty()) {
             saveAccountToken(userId, token)
         }
-        if (previousId != userId) com.yhchat.canary.plugin.PluginSystem.dispatchAccountChanged(appContext)
+        if (previousId != userId) onAccountChanged(appContext)
     }
     
     /**
@@ -152,7 +156,7 @@ class SecureTokenStorage(context: Context) {
             .remove(KEY_USER_ID)
             .remove(KEY_LAST_LOGIN_TIME)
             .apply()
-        com.yhchat.canary.plugin.PluginSystem.dispatchAccountChanged(appContext)
+        onAccountChanged(appContext)
     }
     
     /**
@@ -162,6 +166,6 @@ class SecureTokenStorage(context: Context) {
         memoryUserId = null
         memoryUserToken = null
         encryptedPrefs.edit().clear().apply()
-        com.yhchat.canary.plugin.PluginSystem.dispatchAccountChanged(appContext)
+        onAccountChanged(appContext)
     }
 }

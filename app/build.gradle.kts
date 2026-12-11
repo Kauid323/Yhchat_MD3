@@ -5,7 +5,6 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
-    id("com.google.protobuf") version "0.10.0"
 }
 
 android {
@@ -135,32 +134,8 @@ kotlin {
     jvmToolchain(21)
 }
 
-ksp {
-    arg("room.schemaLocation", "$projectDir/schemas")
-    arg("room.incremental", "true")
-    arg("room.expandProjection", "true")
-    arg("ksp.incremental", "true")
-}
-
-protobuf {
-    protoc {
-        artifact = "com.google.protobuf:protoc:${libs.versions.protobuf.get()}"
-    }
-    generateProtoTasks {
-        all().forEach { task ->
-            task.builtins {
-                create("java") {
-                    option("lite")
-                }
-                create("kotlin") {
-                    option("lite")
-                }
-            }
-        }
-    }
-}
-
 dependencies {
+    implementation(project(":data"))
     coreLibraryDesugaring(libs.desugar.jdk.libs)
     add("playerImplementation", project(":player"))
     add("liveImplementation", project(":live"))
@@ -237,7 +212,6 @@ dependencies {
     implementation(libs.room.ktx)
     implementation(libs.androidx.paging.common)
     implementation(libs.androidx.paging.compose)
-    ksp(libs.room.compiler)
     
     // Security - 使用Android官方的安全存储方案
     implementation(libs.androidx.security.crypto)

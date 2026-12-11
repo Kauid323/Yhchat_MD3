@@ -121,9 +121,10 @@ fun BotDetailScreen(
             }.onSuccess { response ->
                 if (response.isSuccessful) {
                     val body = response.body()
-                    if (body?.code == 1 && body.data != null) {
-                        bot = body.data.bot
-                        groups = body.data.groups ?: emptyList()
+                    val data = body?.data
+                    if (body?.code == 1 && data != null) {
+                        bot = data.bot
+                        groups = data.groups ?: emptyList()
                     } else {
                         error = body?.msg ?: "加载失败"
                     }
