@@ -1,0 +1,6 @@
+plugin-id=dev.krustythecompiler
+plugin-version=2.4.21-build.2589
+implementation=dev.krustythecompiler:krusty-gradle-plugin:2.4.21-build.2589
+marker=dev.krustythecompiler:dev.krustythecompiler.gradle.plugin:2.4.21-build.2589
+kotlin-gradle-plugin=2.4.21
+gradle=8.14.8,9.9.2

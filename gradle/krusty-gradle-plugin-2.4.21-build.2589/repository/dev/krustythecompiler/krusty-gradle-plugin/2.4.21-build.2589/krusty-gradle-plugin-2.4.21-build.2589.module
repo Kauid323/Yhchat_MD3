@@ -1,0 +1,104 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "dev.krustythecompiler",
+    "module": "krusty-gradle-plugin",
+    "version": "2.4.21-build.2589",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "9.9.3"
+    }
+  },
+  "variants": [
+    {
+      "name": "apiElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.jvm.version": 17,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-api",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "files": [
+        {
+          "name": "krusty-gradle-plugin-2.4.21-build.2589.jar",
+          "url": "krusty-gradle-plugin-2.4.21-build.2589.jar",
+          "size": 229585,
+          "sha512": "9729145e2459806ad62bff9ed54648f70cea9a60f80dcb77bc92c46be530a2598b071796822756e5aeae756b9d422371778689e2cb7dd4ed1d910a9ef3a0c3ee",
+          "sha256": "0273c238411bb4db928ecb9e38b8b8b9193e9007df5c50b87ffb324f7666c38e",
+          "sha1": "ce18b4fd474a8d937ab34330ced25d9a143443db",
+          "md5": "29c8a63757e4ad12f20f74f80ad5f168"
+        }
+      ]
+    },
+    {
+      "name": "runtimeElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.jvm.version": 17,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-runtime",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "files": [
+        {
+          "name": "krusty-gradle-plugin-2.4.21-build.2589.jar",
+          "url": "krusty-gradle-plugin-2.4.21-build.2589.jar",
+          "size": 229585,
+          "sha512": "9729145e2459806ad62bff9ed54648f70cea9a60f80dcb77bc92c46be530a2598b071796822756e5aeae756b9d422371778689e2cb7dd4ed1d910a9ef3a0c3ee",
+          "sha256": "0273c238411bb4db928ecb9e38b8b8b9193e9007df5c50b87ffb324f7666c38e",
+          "sha1": "ce18b4fd474a8d937ab34330ced25d9a143443db",
+          "md5": "29c8a63757e4ad12f20f74f80ad5f168"
+        }
+      ]
+    },
+    {
+      "name": "javadocElements",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "javadoc",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "krusty-gradle-plugin-2.4.21-build.2589-javadoc.jar",
+          "url": "krusty-gradle-plugin-2.4.21-build.2589-javadoc.jar",
+          "size": 261,
+          "sha512": "1487e5a20c9e4d74f298e07c42e96a61be11b7a768c3fbc199ee138cd68e1fc2267d1cfe3f11f288acc05df755315344d052cc5f6f751f126ab4fe1caa5125ea",
+          "sha256": "c6deada2fac53b8ea6523dbda77597b128006674616f140f04df23264c6d1aa3",
+          "sha1": "2ad14aed781c4a73ed4dbb421966d408a0a06686",
+          "md5": "f43436d6bec321290f6af228ad602604"
+        }
+      ]
+    },
+    {
+      "name": "sourcesElements",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "krusty-gradle-plugin-2.4.21-build.2589-sources.jar",
+          "url": "krusty-gradle-plugin-2.4.21-build.2589-sources.jar",
+          "size": 41457,
+          "sha512": "ad8ccb7a70ef647639648ebfeebdfeabd07d5ccba24733aab9357b798022b2edd0752e06fec3453245421c4b5071376dc8e5c53d0fc24ce0926b457699f22060",
+          "sha256": "5206ace7d818fd92d24f96216a614174035cadbef35404b45c17335325903274",
+          "sha1": "3791d6bdb651e9fc9b17bac00c1b724f1ace19c8",
+          "md5": "1be3cf05b5a1cce4fbaa3e7c21300553"
+        }
+      ]
+    }
+  ]
+}

@@ -8,6 +8,11 @@ pluginManagement {
     }
 
     repositories {
+        // Pinned official Krusty release; scoped to its plugin coordinates.
+        maven {
+            url = uri("gradle/krusty-gradle-plugin-2.4.21-build.2589/repository")
+            content { includeGroup("dev.krustythecompiler") }
+        }
 
         google()
 

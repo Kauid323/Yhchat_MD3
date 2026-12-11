@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>dev.krustythecompiler</groupId>
+  <artifactId>dev.krustythecompiler.gradle.plugin</artifactId>
+  <version>2.4.21-build.2589</version>
+  <packaging>pom</packaging>
+  <name>krusty</name>
+  <description>Compiles Kotlin/JVM source sets with krusty, a Kotlin compiler written in Rust that emits kotlinc's bytecode; a compile it does not support stays with kotlinc.</description>
+  <url>https://krustythecompiler.dev</url>
+  <licenses>
+    <license>
+      <name>Apache-2.0</name>
+      <url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>
+    </license>
+  </licenses>
+  <developers>
+    <developer>
+      <id>qnox</id>
+      <name>Anton Efimchuk</name>
+    </developer>
+  </developers>
+  <scm>
+    <connection>scm:git:https://github.com/qnox/krusty.git</connection>
+    <developerConnection>scm:git:ssh://git@github.com/qnox/krusty.git</developerConnection>
+    <url>https://github.com/qnox/krusty</url>
+  </scm>
+  <dependencies>
+    <dependency>
+      <groupId>dev.krustythecompiler</groupId>
+      <artifactId>krusty-gradle-plugin</artifactId>
+      <version>2.4.21-build.2589</version>
+    </dependency>
+  </dependencies>
+</project>

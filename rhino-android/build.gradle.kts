@@ -1,6 +1,8 @@
 plugins {
     `java-library`
     alias(libs.plugins.kotlin.jvm)
+    // Only this non-Compose module opts in; Java sources continue through javac.
+    id("dev.krustythecompiler") version "2.4.21-build.2589"
 }
 
 // Match upstream's Java 17 bytecode; CI runs JDK 21. Android performs D8/core-library desugaring.
