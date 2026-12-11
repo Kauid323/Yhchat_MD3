@@ -1,8 +1,14 @@
 # Partial Krusty compilation
 
-`rhino-android` applies `dev.krustythecompiler` **2.4.21-build.2589** after Kotlin/JVM
-2.4.21. Its supported Kotlin compilation runs through Krusty. Java compilation
-continues through javac; D8/R8 and Android packaging are unchanged.
+`rhino-android` and `data` apply `dev.krustythecompiler` **2.4.21-build.2589**.
+Rhino uses Kotlin/JVM 2.4.21; data uses AGP's built-in Kotlin support. Supported
+Kotlin compilations run through Krusty. Java compilation continues through javac;
+D8/R8 and Android packaging are unchanged.
+
+The data library runs Room and Hilt processors through KSP2 before Kotlin compilation;
+Krusty compiles their generated Kotlin together with the library sources. Protobuf
+Java remains with javac and generated Kotlin is included in the Kotlin compilation.
+Its ImageVector/material-icons API does not apply the Compose compiler plugin.
 
 The `app`, `player` and `live` modules use Compose compiler plugins and do not opt
 in. Krusty currently reports Compose as unsupported, so applying it there would
@@ -26,9 +32,11 @@ the plugin. This introduces a GitHub release download dependency on a cold cache
 Unsupported compilation requests are logged and left to kotlinc by upstream's
 plugin; a successful APK build alone does not prove Krusty actually compiled it.
 
-Remote CI should show the Krusty replacement for `:rhino-android:compileKotlin`;
-inspect its support-check messages and `rhino-android/build/krusty/compileKotlin/handoff.txt`
-when diagnosing fallback. To compare output with kotlinc, run `./gradlew krustyVerify`
+Remote CI should show the Krusty replacements for `:rhino-android:compileKotlin`
+and `:data:compileDebugKotlin` / `:data:compileReleaseKotlin`; inspect their
+support-check messages and the corresponding module's
+`build/krusty/<compileTask>/handoff.txt` when diagnosing fallback.
+To compare output with kotlinc, run `./gradlew krustyVerify`
 on a build host; its report is under `build/reports/krusty-verify/`. No Java/Gradle
 execution is performed on the phone for this integration.
 

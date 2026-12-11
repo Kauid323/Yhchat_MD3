@@ -3,6 +3,8 @@ plugins {
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
     id("com.google.protobuf") version "0.10.0"
+    // KSP2 generates Room/Hilt sources first; this module has no Compose compiler plugin.
+    id("dev.krustythecompiler") version "2.4.21-build.2589"
 }
 
 android {
