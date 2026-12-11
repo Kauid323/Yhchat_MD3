@@ -55,14 +55,15 @@ class ChatAddViewModel @Inject constructor(
                             }
                         }
                         
+                        val imageUrl = shareInfo.imageUrl.orEmpty()
                         val chatAddInfo = ChatAddInfo(
                             id = shareInfo.chatId,
                             type = chatAddType,
                             displayName = shareInfo.chatName ?: "",
-                            avatarUrl = if (shareInfo.imageUrl?.startsWith("http") == true) {
-                                shareInfo.imageUrl
+                            avatarUrl = if (imageUrl.startsWith("http")) {
+                                imageUrl
                             } else {
-                                "https://chat-img.jwznb.com/${shareInfo.imageUrl ?: ""}"
+                                "https://chat-img.jwznb.com/$imageUrl"
                             },
                             description = ""
                         )

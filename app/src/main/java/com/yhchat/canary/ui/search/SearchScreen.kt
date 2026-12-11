@@ -249,7 +249,7 @@ fun SearchScreen(
                                                 
                                                 if (searchItem.name?.isNotEmpty() == true) {
                                                     Text(
-                                                        text = searchItem.name,
+                                                        text = searchItem.name.orEmpty(),
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
