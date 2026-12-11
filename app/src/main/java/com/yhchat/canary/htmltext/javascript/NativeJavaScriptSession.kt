@@ -59,9 +59,9 @@ data class JavaScriptRenderResult(
  *
  * Rhino runs in interpreted mode (-1), with no Java/Android objects, modules or persistent
  * storage exposed to scripts. Bounded Fetch/timers and UI-driven animation frames are provided.
- * Execution is serialized and cancellable.
- * Instruction/deadline checks stop interpreted loops; this in-process runtime does not offer
- * an OS-enforced heap limit or preempt arbitrary native built-in operations.
+ * Execution is serialized and cancellable. Cooperative job/session cancellation stops
+ * interpreted loops; this in-process runtime does not offer an OS-enforced heap limit or preempt
+ * arbitrary native built-in operations.
  */
 class NativeJavaScriptSession(html: String, private val baseUrl: String? = null) : AutoCloseable {
     private val source = html.take(MAX_HTML_CHARS)
@@ -105,7 +105,6 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
     val animationFrameRequested: StateFlow<Boolean> = mutableFrameRequested.asStateFlow()
     private var revision = 0L
     private var lastFrameNanos = Long.MIN_VALUE
-    private var deliveredTasks = 0
 
     private val factory = object : ContextFactory() {
         override fun makeContext(): Context = super.makeContext().apply {
@@ -177,7 +176,7 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
             var runtimeReady = false
             val job = currentCoroutineContext()[Job]
             fun resetExecutionBudget() {
-                budget = ExecutionBudget(job, closed, System.nanoTime() + SCRIPT_TIMEOUT_NS)
+                budget = ExecutionBudget(job, closed)
             }
             resetExecutionBudget()
             loading("正在初始化 JavaScript 引擎")
@@ -352,7 +351,7 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
                 throw cancelled
             } catch (_: ExecutionLimit) {
                 stopRuntime()
-                note("JavaScript 已达到时间、指令或操作限额，后续脚本已停止")
+                note("JavaScript 已取消或会话关闭，后续脚本未执行")
             } catch (failure: LinkageError) {
                 noteFailure("JavaScript 运行时加载失败，显示静态 HTML", failure, first = true)
                 runtimeReady = false
@@ -382,8 +381,7 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
             val dom = bridge ?: return@withLock result("请先初始化 JavaScript 会话")
             val nodeId = dom.eventNodeId(eventId)
                 ?: return@withLock result("该点击事件已失效")
-            budget = ExecutionBudget(currentCoroutineContext()[Job], closed,
-                System.nanoTime() + EVENT_TIMEOUT_NS)
+            budget = ExecutionBudget(currentCoroutineContext()[Job], closed)
             var navigationUrl: String? = null
             try {
                 inContext { cx -> executeSafely("click") {
@@ -394,7 +392,7 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
                 throw cancelled
             } catch (_: ExecutionLimit) {
                 stopRuntime()
-                note("点击脚本达到执行限额，已停止")
+                note("点击脚本因会话关闭而停止")
             } catch (failure: LinkageError) {
                 noteFailure("点击脚本运行时加载失败", failure, first = true)
             } catch (failure: Exception) {
@@ -430,14 +428,13 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
             mutex.withLock {
                 currentCoroutineContext().ensureActive()
                 if (closed.get() || runtime == null) return@withLock result()
-                budget = ExecutionBudget(currentCoroutineContext()[Job], closed, System.nanoTime() + EVENT_TIMEOUT_NS)
+                budget = ExecutionBudget(currentCoroutineContext()[Job], closed)
                 try {
-                    if (++deliveredTasks > MAX_ASYNC_TASKS) throw ExecutionLimit()
                     inContext { cx -> executeSafely(label) { action(cx) } }
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: ExecutionLimit) {
                     stopRuntime()
-                    note("异步脚本达到执行限额，已停止")
+                    note("异步脚本因会话关闭而停止")
                 } catch (failure: LinkageError) { noteFailure("$label 运行时加载失败", failure) }
                 catch (failure: Exception) { noteFailure("$label 执行失败", failure) }
                 finally { budget = null }
@@ -719,21 +716,14 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
     }
 
     private class ExecutionBudget(
-        private val job: Job?, private val closed: AtomicBoolean, private val deadline: Long
+        private val job: Job?, private val closed: AtomicBoolean
     ) {
-        private var instructions = 0L
-        private var operations = 0
-        fun canInspect(): Boolean = job?.isActive != false && !closed.get() &&
-            instructions <= 1_000_000 && operations <= 20_000 && System.nanoTime() <= deadline
-        fun check(count: Int) {
-            // Throw an uncatchable stop signal inside Rhino; the suspend caller rechecks its
-            // coroutine immediately afterwards and receives the original cancellation.
+        fun canInspect(): Boolean = job?.isActive != false && !closed.get()
+
+        fun check(@Suppress("UNUSED_PARAMETER") count: Int) {
+            // The host no longer imposes time, instruction or operation quotas. Keep cooperative
+            // cancellation so leaving or closing the renderer can still stop interpreted code.
             if (job?.isActive == false || closed.get()) throw ExecutionLimit()
-            instructions += count
-            if (count == 0) operations++
-            if (instructions > 1_000_000 || operations > 20_000 || System.nanoTime() > deadline) {
-                throw ExecutionLimit()
-            }
         }
     }
 
@@ -743,9 +733,6 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
     private companion object {
         const val MAX_HTML_CHARS = 1024 * 1024
         const val MAX_SCRIPT_BYTES = 8 * 1024 * 1024
-        const val SCRIPT_TIMEOUT_NS = 8_000_000_000L
-        const val MAX_ASYNC_TASKS = 16_384
-        const val EVENT_TIMEOUT_NS = 1_500_000_000L
         val CLASSIC_SCRIPT_TYPES = setOf("", "text/javascript", "application/javascript", "text/ecmascript", "application/ecmascript")
         val JAVA_GLOBALS = listOf("Packages", "java", "javax", "org", "com", "edu", "net", "JavaAdapter", "JavaImporter", "getClass", "importClass", "importPackage")
     }

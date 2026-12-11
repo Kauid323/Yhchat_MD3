@@ -25,13 +25,14 @@ ordinary/defer download is pending. Load waits for async completion. Inline asyn
 attributes do not change classic inline execution. JavaScript/DOM execution is serialized;
 Rhino contexts are exited before every suspension and re-entered for execution.
 A single external script may be up to 8 MiB (previously 128 KiB), with no aggregate script
-size quota. Network waits do not consume interpreter budgets; each script/event has its
-own execution budget. The DOM is built by jsoup before scripts run, so parser-blocking
-DOM visibility and document.write do not fully match an incremental browser parser.
+size quota. Network waits do not consume interpreter time. Script execution has no fixed wall-time,
+instruction or host-operation quota; cooperative cancellation remains available when the
+renderer closes or its owning job is cancelled. The DOM is built by jsoup before scripts run,
+so parser-blocking DOM visibility and document.write do not fully match an incremental browser parser.
 
 The independent `com.yhchat.canary.htmltext.javascript` package runs Rhino in
-interpreter mode, with a JSON-only jsoup DOM bridge. It supports bounded classic
-scripts, basic DOM mutations, DOMContentLoaded/load, click capture/bubbling,
+interpreter mode, with a JSON-only jsoup DOM bridge. It supports classic scripts with no fixed
+execution time/instruction/operation quota, basic DOM mutations, DOMContentLoaded/load, click capture/bubbling,
 once/passive listeners, cancellation and default HTTP(S) link navigation.
 The DOM facade also provides iterable, case-sensitive classList and bounded
 MutationObserver queues (attributes, childList, characterData, subtree and old values),

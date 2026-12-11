@@ -723,9 +723,15 @@ public class Parser {
         // that begins with a Directive Prologue that contains a Use Strict Directive.
         boolean inDirectivePrologue = true;
         boolean savedStrictMode = inUseStrictDirective;
+        boolean savedInSingleStatementContext = inSingleStatementContext;
+        boolean savedInSingleStatementDeclContext = inSingleStatementDeclContext;
 
         pn.setLineColumnNumber(lineNumber(), columnNumber());
         try {
+            // A function body is its own StatementList, even when the function
+            // expression appears as the body of an unbraced if/loop statement.
+            inSingleStatementContext = false;
+            inSingleStatementDeclContext = false;
             if (isExpressionClosure) {
                 AstNode returnValue = assignExpr();
                 ReturnStatement n =
@@ -790,6 +796,8 @@ public class Parser {
         } finally {
             --nestingOfFunction;
             inUseStrictDirective = savedStrictMode;
+            inSingleStatementContext = savedInSingleStatementContext;
+            inSingleStatementDeclContext = savedInSingleStatementDeclContext;
         }
 
         getAndResetJsDoc();
@@ -2051,6 +2059,7 @@ public class Parser {
         ConditionData data = condition();
         boolean isES6 = compilerEnv.getLanguageVersion() >= Context.VERSION_ES6;
         boolean savedInSingleStatementContext = inSingleStatementContext;
+        boolean savedInSingleStatementDeclContext = inSingleStatementDeclContext;
         inSingleStatementContext = isES6;
         inSingleStatementDeclContext = inSingleStatementContext;
         AstNode ifTrue = getNextStatementAfterInlineComments(pn), ifFalse = null;
@@ -2066,7 +2075,7 @@ public class Parser {
             ifFalse = statement();
         }
         inSingleStatementContext = savedInSingleStatementContext;
-        inSingleStatementDeclContext = savedInSingleStatementContext;
+        inSingleStatementDeclContext = savedInSingleStatementDeclContext;
         int end = getNodeEnd(ifFalse != null ? ifFalse : ifTrue);
         pn.setLength(end - pos);
         pn.setCondition(data.condition);
