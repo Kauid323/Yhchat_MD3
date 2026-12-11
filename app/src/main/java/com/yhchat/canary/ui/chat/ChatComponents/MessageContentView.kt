@@ -952,12 +952,12 @@ fun MessageContentView(
                                     AsyncImage(
                                         model = ImageUtils.createImageRequest(
                                             context = androidx.compose.ui.platform.LocalContext.current,
-                                            url = content.quoteImageUrl
+                                            url = content.quoteImageUrl.orEmpty()
                                         ),
                                         contentDescription = "引用图片",
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .clickable { onImageClick(content.quoteImageUrl) },
+                                            .clickable { onImageClick(content.quoteImageUrl.orEmpty()) },
                                         contentScale = androidx.compose.ui.layout.ContentScale.Crop
                                     )
                                 }

@@ -529,7 +529,7 @@ private fun BotSettingsScreen(
                                                         )
                                                         if (!instruction.desc.isNullOrEmpty()) {
                                                             Text(
-                                                                text = instruction.desc,
+                                                                text = instruction.desc.orEmpty(),
                                                                 style = MaterialTheme.typography.bodySmall,
                                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                                             )

@@ -311,8 +311,8 @@ private fun McpServerCard(server: McpServer) {
                 )
             }
 
-            if (server.command != null) {
-                McpField(label = "命令", value = server.command)
+            server.command?.let { command ->
+                McpField(label = "命令", value = command)
             }
             if (server.args.isNotEmpty()) {
                 McpField(label = "参数", value = server.args.joinToString(" "))
@@ -323,8 +323,8 @@ private fun McpServerCard(server: McpServer) {
                     value = server.env.entries.joinToString("\n") { "${it.key}=${it.value}" }
                 )
             }
-            if (server.url != null) {
-                McpField(label = "URL", value = server.url)
+            server.url?.let { url ->
+                McpField(label = "URL", value = url)
             }
         }
     }

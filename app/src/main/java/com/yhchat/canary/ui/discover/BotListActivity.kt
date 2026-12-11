@@ -362,7 +362,7 @@ fun BannerCarousel(
                         if (!banner.introduction.isNullOrEmpty()) {
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = banner.introduction,
+                                text = banner.introduction.orEmpty(),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color.White.copy(alpha = 0.9f),
                                 maxLines = 2,
@@ -424,7 +424,7 @@ fun BotListItem(
             // 机器人头像
             if (!bot.avatarUrl.isNullOrEmpty()) {
                 AsyncImage(
-                    model = ImageUtils.createBotImageRequest(LocalContext.current, bot.avatarUrl),
+                    model = ImageUtils.createBotImageRequest(LocalContext.current, bot.avatarUrl.orEmpty()),
                     contentDescription = "机器人头像",
                     modifier = Modifier
                         .size(56.dp)
@@ -465,7 +465,7 @@ fun BotListItem(
                 
                 if (!bot.introduction.isNullOrEmpty()) {
                     Text(
-                        text = bot.introduction,
+                        text = bot.introduction.orEmpty(),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,

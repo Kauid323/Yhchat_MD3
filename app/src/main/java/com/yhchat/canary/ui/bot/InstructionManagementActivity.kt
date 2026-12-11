@@ -280,7 +280,7 @@ fun InstructionListItem(
                 if (!instruction.desc.isNullOrEmpty()) {
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = instruction.desc,
+                        text = instruction.desc.orEmpty(),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,

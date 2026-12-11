@@ -481,7 +481,7 @@ fun GroupListItem(
             // 群聊头像
             if (!group.avatarUrl.isNullOrEmpty()) {
                 AsyncImage(
-                    model = ImageUtils.createAvatarImageRequest(LocalContext.current, group.avatarUrl),
+                    model = ImageUtils.createAvatarImageRequest(LocalContext.current, group.avatarUrl.orEmpty()),
                     contentDescription = "群聊头像",
                     modifier = Modifier
                         .size(48.dp)
@@ -524,7 +524,7 @@ fun GroupListItem(
                 if (!group.introduction.isNullOrEmpty()) {
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = group.introduction,
+                        text = group.introduction.orEmpty(),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,

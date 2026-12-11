@@ -288,9 +288,10 @@ private fun RealMessageItemForScreenshot(
             SenderNameAndTagsForScreenshot(message = message)
             
             // 指令消息标识
-            if (message.cmd != null && message.cmd.name.isNotEmpty()) {
+            val command = message.cmd
+            if (command != null && command.name.isNotEmpty()) {
                 Text(
-                    text = "/${message.cmd.name}",
+                    text = "/${command.name}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
@@ -331,7 +332,7 @@ private fun RealMessageItemForScreenshot(
                 )
 
                 // 如果消息被编辑过，显示"已编辑"标记
-                if (message.editTime != null && message.editTime > 0) {
+                if ((message.editTime ?: 0L) > 0) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                         verticalAlignment = Alignment.CenterVertically

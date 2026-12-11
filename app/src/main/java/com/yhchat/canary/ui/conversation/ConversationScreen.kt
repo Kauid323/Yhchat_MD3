@@ -1515,10 +1515,11 @@ fun ConversationItem(
                             )
                             
                             // 认证标识
-                            if (conversation.certificationLevel != null && conversation.certificationLevel > 0) {
+                            val certificationLevel = conversation.certificationLevel
+                            if (certificationLevel != null && certificationLevel > 0) {
                                 Spacer(modifier = Modifier.width(4.dp))
                                 CertificationBadge(
-                                    level = conversation.certificationLevel,
+                                    level = certificationLevel,
                                     size = 16.dp
                                 )
                             }
@@ -1704,9 +1705,10 @@ fun StickyConversationCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    if (stickyItem.certificationLevel != null && stickyItem.certificationLevel > 0) {
+                    val certificationLevel = stickyItem.certificationLevel
+                    if (certificationLevel != null && certificationLevel > 0) {
                         CertificationBadge(
-                            level = stickyItem.certificationLevel,
+                            level = certificationLevel,
                             size = 14.dp
                         )
                     }
@@ -1753,9 +1755,10 @@ fun StickyConversationCard(
                     )
 
                     // 认证标识
-                    if (stickyItem.certificationLevel != null && stickyItem.certificationLevel > 0) {
+                    val certificationLevel = stickyItem.certificationLevel
+                    if (certificationLevel != null && certificationLevel > 0) {
                         CertificationBadge(
-                            level = stickyItem.certificationLevel,
+                            level = certificationLevel,
                             size = 14.dp,
                             modifier = Modifier.align(Alignment.BottomEnd)
                         )
@@ -1808,9 +1811,10 @@ fun StickyConversationCard(
                     )
 
                     // 认证标识
-                    if (stickyItem.certificationLevel != null && stickyItem.certificationLevel > 0) {
+                    val certificationLevel = stickyItem.certificationLevel
+                    if (certificationLevel != null && certificationLevel > 0) {
                         CertificationBadge(
-                            level = stickyItem.certificationLevel,
+                            level = certificationLevel,
                             size = 14.dp,
                             modifier = Modifier.align(Alignment.BottomEnd)
                         )

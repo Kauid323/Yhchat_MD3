@@ -652,7 +652,7 @@ fun GroupCard(
             // 群聊头像
             if (!group.avatarUrl.isNullOrEmpty()) {
                 AsyncImage(
-                    model = ImageUtils.createAvatarImageRequest(LocalContext.current, group.avatarUrl),
+                    model = ImageUtils.createAvatarImageRequest(LocalContext.current, group.avatarUrl.orEmpty()),
                     contentDescription = "群聊头像",
                     modifier = Modifier
                         .size(56.dp)
@@ -693,7 +693,7 @@ fun GroupCard(
                 if (!group.introduction.isNullOrEmpty()) {
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = group.introduction,
+                        text = group.introduction.orEmpty(),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
@@ -713,7 +713,7 @@ fun GroupCard(
 
     if (showImageViewer && !group.avatarUrl.isNullOrBlank()) {
         com.yhchat.canary.ui.components.ImageViewer(
-            imageUrl = group.avatarUrl,
+            imageUrl = group.avatarUrl.orEmpty(),
             onDismiss = { showImageViewer = false }
         )
     }
@@ -742,7 +742,7 @@ fun GroupDetailDialog(
                 // 群聊头像
                 if (!group.avatarUrl.isNullOrEmpty()) {
                     AsyncImage(
-                        model = ImageUtils.createAvatarImageRequest(LocalContext.current, group.avatarUrl),
+                        model = ImageUtils.createAvatarImageRequest(LocalContext.current, group.avatarUrl.orEmpty()),
                         contentDescription = "群聊头像",
                         modifier = Modifier
                             .size(80.dp)
@@ -787,7 +787,7 @@ fun GroupDetailDialog(
                 if (!group.introduction.isNullOrEmpty()) {
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        text = group.introduction,
+                        text = group.introduction.orEmpty(),
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
@@ -842,7 +842,7 @@ fun GroupDetailDialog(
 
     if (showImageViewer && !group.avatarUrl.isNullOrBlank()) {
         com.yhchat.canary.ui.components.ImageViewer(
-            imageUrl = group.avatarUrl,
+            imageUrl = group.avatarUrl.orEmpty(),
             onDismiss = { showImageViewer = false }
         )
     }

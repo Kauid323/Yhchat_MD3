@@ -733,10 +733,11 @@ private fun UserProfileContent(
         }
 
         // VIP到期时间
-        if (showVipExpire && userProfile.isVip == 1 && userProfile.vipExpiredTime != null && userProfile.vipExpiredTime > 0) {
+        val vipExpiredTime = userProfile.vipExpiredTime
+        if (showVipExpire && userProfile.isVip == 1 && vipExpiredTime != null && vipExpiredTime > 0) {
             detailItems += {
                 val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
-                val expiredDate = Date(userProfile.vipExpiredTime * 1000)
+                val expiredDate = Date(vipExpiredTime * 1000)
                 ProfileSettingsInfoRow(
                     icon = Icons.Default.Star,
                     title = "VIP到期时间",

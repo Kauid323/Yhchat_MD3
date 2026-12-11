@@ -497,7 +497,7 @@ fun GroupDiscoverCard(
             // 群聊头像
             if (!group.avatarUrl.isNullOrEmpty()) {
                 val avatarRequest = remember(group.avatarUrl) {
-                    ImageUtils.createAvatarImageRequest(context, group.avatarUrl)
+                    ImageUtils.createAvatarImageRequest(context, group.avatarUrl.orEmpty())
                 }
                 AsyncImage(
                     model = avatarRequest,
@@ -540,7 +540,7 @@ fun GroupDiscoverCard(
                 if (!group.introduction.isNullOrEmpty()) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = group.introduction,
+                        text = group.introduction.orEmpty(),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
@@ -560,7 +560,7 @@ fun GroupDiscoverCard(
 
     if (showImageViewer && !group.avatarUrl.isNullOrBlank()) {
         com.yhchat.canary.ui.components.ImageViewer(
-            imageUrl = group.avatarUrl,
+            imageUrl = group.avatarUrl.orEmpty(),
             onDismiss = { showImageViewer = false }
         )
     }
@@ -586,7 +586,7 @@ fun BotDiscoverCard(
             // 机器人头像
             if (!bot.avatarUrl.isNullOrEmpty()) {
                 val avatarRequest = remember(bot.avatarUrl) {
-                    ImageUtils.createBotImageRequest(context, bot.avatarUrl)
+                    ImageUtils.createBotImageRequest(context, bot.avatarUrl.orEmpty())
                 }
                 AsyncImage(
                     model = avatarRequest,
@@ -635,7 +635,7 @@ fun BotDiscoverCard(
 
     if (showImageViewer && !bot.avatarUrl.isNullOrBlank()) {
         com.yhchat.canary.ui.components.ImageViewer(
-            imageUrl = bot.avatarUrl,
+            imageUrl = bot.avatarUrl.orEmpty(),
             onDismiss = { showImageViewer = false }
         )
     }
@@ -660,7 +660,7 @@ fun BotDetailDialog(
                 // 机器人头像
                 if (!bot.avatarUrl.isNullOrEmpty()) {
                     val avatarRequest = remember(bot.avatarUrl) {
-                        ImageUtils.createBotImageRequest(context, bot.avatarUrl)
+                        ImageUtils.createBotImageRequest(context, bot.avatarUrl.orEmpty())
                     }
                     AsyncImage(
                         model = avatarRequest,
@@ -708,7 +708,7 @@ fun BotDetailDialog(
                 if (!bot.introduction.isNullOrEmpty()) {
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        text = bot.introduction,
+                        text = bot.introduction.orEmpty(),
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
@@ -737,7 +737,7 @@ fun BotDetailDialog(
 
     if (showImageViewer && !bot.avatarUrl.isNullOrBlank()) {
         com.yhchat.canary.ui.components.ImageViewer(
-            imageUrl = bot.avatarUrl,
+            imageUrl = bot.avatarUrl.orEmpty(),
             onDismiss = { showImageViewer = false }
         )
     }

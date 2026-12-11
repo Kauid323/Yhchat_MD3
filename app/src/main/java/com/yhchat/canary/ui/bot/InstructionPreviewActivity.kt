@@ -162,7 +162,7 @@ fun InstructionPreviewScreen(
                     
                     if (!instruction.desc.isNullOrEmpty()) {
                         Text(
-                            text = instruction.desc,
+                            text = instruction.desc.orEmpty(),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

@@ -500,9 +500,10 @@ fun MessageItem(
                 groupAdminIds = groupAdminIds
             )
 
-            if (message.cmd != null && message.cmd.name.isNotEmpty()) {
+            val command = message.cmd
+            if (command != null && command.name.isNotEmpty()) {
                 Text(
-                    text = "/${message.cmd.name}",
+                    text = "/${command.name}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
@@ -672,7 +673,7 @@ fun MessageItem(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                if (message.editTime != null && message.editTime > 0) {
+                if ((message.editTime ?: 0L) > 0) {
                     var showEditHistory by remember { mutableStateOf(false) }
 
                     Row(
