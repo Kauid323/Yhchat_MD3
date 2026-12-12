@@ -148,8 +148,32 @@ fun ChatScreen(
     val wallpaperBlurReverse by rememberBooleanPreference(
         "layout_settings", "chat_wallpaper_blur_reverse", false
     )
-    val topBlurEnabled by rememberBooleanPreference(
+    val topBlurSettingEnabled by rememberBooleanPreference(
         "layout_settings", "chat_top_blur_enabled", false
+    )
+    val topBlurType by com.yhchat.canary.ui.components.rememberStringPreference(
+        "layout_settings", "chat_top_blur_type", "progressive"
+    )
+    val topBlurRadius by rememberFloatPreference(
+        "layout_settings", "chat_top_blur_radius", 24f
+    )
+    val topBlurReverse by rememberBooleanPreference(
+        "layout_settings", "chat_top_blur_reverse", false
+    )
+    val groupBoardBlurSettingEnabled by rememberBooleanPreference(
+        "layout_settings", "group_board_blur_enabled", false
+    )
+    val groupBoardBlurType by com.yhchat.canary.ui.components.rememberStringPreference(
+        "layout_settings", "group_board_blur_type", "progressive"
+    )
+    val groupBoardBlurRadius by rememberFloatPreference(
+        "layout_settings", "group_board_blur_radius", 24f
+    )
+    val groupBoardBlurReverse by rememberBooleanPreference(
+        "layout_settings", "group_board_blur_reverse", false
+    )
+    val blurOnlyWithWallpaper by rememberBooleanPreference(
+        "layout_settings", "blur_only_with_wallpaper", false
     )
     val topGradientEnabled by rememberBooleanPreference(
         "layout_settings", "chat_top_gradient_enabled", true
@@ -175,9 +199,6 @@ fun ChatScreen(
     val wallpaperLabelOpacity by rememberFloatPreference(
         "layout_settings", "chat_wallpaper_label_opacity", 0.3f
     )
-    val inputBackdropEnabled = inputBackgroundBlurEnabled && inputBackgroundBlurRadius.isFinite() && inputBackgroundBlurRadius > 0f
-    val inputInnerBackdropEnabled = inputInnerBlurEnabled && inputInnerBlurRadius.isFinite() && inputInnerBlurRadius > 0f
-    val chromeBackdropEnabled = inputBackdropEnabled || inputInnerBackdropEnabled || topBlurEnabled
     val inputBackdropState = rememberHazeState()
     val liveRoomsViewModel: LiveRoomsViewModel = hiltViewModel()
 
@@ -190,6 +211,15 @@ fun ChatScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val baseChatColorScheme = MaterialTheme.colorScheme
     val hasWallpaper = !uiState.chatBackgroundUrl.isNullOrBlank()
+    val blurAllowed = !blurOnlyWithWallpaper || hasWallpaper
+    val inputBackdropEnabled = inputBackgroundBlurEnabled && inputBackgroundBlurRadius.isFinite() &&
+        inputBackgroundBlurRadius > 0f && blurAllowed
+    val inputInnerBackdropEnabled = inputInnerBlurEnabled && inputInnerBlurRadius.isFinite() &&
+        inputInnerBlurRadius > 0f && blurAllowed
+    val topBlurEnabled = topBlurSettingEnabled && blurAllowed && topBlurRadius.isFinite() && topBlurRadius > 0f
+    val groupBoardBlurEnabled = groupBoardBlurSettingEnabled && blurAllowed &&
+        groupBoardBlurRadius.isFinite() && groupBoardBlurRadius > 0f
+    val chromeBackdropEnabled = inputBackdropEnabled || inputInnerBackdropEnabled || topBlurEnabled || groupBoardBlurEnabled
     val wallpaperAppearance by rememberChatWallpaperAppearance(
         wallpaperUrl = uiState.chatBackgroundUrl,
         monetEnabled = wallpaperMonetEnabled,
@@ -390,7 +420,16 @@ fun ChatScreen(
     val inputMap = rememberMappedHaze(rememberChatBlurMap("input"),
         inputBackdropEnabled && backgroundBlurType == "progressive" && !isMultiSelectMode)
     val innerMap = rememberMappedHaze(rememberChatBlurMap("inner"), inputInnerBackdropEnabled && !isMultiSelectMode)
-    val topMap = rememberMappedHaze(rememberChatBlurMap("top"), topBlurEnabled && !hideTopAppBar, reverse = true)
+    val topMap = rememberMappedHaze(
+        rememberChatBlurMap("top"),
+        topBlurEnabled && topBlurType == "progressive" && !hideTopAppBar,
+        reverse = topBlurReverse
+    )
+    val groupBoardMap = rememberMappedHaze(
+        rememberChatBlurMap("group_board"),
+        groupBoardBlurEnabled && groupBoardBlurType == "progressive",
+        reverse = groupBoardBlurReverse
+    )
     val enableChatContextMenu by rememberBooleanPreference(
         "chat_settings",
         "enable_chat_context_menu",
@@ -1750,8 +1789,13 @@ fun ChatScreen(
                 hasWallpaper, wallpaperDarkText,
                 modifier = if (topBlurEnabled && !hideTopAppBar) Modifier.hazeEffect(inputBackdropState) {
                     backgroundColor = chatBackdropColor
-                    blurRadius = 24.dp
-                    progressive = topMap.value ?: dev.chrisbanes.haze.HazeProgressive.verticalGradient(startIntensity = 1f, endIntensity = 0f)
+                    blurRadius = topBlurRadius.coerceIn(1f, 60f).dp
+                    progressive = if (topBlurType == "progressive") {
+                        topMap.value ?: dev.chrisbanes.haze.HazeProgressive.verticalGradient(
+                            startIntensity = if (topBlurReverse) 0f else 1f,
+                            endIntensity = if (topBlurReverse) 1f else 0f
+                        )
+                    } else null
                     tints = emptyList()
                     noiseFactor = 0f
                     fallbackTint = HazeTint((if (hasWallpaper && !wallpaperDarkText) Color.Black else if (hasWallpaper) Color.White else chatBackdropColor).copy(alpha = 0.8f))
@@ -1813,7 +1857,21 @@ fun ChatScreen(
             botLlmRefParams = uiState.botLlmRefParams.associate { it.botId to it.botNickname },
             botLlmParamValues = uiState.botLlmParamValues,
             onOpenBotLlmParams = { botId -> editingBotLlmParamsBotId = botId },
-            modifier = Modifier.zIndex(2f),
+            modifier = Modifier.zIndex(2f).then(
+                if (groupBoardBlurEnabled) Modifier.hazeEffect(inputBackdropState) {
+                    backgroundColor = chatBackdropColor
+                    blurRadius = groupBoardBlurRadius.coerceIn(1f, 60f).dp
+                    progressive = if (groupBoardBlurType == "progressive") {
+                        groupBoardMap.value ?: dev.chrisbanes.haze.HazeProgressive.verticalGradient(
+                            startIntensity = if (groupBoardBlurReverse) 0f else 1f,
+                            endIntensity = if (groupBoardBlurReverse) 1f else 0f
+                        )
+                    } else null
+                    tints = emptyList()
+                    noiseFactor = 0f
+                    fallbackTint = HazeTint((if (hasWallpaper && !wallpaperDarkText) Color.Black else if (hasWallpaper) Color.White else chatBackdropColor).copy(alpha = 0.8f))
+                } else Modifier
+            ),
             onImageClick = { url ->
                 currentImageUrl = url
                 galleryMessageId = null
