@@ -183,6 +183,11 @@ fun SettingsScreen(
     var showAccountSwitchSheet by remember { mutableStateOf(false) }
     var showYhTools by remember { mutableStateOf(false) }
 
+    // 提取当前账号 Token：读取结果、明文显示开关与对话框开关
+    var extractedToken by remember { mutableStateOf("") }
+    var tokenVisible by remember { mutableStateOf(false) }
+    var showTokenDialog by remember { mutableStateOf(false) }
+
     LaunchedEffect(category, tokenRepository, resolvedAccountRepository) {
         if (category != SettingsCategory.Account) return@LaunchedEffect
         tokenRepository?.let { tokenRepo: TokenRepository ->
@@ -681,11 +686,26 @@ fun SettingsScreen(
                 NtfySettingsGroup(context = context)
             }
 
-            // 高级：Murexide 插件与本地 API
+            // 高级：Murexide 插件、本地 API 与 Token 提取
             if (category == SettingsCategory.Tools) {
                 SettingsGroup(
                     title = "高级",
                     items = listOf(
+                        {
+                            SettingsItemCell(
+                                icon = Icons.Default.Key,
+                                title = "提取当前账号 Token",
+                                subtitle = "查看并复制当前已登录账号的登录 Token（请勿泄露给他人）",
+                                onClick = {
+                                    coroutineScope.launch {
+                                        val token = tokenRepository?.getTokenSync()
+                                        extractedToken = token.orEmpty()
+                                        tokenVisible = false
+                                        showTokenDialog = true
+                                    }
+                                }
+                            )
+                        },
                         {
                             SettingsItemCell(
                                 icon = Icons.Default.Extension,
@@ -921,6 +941,74 @@ fun SettingsScreen(
                     onClick = { showLogoutDialog = false }
                 ) {
                     Text("取消")
+                }
+            }
+        )
+    }
+
+    // 提取当前账号 Token 对话框
+    if (showTokenDialog) {
+        AlertDialog(
+            onDismissRequest = { showTokenDialog = false },
+            title = { Text("当前账号 Token") },
+            text = {
+                Column {
+                    Text(
+                        text = "这是当前已登录账号的登录凭证，等同于账号密码。请勿截图或发送给他人。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    if (extractedToken.isBlank()) {
+                        Text(text = "未获取到 Token，请先登录后再试。")
+                    } else {
+                        OutlinedTextField(
+                            value = extractedToken,
+                            onValueChange = {},
+                            readOnly = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Token") },
+                            singleLine = false,
+                            maxLines = 4,
+                            visualTransformation = if (tokenVisible) {
+                                androidx.compose.ui.text.input.VisualTransformation.None
+                            } else {
+                                androidx.compose.ui.text.input.PasswordVisualTransformation()
+                            },
+                            trailingIcon = {
+                                IconButton(onClick = { tokenVisible = !tokenVisible }) {
+                                    Icon(
+                                        imageVector = if (tokenVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = if (tokenVisible) "隐藏 Token" else "显示 Token"
+                                    )
+                                }
+                            }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (extractedToken.isNotBlank()) {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
+                                as? android.content.ClipboardManager
+                            clipboard?.setPrimaryClip(
+                                android.content.ClipData.newPlainText("yhchat_token", extractedToken)
+                            )
+                            android.widget.Toast
+                                .makeText(context, "Token 已复制到剪贴板", android.widget.Toast.LENGTH_SHORT)
+                                .show()
+                        }
+                        showTokenDialog = false
+                    }
+                ) {
+                    Text("复制并关闭")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTokenDialog = false }) {
+                    Text("关闭")
                 }
             }
         )
@@ -3241,3 +3329,4 @@ private fun YhToolsPanel(
         )
     )
 }
+
