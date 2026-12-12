@@ -88,7 +88,7 @@ fun ChatTopScrim(
     ) { content() }
 }
 
-/** Draw only the input area's gradient, leaving the picker panels transparent. */
+/** Draw the gradient behind the full-width bottom overlay. */
 fun Modifier.chatInputGradient(enabled: Boolean, color: Color, strength: Float): Modifier {
     val opacity = strength.chatEffectFraction(1f)
     if (!enabled || opacity == 0f) return this

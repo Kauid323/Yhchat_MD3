@@ -56,7 +56,7 @@ internal fun ChatBlurSettingsGroup(context: Context) {
         },
         {
             SettingsSwitchItem(Icons.Default.Palette, "输入框背景渐变",
-                "与模糊独立；渐变和两种输入框模糊都关闭时，输入区背景完全透明", inputGradient,
+                "调节底部整块底板。关闭渐变和背景模糊后，底板完全透明。", inputGradient,
                 { prefs.edit().putBoolean("input_background_gradient_enabled", it).apply() })
         },
         {
@@ -91,7 +91,7 @@ internal fun ChatBlurSettingsGroup(context: Context) {
     SettingsGroup(title = "聊天界面 - 输入框模糊", items = listOf(
         {
             SettingsSwitchItem(Icons.Default.BlurOn, "输入框背景模糊",
-                "只模糊输入区后面的内容，与壁纸模糊独立", inputEnabled,
+                "模糊底部整块底板后方的内容", inputEnabled,
                 { prefs.edit().putBoolean("input_background_blur_enabled", it).apply() })
         },
         {

@@ -122,7 +122,6 @@ fun ChatInputBar(
     editSubmitting: Boolean = false,
     onCancelEdit: () -> Unit = {},
     editingOriginalText: String = "",
-    backdropBlurEnabled: Boolean = false,
     innerBlurModifier: Modifier = Modifier
 ) {
     val ctx = LocalContext.current
@@ -475,8 +474,9 @@ fun ChatInputBar(
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 8.dp),
                 shape = RoundedCornerShape(24.dp),  // 大圆角
-                color = if (backdropBlurEnabled) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.12f)
-                    else androidx.compose.ui.graphics.Color.Transparent,
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(
+                    alpha = if (LocalChatWallpaper.current) 0.96f else 0.6f
+                ),
                 shadowElevation = 0.dp
             ) {
                 Row(

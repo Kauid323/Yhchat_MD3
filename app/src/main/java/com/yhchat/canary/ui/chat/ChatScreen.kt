@@ -1311,6 +1311,19 @@ fun ChatScreen(
                 .onSizeChanged { bottomOverlayHeightPx = it.height }
                 .background(if (isMultiSelectMode) chatChromeColor(inputBackdropColor, hasWallpaper) else Color.Transparent)
                 .clipToBounds()
+                .then(
+                    if (!isMultiSelectMode && inputBackdropEnabled) Modifier.hazeEffect(inputBackdropState) {
+                        backgroundColor = chatBackdropColor
+                        tints = listOf(HazeTint(inputBackdropColor.copy(alpha = 0.28f)))
+                        blurRadius = inputBackgroundBlurRadius.coerceIn(1f, 60f).dp
+                        progressive = if (backgroundBlurType == "progressive") {
+                            dev.chrisbanes.haze.HazeProgressive.verticalGradient(startIntensity = 0f, endIntensity = 1f)
+                        } else null
+                        noiseFactor = 0f
+                        fallbackTint = HazeTint(inputBackdropColor.copy(alpha = 0.7f))
+                    } else Modifier
+                )
+                .chatInputGradient(!isMultiSelectMode && inputGradientEnabled, inputBackdropColor, inputGradientStrength)
         ) {
         // 菜单按钮栏（仅群聊显示，且设置允许）
         val showMenuButtons by rememberBooleanPreference("chat_settings", "show_menu_buttons", true)
@@ -1477,7 +1490,6 @@ fun ChatScreen(
 
         // 底部输入栏
             ChatInputBar(
-                backdropBlurEnabled = inputBackdropEnabled,
                 innerBlurModifier = inputInnerBlurModifier,
                 text = inputText,
                 onTextChange = { if (!editSubmitting) inputText = it },
@@ -1712,19 +1724,6 @@ fun ChatScreen(
                 chatType = chatType.toLong(),
                 voiceViewModel = voiceMessageViewModel,
                 modifier = Modifier
-                    .then(
-                        if (inputBackdropEnabled) Modifier.hazeEffect(inputBackdropState) {
-                            backgroundColor = chatBackdropColor
-                            tints = listOf(HazeTint(inputBackdropColor.copy(alpha = 0.28f)))
-                            blurRadius = inputBackgroundBlurRadius.coerceIn(1f, 60f).dp
-                            progressive = if (backgroundBlurType == "progressive") {
-                                dev.chrisbanes.haze.HazeProgressive.verticalGradient(startIntensity = 0f, endIntensity = 1f)
-                            } else null
-                            noiseFactor = 0f
-                            fallbackTint = HazeTint(inputBackdropColor.copy(alpha = 0.7f))
-                        } else Modifier
-                    )
-                    .chatInputGradient(inputGradientEnabled, inputBackdropColor, inputGradientStrength)
                     .navigationBarsPadding()  // 自适应导航栏
                     .padding(
                         start = 0.dp,  // 去掉左右padding让输入框占满宽度
