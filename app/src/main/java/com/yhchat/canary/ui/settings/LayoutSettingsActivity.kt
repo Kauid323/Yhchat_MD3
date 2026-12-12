@@ -990,22 +990,6 @@ private fun ChatLayoutSettingsGroup(context: Context) {
     var showMicButton by remember { mutableStateOf(prefs.getBoolean("input_show_mic_button", true)) }
     var showInstructionButton by remember { mutableStateOf(prefs.getBoolean("input_show_instruction_button", true)) }
     var showExpressionButton by remember { mutableStateOf(prefs.getBoolean("input_show_expression_button", true)) }
-    var inputBackgroundBlurEnabled by remember {
-        mutableStateOf(prefs.getBoolean("input_background_blur_enabled", false))
-    }
-    var wallpaperMonetEnabled by remember {
-        mutableStateOf(prefs.getBoolean("chat_wallpaper_monet_enabled", false))
-    }
-    var inputBackgroundBlurRadius by remember {
-        mutableStateOf(prefs.getFloat("input_background_blur_radius", 24f).coerceIn(0f, 60f))
-    }
-    var inputBackgroundBlurType by remember {
-        mutableStateOf(prefs.getString("input_background_blur_type", "uniform") ?: "uniform")
-    }
-    var chatBackgroundBlurStart by remember {
-        mutableStateOf(prefs.getFloat("chat_background_blur_start", 0.65f).coerceIn(0.02f, 0.98f))
-    }
-    var showChatBlurPreview by remember { mutableStateOf(false) }
     var showBotBoard by remember { mutableStateOf(chatPrefs.getBoolean("show_bot_board", true)) }
     var showMenuButtons by remember { mutableStateOf(chatPrefs.getBoolean("show_menu_buttons", true)) }
     
@@ -1171,124 +1155,7 @@ private fun ChatLayoutSettingsGroup(context: Context) {
         )
     )
 
-    SettingsGroup(
-        title = "聊天界面 - 背景模糊",
-        items = listOf(
-            {
-                SettingsSwitchItem(
-                    icon = Icons.Default.BlurOn,
-                    title = "背景模糊",
-                    subtitle = if (!inputBackgroundBlurEnabled) "开启后可选择输入区均匀模糊或整页渐进模糊"
-                        else if (inputBackgroundBlurType == "progressive") "渐进模糊需要 Android 13 及以上；消息与按钮保持清晰"
-                        else "均匀模糊输入区后面的内容，浅色遮罩保留可读性",
-                    checked = inputBackgroundBlurEnabled,
-                    onCheckedChange = {
-                        inputBackgroundBlurEnabled = it
-                        prefs.edit().putBoolean("input_background_blur_enabled", it).apply()
-                    }
-                )
-            },
-            {
-                SettingsSwitchItem(
-                    icon = Icons.Default.Palette,
-                    title = "壁纸莫奈取色",
-                    subtitle = if (wallpaperMonetEnabled) {
-                        "根据当前聊天壁纸生成聊天界面的动态配色"
-                    } else {
-                        "使用应用主题配色，不从聊天壁纸取色"
-                    },
-                    checked = wallpaperMonetEnabled,
-                    onCheckedChange = {
-                        wallpaperMonetEnabled = it
-                        prefs.edit().putBoolean("chat_wallpaper_monet_enabled", it).apply()
-                    }
-                )
-            },
-            {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .settingsSearchHighlight("模糊类型")
-                        .clickable {
-                            inputBackgroundBlurType = "uniform"
-                            prefs.edit().putString("input_background_blur_type", "uniform").apply()
-                        }
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("均匀模糊", style = MaterialTheme.typography.bodyLarge)
-                        Text("只模糊输入区后方", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    RadioButton(selected = inputBackgroundBlurType == "uniform", onClick = {
-                        inputBackgroundBlurType = "uniform"
-                        prefs.edit().putString("input_background_blur_type", "uniform").apply()
-                    })
-                }
-            },
-            {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .settingsSearchHighlight("渐进式模糊")
-                        .clickable {
-                            inputBackgroundBlurType = "progressive"
-                            prefs.edit().putString("input_background_blur_type", "progressive").apply()
-                        }
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("渐进式模糊", style = MaterialTheme.typography.bodyLarge)
-                        Text("从横条位置向下逐渐模糊壁纸", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    RadioButton(selected = inputBackgroundBlurType == "progressive", onClick = {
-                        inputBackgroundBlurType = "progressive"
-                        prefs.edit().putString("input_background_blur_type", "progressive").apply()
-                    })
-                }
-            },
-            {
-                TextButton(
-                    onClick = { showChatBlurPreview = true },
-                    enabled = inputBackgroundBlurEnabled && inputBackgroundBlurType == "progressive",
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)
-                ) {
-                    Text("设置聊天模糊范围 · ${ (chatBackgroundBlurStart * 100).toInt()}%")
-                }
-            },
-            {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .settingsSearchHighlight("模糊程度")
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                ) {
-                    Text(
-                        text = "模糊程度：${(inputBackgroundBlurRadius / 60f * 100).toInt()}%",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = if (inputBackgroundBlurEnabled) "向右拖动，模糊更强" else "开启背景模糊后可调节",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Slider(
-                        value = inputBackgroundBlurRadius,
-                        onValueChange = {
-                            inputBackgroundBlurRadius = it
-                            prefs.edit().putFloat("input_background_blur_radius", it).apply()
-                        },
-                        valueRange = 0f..60f,
-                        steps = 0,
-                        enabled = inputBackgroundBlurEnabled,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-        )
-    )
+    ChatBlurSettingsGroup(context)
 
     SettingsGroup(
         title = "聊天界面 - 其他显示",
@@ -1320,16 +1187,5 @@ private fun ChatLayoutSettingsGroup(context: Context) {
         )
     )
 
-    if (showChatBlurPreview) {
-        ChatBlurPreviewDialog(
-            initialStartFraction = chatBackgroundBlurStart,
-            blurRadius = inputBackgroundBlurRadius,
-            onDismiss = { showChatBlurPreview = false },
-            onSave = { fraction ->
-                chatBackgroundBlurStart = fraction
-                prefs.edit().putFloat("chat_background_blur_start", fraction).apply()
-                showChatBlurPreview = false
-            }
-        )
-    }
+
 }

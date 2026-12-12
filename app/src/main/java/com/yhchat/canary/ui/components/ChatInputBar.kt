@@ -121,7 +121,8 @@ fun ChatInputBar(
     isEditing: Boolean = false,
     editSubmitting: Boolean = false,
     onCancelEdit: () -> Unit = {},
-    editingOriginalText: String = ""
+    editingOriginalText: String = "",
+    backdropBlurEnabled: Boolean = false
 ) {
     val ctx = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -464,7 +465,7 @@ fun ChatInputBar(
                     .padding(horizontal = 8.dp, vertical = 8.dp),
                 shape = RoundedCornerShape(24.dp),  // 大圆角
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(
-                    alpha = if (LocalChatWallpaper.current) 0.24f else 0.6f
+                    alpha = if (backdropBlurEnabled) 0.32f else if (LocalChatWallpaper.current) 0.96f else 0.6f
                 ),
                 shadowElevation = 0.dp
             ) {

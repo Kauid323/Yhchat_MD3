@@ -15,9 +15,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import com.yhchat.canary.data.di.RepositoryFactory
@@ -105,19 +103,14 @@ class ChatActivity : BaseActivity() {
                     defaultValue = true,
                     mode = Context.MODE_PRIVATE
                 )
-                val topBarComposeColor = MaterialTheme.colorScheme.surface
-                val topBarColor = topBarComposeColor.toArgb()
                 val navigationBarColor = android.graphics.Color.TRANSPARENT
                 val view = LocalView.current
                 val isLightTheme = !androidx.compose.foundation.isSystemInDarkTheme()
-                val useDarkStatusBarIcons = topBarComposeColor.luminance() > 0.5f
                 
                 SideEffect {
                     val insetsController = WindowCompat.getInsetsController(window, view)
 
-                    // 设置状态栏
-                    insetsController.isAppearanceLightStatusBars = useDarkStatusBarIcons
-                    window.statusBarColor = topBarColor
+                    // ChatScreen owns status-bar appearance using the actual wallpaper.
                     
                     // 设置导航栏，让手势线自动适配
                     window.navigationBarColor = navigationBarColor

@@ -42,7 +42,8 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.yhchat.canary.ui.chat.ChatUiState
 import com.yhchat.canary.ui.chat.LocalChatWallpaper
-import com.yhchat.canary.ui.chat.chatChromeColor
+import com.yhchat.canary.ui.chat.chatWallpaperTextColor
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -105,7 +106,8 @@ fun ChatTopAppBar(
             }
         }
     }
-    val topBarContainerColor = chatChromeColor(MaterialTheme.colorScheme.surface, LocalChatWallpaper.current)
+    val topBarContainerColor = Color.Transparent
+    val topBarContentColor = chatWallpaperTextColor(MaterialTheme.colorScheme.onSurface)
 
     val onTitleAreaClick = remember(context, chatId, chatType, safeChatName) {
         {
@@ -141,6 +143,7 @@ fun ChatTopAppBar(
     if (!shouldShowBackButton) {
         Surface(
             color = topBarContainerColor,
+            contentColor = topBarContentColor,
             shadowElevation = 0.dp,
             modifier = modifier
                 .statusBarsPadding()
@@ -187,7 +190,7 @@ fun ChatTopAppBar(
                                 Text(
                                     text = "${uiState.groupMemberCount} 人",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = topBarContentColor,
                                     maxLines = 1
                                 )
                             }
@@ -197,7 +200,7 @@ fun ChatTopAppBar(
                                     Text(
                                         text = "${botInfo.data.headcount} 人使用",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = topBarContentColor,
                                         maxLines = 1
                                     )
                                 }
@@ -224,7 +227,7 @@ fun ChatTopAppBar(
                         Icon(
                             imageVector = Icons.Default.RecordVoiceOver,
                             contentDescription = "文字转语音",
-                            tint = MaterialTheme.colorScheme.primary
+                            tint = topBarContentColor
                         )
                     }
                 }
@@ -277,6 +280,7 @@ fun ChatTopAppBar(
 
     Surface(
         color = topBarContainerColor,
+            contentColor = topBarContentColor,
         shadowElevation = 0.dp,
         modifier = modifier
             .statusBarsPadding()
@@ -326,7 +330,7 @@ fun ChatTopAppBar(
                         Text(
                             text = "${uiState.groupMemberCount} 人",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = topBarContentColor,
                             maxLines = 1
                         )
                     }
@@ -336,7 +340,7 @@ fun ChatTopAppBar(
                             Text(
                                 text = "${botInfo.data.headcount} 人使用",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = topBarContentColor,
                                 maxLines = 1
                             )
                         }
@@ -363,7 +367,7 @@ fun ChatTopAppBar(
                     Icon(
                         imageVector = Icons.Default.RecordVoiceOver,
                         contentDescription = "文字转语音",
-                        tint = MaterialTheme.colorScheme.primary
+                        tint = topBarContentColor
                     )
                 }
             }
@@ -437,7 +441,7 @@ private fun LiveWaveButton(
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
             .clickable(onClick = onClick)
-            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+            .background(chatWallpaperTextColor(MaterialTheme.colorScheme.primary).copy(alpha = 0.12f))
             .padding(horizontal = 10.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -452,9 +456,9 @@ private fun LiveWaveButton(
                     .clip(RoundedCornerShape(999.dp))
                     .background(
                         if (index == 1) {
-                            MaterialTheme.colorScheme.primary
+                            chatWallpaperTextColor(MaterialTheme.colorScheme.primary)
                         } else {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
+                            chatWallpaperTextColor(MaterialTheme.colorScheme.primary).copy(alpha = 0.72f)
                         }
                     )
             )

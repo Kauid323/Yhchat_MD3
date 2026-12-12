@@ -1,5 +1,9 @@
 package com.yhchat.canary.ui.chat.ChatComponents
 
+import com.yhchat.canary.ui.chat.LocalChatWallpaper
+import com.yhchat.canary.ui.chat.chatWallpaperLabel
+import com.yhchat.canary.ui.chat.chatWallpaperTextColor
+
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
@@ -57,6 +61,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -89,6 +96,24 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+
+/** Hit-test visible regions only on down; dragging is owned by the stationary message root. */
+private class MessageSwipeHitTargets {
+    var root: LayoutCoordinates? = null
+    var avatar: LayoutCoordinates? = null
+    var nameAndTags: LayoutCoordinates? = null
+    var bubble: LayoutCoordinates? = null
+    var command: LayoutCoordinates? = null
+    var footer: LayoutCoordinates? = null
+
+    fun contains(position: Offset): Boolean {
+        val parent = root?.takeIf { it.isAttached } ?: return false
+        return listOf(avatar, nameAndTags, bubble, command, footer).any { target ->
+            target != null && target.isAttached &&
+                parent.localBoundingBoxOf(target, clipBounds = false).contains(position)
+        }
+    }
+}
 
 /** 折叠预览时最多解析的原始 HTML 字符数（只用于展示开头部分）。 */
 private const val HTML_COLLAPSED_PREVIEW_RAW_LIMIT = 8_000
@@ -351,7 +376,66 @@ fun MessageItem(
     val swipeRevealPx = with(androidx.compose.ui.platform.LocalDensity.current) { 72.dp.toPx() }
     val swipeTriggerPx = swipeRevealPx * 0.6f
 
-    Box(modifier = modifier.fillMaxWidth()) {
+    val swipeHitTargets = remember(message.msgId) { MessageSwipeHitTargets() }
+    Box(modifier = modifier.fillMaxWidth()
+        .onGloballyPositioned { swipeHitTargets.root = it }
+        .pointerInput(message.msgId, isMultiSelectMode, swipeActionEnabled, swipeToQuoteDirection, swipeMessageAction, swipeRevealPx) {
+            if (isMultiSelectMode || !swipeActionEnabled) return@pointerInput
+            awaitEachGesture {
+                // Observe after child scroll/selection handlers. A code block owns
+                // its entire drag, including at its horizontal scroll boundaries.
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
+                if (!swipeHitTargets.contains(down.position)) return@awaitEachGesture
+                var totalX = 0f
+                var totalY = 0f
+                var dragging = false
+                var released = false
+                var dragOffset = 0f
+                val minOffset = if (swipeToQuoteDirection == SwipeToQuoteDirection.RIGHT) 0f else -swipeRevealPx
+                val maxOffset = if (swipeToQuoteDirection == SwipeToQuoteDirection.LEFT) 0f else swipeRevealPx
+                try {
+                    while (true) {
+                        // Once claimed, consume before descendants and keep tracking outside the hit regions.
+                        val event = awaitPointerEvent(if (dragging) PointerEventPass.Initial else PointerEventPass.Final)
+                        if (event.changes.size != 1) break
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            released = dragging && !change.isConsumed
+                            if (dragging) change.consume()
+                            break
+                        }
+                        if (change.isConsumed) break
+                        val delta = change.position - change.previousPosition
+                        if (!dragging) {
+                            totalX += delta.x
+                            totalY += delta.y
+                            if (kotlin.math.abs(totalY) > viewConfiguration.touchSlop) break
+                            if (kotlin.math.abs(totalX) <= viewConfiguration.touchSlop) continue
+                            // Reject the whole gesture before consuming a disabled direction.
+                            if (!swipeToQuoteDirection.allows(totalX)) break
+                            dragging = true
+                            dragOffset = (totalX - kotlin.math.sign(totalX) * viewConfiguration.touchSlop)
+                                .coerceIn(minOffset, maxOffset)
+                        } else {
+                            dragOffset = (dragOffset + delta.x).coerceIn(minOffset, maxOffset)
+                        }
+                        change.consume()
+                        coroutineScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                            swipeOffsetX.snapTo(dragOffset)
+                        }
+                    }
+                } finally {
+                    if (dragging) {
+                        val triggered = released && kotlin.math.abs(dragOffset) >= swipeTriggerPx
+                        coroutineScope.launch {
+                            swipeOffsetX.animateTo(0f, tween(180))
+                            if (triggered) currentSwipeAction(swipeMessageAction)
+                        }
+                    }
+                }
+            }
+        }
+    ) {
         // 引用提示层不绘制整行背景，静止时完全不可见。
         Box(
             modifier = Modifier
@@ -384,7 +468,7 @@ fun MessageItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                // 视觉上整行一起位移（头像跟随），但手势检测只在内容区 Column 上。
+                // Only the visual layer moves; the outer gesture coordinates remain stationary.
                 .graphicsLayer { translationX = swipeOffsetX.value }
                 .then(
                     if (isHighlighted) Modifier.background(
@@ -411,6 +495,7 @@ fun MessageItem(
                 contentDescription = message.sender.name,
                 modifier = Modifier
                     .size(40.dp)
+                    .onGloballyPositioned { swipeHitTargets.avatar = it }
                     .clip(CircleShape)
                     .combinedClickable(
                         onClick = { onAvatarClick(message.sender.chatId, message.sender.name, message.sender.chatType) },
@@ -431,62 +516,7 @@ fun MessageItem(
                     } else {
                         Modifier
                     }
-                )
-                // 滑动引用：手势只落在消息内容区（昵称/气泡/时间），头像不触发。
-                // 位移由整行 Row 的 graphicsLayer 统一处理；纵向滚动交给列表。
-                .pointerInput(message.msgId, isMultiSelectMode, swipeActionEnabled, swipeToQuoteDirection, swipeMessageAction) {
-                    if (isMultiSelectMode || !swipeActionEnabled) return@pointerInput
-                    awaitEachGesture {
-                        // Observe after child scroll/selection handlers. A code block owns
-                        // its entire drag, including at its horizontal scroll boundaries.
-                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
-                        var totalX = 0f
-                        var totalY = 0f
-                        var dragging = false
-                        var released = false
-                        var dragOffset = 0f
-                        val minOffset = if (swipeToQuoteDirection == SwipeToQuoteDirection.RIGHT) 0f else -swipeRevealPx
-                        val maxOffset = if (swipeToQuoteDirection == SwipeToQuoteDirection.LEFT) 0f else swipeRevealPx
-                        try {
-                            while (true) {
-                                val event = awaitPointerEvent(PointerEventPass.Final)
-                                if (event.changes.size != 1) break
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (!change.pressed) {
-                                    released = !change.isConsumed
-                                    break
-                                }
-                                if (change.isConsumed) break
-                                val delta = change.position - change.previousPosition
-                                if (!dragging) {
-                                    totalX += delta.x
-                                    totalY += delta.y
-                                    if (kotlin.math.abs(totalY) > viewConfiguration.touchSlop) break
-                                    if (kotlin.math.abs(totalX) <= viewConfiguration.touchSlop) continue
-                                    // Reject the whole gesture before consuming a disabled direction.
-                                    if (!swipeToQuoteDirection.allows(totalX)) break
-                                    dragging = true
-                                    dragOffset = (totalX - kotlin.math.sign(totalX) * viewConfiguration.touchSlop)
-                                        .coerceIn(minOffset, maxOffset)
-                                } else {
-                                    dragOffset = (dragOffset + delta.x).coerceIn(minOffset, maxOffset)
-                                }
-                                change.consume()
-                                coroutineScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-                                    swipeOffsetX.snapTo(dragOffset)
-                                }
-                            }
-                        } finally {
-                            if (dragging) {
-                                val triggered = released && kotlin.math.abs(dragOffset) >= swipeTriggerPx
-                                coroutineScope.launch {
-                                    swipeOffsetX.animateTo(0f, tween(180))
-                                    if (triggered) currentSwipeAction(swipeMessageAction)
-                                }
-                            }
-                        }
-                    }
-                },
+                ),
             horizontalAlignment = if (isMyMessage) Alignment.End else Alignment.Start
         ) {
             SenderNameAndTags(
@@ -497,7 +527,8 @@ fun MessageItem(
                 onToggleExpand = { tagsExpanded = !tagsExpanded },
                 memberPermission = memberPermission,
                 groupOwnerId = groupOwnerId,
-                groupAdminIds = groupAdminIds
+                groupAdminIds = groupAdminIds,
+                modifier = Modifier.onGloballyPositioned { swipeHitTargets.nameAndTags = it }
             )
 
             val command = message.cmd
@@ -505,8 +536,9 @@ fun MessageItem(
                 Text(
                     text = "/${command.name}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                    color = chatWallpaperTextColor(MaterialTheme.colorScheme.onSurfaceVariant),
+                    modifier = Modifier.onGloballyPositioned { swipeHitTargets.command = it }
+                        .padding(horizontal = 4.dp, vertical = 2.dp).chatWallpaperLabel()
                 )
             }
 
@@ -520,11 +552,14 @@ fun MessageItem(
             }
             val bubbleColor = if (isMyMessage) {
                 MaterialTheme.colorScheme.primaryContainer
+            } else if (com.yhchat.canary.ui.chat.LocalChatWallpaperColors.current) {
+                MaterialTheme.colorScheme.secondaryContainer
             } else {
                 MaterialTheme.colorScheme.surfaceVariant
             }
+            val bubbleContentColor = com.yhchat.canary.ui.chat.chatBubbleContentColor(isMyMessage)
 
-            Box(modifier = Modifier.wrapContentWidth()) {
+            Box(modifier = Modifier.wrapContentWidth().onGloballyPositioned { swipeHitTargets.bubble = it }) {
                 Surface(
                     modifier = Modifier
                         .wrapContentWidth()
@@ -548,12 +583,13 @@ fun MessageItem(
                             onLongClick = if (message.contentType == 6) null else openMessageActions
                         ),
                     color = bubbleColor,
+                    contentColor = bubbleContentColor,
                     shape = bubbleShape,
                     shadowElevation = if (isMyMessage) 0.dp else 1.dp
                 ) {
                     if (isCollapsed && onToggleCollapse != null) {
                         Column(modifier = Modifier.padding(12.dp)) {
-                            val textColor = if (isMyMessage) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                            val textColor = bubbleContentColor
 
                             val htmlPreviewShown = message.contentType == 8 && !message.content.text.isNullOrBlank()
 
@@ -665,12 +701,13 @@ fun MessageItem(
             Row(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                modifier = Modifier.onGloballyPositioned { swipeHitTargets.footer = it }
+                    .padding(horizontal = 4.dp, vertical = 2.dp).chatWallpaperLabel()
             ) {
                 Text(
                     text = formattedTimestamp,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = chatWallpaperTextColor(MaterialTheme.colorScheme.onSurfaceVariant)
                 )
 
                 if ((message.editTime ?: 0L) > 0) {
@@ -684,12 +721,12 @@ fun MessageItem(
                         Text(
                             text = "已编辑",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
+                            color = chatWallpaperTextColor(MaterialTheme.colorScheme.primary)
                         )
                         Icon(
                             imageVector = Icons.Default.Edit,
                             contentDescription = "查看编辑历史",
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = chatWallpaperTextColor(MaterialTheme.colorScheme.primary),
                             modifier = Modifier.size(12.dp)
                         )
                     }
@@ -717,7 +754,7 @@ fun MessageItem(
                 avatarSize = 40.dp,
                 showFrame = showAvatarFrame,
                 reserveFrameSpace = false,
-                modifier = Modifier.combinedClickable(
+                modifier = Modifier.onGloballyPositioned { swipeHitTargets.avatar = it }.combinedClickable(
                     onClick = { onAvatarClick(message.sender.chatId, message.sender.name, message.sender.chatType) },
                     onLongClick = { onAvatarLongClick(message.sender.chatId, message.sender.name) }
                 )
@@ -786,7 +823,7 @@ fun RecallMessageItem(
             modifier = Modifier
                 .widthIn(max = 280.dp)
                 .background(
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (LocalChatWallpaper.current) 0.96f else 0.7f),
                     shape = RoundedCornerShape(16.dp)
                 )
                 .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -811,7 +848,7 @@ fun TipMessageItem(
             modifier = Modifier
                 .widthIn(max = 280.dp)
                 .background(
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (LocalChatWallpaper.current) 0.96f else 0.7f),
                     shape = RoundedCornerShape(16.dp)
                 )
                 .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -829,7 +866,8 @@ fun SenderNameAndTags(
     onToggleExpand: () -> Unit,
     memberPermission: Int? = null,
     groupOwnerId: String? = null,
-    groupAdminIds: List<String> = emptyList()
+    groupAdminIds: List<String> = emptyList(),
+    modifier: Modifier = Modifier
 ) {
     val showOwnerBadge by rememberBooleanPreference("layout_settings", "chat_show_owner_badge", true)
     val showAdminBadge by rememberBooleanPreference("layout_settings", "chat_show_admin_badge", true)
@@ -850,7 +888,7 @@ fun SenderNameAndTags(
     }
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .wrapContentWidth()
             .padding(horizontal = 4.dp, vertical = 2.dp),
         horizontalAlignment = if (isMyMessage) Alignment.End else Alignment.Start
@@ -866,7 +904,8 @@ fun SenderNameAndTags(
             Text(
                 text = message.sender.name,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = chatWallpaperTextColor(MaterialTheme.colorScheme.onSurfaceVariant),
+                modifier = Modifier.chatWallpaperLabel(),
                 fontWeight = FontWeight.Medium
             )
 
@@ -936,8 +975,8 @@ fun SenderNameAndTags(
                         Icon(
                             imageVector = if (tagsExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                             contentDescription = if (tagsExpanded) "收起标签" else "展开标签",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
+                            tint = chatWallpaperTextColor(MaterialTheme.colorScheme.onSurfaceVariant),
+                            modifier = Modifier.chatWallpaperLabel().size(16.dp)
                         )
                     }
                 }

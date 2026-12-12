@@ -120,6 +120,25 @@ android {
     }
 }
 
+// Release-only APK resource cleanup; generated protobuf classes remain in DEX.
+// Keep runtime package resources: Rhino loads org/.../Messages*.properties,
+// and Kotlin reflection may load kotlin/**/*.kotlin_builtins at runtime.
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        variant.packaging.resources.excludes.addAll(
+            listOf("*.proto", "**/*.proto", "/src/**", "/google/**") +
+                listOf("kotlin", "core", "org").flatMap { directory ->
+                    listOf(
+                        "$directory/*.java",
+                        "$directory/**/*.java",
+                        "$directory/*.kt",
+                        "$directory/**/*.kt"
+                    )
+                }
+        )
+    }
+}
+
 kotlin {
     jvmToolchain(21)
 }

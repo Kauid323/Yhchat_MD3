@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -39,6 +40,7 @@ import com.yhchat.canary.ui.chat.chatWallpaperBlur
 internal fun ChatBlurPreviewDialog(
     initialStartFraction: Float,
     blurRadius: Float,
+    reverse: Boolean = false,
     onDismiss: () -> Unit,
     onSave: (Float) -> Unit
 ) {
@@ -51,7 +53,7 @@ internal fun ChatBlurPreviewDialog(
         title = { Text("模糊范围") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("拖动横条设置清晰与模糊的分界。横条以下逐渐模糊，消息和控件保持清晰。")
+                Text(if (reverse) "拖动横条设置分界，横条上方逐渐模糊。" else "拖动横条设置分界，横条下方逐渐模糊。")
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -62,12 +64,22 @@ internal fun ChatBlurPreviewDialog(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
+                            .chatWallpaperBlur(true, true, blurRadius, fraction, reverse)
                             .background(
                                 Brush.linearGradient(
                                     listOf(Color(0xFF526B96), Color(0xFF78618F), Color(0xFF426E70))
                                 )
                             )
-                            .chatWallpaperBlur(true, true, blurRadius, fraction)
+                            .drawBehind {
+                                // Fine wallpaper detail makes changes in blur radius visible.
+                                val spacing = 20.dp.toPx()
+                                for (column in 0..(size.width / spacing).toInt()) {
+                                    for (row in 0..(size.height / spacing).toInt()) {
+                                        drawCircle(Color.White.copy(alpha = 0.5f), 3.dp.toPx(),
+                                            androidx.compose.ui.geometry.Offset(column * spacing, row * spacing))
+                                    }
+                                }
+                            }
                     )
                     // Lightweight chat skeleton: these foreground elements deliberately stay sharp.
                     Column(
@@ -122,7 +134,7 @@ internal fun ChatBlurPreviewDialog(
                         }
                     }
                     Text(
-                        text = "清晰区域  ↑",
+                        text = if (reverse) "模糊区域  ↑" else "清晰区域  ↑",
                         modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
                         color = Color.White,
                         style = MaterialTheme.typography.labelSmall

@@ -74,7 +74,12 @@ fun MessageButtons(
                             },
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(8.dp),
-                            colors = ButtonDefaults.buttonColors(
+                            colors = if (com.yhchat.canary.ui.chat.LocalChatWallpaperColors.current) {
+                                ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                )
+                            } else ButtonDefaults.buttonColors(
                                 containerColor = textColor.copy(alpha = 0.15f),
                                 contentColor = textColor
                             )

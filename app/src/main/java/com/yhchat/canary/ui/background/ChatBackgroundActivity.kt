@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -54,6 +55,13 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import com.yhchat.canary.ui.base.BaseActivity
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.material3.TextButton
+import com.yhchat.canary.ui.components.ImageViewer
+import com.yhchat.canary.ui.settings.LayoutSettingsActivity
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 
 /**
@@ -102,6 +110,7 @@ fun ChatBackgroundScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    var previewUrl by rememberSaveable { mutableStateOf<String?>(null) }
     val viewModel: ChatBackgroundViewModel = viewModel()
     
     LaunchedEffect(Unit) {
@@ -175,6 +184,20 @@ fun ChatBackgroundScreen(
                 )
             }
             
+            TextButton(
+                onClick = {
+                    LayoutSettingsActivity.start(
+                        context = context,
+                        highlightTitle = "壁纸模糊",
+                        highlightSection = "聊天界面 - 壁纸效果"
+                    )
+                },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+            ) {
+                Icon(Icons.Default.BlurOn, contentDescription = null)
+                Text("界面模糊设置", modifier = Modifier.padding(start = 8.dp))
+            }
+
             when {
                 uiState.isLoading -> {
                     Box(
@@ -227,6 +250,8 @@ fun ChatBackgroundScreen(
                             item {
                                 BackgroundCard(
                                     background = currentBg,
+                                    onPreview = { previewUrl = it.imgUrl },
+                                    onAdjust = { WallpaperDisplayActivity.start(context, it.imgUrl) },
                                     onDelete = { viewModel.deleteBackground(it, chatId) }
                                 )
                             }
@@ -234,7 +259,7 @@ fun ChatBackgroundScreen(
                         
                         // 全局背景
                         val globalBg = uiState.backgrounds.find { it.chatId == "all" }
-                        if (globalBg != null) {
+                        if (globalBg != null && chatId != "all") {
                             item {
                                 Text(
                                     text = "全局背景",
@@ -246,6 +271,8 @@ fun ChatBackgroundScreen(
                             item {
                                 BackgroundCard(
                                     background = globalBg,
+                                    onPreview = { previewUrl = it.imgUrl },
+                                    onAdjust = { WallpaperDisplayActivity.start(context, it.imgUrl) },
                                     onDelete = { viewModel.deleteBackground(it, "all") }
                                 )
                             }
@@ -267,6 +294,8 @@ fun ChatBackgroundScreen(
                             items(otherBgs) { background ->
                                 BackgroundCard(
                                     background = background,
+                                    onPreview = { previewUrl = it.imgUrl },
+                                    onAdjust = { WallpaperDisplayActivity.start(context, it.imgUrl) },
                                     onDelete = { viewModel.deleteBackground(background, background.chatId) }
                                 )
                             }
@@ -284,6 +313,10 @@ fun ChatBackgroundScreen(
         }
     }
     
+    previewUrl?.let { url ->
+        ImageViewer(imageUrl = url, onDismiss = { previewUrl = null })
+    }
+
     // 显示设置成功提示
     LaunchedEffect(uiState.setSuccess) {
         if (uiState.setSuccess) {
@@ -296,6 +329,8 @@ fun ChatBackgroundScreen(
 @Composable
 private fun BackgroundCard(
     background: ChatBackground,
+    onPreview: (ChatBackground) -> Unit,
+    onAdjust: (ChatBackground) -> Unit,
     onDelete: (ChatBackground) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -312,9 +347,14 @@ private fun BackgroundCard(
                 contentDescription = "聊天背景",
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(150.dp),
+                    .height(150.dp)
+                    .clickable(onClickLabel = "预览背景图片") { onPreview(background) },
                 contentScale = ContentScale.Crop
             )
+            TextButton(
+                onClick = { onAdjust(background) },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("调整显示区域") }
             
             // 背景信息
             Row(

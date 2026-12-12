@@ -133,11 +133,7 @@ fun MessageContentView(
     /** 多选等模式可关闭文章卡片自身的单击/长按响应，把手势留给父级。 */
     enablePostPreview: Boolean = true
 ) {
-    val textColor = if (isMyMessage) {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurface
-    }
+    val textColor = com.yhchat.canary.ui.chat.chatBubbleContentColor(isMyMessage)
     val context = androidx.compose.ui.platform.LocalContext.current
 
     val splitEnvelope = remember(contentType, content.text) {
@@ -628,11 +624,7 @@ fun MessageContentView(
                         ) {
                             MarkdownText(
                                 markdown = renderedMarkdownText,
-                                textColor = if (isMyMessage) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
+                                textColor = textColor,
                                 backgroundColor = Color.Transparent, // 使用透明背景，继承消息气泡背景
                                 onImageClick = onImageClick,
                                 enableTextSelection = false,

@@ -36,6 +36,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
@@ -112,6 +114,7 @@ fun ChatScreen(
     chatAvatarUrl: String? = null
 ) {
     val context = LocalContext.current
+    remember(context) { migrateChatBlurSettings(context) }
     val inputBackgroundBlurEnabled by rememberBooleanPreference(
         "layout_settings", "input_background_blur_enabled", false
     )
@@ -127,8 +130,23 @@ fun ChatScreen(
     val wallpaperMonetEnabled by rememberBooleanPreference(
         "layout_settings", "chat_wallpaper_monet_enabled", false
     )
-    val progressiveBackground = backgroundBlurType == "progressive"
-    val inputBackdropEnabled = inputBackgroundBlurEnabled && !progressiveBackground
+    val wallpaperBlurEnabled by rememberBooleanPreference(
+        "layout_settings", "chat_wallpaper_blur_enabled", false
+    )
+    val wallpaperBlurType by com.yhchat.canary.ui.components.rememberStringPreference(
+        "layout_settings", "chat_wallpaper_blur_type", "progressive"
+    )
+    val wallpaperBlurRadius by rememberFloatPreference(
+        "layout_settings", "chat_wallpaper_blur_radius", 24f
+    )
+    val wallpaperBlurReverse by rememberBooleanPreference(
+        "layout_settings", "chat_wallpaper_blur_reverse", false
+    )
+    val topBlurEnabled by rememberBooleanPreference(
+        "layout_settings", "chat_top_blur_enabled", false
+    )
+    val inputBackdropEnabled = inputBackgroundBlurEnabled && inputBackgroundBlurRadius > 0f
+    val chromeBackdropEnabled = inputBackdropEnabled || topBlurEnabled
     val inputBackdropState = rememberHazeState()
     val liveRoomsViewModel: LiveRoomsViewModel = hiltViewModel()
 
@@ -139,11 +157,14 @@ fun ChatScreen(
         )
     }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val wallpaperMonetSeed by rememberChatWallpaperMonetSeed(
-        wallpaperUrl = uiState.chatBackgroundUrl,
-        enabled = wallpaperMonetEnabled
-    )
     val baseChatColorScheme = MaterialTheme.colorScheme
+    val hasWallpaper = !uiState.chatBackgroundUrl.isNullOrBlank()
+    val wallpaperAppearance by rememberChatWallpaperAppearance(
+        wallpaperUrl = uiState.chatBackgroundUrl,
+        monetEnabled = wallpaperMonetEnabled,
+        backdrop = baseChatColorScheme.background
+    )
+    val wallpaperMonetSeed = wallpaperAppearance?.seed
     val chatColorScheme = remember(baseChatColorScheme, wallpaperMonetSeed) {
         wallpaperMonetSeed?.let { wallpaperMonetColorScheme(baseChatColorScheme, it) }
             ?: baseChatColorScheme
@@ -199,7 +220,7 @@ fun ChatScreen(
     val messageListIdentity = remember(messageItemKeys) {
         buildMessageListIdentity(messageItemKeys)
     }
-    
+
     // 获取当前用户的权限等级
     val currentUserPermission = if (chatType == 2) {
         // 群聊时，从groupMembers中获取当前用户权限
@@ -227,10 +248,10 @@ fun ChatScreen(
     var selectedInstruction by remember { mutableStateOf<com.yhchat.canary.data.model.Instruction?>(null) } // 选中的指令
     val listState = rememberLazyListState()
     var lastAutoAppendWindowKey by remember(chatId, chatType) { mutableStateOf<String?>(null) }
-    
+
     // @用户状态 (userId -> userName)
     var mentionedUsers by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    
+
     // 图片预览状态
     var showImageViewer by rememberSaveable { mutableStateOf(false) }
     var currentImageUrl by rememberSaveable { mutableStateOf<String?>(null) }
@@ -247,7 +268,7 @@ fun ChatScreen(
     }
     val liveEnabled = BuildConfig.WITH_LIVE && chatType == 2
     var showLiveRoomsSheet by rememberSaveable(chatId) { mutableStateOf(false) }
-    
+
     // 滚动到底部按钮状态
     var showScrollToBottomButton by remember { mutableStateOf(false) }
     // 用户是否处于“粘底”状态（只由用户滚动行为改变，不受新消息插入瞬时布局影响）
@@ -257,7 +278,7 @@ fun ChatScreen(
     // WS 新消息到来且用户不在底部时，保持当前可视锚点，避免列表自己跳动
     var pendingPreserveVisibleAnchor by remember { mutableStateOf<ListAnchorSnapshot?>(null) }
     val coroutineScope = rememberCoroutineScope()
-    
+
     // 引用消息状态
     var quotedMessageId by remember { mutableStateOf<String?>(null) }
     var quotedMessageText by remember { mutableStateOf<String?>(null) }
@@ -265,7 +286,7 @@ fun ChatScreen(
     var quotedImageName by remember { mutableStateOf<String?>(null) }
     var quotedVideoUrl by remember { mutableStateOf<String?>(null) }
     var quotedVideoTime by remember { mutableStateOf<Long?>(null) }
-    
+
     // 编辑消息状态
     var editSubmitting by remember(chatId, chatType) { mutableStateOf(false) }
     var draftBeforeEdit by rememberSaveable(chatId, chatType) { mutableStateOf("") }
@@ -277,7 +298,7 @@ fun ChatScreen(
         )
     }
     var messageToEdit by rememberSaveable(chatId, chatType, stateSaver = editMessageSaver) { mutableStateOf<ChatMessage?>(null) }
-    
+
     fun finishEditing() {
         inputText = draftBeforeEdit
         selectedMessageType = typeBeforeEdit
@@ -293,25 +314,25 @@ fun ChatScreen(
     var sttAudioUrl by remember { mutableStateOf<String?>(null) }
     var sttProgress by remember { mutableStateOf("") }
     var sttResult by remember { mutableStateOf<String?>(null) }
-    
+
     // 注意：文件选择器已移至ChatActivity中处理，这里不再需要launcher
     var isSttProcessing by remember { mutableStateOf(false) }
-    
+
     // 浮动TTS窗口状态
     var showFloatingTtsWindow by remember { mutableStateOf(false) }
-    
+
     // 输入框焦点请求器
     val inputFocusRequester = remember { FocusRequester() }
-    
+
     // 键盘显示状态
     var shouldShowKeyboard by remember { mutableStateOf(false) }
-    
+
     // 机器人看板展开状态
     var showBotBoard by remember { mutableStateOf(false) }
-    
+
     // 高亮消息ID（用于跳转到引用消息时高亮显示）
     var highlightedMessageId by remember { mutableStateOf<String?>(null) }
-    
+
     // 多选模式状态
     var isMultiSelectMode by remember { mutableStateOf(false) }
     var selectedMessageIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -356,7 +377,7 @@ fun ChatScreen(
         SwipeMessageAction.QUOTE.preferenceValue
     )
     val swipeMessageAction = SwipeMessageAction.fromPreference(swipeMessageActionPreference)
-    
+
     // 处理搜索跳转：当有搜索目标消息ID时，自动跳转到该消息
     LaunchedEffect(searchTargetMsgId, searchTargetMsgSeq) {
         if (!searchTargetMsgId.isNullOrEmpty()) {
@@ -365,7 +386,7 @@ fun ChatScreen(
             viewModel.loadMessageByIdAndScroll(searchTargetMsgId, searchTargetMsgSeq)
         }
     }
-    
+
     // 监听定向滚动/搜索跳转事件
     LaunchedEffect(uiState.scrollToMsgId, messages) {
         val targetId = uiState.scrollToMsgId
@@ -380,7 +401,7 @@ fun ChatScreen(
             }
         }
     }
-    
+
     // 加载聊天背景
     LaunchedEffect(chatId) {
         viewModel.loadChatBackground(context, chatId)
@@ -407,7 +428,7 @@ fun ChatScreen(
             }
         }
     }
-    
+
     // 处理图片发送
     LaunchedEffect(imageUriToSend) {
         imageUriToSend?.let { uri ->
@@ -435,7 +456,7 @@ fun ChatScreen(
             onImageSent()
         }
     }
-    
+
     // 监听待发送的文件
     LaunchedEffect(fileUriToSend) {
         fileUriToSend?.let { uri ->
@@ -460,7 +481,7 @@ fun ChatScreen(
             onFileSent()
         }
     }
-    
+
     // 监听待发送的视频
     LaunchedEffect(videoUriToSend) {
         videoUriToSend?.let { uri ->
@@ -485,7 +506,7 @@ fun ChatScreen(
             onVideoSent()
         }
     }
-    
+
     // 退出时保存读取位置和草稿
     DisposableEffect(Unit) {
         onDispose {
@@ -499,7 +520,7 @@ fun ChatScreen(
             }
         }
     }
-    
+
     // 进入时恢复草稿
     LaunchedEffect(chatId, chatType) {
         val draft = viewModel.getDraft(chatId, chatType)
@@ -507,25 +528,25 @@ fun ChatScreen(
             inputText = draft
         }
     }
-    
+
     // 监听远程草稿更新（多端同步）
     val remoteDraftInput by viewModel.remoteDraftInput.collectAsStateWithLifecycle()
     var lastAppliedDraft by remember { mutableStateOf<String?>(null) }
     var lastInputTime by remember { mutableLongStateOf(0L) }
-    
+
     LaunchedEffect(remoteDraftInput) {
         remoteDraftInput?.let { draft ->
             val currentTime = System.currentTimeMillis()
-            
+
             // 防止重复应用相同的草稿
             // 如果用户最近500ms内有输入操作，则忽略远程草稿（避免覆盖用户正在输入的内容）
-            if (messageToEdit == null && draft != lastAppliedDraft && 
-                draft != inputText && 
+            if (messageToEdit == null && draft != lastAppliedDraft &&
+                draft != inputText &&
                 (currentTime - lastInputTime > 100)) {
-                
+
                 inputText = draft
                 lastAppliedDraft = draft
-                
+
                 // 延迟300ms后清除远程草稿状态（防抖）
                 delay(300)
                 viewModel.clearRemoteDraftInput()
@@ -534,12 +555,12 @@ fun ChatScreen(
             }
         }
     }
-    
+
     // 跟踪用户输入时间（用于判断是否应该应用远程草稿）
     LaunchedEffect(inputText) {
         lastInputTime = System.currentTimeMillis()
     }
-    
+
     // 与“回到最新消息”按钮保持一致：index=0 且 offset<=100 视为在底部
     fun isAtBottom(): Boolean {
         return listState.firstVisibleItemIndex == 0 &&
@@ -596,7 +617,7 @@ fun ChatScreen(
             showScrollToBottomButton = !atBottom
         }
     }
-    
+
     // WebSocket 新消息处理：仅在底部时自动滚动
     LaunchedEffect(uiState.newMessageReceived) {
         if (uiState.newMessageReceived) {
@@ -616,7 +637,7 @@ fun ChatScreen(
                     )
                 }
             }
-            
+
             // 重置新消息标记
             viewModel.resetNewMessageFlag()
         }
@@ -655,133 +676,53 @@ fun ChatScreen(
 
     // 应用聊天背景与局部动态主题
     MaterialTheme(colorScheme = chatColorScheme) {
+    CompositionLocalProvider(LocalChatWallpaperColors provides (wallpaperMonetSeed != null)) {
     val inputBackdropColor = MaterialTheme.colorScheme.surface
     val chatBackdropColor = MaterialTheme.colorScheme.background
-    CompositionLocalProvider(LocalChatWallpaper provides !uiState.chatBackgroundUrl.isNullOrBlank()) {
+    val wallpaperDarkText = wallpaperAppearance?.darkText == true
+    CompositionLocalProvider(
+        LocalChatWallpaper provides hasWallpaper,
+        LocalChatWallpaperDarkText provides wallpaperDarkText
+    ) {
     Box(
         modifier = modifier.fillMaxSize().background(chatBackdropColor)
     ) {
         // The wallpaper is blurred once, behind every component; foreground content stays sharp.
-        if (!uiState.chatBackgroundUrl.isNullOrBlank()) {
-            coil.compose.AsyncImage(
-                model = uiState.chatBackgroundUrl,
-                contentDescription = null,
+        if (hasWallpaper) {
+            com.yhchat.canary.ui.background.ChatWallpaperImage(
+                wallpaperUrl = uiState.chatBackgroundUrl.orEmpty(),
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(if (inputBackdropEnabled) Modifier.hazeSource(inputBackdropState, zIndex = -1f) else Modifier)
-                    .chatWallpaperBlur(inputBackgroundBlurEnabled, progressiveBackground, inputBackgroundBlurRadius, backgroundBlurStart),
-                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                alpha = 0.88f
-            )
-        }
-    
-    Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = if (!uiState.chatBackgroundUrl.isNullOrBlank()) {
-                Color.Transparent
-            } else {
-                MaterialTheme.colorScheme.background
-            }
-    ) {
-        Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(if (!isLargeScreen) Modifier.imePadding() else Modifier)  // 大屏悬浮键盘不推动界面
-        ) {
-        // 顶部应用栏（受布局设置控制）
-        if (!hideTopAppBar) {
-            ChatTopAppBar(
-                chatId = chatId,
-                chatType = chatType,
-                chatName = chatName,
-                avatarUrl = chatAvatarUrl,
-                uiState = uiState,
-                showTtsButton = showTtsButton,
-                showRefreshButton = showRefreshButton,
-                showLiveButton = liveEnabled && liveRoomsState.rooms.isNotEmpty(),
-                onBackClick = onBackClick,
-                onRefreshClick = { viewModel.refreshLatestMessages() },
-                onTtsClick = { showFloatingTtsWindow = true },
-                onLiveClick = {
-                    showLiveRoomsSheet = true
-                    liveRoomsViewModel.refresh(groupId = chatId)
-                },
-                modifier = Modifier.zIndex(3f)
-            )
-        }
-        
-        com.yhchat.canary.ui.chat.ChatComponents.MiniAudioPlayerBar(
-            modifier = Modifier.zIndex(2.5f)
-        )
-        
-        
-        // 单个机器人看板区域
-        SingleBotBoardSection(
-            chatId = chatId,
-            chatType = chatType,
-            uiState = uiState,
-            onOpenBotLlmParams = { botId -> editingBotLlmParamsBotId = botId },
-            modifier = Modifier.zIndex(2f),
-            onImageClick = { url ->
-                currentImageUrl = url
-                galleryMessageId = null
-                currentImageGallery = listOf(url)
-                currentImageIndex = 0
-                showImageViewer = true
-            }
-        )
-        
-        // 群聊中的机器人看板列表
-        GroupBotBoardsSection(
-            chatType = chatType,
-            groupBots = uiState.groupBots,
-            groupBotBoards = uiState.groupBotBoards,
-            botLlmRefParams = uiState.botLlmRefParams.associate { it.botId to it.botNickname },
-            botLlmParamValues = uiState.botLlmParamValues,
-            onOpenBotLlmParams = { botId -> editingBotLlmParamsBotId = botId },
-            modifier = Modifier.zIndex(2f),
-            onImageClick = { url ->
-                currentImageUrl = url
-                galleryMessageId = null
-                currentImageGallery = listOf(url)
-                currentImageIndex = 0
-                showImageViewer = true
-            }
-        )
-        
-        // 错误信息
-        uiState.error?.let { error ->
-            Card(
-                modifier = Modifier
-                    .zIndex(2f)
-                    .fillMaxWidth()
-                    .padding(8.dp),
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.errorContainer
-                )
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = error,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.weight(1f)
+                    .then(if (chromeBackdropEnabled) Modifier.hazeSource(inputBackdropState, zIndex = -1f) else Modifier)
+                    .chatWallpaperBlur(
+                        enabled = wallpaperBlurEnabled,
+                        progressive = wallpaperBlurType == "progressive",
+                        radius = wallpaperBlurRadius,
+                        startFraction = backgroundBlurStart,
+                        reverse = wallpaperBlurReverse
                     )
-                    TextButton(
-                        onClick = { viewModel.clearError() }
-                    ) {
-                        Text("关闭")
-                    }
-                }
-            }
+                    .then(Modifier.graphicsLayer { alpha = 0.88f })
+            )
         }
 
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = if (hasWallpaper) Color.Transparent else MaterialTheme.colorScheme.background
+        ) {
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+            var topOverlayHeightPx by remember { mutableIntStateOf(0) }
+            val topOverlayPadding = with(density) { topOverlayHeightPx.toDp() }
+            ChatStatusBar(
+                darkIcons = if (hasWallpaper) wallpaperDarkText else chatBackdropColor.luminance() > 0.179f,
+                enabled = !isLargeScreen
+            )
+            Box(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (!isLargeScreen) Modifier.imePadding() else Modifier)
+            ) {
         // 消息列表和底部控件共用一个区域：列表铺满，控件叠放在列表上方。
         var bottomOverlayHeightPx by remember { mutableIntStateOf(0) }
         val bottomOverlayPadding = with(androidx.compose.ui.platform.LocalDensity.current) {
@@ -793,15 +734,24 @@ fun ChatScreen(
                 .fillMaxWidth()
         ) {
         // 消息列表铺满中间区域，为底部输入区提供模糊背景。
+        val pullRefreshState = rememberPullToRefreshState()
         PullToRefreshBox(
             isRefreshing = pagingItems.loadState.refresh is LoadState.Loading,
             onRefresh = { viewModel.refreshLatestMessages() },
-            state = rememberPullToRefreshState(),
+            state = pullRefreshState,
+            indicator = {
+                androidx.compose.material3.pulltorefresh.PullToRefreshDefaults.Indicator(
+                    state = pullRefreshState,
+                    isRefreshing = pagingItems.loadState.refresh is LoadState.Loading,
+                    modifier = Modifier.align(Alignment.TopCenter)
+                        .padding(top = maxOf(topOverlayPadding, statusBarHeight))
+                )
+            },
             modifier = Modifier
                 .fillMaxSize()
                 .clipToBounds()
                 .then(
-                    if (inputBackdropEnabled) Modifier.hazeSource(inputBackdropState) else Modifier
+                    if (chromeBackdropEnabled) Modifier.hazeSource(inputBackdropState) else Modifier
                 )
         ) {
             if (pagingItems.loadState.refresh is LoadState.Loading && messages.isEmpty()) {
@@ -822,7 +772,7 @@ fun ChatScreen(
                     modifier = messageListModifier,
                     contentPadding = PaddingValues(
                         start = 8.dp,
-                        top = 8.dp,
+                        top = maxOf(topOverlayPadding, statusBarHeight) + 8.dp,
                         end = 8.dp,
                         bottom = bottomOverlayPadding
                     ),
@@ -945,10 +895,10 @@ fun ChatScreen(
                             },
                             onAvatarLongClick = { userId, userName ->
                                 // 长按头像@用户
-                                
+
                                 // 添加@用户到映射表
                                 mentionedUsers = mentionedUsers + (userId to userName)
-                                
+
                                 // 在输入框添加@用户名
                                 val mentionText = "@$userName "
                                 inputText = if (inputText.isEmpty()) {
@@ -956,7 +906,7 @@ fun ChatScreen(
                                 } else {
                                     "$inputText$mentionText"
                                 }
-                                
+
                                 // 自动聚焦输入框并显示键盘
                                 coroutineScope.launch {
                                     inputFocusRequester.requestFocus()
@@ -975,7 +925,7 @@ fun ChatScreen(
                                 val quotedText = "$senderName：$content"
                                 quotedMessageId = msgId
                                 quotedMessageText = quotedText
-                                
+
                                 // 提取引用消息的图片信息（如果有）
                                 when (message.contentType) {
                                     2 -> {
@@ -1000,7 +950,7 @@ fun ChatScreen(
                                         quotedVideoTime = null
                                     }
                                 }
-                                
+
                                 // 自动聚焦输入框并显示键盘
                                 coroutineScope.launch {
                                     inputFocusRequester.requestFocus()
@@ -1066,7 +1016,7 @@ fun ChatScreen(
                             },
                             onPlusOne = { msg ->
                                 // +1 发送同样消息
-                                
+
                                 when (msg.contentType) {
                                     1, 3, 8 -> {
                                         // 文本/Markdown/HTML消息
@@ -1085,7 +1035,7 @@ fun ChatScreen(
                                             val width = msg.content.width?.toInt() ?: 0
                                             val height = msg.content.height?.toInt() ?: 0
                                             val fileSize = msg.content.fileSize ?: 0L
-                                            
+
                                             viewModel.sendImageByUrl(imageUrl, width, height, fileSize)
                                             Toast.makeText(context, "+1 图片消息已发送", Toast.LENGTH_SHORT).show()
                                         } ?: Toast.makeText(context, "图片链接为空", Toast.LENGTH_SHORT).show()
@@ -1095,7 +1045,7 @@ fun ChatScreen(
                                         val fileName = msg.content.fileName
                                         val fileUrl = msg.content.fileUrl
                                         val fileSize = msg.content.fileSize
-                                        
+
                                         if (!fileName.isNullOrEmpty() && !fileUrl.isNullOrEmpty()) {
                                             viewModel.sendFileByUrl(fileName, fileUrl, fileSize ?: 0L)
                                             Toast.makeText(context, "+1 文件消息已发送", Toast.LENGTH_SHORT).show()
@@ -1109,7 +1059,7 @@ fun ChatScreen(
                                         val postTitle = msg.content.postTitle
                                         val postContent = msg.content.postContent
                                         val postContentType = msg.content.postContentType
-                                        
+
                                         if (!postId.isNullOrEmpty()) {
                                             viewModel.sendPostMessage(
                                                 postId = postId,
@@ -1128,7 +1078,7 @@ fun ChatScreen(
                                         val stickerPackId = msg.content.stickerPackId
                                         val stickerItemId = msg.content.stickerItemId
                                         val imageUrl = msg.content.imageUrl
-                                        
+
                                         when {
                                             !expressionId.isNullOrEmpty() && expressionId != "0" -> {
                                                 // 个人收藏表情
@@ -1180,7 +1130,7 @@ fun ChatScreen(
                                         // 语音消息
                                         val audioUrl = msg.content.audioUrl
                                         val audioTime = msg.content.audioTime
-                                        
+
                                         if (!audioUrl.isNullOrEmpty() && audioTime != null) {
                                             viewModel.sendAudioByUrl(audioUrl, audioTime)
                                             Toast.makeText(context, "+1 语音消息已发送", Toast.LENGTH_SHORT).show()
@@ -1230,7 +1180,8 @@ fun ChatScreen(
                                 onClick = { pagingItems.retry() },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("加载更早消息失败，点击重试")
+                                Text("加载更早消息失败，点击重试", modifier = Modifier.chatWallpaperLabel(),
+                                    color = chatWallpaperTextColor(MaterialTheme.colorScheme.primary))
                             }
                         }
                         else -> Unit
@@ -1244,7 +1195,8 @@ fun ChatScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 val refreshErrorMessage = refreshError.error.message ?: "未知错误"
-                                Text("消息加载失败，点击重试：$refreshErrorMessage")
+                                Text("消息加载失败，点击重试：$refreshErrorMessage", modifier = Modifier.chatWallpaperLabel(),
+                                    color = chatWallpaperTextColor(MaterialTheme.colorScheme.primary))
                             }
                         }
                     }
@@ -1261,7 +1213,8 @@ fun ChatScreen(
                                 Text(
                                     text = "暂无消息\n开始对话吧",
                                     style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = chatWallpaperTextColor(MaterialTheme.colorScheme.onSurfaceVariant),
+                                    modifier = Modifier.chatWallpaperLabel(),
                                     textAlign = TextAlign.Center
                                 )
                             }
@@ -1310,6 +1263,7 @@ fun ChatScreen(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .onSizeChanged { bottomOverlayHeightPx = it.height }
+                .background(if (inputBackdropEnabled && !isMultiSelectMode) Color.Transparent else chatChromeColor(inputBackdropColor, hasWallpaper))
                 .clipToBounds()
                 .then(
                     if (inputBackdropEnabled && !isMultiSelectMode) {
@@ -1317,7 +1271,10 @@ fun ChatScreen(
                         Modifier.hazeEffect(inputBackdropState) {
                             backgroundColor = chatBackdropColor
                             tints = listOf(HazeTint(inputBackdropColor.copy(alpha = 0.28f)))
-                            blurRadius = inputBackgroundBlurRadius.coerceIn(0f, 60f).dp
+                            blurRadius = inputBackgroundBlurRadius.coerceIn(1f, 60f).dp
+                            progressive = if (backgroundBlurType == "progressive") {
+                                dev.chrisbanes.haze.HazeProgressive.verticalGradient(startIntensity = 0f, endIntensity = 1f)
+                            } else null
                             noiseFactor = 0f
                             fallbackTint = HazeTint(inputBackdropColor.copy(alpha = 0.7f))
                         }
@@ -1333,7 +1290,7 @@ fun ChatScreen(
                 menuButtons = uiState.menuButtons,
                 onButtonClick = { button ->
                     val buttonValue = button.content
-                    
+
                     // 检查按钮值是否是可处理的链接
                     when {
                         com.yhchat.canary.utils.UnifiedLinkHandler.isHandleableLink(buttonValue) -> {
@@ -1491,6 +1448,7 @@ fun ChatScreen(
 
         // 底部输入栏
             ChatInputBar(
+                backdropBlurEnabled = inputBackdropEnabled,
                 text = inputText,
                 onTextChange = { if (!editSubmitting) inputText = it },
                 isEditing = messageToEdit != null,
@@ -1518,7 +1476,7 @@ fun ChatScreen(
                         }
                     } else if (inputText.isNotEmpty()||isSendTextAllowEmptySetting) {
                         val messageText = inputText
-                        
+
                         // 解析@用户，提取用户ID列表
                         val mentionedIdsList = mutableListOf<String>()
                         val mentionRegex = Regex("@([^\\s@]+)")
@@ -1529,11 +1487,11 @@ fun ChatScreen(
                                 mentionedIdsList.add(entry.key)
                             }
                         }
-                        
+
                         if (selectedInstruction != null) {
                         } else {
                         }
-                        
+
                         // 根据选择的消息类型发送消息，带上引用信息、指令ID和@用户列表
                         viewModel.sendMessage(
                             text = messageText,
@@ -1658,7 +1616,7 @@ fun ChatScreen(
                     quotedVideoTime = null
                 },
                 onInstructionClick = { instruction ->
-                    
+
                     // 根据指令类型处理
                     when (instruction.type) {
                         1 -> {
@@ -1671,7 +1629,7 @@ fun ChatScreen(
                         2 -> {
                             // 直发指令：发送 "/{指令名称}"
                             val textToSend = "/${instruction.name}"
-                            
+
                             // 立即发送消息
                             selectedInstruction = instruction
                             viewModel.sendMessage(
@@ -1736,11 +1694,123 @@ fun ChatScreen(
         }  // 闭合底部悬浮控件列
         }  // 闭合消息列表叠层区域
         }  // 闭合Column
+        Column(
+            modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                .onSizeChanged { topOverlayHeightPx = it.height }
+                .zIndex(3f)
+        ) {
+            ChatTopScrim(
+                hasWallpaper, wallpaperDarkText,
+                modifier = if (topBlurEnabled && !hideTopAppBar) Modifier.hazeEffect(inputBackdropState) {
+                    backgroundColor = chatBackdropColor
+                    blurRadius = 24.dp
+                    progressive = dev.chrisbanes.haze.HazeProgressive.verticalGradient(startIntensity = 1f, endIntensity = 0f)
+                    tints = emptyList()
+                    noiseFactor = 0f
+                    fallbackTint = HazeTint((if (hasWallpaper && !wallpaperDarkText) Color.Black else if (hasWallpaper) Color.White else chatBackdropColor).copy(alpha = 0.8f))
+                } else Modifier,
+                blurred = topBlurEnabled && !hideTopAppBar
+            ) {
+                if (!hideTopAppBar) {
+                    ChatTopAppBar(
+                        chatId = chatId,
+                        chatType = chatType,
+                        chatName = chatName,
+                        avatarUrl = chatAvatarUrl,
+                        uiState = uiState,
+                        showTtsButton = showTtsButton,
+                        showRefreshButton = showRefreshButton,
+                        showLiveButton = liveEnabled && liveRoomsState.rooms.isNotEmpty(),
+                        onBackClick = onBackClick,
+                        onRefreshClick = { viewModel.refreshLatestMessages() },
+                        onTtsClick = { showFloatingTtsWindow = true },
+                        onLiveClick = {
+                            showLiveRoomsSheet = true
+                            liveRoomsViewModel.refresh(groupId = chatId)
+                        }
+                    )
+                } else {
+                    Spacer(Modifier.fillMaxWidth().height(statusBarHeight))
+                }
+            }
+        com.yhchat.canary.ui.chat.ChatComponents.MiniAudioPlayerBar(
+            modifier = Modifier.zIndex(2.5f)
+        )
+
+
+        // 单个机器人看板区域
+        SingleBotBoardSection(
+            chatId = chatId,
+            chatType = chatType,
+            uiState = uiState,
+            onOpenBotLlmParams = { botId -> editingBotLlmParamsBotId = botId },
+            modifier = Modifier.zIndex(2f),
+            onImageClick = { url ->
+                currentImageUrl = url
+                galleryMessageId = null
+                currentImageGallery = listOf(url)
+                currentImageIndex = 0
+                showImageViewer = true
+            }
+        )
+
+        // 群聊中的机器人看板列表
+        GroupBotBoardsSection(
+            chatType = chatType,
+            groupBots = uiState.groupBots,
+            groupBotBoards = uiState.groupBotBoards,
+            botLlmRefParams = uiState.botLlmRefParams.associate { it.botId to it.botNickname },
+            botLlmParamValues = uiState.botLlmParamValues,
+            onOpenBotLlmParams = { botId -> editingBotLlmParamsBotId = botId },
+            modifier = Modifier.zIndex(2f),
+            onImageClick = { url ->
+                currentImageUrl = url
+                galleryMessageId = null
+                currentImageGallery = listOf(url)
+                currentImageIndex = 0
+                showImageViewer = true
+            }
+        )
+
+        // 错误信息
+        uiState.error?.let { error ->
+            Card(
+                modifier = Modifier
+                    .zIndex(2f)
+                    .fillMaxWidth()
+                    .padding(8.dp),
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = error,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = { viewModel.clearError() }
+                    ) {
+                        Text("关闭")
+                    }
+                }
+            }
+        }
+
+        } // Top overlay
+        } // Full-window content and chrome
         }  // 闭合Surface
     }  // 闭合Box（聊天背景容器）
     } // LocalChatWallpaper
-    } // MaterialTheme
-    
+
     // 图片预览器
     if (showImageViewer && !currentImageUrl.isNullOrEmpty()) {
         val dismissViewer = {
@@ -1767,7 +1837,7 @@ fun ChatScreen(
             )
         }
     }
-    
+
     // .splitfiles 清单的下载还原弹窗
     pendingSplitManifest?.let { manifest ->
         com.yhchat.canary.ui.chat.ChatComponents.SplitFileDownloadDialog(
@@ -1828,7 +1898,7 @@ fun ChatScreen(
             }
         )
     }
-    
+
     // 生成图片加载中指示器
     if (isGeneratingImage) {
         AlertDialog(
@@ -1845,7 +1915,7 @@ fun ChatScreen(
             confirmButton = {}
         )
     }
-    
+
     // 消息图片预览对话框
     if (showImagePreviewDialog && generatedImageBitmap != null) {
         MessageImagePreviewDialog(
@@ -1887,7 +1957,7 @@ fun ChatScreen(
         )
     }
 
-    
+
     // 浮动TTS窗口
     TtsFloatingWindow(
         visible = showFloatingTtsWindow,
@@ -1910,8 +1980,10 @@ fun ChatScreen(
             quotedVideoTime = null
         }
     )
-    
-    
+
+
+    } // LocalChatWallpaperColors
+    } // MaterialTheme: includes chat dialogs and sheets
 }
 
 private data class RenderedChatMessage(

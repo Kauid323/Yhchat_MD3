@@ -501,6 +501,12 @@
             android:theme="@style/Theme.YhchatCanary" />
 
         <activity
+            android:name=".ui.background.WallpaperDisplayActivity"
+            android:exported="false"
+            android:label="壁纸显示区域"
+            android:theme="@style/Theme.YhchatCanary" />
+
+        <activity
             android:name=".ui.background.ChatBackgroundActivity"
             android:exported="false"
             android:label="聊天背景"
