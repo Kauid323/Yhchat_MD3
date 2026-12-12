@@ -96,7 +96,7 @@ internal fun ChatBlurSettingsGroup(context: Context) {
         },
         {
             SettingsSwitchItem(Icons.Default.BlurOn, "输入框内模糊",
-                "仅模糊文本输入区域内的背景，文字和光标保持清晰，与输入框背景模糊独立",
+                "模糊输入框和两侧按钮共用的圆角条背景，文字和图标保持清晰",
                 inputInnerEnabled,
                 { prefs.edit().putBoolean("input_inner_blur_enabled", it).apply() })
         },

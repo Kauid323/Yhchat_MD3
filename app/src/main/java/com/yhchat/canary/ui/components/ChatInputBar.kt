@@ -472,9 +472,11 @@ fun ChatInputBar(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
-                shape = RoundedCornerShape(24.dp),  // 大圆角
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(
+                    .padding(horizontal = 8.dp, vertical = 8.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .then(innerBlurModifier),
+                shape = RoundedCornerShape(24.dp),
+                color = if (innerBlurModifier != Modifier) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(
                     alpha = if (LocalChatWallpaper.current) 0.96f else 0.6f
                 ),
                 shadowElevation = 0.dp
@@ -686,11 +688,6 @@ fun ChatInputBar(
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 36.dp, max = 90.dp)
-                                .then(
-                                    if (innerBlurModifier != Modifier) {
-                                        Modifier.clip(RoundedCornerShape(12.dp)).then(innerBlurModifier)
-                                    } else Modifier
-                                )
                                 .padding(horizontal = 8.dp, vertical = 8.dp)
                                 .pointerInput(Unit) {
                                     detectTapGestures {

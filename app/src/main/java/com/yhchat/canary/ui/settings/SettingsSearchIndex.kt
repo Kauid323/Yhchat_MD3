@@ -770,7 +770,7 @@ private fun layoutPageEntries(): List<SettingsEntry> {
         SettingsEntry("加号按钮", sectionOf, page, listOf("聊天", "输入框", "加号", "附件"),
             SettingsCategory.Appearance, "聊天界面 - 输入框按钮"),
         entry("输入框背景模糊", "聊天", "输入区", "毛玻璃", "背景模糊", "blur"),
-        entry("输入框内模糊", "聊天", "输入框内部", "文字区域", "独立开关", "blur"),
+        entry("输入框内模糊", "聊天", "输入框本体", "圆角条", "按钮背景", "独立开关", "blur"),
         entry("输入框内模糊程度", "聊天", "输入框内部", "模糊强度", "滑动条", "blur"),
         entry("输入框渐变式模糊", "聊天", "均匀", "渐进式", "模糊类型", "blur"),
         entry("输入框模糊程度", "聊天", "模糊强度", "滑动条", "blur"),
