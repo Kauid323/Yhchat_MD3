@@ -118,6 +118,7 @@ internal fun ChatBlurSettingsGroup(context: Context) {
                 inputType == "progressive",
                 { prefs.edit().putString("input_background_blur_type", if (it) "progressive" else "uniform").apply() })
         },
+        { ChatBlurMapEditor("inner", "圆角条渐进模糊映射", inputInnerEnabled) },
         { ChatBlurMapEditor("input", "输入区渐进模糊映射", inputEnabled && inputType == "progressive") },
         {
             BlurRadiusSetting("输入框模糊程度", inputRadius, inputEnabled) {

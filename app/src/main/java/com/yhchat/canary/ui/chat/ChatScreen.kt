@@ -389,6 +389,7 @@ fun ChatScreen(
     val wallpaperMap = rememberChatBlurMap("wallpaper")
     val inputMap = rememberMappedHaze(rememberChatBlurMap("input"),
         inputBackdropEnabled && backgroundBlurType == "progressive" && !isMultiSelectMode)
+    val innerMap = rememberMappedHaze(rememberChatBlurMap("inner"), inputInnerBackdropEnabled && !isMultiSelectMode)
     val topMap = rememberMappedHaze(rememberChatBlurMap("top"), topBlurEnabled && !hideTopAppBar, reverse = true)
     val enableChatContextMenu by rememberBooleanPreference(
         "chat_settings",
@@ -731,6 +732,7 @@ fun ChatScreen(
         val inputInnerBlurModifier = if (inputInnerBackdropEnabled && !isMultiSelectMode) {
             Modifier.hazeEffect(inputBackdropState) {
                 backgroundColor = chatBackdropColor
+                progressive = innerMap.value
                 blurRadius = inputInnerBlurRadius.coerceIn(1f, 60f).dp
                 tints = listOf(HazeTint(inputBackdropColor.copy(alpha = 0.18f)))
                 noiseFactor = 0f

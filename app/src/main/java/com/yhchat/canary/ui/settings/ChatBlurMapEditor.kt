@@ -29,14 +29,14 @@ import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 private val mapModes = mapOf(
-    "legacy" to "使用原有设置", "vertical" to "垂直", "horizontal" to "水平",
+    "legacy" to "使用原有设置", "linear" to "自定义线性渐变", "vertical" to "垂直", "horizontal" to "水平",
     "radial" to "径向", "shader" to "自定义着色器"
 )
 
 private val draftSaver = listSaver<ChatBlurMap, Any>(
-    save = { listOf(it.mode, it.start, it.end, it.centerX, it.centerY, it.source) },
+    save = { listOf(it.mode, it.start, it.end, it.centerX, it.centerY, it.source, it.angle) },
     restore = { ChatBlurMap(it[0] as String, it[1] as Float, it[2] as Float,
-        it[3] as Float, it[4] as Float, it[5] as String) }
+        it[3] as Float, it[4] as Float, it[5] as String, it.getOrNull(6) as? Float ?: 0f) }
 )
 
 @Composable
@@ -91,9 +91,15 @@ fun ChatBlurMapEditor(target: String, title: String, enabled: Boolean) {
                         }
                     }
                 }
-                if (draft.mode in listOf("vertical", "horizontal", "radial")) {
+                if (draft.mode in listOf("linear", "vertical", "horizontal", "radial")) {
                     Text(if (reverse) "起点最模糊，终点清晰。起点大于终点时，方向反转。"
                         else "起点清晰，终点最模糊。起点大于终点时，方向反转。")
+                    if (draft.mode == "linear") {
+                        Text("渐变方向　${draft.angle.roundToInt()}°")
+                        Slider(value = draft.angle, valueRange = 0f..360f,
+                            onValueChange = { draft = draft.copy(angle = it) },
+                            modifier = Modifier.semantics { contentDescription = "渐变方向" })
+                    }
                     BlurMapSlider("起点", draft.start) { draft = draft.copy(start = it) }
                     BlurMapSlider("终点", draft.end) { draft = draft.copy(end = it) }
                     if (draft.mode == "radial") {

@@ -29,6 +29,12 @@ import kotlin.math.max
 
 private const val Vertical = "float blurMap(float2 uv, float time) { return uv.y; }"
 private const val Horizontal = "float blurMap(float2 uv, float time) { return uv.x; }"
+private const val Linear = """
+float blurMap(float2 uv, float time) {
+    float span = max(dot(abs(mapDirection), mapSize), 0.00001);
+    return 0.5 + dot((uv - 0.5) * mapSize, mapDirection) / span;
+}
+"""
 private const val Radial = """
 float blurMap(float2 uv, float time) {
     float2 farthest = max(mapCenter, 1.0 - mapCenter) * mapSize;
@@ -39,6 +45,7 @@ float blurMap(float2 uv, float time) {
 private const val MapUniforms = """
 uniform float2 mapSize;
 uniform float2 mapCenter;
+uniform float2 mapDirection;
 uniform float2 mapRange;
 uniform float mapReverse;
 uniform float mapTime;
@@ -92,6 +99,7 @@ fun validateBlurMapSource(source: String): String? {
 
 private fun ChatBlurMap.functionSource() = when (mode) {
     "shader" -> source
+    "linear" -> Linear
     "horizontal" -> Horizontal
     "radial" -> Radial
     else -> Vertical
@@ -107,9 +115,16 @@ private fun rememberMapTime(animated: Boolean): FloatState {
     return time
 }
 
+private fun ChatBlurMap.direction(): Offset {
+    val radians = Math.toRadians(angle.toDouble())
+    return Offset(kotlin.math.cos(radians).toFloat(), kotlin.math.sin(radians).toFloat())
+}
+
 @RequiresApi(33)
 private fun RuntimeShader.configure(map: ChatBlurMap, size: Size, time: Float, reverse: Boolean) {
     setFloatUniform("mapSize", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
+    val direction = map.direction()
+    setFloatUniform("mapDirection", direction.x, direction.y)
     setFloatUniform("mapCenter", map.centerX.chatEffectFraction(.5f), map.centerY.chatEffectFraction(.5f))
     val start = if (map.mode == "shader") 0f else map.start.chatEffectFraction(0f)
     val end = if (map.mode == "shader") 1f else map.end.chatEffectFraction(1f)
@@ -133,6 +148,13 @@ private fun gradientMask(map: ChatBlurMap, reverse: Boolean): ShaderBrush = obje
                 val y = size.height * map.centerY.chatEffectFraction(.5f)
                 val radius = hypot(max(x, size.width - x), max(y, size.height - y)).coerceAtLeast(1f)
                 Brush.radialGradient(*stops, center = Offset(x, y), radius = radius)
+            }
+            "linear" -> {
+                val direction = map.direction()
+                val span = kotlin.math.abs(direction.x) * size.width + kotlin.math.abs(direction.y) * size.height
+                val halfAxis = direction * (span.coerceAtLeast(0.00001f) / 2f)
+                val center = Offset(size.width / 2f, size.height / 2f)
+                Brush.linearGradient(*stops, start = center - halfAxis, end = center + halfAxis)
             }
             "horizontal" -> Brush.horizontalGradient(*stops)
             else -> Brush.verticalGradient(*stops)
