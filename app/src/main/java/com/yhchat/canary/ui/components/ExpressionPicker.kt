@@ -2,6 +2,7 @@ package com.yhchat.canary.ui.components
 
 import android.content.Context
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -69,6 +70,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal fun defaultExpressionUrl(fileName: String): String =
+    "file:///android_asset/fengtwemoji/${android.net.Uri.encode(fileName)}"
+
 /**
  * 表情选择器
  */
@@ -98,6 +102,7 @@ fun ExpressionPicker(
     }
     
     val uiState by viewModel.uiState.collectAsState()
+    var previewUrl by rememberSaveable { mutableStateOf<String?>(null) }
     var showSearch by rememberSaveable { mutableStateOf(false) }
     val tabs = remember(uiState.stickerPacks) {
         buildList<ExpressionPickerTab> {
@@ -222,20 +227,23 @@ fun ExpressionPicker(
                                             // fileName example: [.书呆]​​.svg
                                             val name = fileName.substringBeforeLast(".svg").trim() // [.书呆]
 
+                                            val url = defaultExpressionUrl(fileName)
                                             AsyncImage(
                                                 model = ImageRequest.Builder(context)
-                                                    .data("file:///android_asset/fengtwemoji/${android.net.Uri.encode(fileName)}")
+                                                    .data(url)
                                                     .decoderFactory(SvgDecoder.Factory())
                                                     .build(),
                                                 contentDescription = name,
                                                 modifier = Modifier
                                                     .aspectRatio(1f)
-                                                    .clickable {
-                                                        onDefaultExpressionClick(name)
-                                                        if (autoDismissAfterPick) {
-                                                            onDismiss()
+                                                    .combinedClickable(
+                                                        onLongClickLabel = "预览表情",
+                                                        onLongClick = { previewUrl = url },
+                                                        onClick = {
+                                                            onDefaultExpressionClick(name)
+                                                            if (autoDismissAfterPick) onDismiss()
                                                         }
-                                                    },
+                                                    ),
                                                 contentScale = ContentScale.Fit
                                             )
                                         }
@@ -271,12 +279,14 @@ fun ExpressionPicker(
                                                 contentDescription = "表情",
                                                 modifier = Modifier
                                                     .size(80.dp)
-                                                    .clickable {
-                                                        onExpressionClick(expression)  // 传递完整的Expression对象
-                                                        if (autoDismissAfterPick) {
-                                                            onDismiss()
+                                                    .combinedClickable(
+                                                        onLongClickLabel = "预览表情",
+                                                        onLongClick = { previewUrl = expression.getFullUrl() },
+                                                        onClick = {
+                                                            onExpressionClick(expression)
+                                                            if (autoDismissAfterPick) onDismiss()
                                                         }
-                                                    },
+                                                    ),
                                                 contentScale = ContentScale.Fit
                                             )
                                         }
@@ -311,12 +321,14 @@ fun ExpressionPicker(
                                                 Column(
                                                     horizontalAlignment = Alignment.CenterHorizontally,
                                                     modifier = Modifier
-                                                        .clickable {
-                                                            onStickerClick(stickerItem)
-                                                            if (autoDismissAfterPick) {
-                                                                onDismiss()
+                                                        .combinedClickable(
+                                                            onLongClickLabel = "预览表情",
+                                                            onLongClick = { previewUrl = stickerItem.getFullUrl() },
+                                                            onClick = {
+                                                                onStickerClick(stickerItem)
+                                                                if (autoDismissAfterPick) onDismiss()
                                                             }
-                                                        }
+                                                        )
                                                 ) {
                                                     AsyncImage(
                                                         model = ImageUtils.createStickerImageRequest(
@@ -370,6 +382,7 @@ fun ExpressionPicker(
             onExpressionClick = onExpressionClick,
             onStickerClick = onStickerClick,
             onDefaultExpressionClick = onDefaultExpressionClick,
+            onPreview = { previewUrl = it },
             onPicked = {
                 if (autoDismissAfterPick) {
                     showSearch = false
@@ -383,6 +396,7 @@ fun ExpressionPicker(
             }
         )
     }
+    previewUrl?.let { url -> ImageViewer(imageUrl = url, onDismiss = { previewUrl = null }) }
 }
 
 private sealed interface ExpressionPickerTab {

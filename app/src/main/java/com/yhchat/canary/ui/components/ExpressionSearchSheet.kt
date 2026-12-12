@@ -2,8 +2,8 @@ package com.yhchat.canary.ui.components
 
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
-import android.net.Uri
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -89,6 +89,7 @@ internal fun ExpressionSearchSheet(
     onExpressionClick: (Expression) -> Unit,
     onStickerClick: (StickerItem) -> Unit,
     onDefaultExpressionClick: (String) -> Unit,
+    onPreview: (String) -> Unit,
     onPicked: () -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier
@@ -228,6 +229,7 @@ internal fun ExpressionSearchSheet(
                     items(results, key = { it.key }, contentType = { "expression" }) { item ->
                         SearchExpressionCell(
                             item = item,
+                            onPreview = onPreview,
                             onClick = {
                                 when (item) {
                                     is SearchableExpression.Default -> onDefaultExpressionClick(item.name)
@@ -244,25 +246,36 @@ internal fun ExpressionSearchSheet(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SearchExpressionCell(
     item: SearchableExpression,
+    onPreview: (String) -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val model = remember(context, item) {
+    val url = remember(item) {
+        when (item) {
+            is SearchableExpression.Default -> defaultExpressionUrl(item.fileName)
+            is SearchableExpression.Favorite -> item.expression.getFullUrl()
+            is SearchableExpression.Sticker -> item.sticker.getFullUrl()
+        }
+    }
+    val model = remember(context, item, url) {
         when (item) {
             is SearchableExpression.Default -> ImageRequest.Builder(context)
-                .data("file:///android_asset/fengtwemoji/${Uri.encode(item.fileName)}")
+                .data(url)
                 .decoderFactory(SvgDecoder.Factory())
                 .build()
-            is SearchableExpression.Favorite -> item.expression.getFullUrl()
-            is SearchableExpression.Sticker -> ImageUtils.createStickerImageRequest(context, item.sticker.getFullUrl())
+            is SearchableExpression.Favorite -> url
+            is SearchableExpression.Sticker -> ImageUtils.createStickerImageRequest(context, url)
         }
     }
     Column(
-        modifier = modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable(onClick = onClick),
+        modifier = modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).combinedClickable(
+            onLongClickLabel = "预览表情", onLongClick = { onPreview(url) }, onClick = onClick
+        ),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
