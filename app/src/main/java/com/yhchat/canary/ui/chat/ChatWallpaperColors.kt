@@ -1,8 +1,8 @@
 package com.yhchat.canary.ui.chat
 
 import android.graphics.Bitmap
-import android.graphics.BitmapDrawable
 import android.graphics.Color as AndroidColor
+import android.graphics.drawable.BitmapDrawable
 import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.produceState
