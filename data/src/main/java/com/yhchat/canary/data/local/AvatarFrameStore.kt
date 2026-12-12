@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Xml
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -24,7 +25,6 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
-import java.io.RandomAccessFile
 import java.util.UUID
 import kotlin.coroutines.coroutineContext
 
@@ -34,7 +34,13 @@ data class AvatarFrameResource(
     val fileName: String,
     val width: Int,
     val height: Int,
-    val scale: Float = 1.8f
+    val scale: Float = 1.8f,
+    /** Translation in avatar-diameter units, so previews and chat use the same relative placement. */
+    val offsetX: Float = 0f,
+    val offsetY: Float = 0f,
+    val rotationDegrees: Float = 0f,
+    /** Fraction removed from each edge of the original frame canvas, without resampling it. */
+    val cropInset: Float = 0f
 )
 
 data class AvatarFrameState(
@@ -127,7 +133,7 @@ class AvatarFrameStore private constructor(context: Context) {
                         val displayName = readDisplayName(uri)
                         copyToPrivateFile(uri, temp)
                         val info = inspectImage(temp)
-                        val suffix = if (info.mimeType == MIME_PNG) "png" else "webp"
+                        val suffix = extensionForMime(info.mimeType)
                         destination = File(root, "$id.$suffix")
                         if (!temp.renameTo(destination)) throw IOException("无法保存图片文件")
                         val frame = AvatarFrameResource(
@@ -182,8 +188,20 @@ class AvatarFrameStore private constructor(context: Context) {
     }
 
     fun setScale(id: String, scale: Float) {
-        if (scale.isNaN()) return
+        if (!scale.isFinite()) return
         mutate(PendingMutation.SetScale(id, scale.coerceIn(MIN_SCALE, MAX_SCALE)))
+    }
+
+    fun setTransform(id: String, scale: Float, offsetX: Float, offsetY: Float, rotationDegrees: Float, cropInset: Float) {
+        if (!scale.isFinite() || !offsetX.isFinite() || !offsetY.isFinite() || !rotationDegrees.isFinite() || !cropInset.isFinite()) return
+        mutate(PendingMutation.SetTransform(
+            id = id,
+            scale = scale.coerceIn(MIN_SCALE, MAX_SCALE),
+            offsetX = offsetX.coerceIn(-MAX_OFFSET, MAX_OFFSET),
+            offsetY = offsetY.coerceIn(-MAX_OFFSET, MAX_OFFSET),
+            rotationDegrees = normalizeRotation(rotationDegrees),
+            cropInset = cropInset.coerceIn(0f, MAX_CROP_INSET)
+        ))
     }
 
     suspend fun remove(id: String) = withContext(Dispatchers.IO) {
@@ -245,6 +263,17 @@ class AvatarFrameStore private constructor(context: Context) {
                 if (frame.id == mutation.id) frame.copy(scale = mutation.scale) else frame
             }
         )
+        is PendingMutation.SetTransform -> current.copy(
+            frames = current.frames.map { frame ->
+                if (frame.id == mutation.id) frame.copy(
+                    scale = mutation.scale,
+                    offsetX = mutation.offsetX,
+                    offsetY = mutation.offsetY,
+                    rotationDegrees = mutation.rotationDegrees,
+                    cropInset = mutation.cropInset
+                ) else frame
+            }
+        )
     }
 
     private fun loadState(): AvatarFrameState {
@@ -267,7 +296,14 @@ class AvatarFrameStore private constructor(context: Context) {
                     height = item.optInt("height", 0),
                     scale = item.optDouble("scale", DEFAULT_SCALE.toDouble())
                         .toFloat()
-                        .let { if (it.isFinite()) it.coerceIn(MIN_SCALE, MAX_SCALE) else DEFAULT_SCALE }
+                        .let { if (it.isFinite()) it.coerceIn(MIN_SCALE, MAX_SCALE) else DEFAULT_SCALE },
+                    offsetX = item.optDouble("offsetX", 0.0).toFloat()
+                        .let { if (it.isFinite()) it.coerceIn(-MAX_OFFSET, MAX_OFFSET) else 0f },
+                    offsetY = item.optDouble("offsetY", 0.0).toFloat()
+                        .let { if (it.isFinite()) it.coerceIn(-MAX_OFFSET, MAX_OFFSET) else 0f },
+                    rotationDegrees = normalizeRotation(item.optDouble("rotationDegrees", 0.0).toFloat()),
+                    cropInset = item.optDouble("cropInset", 0.0).toFloat()
+                        .let { if (it.isFinite()) it.coerceIn(0f, MAX_CROP_INSET) else 0f }
                 )
                 val imageFile = fileFor(frame)
                 if (!imageFile.isFile) continue
@@ -294,6 +330,10 @@ class AvatarFrameStore private constructor(context: Context) {
                     .put("width", frame.width)
                     .put("height", frame.height)
                     .put("scale", frame.scale.takeIf { it.isFinite() }?.coerceIn(MIN_SCALE, MAX_SCALE) ?: DEFAULT_SCALE)
+                    .put("offsetX", frame.offsetX.takeIf(Float::isFinite)?.coerceIn(-MAX_OFFSET, MAX_OFFSET) ?: 0f)
+                    .put("offsetY", frame.offsetY.takeIf(Float::isFinite)?.coerceIn(-MAX_OFFSET, MAX_OFFSET) ?: 0f)
+                    .put("rotationDegrees", frame.rotationDegrees.takeIf(Float::isFinite)?.let(::normalizeRotation) ?: 0f)
+                    .put("cropInset", frame.cropInset.takeIf(Float::isFinite)?.coerceIn(0f, MAX_CROP_INSET) ?: 0f)
             )
         }
         val json = JSONObject()
@@ -344,18 +384,23 @@ class AvatarFrameStore private constructor(context: Context) {
 
     private suspend fun inspectImage(file: File): ImageInfo {
         if (file.length() > MAX_FILE_BYTES) throw IOException("图片文件不能超过 10 MiB")
+        val svg = try {
+            inspectSvg(file)
+        } catch (_: org.xmlpull.v1.XmlPullParserException) {
+            null // Raster files are not XML; let the platform decoder inspect their bytes.
+        }
+        svg?.let {
+            validateDimensions(it.width, it.height)
+            return it
+        }
+
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         FileInputStream(file).use { input -> BitmapFactory.decodeStream(BufferedInputStream(input), null, options) }
-        val mimeType = options.outMimeType
-        if (mimeType != MIME_PNG && mimeType != MIME_WEBP) {
-            throw IOException("仅支持静态 PNG 或 WebP 图片")
-        }
+        val mimeType = options.outMimeType?.takeIf { it.startsWith("image/", ignoreCase = true) }
+            ?: throw IOException("此图片格式无法由系统图片解码器读取")
         val width = options.outWidth
         val height = options.outHeight
-        if (width <= 0 || height <= 0) throw IOException("图片无法解码")
-        if (maxOf(width, height) > MAX_DIMENSION) throw IOException("图片最长边不能超过 $MAX_DIMENSION 像素")
-        if (width.toLong() * height.toLong() > MAX_PIXELS) throw IOException("图片总像素不能超过 $MAX_PIXELS")
-        if (isAnimated(file, mimeType)) throw IOException("不支持动态图片")
+        validateDimensions(width, height)
 
         coroutineContext.ensureActive()
         val decoded = BitmapFactory.decodeFile(file.absolutePath)
@@ -368,58 +413,64 @@ class AvatarFrameStore private constructor(context: Context) {
         return ImageInfo(mimeType, width, height)
     }
 
-    private fun isAnimated(file: File, mimeType: String): Boolean = when (mimeType) {
-        MIME_PNG -> hasApngAnimationChunk(file)
-        MIME_WEBP -> hasWebpAnimationChunk(file)
-        else -> true
-    }
-
-    private fun hasApngAnimationChunk(file: File): Boolean {
-        RandomAccessFile(file, "r").use { input ->
-            if (input.length() < 8) return false
-            input.seek(8)
-            while (input.filePointer + 8 <= input.length()) {
-                val length = input.readInt().toLong() and 0xffffffffL
-                val type = ByteArray(4)
-                input.readFully(type)
-                if (String(type, Charsets.US_ASCII) == "acTL") return true
-                val next = input.filePointer + length + 4L
-                if (next > input.length() || next <= input.filePointer) return false
-                input.seek(next)
-            }
+    /** SVG is validated without resolving external entities; Coil's registered SVG decoder renders it. */
+    private fun inspectSvg(file: File): ImageInfo? {
+        val prefix = FileInputStream(file).use { input ->
+            val bytes = ByteArray(1024)
+            val count = input.read(bytes)
+            if (count > 0) String(bytes, 0, count, Charsets.UTF_8).trimStart('\uFEFF', ' ', '\n', '\r', '\t') else ""
         }
-        return false
-    }
-
-    private fun hasWebpAnimationChunk(file: File): Boolean {
-        RandomAccessFile(file, "r").use { input ->
-            if (input.length() < 12) return false
-            input.seek(12)
-            while (input.filePointer + 8 <= input.length()) {
-                val typeBytes = ByteArray(4)
-                input.readFully(typeBytes)
-                val type = String(typeBytes, Charsets.US_ASCII)
-                val size = readLittleEndianUInt(input)
-                val payloadStart = input.filePointer
-                val payloadEnd = payloadStart + size
-                if (payloadEnd > input.length() || payloadEnd < payloadStart) return false
-                if (type == "ANIM" || type == "ANMF") return true
-                if (type == "VP8X" && size > 0) {
-                    input.seek(payloadStart)
-                    if ((input.readUnsignedByte() and WEBP_ANIMATION_FLAG) != 0) return true
+        if (!prefix.startsWith("<")) return null
+        val parser = Xml.newPullParser()
+        parser.setFeature(org.xmlpull.v1.XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
+        FileInputStream(file).use { input ->
+            parser.setInput(input, null)
+            while (true) {
+                when (parser.next()) {
+                    org.xmlpull.v1.XmlPullParser.END_DOCUMENT -> return null
+                    org.xmlpull.v1.XmlPullParser.START_TAG -> {
+                        if (!parser.name.equals("svg", ignoreCase = true)) return null
+                        val viewBox = parser.getAttributeValue(null, "viewBox")
+                            ?.trim()
+                            ?.split(Regex("[,\\s]+"))
+                            ?.mapNotNull(String::toFloatOrNull)
+                            ?.takeIf { it.size == 4 && it.all(Float::isFinite) }
+                        val width = svgDimension(parser.getAttributeValue(null, "width")) ?: viewBox?.get(2)
+                        val height = svgDimension(parser.getAttributeValue(null, "height")) ?: viewBox?.get(3)
+                        val pixelWidth = width?.takeIf { it > 0f && it <= MAX_DIMENSION }?.let { kotlin.math.ceil(it).toInt() }
+                            ?: throw IOException("SVG 缺少有效的宽度或 viewBox")
+                        val pixelHeight = height?.takeIf { it > 0f && it <= MAX_DIMENSION }?.let { kotlin.math.ceil(it).toInt() }
+                            ?: throw IOException("SVG 缺少有效的高度或 viewBox")
+                        return ImageInfo(MIME_SVG, pixelWidth, pixelHeight)
+                    }
                 }
-                input.seek(payloadEnd + (size and 1L))
             }
         }
-        return false
     }
 
-    private fun readLittleEndianUInt(input: RandomAccessFile): Long {
-        val b0 = input.readUnsignedByte().toLong()
-        val b1 = input.readUnsignedByte().toLong()
-        val b2 = input.readUnsignedByte().toLong()
-        val b3 = input.readUnsignedByte().toLong()
-        return b0 or (b1 shl 8) or (b2 shl 16) or (b3 shl 24)
+    private fun svgDimension(value: String?): Float? = value
+        ?.trim()
+        ?.removeSuffix("px")
+        ?.toFloatOrNull()
+        ?.takeIf { it.isFinite() && it > 0f }
+
+    private fun validateDimensions(width: Int, height: Int) {
+        if (width <= 0 || height <= 0) throw IOException("图片无法解码")
+        if (maxOf(width, height) > MAX_DIMENSION) throw IOException("图片最长边不能超过 $MAX_DIMENSION 像素")
+        if (width.toLong() * height.toLong() > MAX_PIXELS) throw IOException("图片总像素不能超过 $MAX_PIXELS")
+    }
+
+    private fun extensionForMime(mimeType: String): String {
+        val subtype = mimeType.substringAfter('/', "").substringBefore(';').lowercase(java.util.Locale.ROOT)
+        return when (subtype) {
+            "jpeg", "pjpeg" -> "jpg"
+            "x-ms-bmp", "bmp" -> "bmp"
+            "svg+xml" -> "svg"
+            else -> subtype.filter { it in 'a'..'z' || it in '0'..'9' }
+                .take(12)
+                .takeIf { it.length >= 2 }
+                ?: "img"
+        }
     }
 
     private data class ImageInfo(val mimeType: String, val width: Int, val height: Int)
@@ -428,12 +479,28 @@ class AvatarFrameStore private constructor(context: Context) {
         data class Select(val id: String?) : PendingMutation
         data class Rename(val id: String, val name: String) : PendingMutation
         data class SetScale(val id: String, val scale: Float) : PendingMutation
+        data class SetTransform(
+            val id: String,
+            val scale: Float,
+            val offsetX: Float,
+            val offsetY: Float,
+            val rotationDegrees: Float,
+            val cropInset: Float
+        ) : PendingMutation
     }
 
     companion object {
         const val MIN_SCALE = 0.75f
         const val MAX_SCALE = 3f
         const val DEFAULT_SCALE = 1.8f
+        const val MAX_OFFSET = 2f
+        const val MAX_CROP_INSET = 0.4f
+
+        private fun normalizeRotation(degrees: Float): Float {
+            if (!degrees.isFinite()) return 0f
+            val wrapped = (degrees + 180f) % 360f
+            return (if (wrapped < 0f) wrapped + 360f else wrapped) - 180f
+        }
 
         private const val PREFS_NAME = "avatar_frame_store"
         private const val KEY_STATE = "state_json"
@@ -443,11 +510,9 @@ class AvatarFrameStore private constructor(context: Context) {
         private const val MAX_DIMENSION = 2048
         private const val MAX_PIXELS = 4_194_304L
         private const val COPY_BUFFER_SIZE = 16 * 1024
-        private const val MIME_PNG = "image/png"
-        private const val MIME_WEBP = "image/webp"
-        private const val WEBP_ANIMATION_FLAG = 0x02
+        private const val MIME_SVG = "image/svg+xml"
         private val UUID_PATTERN = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
-        private val FILE_NAME_PATTERN = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\.(png|webp)")
+        private val FILE_NAME_PATTERN = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\.[a-z0-9]{2,12}")
 
         @Volatile
         private var instance: AvatarFrameStore? = null

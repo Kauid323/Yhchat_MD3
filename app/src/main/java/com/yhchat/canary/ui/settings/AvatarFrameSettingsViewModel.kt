@@ -72,6 +72,9 @@ class AvatarFrameSettingsViewModel(application: Application) : AndroidViewModel(
 
     fun setScale(id: String, scale: Float) = store.setScale(id, scale)
 
+    fun setTransform(id: String, scale: Float, offsetX: Float, offsetY: Float, rotationDegrees: Float, cropInset: Float) =
+        store.setTransform(id, scale, offsetX, offsetY, rotationDegrees, cropInset)
+
     fun remove(id: String) {
         if (_editor.value.importing || _editor.value.deletingId != null) return
         _editor.update { it.copy(deletingId = id) }

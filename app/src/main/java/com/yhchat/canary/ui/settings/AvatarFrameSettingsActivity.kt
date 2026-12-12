@@ -15,6 +15,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -76,9 +77,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -140,6 +144,7 @@ private fun AvatarFrameSettingsScreen(model: AvatarFrameSettingsViewModel, onBac
     }
     val busy = editor.importing || editor.deletingId != null
     var showSupport by rememberSaveable { mutableStateOf(false) }
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     var removeId by rememberSaveable { mutableStateOf<String?>(null) }
     var renameId by rememberSaveable { mutableStateOf<String?>(null) }
     var renameDraft by rememberSaveable { mutableStateOf("") }
@@ -188,6 +193,7 @@ private fun AvatarFrameSettingsScreen(model: AvatarFrameSettingsViewModel, onBac
                         AvatarFramePreview(
                             file = selected?.let(model.store::fileFor),
                             scale = previewScale,
+                            frame = selected,
                             editor = editor
                         )
                         Text(editor.accountName, style = MaterialTheme.typography.titleMedium)
@@ -204,6 +210,9 @@ private fun AvatarFrameSettingsScreen(model: AvatarFrameSettingsViewModel, onBac
                             onScaleChange = { previewScale = it },
                             onScaleFinished = { id, scale -> model.setScale(id, scale) }
                         )
+                        FilledTonalButton(onClick = { editingId = selected?.id }, enabled = selected != null && !busy) {
+                            Text("裁剪与位置 · 手势调整")
+                        }
                     }
                 }
             }
@@ -222,7 +231,7 @@ private fun AvatarFrameSettingsScreen(model: AvatarFrameSettingsViewModel, onBac
             item(key = "import", span = { GridItemSpan(maxLineSpan) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
-                        onClick = { picker.launch(arrayOf("image/png", "image/webp")) },
+                        onClick = { picker.launch(arrayOf("image/*")) },
                         enabled = !busy && frames.frames.size < 50,
                         modifier = Modifier.fillMaxWidth().settingsSearchHighlight("添加头像框"),
                         contentPadding = PaddingValues(20.dp),
@@ -255,7 +264,7 @@ private fun AvatarFrameSettingsScreen(model: AvatarFrameSettingsViewModel, onBac
                     Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                         Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("从喜欢的透明素材开始", style = MaterialTheme.typography.titleMedium)
-                            Text("使用上方按钮从系统选择器导入 PNG 或 WebP。可以保存多个头像框，每次选用一个。",
+                            Text("使用上方按钮从系统选择器导入图片。支持 PNG、JPEG、WebP、GIF、BMP、SVG 及系统可解码的其他格式。可以保存多个头像框，每次选用一个。",
                                 style = MaterialTheme.typography.bodyMedium)
                         }
                     }
@@ -274,6 +283,21 @@ private fun AvatarFrameSettingsScreen(model: AvatarFrameSettingsViewModel, onBac
                     onRemove = { removeId = frame.id }
                 )
             }
+        }
+    }
+    val editing = frames.frames.firstOrNull { it.id == editingId }
+    if (editing != null) {
+        key(editing.id) {
+            AvatarFrameTransformDialog(
+                frame = editing,
+                file = model.store.fileFor(editing),
+                editor = editor,
+                onDismiss = { editingId = null },
+                onSave = { scale, x, y, rotation, crop ->
+                    model.setTransform(editing.id, scale, x, y, rotation, crop)
+                    editingId = null
+                }
+            )
         }
     }
     editor.feedback?.let { message ->
@@ -326,13 +350,14 @@ private fun AvatarFrameSettingsScreen(model: AvatarFrameSettingsViewModel, onBac
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text("选择头像框资源说明", style = MaterialTheme.typography.headlineSmall)
-                Text("优先选透明 PNG 或静态 WebP，画面中间留出透明区域，头像会从下面透出来。白底或不透明素材会盖住头像。")
-                Text("推荐正方形 512 × 512 px 或 1024 × 1024 px；也支持等比完整显示的长方形。最长边不超过 2048 px，每个文件不超过 10 MiB，最多保存 50 个。")
+                Text("支持 PNG、JPEG、WebP、GIF、BMP、SVG，以及设备系统可解码的 HEIF/HEIC、AVIF 等格式；动态图片按图片加载器与系统能力显示。格式按文件内容识别，不依赖文件名后缀。")
+                Text("透明素材中间留出透明区域，头像会从下面透出来。不透明 JPG、白底或黑底图片也可导入，但背景会盖住头像；导入不会自动抠图。")
+                Text("推荐正方形 512 × 512 px 或 1024 × 1024 px；也支持长方形。最长边不超过 2048 px，每个文件不超过 10 MiB，最多保存 50 个。SVG 需要提供有效的尺寸或 viewBox。")
                 Text("通过系统文件选择器可一次选中多个资源。图片会复制到应用私有目录，导入后不依赖原文件的位置；卸载应用或清除数据会删除这些副本。")
                 Text("资源列表左侧显示真实头像预览，中间显示名称，点击名称可修改并保存；最右侧单选按钮用于切换，每次使用一个。尺寸按每个资源分别保存，选择「不使用」可暂时取消。")
                 Text("尺寸从 75% 到 300% 连续调节，百分比表示头像框画布最长边相对头像直径的比例。原内置素材为 512 × 512 px，历史显示比例为 180%，可作为起点。")
                 Text("拖动时实时预览，松手自动保存。预览使用当前登录账号的真实头像；头像加载失败时会明确提示，可点击「刷新头像」重试。预览可在显示开关关闭时试配。")
-                Text("仅支持静态 PNG / WebP；不支持 GIF、SVG、视频或 ZIP 资源包。装饰只在本机自己的聊天消息头像上显示，不会上传或改变其他人看到的账号头像。")
+                Text("点击「裁剪与位置 · 手势调整」后，自己的头像固定在底层，单指拖动头像框，双指缩放和旋转。点击保存后，大小、偏移、角度和边缘裁剪按每个资源独立存到本机，切换资源或重新进入页面会恢复；取消会放弃本次手势调整。")
                 FilledTonalButton(onClick = { showSupport = false }, modifier = Modifier.fillMaxWidth()) { Text("明白了") }
             }
         }
@@ -376,11 +401,16 @@ private fun AvatarFrameSizeControl(
 }
 
 @Composable
-private fun AvatarFramePreview(file: File?, scale: Float, editor: AvatarFrameEditorState) {
+private fun AvatarFramePreview(file: File?, scale: Float, frame: AvatarFrameResource?, editor: AvatarFrameEditorState) {
     var imageFailed by remember(editor.avatarUrl, editor.profileRevision) { mutableStateOf(false) }
     BoxWithConstraints(Modifier.fillMaxWidth().height(256.dp), contentAlignment = Alignment.Center) {
         val avatarSize = minOf(80.dp, maxWidth / AvatarFrameStore.MAX_SCALE, maxHeight / AvatarFrameStore.MAX_SCALE)
-        AvatarFrameLayout(avatarSize = avatarSize, frameFile = file, frameScale = scale) {
+        AvatarFrameLayout(
+            avatarSize = avatarSize, frameFile = file, frameScale = scale,
+            frameOffsetX = frame?.offsetX ?: 0f, frameOffsetY = frame?.offsetY ?: 0f,
+            frameRotationDegrees = frame?.rotationDegrees ?: 0f, frameCropInset = frame?.cropInset ?: 0f,
+            reserveFrameSpace = false
+        ) {
             CurrentUserAvatar(editor = editor, size = avatarSize, onFailureChange = { imageFailed = it })
         }
     }
@@ -388,6 +418,81 @@ private fun AvatarFramePreview(file: File?, scale: Float, editor: AvatarFrameEdi
         Text("头像加载失败，请点击“刷新头像”重试", style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error)
     }
+}
+
+@Composable
+private fun AvatarFrameTransformDialog(
+    frame: AvatarFrameResource,
+    file: File,
+    editor: AvatarFrameEditorState,
+    onDismiss: () -> Unit,
+    onSave: (Float, Float, Float, Float, Float) -> Unit
+) {
+    var scale by rememberSaveable { mutableStateOf(frame.scale) }
+    var x by rememberSaveable { mutableStateOf(frame.offsetX) }
+    var y by rememberSaveable { mutableStateOf(frame.offsetY) }
+    var rotation by rememberSaveable { mutableStateOf(frame.rotationDegrees) }
+    var crop by rememberSaveable { mutableStateOf(frame.cropInset) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("裁剪与位置") },
+        text = {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("下层是你的头像。单指拖动上层头像框，双指缩放、旋转；保存后应用到聊天。")
+                BoxWithConstraints(
+                    Modifier.fillMaxWidth().height(280.dp).clip(MaterialTheme.shapes.large),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val avatarSize = minOf(88.dp, maxWidth / 3f)
+                    val diameter = with(LocalDensity.current) { avatarSize.toPx() }
+                    Box(
+                        Modifier.fillMaxSize().pointerInput(file, diameter) {
+                            detectTransformGestures { centroid, pan, zoom, turn ->
+                                val newScale = (scale * zoom).coerceIn(AvatarFrameStore.MIN_SCALE, AvatarFrameStore.MAX_SCALE)
+                                val ratio = newScale / scale
+                                val angle = Math.toRadians(turn.toDouble())
+                                val center = Offset(size.width / 2f, size.height / 2f)
+                                val relative = center + Offset(x * diameter, y * diameter) - centroid
+                                val transformed = Offset(
+                                    (relative.x * kotlin.math.cos(angle) - relative.y * kotlin.math.sin(angle)).toFloat(),
+                                    (relative.x * kotlin.math.sin(angle) + relative.y * kotlin.math.cos(angle)).toFloat()
+                                ) * ratio
+                                val moved = centroid + transformed + pan - center
+                                x = (moved.x / diameter).coerceIn(-AvatarFrameStore.MAX_OFFSET, AvatarFrameStore.MAX_OFFSET)
+                                y = (moved.y / diameter).coerceIn(-AvatarFrameStore.MAX_OFFSET, AvatarFrameStore.MAX_OFFSET)
+                                scale = newScale
+                                rotation = wrapFrameRotation(rotation + turn)
+                            }
+                        },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AvatarFrameLayout(
+                            avatarSize = avatarSize, frameFile = file, frameScale = scale,
+                            frameOffsetX = x, frameOffsetY = y, frameRotationDegrees = rotation, frameCropInset = crop,
+                            reserveFrameSpace = false
+                        ) { CurrentUserAvatar(editor, avatarSize) }
+                    }
+                }
+                Text("大小 · ${(scale * 100f).toInt()}%")
+                Slider(value = scale, onValueChange = { scale = it }, valueRange = AvatarFrameStore.MIN_SCALE..AvatarFrameStore.MAX_SCALE)
+                Text("旋转 · ${rotation.toInt()}°")
+                Slider(value = rotation, onValueChange = { rotation = it }, valueRange = -180f..180f)
+                Text("边缘裁剪 · 每边 ${(crop * 100f).toInt()}%")
+                Slider(value = crop, onValueChange = { crop = it }, valueRange = 0f..AvatarFrameStore.MAX_CROP_INSET)
+                Text("裁去画布四周多余区域，保留原图，可随时恢复。", style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = { scale = AvatarFrameStore.DEFAULT_SCALE; x = 0f; y = 0f; rotation = 0f; crop = 0f }) {
+                    Text("重置位置、大小、旋转和裁剪")
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(scale, x, y, rotation, crop) }) { Text("保存") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+    )
+}
+
+private fun wrapFrameRotation(degrees: Float): Float {
+    val wrapped = (degrees + 180f) % 360f
+    return (if (wrapped < 0f) wrapped + 360f else wrapped) - 180f
 }
 
 @Composable
@@ -413,7 +518,11 @@ private fun AvatarFrameResourceCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(Modifier.size(80.dp), contentAlignment = Alignment.Center) {
-                AvatarFrameLayout(avatarSize = 24.dp, frameFile = file, frameScale = frame.scale) {
+                AvatarFrameLayout(
+                    avatarSize = 24.dp, frameFile = file, frameScale = frame.scale,
+                    frameOffsetX = frame.offsetX, frameOffsetY = frame.offsetY,
+                    frameRotationDegrees = frame.rotationDegrees, frameCropInset = frame.cropInset, reserveFrameSpace = false
+                ) {
                     CurrentUserAvatar(editor, 24.dp)
                 }
             }
