@@ -624,6 +624,7 @@ fun MessageContentView(
                         ) {
                             MarkdownText(
                                 markdown = renderedMarkdownText,
+                                linkColor = com.yhchat.canary.ui.chat.chatBubbleLinkColor(isMyMessage),
                                 textColor = textColor,
                                 backgroundColor = Color.Transparent, // 使用透明背景，继承消息气泡背景
                                 onImageClick = onImageClick,
@@ -827,14 +828,14 @@ fun MessageContentView(
                             ExpressionText(
                                 text = text,
                                 style = MaterialTheme.typography.bodyMedium.copy(color = textColor),
-                                linkColor = MaterialTheme.colorScheme.primary
+                                linkColor = com.yhchat.canary.ui.chat.chatBubbleLinkColor(isMyMessage)
                             )
                         } else if (containsLink) {
                             // 包含链接的文本
                             LinkText(
                                 text = text,
                                 style = MaterialTheme.typography.bodyMedium.copy(color = textColor),
-                                linkColor = MaterialTheme.colorScheme.primary
+                                linkColor = com.yhchat.canary.ui.chat.chatBubbleLinkColor(isMyMessage)
                             )
                         } else {
                             // 普通文本

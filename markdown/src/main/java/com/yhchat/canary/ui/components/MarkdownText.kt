@@ -115,6 +115,7 @@ import java.util.Collections
 import kotlinx.coroutines.delay
 
 
+val LocalMarkdownLinkColor = androidx.compose.runtime.compositionLocalOf { Color.Unspecified }
 private val LocalMarkdownBodyColor = androidx.compose.runtime.compositionLocalOf { Color.Unspecified }
 private val LocalMarkdownSearchQuery = androidx.compose.runtime.compositionLocalOf { "" }
 
@@ -764,7 +765,7 @@ private fun MikepenzMarkdownText(
         inlineCode = bodyStyle.copy(fontFamily = FontFamily.Monospace),
         textLink = TextLinkStyles(
             style = SpanStyle(
-                color = MaterialTheme.colorScheme.primary,
+                color = LocalMarkdownLinkColor.current.takeUnless { it == Color.Unspecified } ?: MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.Medium,
                 textDecoration = TextDecoration.Underline
             )

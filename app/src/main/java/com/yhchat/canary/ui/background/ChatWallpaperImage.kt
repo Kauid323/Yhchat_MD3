@@ -54,11 +54,11 @@ internal fun loadWallpaperCrop(context: Context, key: String): WallpaperCrop = W
 
 /** Shared by the chat and editor: no bitmap is cropped or uploaded. */
 @Composable
-fun ChatWallpaperImage(wallpaperUrl: String, modifier: Modifier = Modifier) {
+fun ChatWallpaperImage(wallpaperUrl: String, modifier: Modifier = Modifier, animateLoad: Boolean = true) {
     val key = remember(wallpaperUrl) { wallpaperCropKey(wallpaperUrl) }
     val stored by rememberStringPreference(WALLPAPER_CROP_PREFERENCES, key, "1.0,0.5,0.5")
     val crop = remember(stored) { WallpaperCrop.decode(stored) }
-    WallpaperImageContent(wallpaperUrl, crop, modifier)
+    WallpaperImageContent(wallpaperUrl, crop, modifier, fadeOnLoad = animateLoad)
 }
 
 @Composable
@@ -68,6 +68,7 @@ internal fun WallpaperImageContent(
     modifier: Modifier = Modifier,
     onLoading: () -> Unit = {},
     onSuccess: (Size) -> Unit = {},
+    fadeOnLoad: Boolean = false,
     onError: () -> Unit = {}
 ) {
     val normalized = crop.sanitized()
@@ -89,8 +90,15 @@ internal fun WallpaperImageContent(
                 )
         }
     }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val model = remember(context, wallpaperUrl, fadeOnLoad) {
+        coil.request.ImageRequest.Builder(context)
+            .data(wallpaperUrl)
+            .crossfade(if (fadeOnLoad) 280 else 0)
+            .build()
+    }
     AsyncImage(
-        model = wallpaperUrl,
+        model = model,
         contentDescription = null,
         modifier = modifier.clipToBounds(),
         contentScale = scale,

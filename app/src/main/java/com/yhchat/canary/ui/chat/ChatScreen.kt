@@ -744,6 +744,7 @@ fun ChatScreen(
         if (hasWallpaper) {
             com.yhchat.canary.ui.background.ChatWallpaperImage(
                 wallpaperUrl = uiState.chatBackgroundUrl.orEmpty(),
+                animateLoad = enableAnimations,
                 modifier = Modifier
                     .fillMaxSize()
                     .then(if (chromeBackdropEnabled) Modifier.hazeSource(inputBackdropState, zIndex = -1f) else Modifier)

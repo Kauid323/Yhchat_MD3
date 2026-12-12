@@ -47,7 +47,7 @@ fun ExpressionText(
         }.getOrDefault(emptyMap())
     }
     
-    val annotatedString = remember(text) {
+    val annotatedString = remember(text, linkColor) {
         buildAnnotatedString {
             var lastIndex = 0
             val matcher = Pattern.compile("(\\[\\.(.*?)\\])|((https?://[^\\s\\u4e00-\\u9fff]+|yunhu://[^\\s\\u4e00-\\u9fff]*))", Pattern.CASE_INSENSITIVE).matcher(text)

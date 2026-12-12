@@ -30,9 +30,10 @@ fun MarkdownText(
     persistRenderState: Boolean = true,
     enableMdx: Boolean = true,
     enableVuePress: Boolean = true,
-    enableEmojiShortcodes: Boolean = true
+    enableEmojiShortcodes: Boolean = true,
+    linkColor: Color = MaterialTheme.colorScheme.primary
 ) {
-    CompositionLocalProvider(LocalMarkdownHost provides AppMarkdownHost) {
+    CompositionLocalProvider(LocalMarkdownHost provides AppMarkdownHost, LocalMarkdownLinkColor provides linkColor) {
         MarkdownContent(
             markdown = markdown,
             modifier = modifier,

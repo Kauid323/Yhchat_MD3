@@ -550,13 +550,7 @@ fun MessageItem(
                     bottomEnd = 16.dp
                 )
             }
-            val bubbleColor = if (isMyMessage) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else if (com.yhchat.canary.ui.chat.LocalChatWallpaperColors.current) {
-                MaterialTheme.colorScheme.secondaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant
-            }
+            val bubbleColor = com.yhchat.canary.ui.chat.chatBubbleBackground(isMyMessage)
             val bubbleContentColor = com.yhchat.canary.ui.chat.chatBubbleContentColor(isMyMessage)
 
             Box(modifier = Modifier.wrapContentWidth().onGloballyPositioned { swipeHitTargets.bubble = it }) {

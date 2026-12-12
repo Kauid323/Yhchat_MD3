@@ -8,6 +8,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.blur.BlurRadiusSpec
 import androidx.compose.ui.graphics.blur.BlurStop
 import androidx.compose.ui.unit.dp
@@ -30,6 +33,40 @@ fun chatBubbleContentColor(isMyMessage: Boolean): Color = when {
     isMyMessage -> androidx.compose.material3.MaterialTheme.colorScheme.onPrimaryContainer
     LocalChatWallpaperColors.current -> androidx.compose.material3.MaterialTheme.colorScheme.onSecondaryContainer
     else -> androidx.compose.material3.MaterialTheme.colorScheme.onSurface
+}
+
+@Composable
+fun chatBubbleBackground(isMyMessage: Boolean): Color = when {
+    isMyMessage -> MaterialTheme.colorScheme.primaryContainer
+    LocalChatWallpaperColors.current -> MaterialTheme.colorScheme.secondaryContainer
+    else -> MaterialTheme.colorScheme.surfaceVariant
+}
+
+@Composable
+fun chatBubbleLinkColor(isMyMessage: Boolean): Color {
+    val accent = MaterialTheme.colorScheme.primary
+    val background = chatBubbleBackground(isMyMessage)
+    return androidx.compose.runtime.remember(accent, background) {
+        val luminance = background.luminance()
+        fun contrast(color: Color): Float {
+            val value = color.luminance()
+            return (maxOf(value, luminance) + 0.05f) / (minOf(value, luminance) + 0.05f)
+        }
+        if (contrast(accent) >= 4.5f) return@remember accent
+        val endpoint = if (contrast(Color.Black) >= contrast(Color.White)) Color.Black else Color.White
+        var low = 0f
+        var high = 1f
+        var readable = endpoint
+        repeat(10) {
+            val amount = (low + high) / 2f
+            val candidate = androidx.compose.ui.graphics.lerp(accent, endpoint, amount)
+            if (contrast(candidate) >= 4.5f) {
+                readable = candidate
+                high = amount
+            } else low = amount
+        }
+        readable
+    }
 }
 
 /** Optional backing for labels drawn directly over the wallpaper. */
