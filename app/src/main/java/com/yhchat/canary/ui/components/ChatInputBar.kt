@@ -122,7 +122,8 @@ fun ChatInputBar(
     editSubmitting: Boolean = false,
     onCancelEdit: () -> Unit = {},
     editingOriginalText: String = "",
-    backdropBlurEnabled: Boolean = false
+    backdropBlurEnabled: Boolean = false,
+    innerBlurModifier: Modifier = Modifier
 ) {
     val ctx = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -404,10 +405,14 @@ fun ChatInputBar(
         }
 
         // 表情选择器（显示在输入框上方，贴输入区而不是贴屏幕底部）
-        if (showExpressionPicker && onExpressionClick != null) {
+        AnimatedVisibility(
+            visible = showExpressionPicker && onExpressionClick != null,
+            enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
+            exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut()
+        ) {
             ExpressionPicker(
                 onExpressionClick = { expression ->
-                    onExpressionClick.invoke(expression)
+                    onExpressionClick?.invoke(expression)
                     showExpressionPicker = false
                 },
                 onStickerClick = { stickerItem ->
@@ -418,20 +423,26 @@ fun ChatInputBar(
                     onTextChange(text + expressionName)
                 },
                 onDismiss = { showExpressionPicker = false },
-                modifier = Modifier.padding(horizontal = 8.dp)
+                modifier = Modifier.padding(horizontal = 8.dp),
+                transparentBackground = true
             )
         }
 
         // 指令选择器（显示在输入框上方）
-        if (showInstructionPicker && onInstructionClick != null && (groupId != null || botId != null)) {
+        AnimatedVisibility(
+            visible = showInstructionPicker && onInstructionClick != null && (groupId != null || botId != null),
+            enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
+            exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut()
+        ) {
             InstructionPicker(
                 groupId = groupId,
                 botId = botId,
                 onInstructionClick = { instruction ->
-                    onInstructionClick.invoke(instruction)
+                    onInstructionClick?.invoke(instruction)
                     showInstructionPicker = false
                 },
-                onDismiss = { showInstructionPicker = false }
+                onDismiss = { showInstructionPicker = false },
+                transparentBackground = true
             )
         }
 
@@ -464,9 +475,8 @@ fun ChatInputBar(
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 8.dp),
                 shape = RoundedCornerShape(24.dp),  // 大圆角
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(
-                    alpha = if (backdropBlurEnabled) 0.32f else if (LocalChatWallpaper.current) 0.96f else 0.6f
-                ),
+                color = if (backdropBlurEnabled) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.12f)
+                    else androidx.compose.ui.graphics.Color.Transparent,
                 shadowElevation = 0.dp
             ) {
                 Row(
@@ -676,6 +686,11 @@ fun ChatInputBar(
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 36.dp, max = 90.dp)
+                                .then(
+                                    if (innerBlurModifier != Modifier) {
+                                        Modifier.clip(RoundedCornerShape(12.dp)).then(innerBlurModifier)
+                                    } else Modifier
+                                )
                                 .padding(horizontal = 8.dp, vertical = 8.dp)
                                 .pointerInput(Unit) {
                                     detectTapGestures {

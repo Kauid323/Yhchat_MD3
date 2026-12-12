@@ -16,6 +16,13 @@ import androidx.compose.ui.unit.dp
 val LocalChatWallpaper = staticCompositionLocalOf { false }
 val LocalChatWallpaperDarkText = staticCompositionLocalOf { false }
 val LocalChatWallpaperColors = staticCompositionLocalOf { false }
+val LocalChatWallpaperTextAdaptive = staticCompositionLocalOf { true }
+val LocalChatWallpaperTextStrength = staticCompositionLocalOf { 1f }
+val LocalChatWallpaperLabelEnabled = staticCompositionLocalOf { false }
+val LocalChatWallpaperLabelOpacity = staticCompositionLocalOf { 0.3f }
+
+internal fun Float.chatEffectFraction(fallback: Float): Float =
+    if (isFinite()) coerceIn(0f, 1f) else fallback
 
 @androidx.compose.runtime.Composable
 fun chatBubbleContentColor(isMyMessage: Boolean): Color = when {
@@ -24,20 +31,26 @@ fun chatBubbleContentColor(isMyMessage: Boolean): Color = when {
     else -> androidx.compose.material3.MaterialTheme.colorScheme.onSurface
 }
 
-/** A small backing protects labels from mixed bright/dark patches within one image. */
+/** Optional backing for labels drawn directly over the wallpaper. */
 @androidx.compose.runtime.Composable
-fun Modifier.chatWallpaperLabel(): Modifier = if (LocalChatWallpaper.current) {
-    this.background(
-        color = if (LocalChatWallpaperDarkText.current) Color.White.copy(alpha = 0.82f)
-            else Color.Black.copy(alpha = 0.72f),
+fun Modifier.chatWallpaperLabel(): Modifier {
+    if (!LocalChatWallpaper.current || !LocalChatWallpaperLabelEnabled.current) return this
+    val opacity = LocalChatWallpaperLabelOpacity.current.chatEffectFraction(0.3f)
+    if (opacity == 0f) return this
+    return background(
+        color = (if (LocalChatWallpaperDarkText.current) Color.White else Color.Black).copy(alpha = opacity),
         shape = androidx.compose.foundation.shape.RoundedCornerShape(6.dp)
     ).padding(horizontal = 4.dp, vertical = 2.dp)
-} else this
+}
 
 @androidx.compose.runtime.Composable
-fun chatWallpaperTextColor(fallback: Color): Color =
-    if (!LocalChatWallpaper.current) fallback
-    else if (LocalChatWallpaperDarkText.current) Color.Black else Color.White
+fun chatWallpaperTextColor(fallback: Color): Color {
+    if (!LocalChatWallpaper.current || !LocalChatWallpaperTextAdaptive.current) return fallback
+    val target = if (LocalChatWallpaperDarkText.current) Color.Black else Color.White
+    return androidx.compose.ui.graphics.lerp(
+        fallback, target, LocalChatWallpaperTextStrength.current.chatEffectFraction(1f)
+    )
+}
 
 /** Chrome needs a backing even when its foreground follows the app theme. */
 fun chatChromeColor(color: Color, hasWallpaper: Boolean): Color =
@@ -50,25 +63,43 @@ fun ChatTopScrim(
     darkText: Boolean,
     modifier: Modifier = Modifier,
     blurred: Boolean = false,
+    gradientEnabled: Boolean = true,
+    gradientStrength: Float = 1f,
     content: @androidx.compose.runtime.Composable () -> Unit
 ) {
+    val themeGround = androidx.compose.material3.MaterialTheme.colorScheme.background
     val ground = if (hasWallpaper) {
         if (darkText) Color.White else Color.Black
-    } else androidx.compose.material3.MaterialTheme.colorScheme.background
+    } else themeGround
+    val strength = gradientStrength.chatEffectFraction(1f)
     androidx.compose.foundation.layout.Box(
-        modifier.drawWithCache {
+        modifier.then(if (!gradientEnabled) Modifier.background(themeGround) else Modifier.drawWithCache {
             val fadeEnd = size.height + 24.dp.toPx()
             val brush = androidx.compose.ui.graphics.Brush.verticalGradient(
-                0f to ground.copy(alpha = if (blurred) 0.35f else if (hasWallpaper) 0.92f else 1f),
-                size.height / fadeEnd to ground.copy(alpha = if (blurred) 0.12f else if (hasWallpaper) 0.72f else 0.95f),
+                0f to ground.copy(alpha = strength * if (blurred) 0.35f else if (hasWallpaper) 0.92f else 1f),
+                size.height / fadeEnd to ground.copy(alpha = strength * if (blurred) 0.12f else if (hasWallpaper) 0.72f else 0.95f),
                 1f to ground.copy(alpha = 0f),
                 endY = fadeEnd
             )
             onDrawBehind {
                 drawRect(brush, size = androidx.compose.ui.geometry.Size(size.width, fadeEnd))
             }
-        }
+        })
     ) { content() }
+}
+
+/** Draw only the input area's gradient, leaving the picker panels transparent. */
+fun Modifier.chatInputGradient(enabled: Boolean, color: Color, strength: Float): Modifier {
+    val opacity = strength.chatEffectFraction(1f)
+    if (!enabled || opacity == 0f) return this
+    return drawWithCache {
+        val brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+            0f to color.copy(alpha = 0f),
+            0.4f to color.copy(alpha = opacity * 0.72f),
+            1f to color.copy(alpha = opacity)
+        )
+        onDrawBehind { drawRect(brush) }
+    }
 }
 
 /** The preview and real chat share a physical top-to-bottom boundary; direction flips the blurred side. */

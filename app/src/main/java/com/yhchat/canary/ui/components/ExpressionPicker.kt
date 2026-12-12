@@ -79,7 +79,8 @@ fun ExpressionPicker(
     onStickerClick: (StickerItem) -> Unit = {},  // 点击表情包贴纸的回调
     onDefaultExpressionClick: (String) -> Unit = {}, // 点击默认表情的回调 (传递表情名称，如 [.书呆])
     onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    transparentBackground: Boolean = false
 ) {
     val context = LocalContext.current
     val viewModel = remember { ExpressionPickerViewModel() }
@@ -118,8 +119,8 @@ fun ExpressionPicker(
         modifier = modifier
             .fillMaxWidth()
             .height(300.dp),
-        color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 2.dp
+        color = if (transparentBackground) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.surface,
+        shadowElevation = if (transparentBackground) 0.dp else 2.dp
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Tab 切换

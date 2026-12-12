@@ -22,8 +22,10 @@ internal fun ChatBlurSettingsGroup(context: Context) {
         context.getSharedPreferences("layout_settings", Context.MODE_PRIVATE)
     }
     val inputEnabled by rememberBooleanPreference("layout_settings", "input_background_blur_enabled", false)
+    val inputInnerEnabled by rememberBooleanPreference("layout_settings", "input_inner_blur_enabled", false)
     val inputType by rememberStringPreference("layout_settings", "input_background_blur_type", "uniform")
     val inputRadius by rememberFloatPreference("layout_settings", "input_background_blur_radius", 24f)
+    val inputInnerRadius by rememberFloatPreference("layout_settings", "input_inner_blur_radius", 24f)
     val wallpaperEnabled by rememberBooleanPreference("layout_settings", "chat_wallpaper_blur_enabled", false)
     val wallpaperType by rememberStringPreference("layout_settings", "chat_wallpaper_blur_type", "progressive")
     val wallpaperRadius by rememberFloatPreference("layout_settings", "chat_wallpaper_blur_radius", 24f)
@@ -31,13 +33,77 @@ internal fun ChatBlurSettingsGroup(context: Context) {
     val reverse by rememberBooleanPreference("layout_settings", "chat_wallpaper_blur_reverse", false)
     val topEnabled by rememberBooleanPreference("layout_settings", "chat_top_blur_enabled", false)
     val monet by rememberBooleanPreference("layout_settings", "chat_wallpaper_monet_enabled", false)
+    val topGradient by rememberBooleanPreference("layout_settings", "chat_top_gradient_enabled", true)
+    val topStrength by rememberFloatPreference("layout_settings", "chat_top_gradient_strength", 1f)
+    val inputGradient by rememberBooleanPreference("layout_settings", "input_background_gradient_enabled", true)
+    val inputStrength by rememberFloatPreference("layout_settings", "input_background_gradient_strength", 1f)
+    val textAdaptive by rememberBooleanPreference("layout_settings", "chat_wallpaper_text_adaptive", true)
+    val textStrength by rememberFloatPreference("layout_settings", "chat_wallpaper_text_strength", 1f)
+    val labelEnabled by rememberBooleanPreference("layout_settings", "chat_wallpaper_label_enabled", false)
+    val labelOpacity by rememberFloatPreference("layout_settings", "chat_wallpaper_label_opacity", 0.3f)
     var showRange by rememberSaveable { mutableStateOf(false) }
+
+    SettingsGroup(title = "聊天界面 - 背景渐变", items = listOf(
+        {
+            SettingsSwitchItem(Icons.Default.Palette, "顶栏背景渐变",
+                "与模糊独立；关闭后恢复普通 Material 3 背景", topGradient,
+                { prefs.edit().putBoolean("chat_top_gradient_enabled", it).apply() })
+        },
+        {
+            ChatEffectStrengthSetting("顶栏背景渐变强度", topStrength, topGradient) {
+                prefs.edit().putFloat("chat_top_gradient_strength", it).apply()
+            }
+        },
+        {
+            SettingsSwitchItem(Icons.Default.Palette, "输入框背景渐变",
+                "与模糊独立；渐变和两种输入框模糊都关闭时，输入区背景完全透明", inputGradient,
+                { prefs.edit().putBoolean("input_background_gradient_enabled", it).apply() })
+        },
+        {
+            ChatEffectStrengthSetting("输入框背景渐变强度", inputStrength, inputGradient) {
+                prefs.edit().putFloat("input_background_gradient_strength", it).apply()
+            }
+        }
+    ))
+    SettingsGroup(title = "聊天界面 - 壁纸文字", items = listOf(
+        {
+            SettingsSwitchItem(Icons.Default.Palette, "文字自适应壁纸",
+                "根据壁纸明暗调整直接显示在壁纸上的文字，与莫奈取色独立", textAdaptive,
+                { prefs.edit().putBoolean("chat_wallpaper_text_adaptive", it).apply() })
+        },
+        {
+            ChatEffectStrengthSetting("文字自适应强度", textStrength, textAdaptive) {
+                prefs.edit().putFloat("chat_wallpaper_text_strength", it).apply()
+            }
+        },
+        {
+            SettingsSwitchItem(Icons.Default.Palette, "壁纸文字衬底",
+                "为昵称、时间等壁纸上的标签添加衬底，与文字自适应独立", labelEnabled,
+                { prefs.edit().putBoolean("chat_wallpaper_label_enabled", it).apply() })
+        },
+        {
+            ChatEffectStrengthSetting("文字衬底不透明度", labelOpacity, labelEnabled, fallback = 0.3f) {
+                prefs.edit().putFloat("chat_wallpaper_label_opacity", it).apply()
+            }
+        }
+    ))
 
     SettingsGroup(title = "聊天界面 - 输入框模糊", items = listOf(
         {
             SettingsSwitchItem(Icons.Default.BlurOn, "输入框背景模糊",
                 "只模糊输入区后面的内容，与壁纸模糊独立", inputEnabled,
                 { prefs.edit().putBoolean("input_background_blur_enabled", it).apply() })
+        },
+        {
+            SettingsSwitchItem(Icons.Default.BlurOn, "输入框内模糊",
+                "仅模糊文本输入区域内的背景，文字和光标保持清晰，与输入框背景模糊独立",
+                inputInnerEnabled,
+                { prefs.edit().putBoolean("input_inner_blur_enabled", it).apply() })
+        },
+        {
+            BlurRadiusSetting("输入框内模糊程度", inputInnerRadius, inputInnerEnabled) {
+                prefs.edit().putFloat("input_inner_blur_radius", it).apply()
+            }
         },
         {
             SettingsSwitchItem(Icons.Default.BlurOn, "输入框渐变式模糊",
@@ -104,6 +170,21 @@ internal fun ChatBlurSettingsGroup(context: Context) {
                 showRange = false
             }
         )
+    }
+}
+
+@Composable
+private fun ChatEffectStrengthSetting(
+    title: String,
+    value: Float,
+    enabled: Boolean,
+    fallback: Float = 1f,
+    onChange: (Float) -> Unit
+) {
+    val safeValue = if (value.isFinite()) value.coerceIn(0f, 1f) else fallback
+    Column(Modifier.fillMaxWidth().settingsSearchHighlight(title).padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Text("$title：${(safeValue * 100).toInt()}%", style = MaterialTheme.typography.bodyLarge)
+        Slider(value = safeValue, onValueChange = onChange, valueRange = 0f..1f, enabled = enabled)
     }
 }
 

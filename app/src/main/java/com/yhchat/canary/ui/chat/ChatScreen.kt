@@ -121,6 +121,12 @@ fun ChatScreen(
     val inputBackgroundBlurRadius by rememberFloatPreference(
         "layout_settings", "input_background_blur_radius", 24f
     )
+    val inputInnerBlurEnabled by rememberBooleanPreference(
+        "layout_settings", "input_inner_blur_enabled", false
+    )
+    val inputInnerBlurRadius by rememberFloatPreference(
+        "layout_settings", "input_inner_blur_radius", 24f
+    )
     val backgroundBlurType by com.yhchat.canary.ui.components.rememberStringPreference(
         "layout_settings", "input_background_blur_type", "uniform"
     )
@@ -145,8 +151,33 @@ fun ChatScreen(
     val topBlurEnabled by rememberBooleanPreference(
         "layout_settings", "chat_top_blur_enabled", false
     )
-    val inputBackdropEnabled = inputBackgroundBlurEnabled && inputBackgroundBlurRadius > 0f
-    val chromeBackdropEnabled = inputBackdropEnabled || topBlurEnabled
+    val topGradientEnabled by rememberBooleanPreference(
+        "layout_settings", "chat_top_gradient_enabled", true
+    )
+    val topGradientStrength by rememberFloatPreference(
+        "layout_settings", "chat_top_gradient_strength", 1f
+    )
+    val inputGradientEnabled by rememberBooleanPreference(
+        "layout_settings", "input_background_gradient_enabled", true
+    )
+    val inputGradientStrength by rememberFloatPreference(
+        "layout_settings", "input_background_gradient_strength", 1f
+    )
+    val wallpaperTextAdaptive by rememberBooleanPreference(
+        "layout_settings", "chat_wallpaper_text_adaptive", true
+    )
+    val wallpaperTextStrength by rememberFloatPreference(
+        "layout_settings", "chat_wallpaper_text_strength", 1f
+    )
+    val wallpaperLabelEnabled by rememberBooleanPreference(
+        "layout_settings", "chat_wallpaper_label_enabled", false
+    )
+    val wallpaperLabelOpacity by rememberFloatPreference(
+        "layout_settings", "chat_wallpaper_label_opacity", 0.3f
+    )
+    val inputBackdropEnabled = inputBackgroundBlurEnabled && inputBackgroundBlurRadius.isFinite() && inputBackgroundBlurRadius > 0f
+    val inputInnerBackdropEnabled = inputInnerBlurEnabled && inputInnerBlurRadius.isFinite() && inputInnerBlurRadius > 0f
+    val chromeBackdropEnabled = inputBackdropEnabled || inputInnerBackdropEnabled || topBlurEnabled
     val inputBackdropState = rememberHazeState()
     val liveRoomsViewModel: LiveRoomsViewModel = hiltViewModel()
 
@@ -682,12 +713,27 @@ fun ChatScreen(
     val wallpaperDarkText = wallpaperAppearance?.darkText == true
     CompositionLocalProvider(
         LocalChatWallpaper provides hasWallpaper,
-        LocalChatWallpaperDarkText provides wallpaperDarkText
+        LocalChatWallpaperDarkText provides wallpaperDarkText,
+        LocalChatWallpaperTextAdaptive provides wallpaperTextAdaptive,
+        LocalChatWallpaperTextStrength provides wallpaperTextStrength,
+        LocalChatWallpaperLabelEnabled provides wallpaperLabelEnabled,
+        LocalChatWallpaperLabelOpacity provides wallpaperLabelOpacity
     ) {
     Box(
         modifier = modifier.fillMaxSize().background(chatBackdropColor)
     ) {
         // The wallpaper is blurred once, behind every component; foreground content stays sharp.
+        val inputInnerBlurModifier = if (inputInnerBackdropEnabled && !isMultiSelectMode) {
+            Modifier.hazeEffect(inputBackdropState) {
+                backgroundColor = chatBackdropColor
+                blurRadius = inputInnerBlurRadius.coerceIn(1f, 60f).dp
+                tints = listOf(HazeTint(inputBackdropColor.copy(alpha = 0.18f)))
+                noiseFactor = 0f
+                fallbackTint = HazeTint(inputBackdropColor.copy(alpha = 0.72f))
+            }
+        } else {
+            Modifier
+        }
         if (hasWallpaper) {
             com.yhchat.canary.ui.background.ChatWallpaperImage(
                 wallpaperUrl = uiState.chatBackgroundUrl.orEmpty(),
@@ -714,7 +760,7 @@ fun ChatScreen(
             var topOverlayHeightPx by remember { mutableIntStateOf(0) }
             val topOverlayPadding = with(density) { topOverlayHeightPx.toDp() }
             ChatStatusBar(
-                darkIcons = if (hasWallpaper) wallpaperDarkText else chatBackdropColor.luminance() > 0.179f,
+                darkIcons = if (hasWallpaper && topGradientEnabled) wallpaperDarkText else chatBackdropColor.luminance() > 0.179f,
                 enabled = !isLargeScreen
             )
             Box(modifier = Modifier.fillMaxSize()) {
@@ -1263,25 +1309,8 @@ fun ChatScreen(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .onSizeChanged { bottomOverlayHeightPx = it.height }
-                .background(if (inputBackdropEnabled && !isMultiSelectMode) Color.Transparent else chatChromeColor(inputBackdropColor, hasWallpaper))
+                .background(if (isMultiSelectMode) chatChromeColor(inputBackdropColor, hasWallpaper) else Color.Transparent)
                 .clipToBounds()
-                .then(
-                    if (inputBackdropEnabled && !isMultiSelectMode) {
-                        // Only sample the wallpaper and message list; controls stay sharp.
-                        Modifier.hazeEffect(inputBackdropState) {
-                            backgroundColor = chatBackdropColor
-                            tints = listOf(HazeTint(inputBackdropColor.copy(alpha = 0.28f)))
-                            blurRadius = inputBackgroundBlurRadius.coerceIn(1f, 60f).dp
-                            progressive = if (backgroundBlurType == "progressive") {
-                                dev.chrisbanes.haze.HazeProgressive.verticalGradient(startIntensity = 0f, endIntensity = 1f)
-                            } else null
-                            noiseFactor = 0f
-                            fallbackTint = HazeTint(inputBackdropColor.copy(alpha = 0.7f))
-                        }
-                    } else {
-                        Modifier
-                    }
-                )
         ) {
         // 菜单按钮栏（仅群聊显示，且设置允许）
         val showMenuButtons by rememberBooleanPreference("chat_settings", "show_menu_buttons", true)
@@ -1449,6 +1478,7 @@ fun ChatScreen(
         // 底部输入栏
             ChatInputBar(
                 backdropBlurEnabled = inputBackdropEnabled,
+                innerBlurModifier = inputInnerBlurModifier,
                 text = inputText,
                 onTextChange = { if (!editSubmitting) inputText = it },
                 isEditing = messageToEdit != null,
@@ -1682,6 +1712,19 @@ fun ChatScreen(
                 chatType = chatType.toLong(),
                 voiceViewModel = voiceMessageViewModel,
                 modifier = Modifier
+                    .then(
+                        if (inputBackdropEnabled) Modifier.hazeEffect(inputBackdropState) {
+                            backgroundColor = chatBackdropColor
+                            tints = listOf(HazeTint(inputBackdropColor.copy(alpha = 0.28f)))
+                            blurRadius = inputBackgroundBlurRadius.coerceIn(1f, 60f).dp
+                            progressive = if (backgroundBlurType == "progressive") {
+                                dev.chrisbanes.haze.HazeProgressive.verticalGradient(startIntensity = 0f, endIntensity = 1f)
+                            } else null
+                            noiseFactor = 0f
+                            fallbackTint = HazeTint(inputBackdropColor.copy(alpha = 0.7f))
+                        } else Modifier
+                    )
+                    .chatInputGradient(inputGradientEnabled, inputBackdropColor, inputGradientStrength)
                     .navigationBarsPadding()  // 自适应导航栏
                     .padding(
                         start = 0.dp,  // 去掉左右padding让输入框占满宽度
@@ -1709,8 +1752,11 @@ fun ChatScreen(
                     noiseFactor = 0f
                     fallbackTint = HazeTint((if (hasWallpaper && !wallpaperDarkText) Color.Black else if (hasWallpaper) Color.White else chatBackdropColor).copy(alpha = 0.8f))
                 } else Modifier,
-                blurred = topBlurEnabled && !hideTopAppBar
+                blurred = topBlurEnabled && !hideTopAppBar,
+                gradientEnabled = topGradientEnabled,
+                gradientStrength = topGradientStrength
             ) {
+                CompositionLocalProvider(LocalChatWallpaper provides (hasWallpaper && topGradientEnabled)) {
                 if (!hideTopAppBar) {
                     ChatTopAppBar(
                         chatId = chatId,
@@ -1731,6 +1777,7 @@ fun ChatScreen(
                     )
                 } else {
                     Spacer(Modifier.fillMaxWidth().height(statusBarHeight))
+                }
                 }
             }
         com.yhchat.canary.ui.chat.ChatComponents.MiniAudioPlayerBar(

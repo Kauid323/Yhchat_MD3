@@ -60,7 +60,8 @@ fun InstructionPicker(
     botId: String? = null,
     onInstructionClick: (Instruction) -> Unit,
     onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    transparentBackground: Boolean = false
 ) {
     val context = LocalContext.current
     val viewModel = remember { InstructionPickerViewModel() }
@@ -79,8 +80,8 @@ fun InstructionPicker(
         modifier = modifier
             .fillMaxWidth()
             .height(300.dp),
-        color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 2.dp
+        color = if (transparentBackground) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.surface,
+        shadowElevation = if (transparentBackground) 0.dp else 2.dp
     ) {
         // 直接显示内容，去掉TabRow
         when {
