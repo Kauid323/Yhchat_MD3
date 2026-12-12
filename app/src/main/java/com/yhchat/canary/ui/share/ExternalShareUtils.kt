@@ -10,7 +10,6 @@ import android.content.pm.ResolveInfo
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
-import androidx.core.content.ContextCompat
 import com.google.gson.Gson
 import com.yhchat.canary.data.model.ChatMessage
 import com.yhchat.canary.data.model.MessageContent
@@ -68,7 +67,7 @@ object ExternalShareUtils {
             if (directPackage != null) {
                 val directIntent = Intent(baseIntent).setPackage(directPackage)
                 runCatching {
-                    ContextCompat.startActivity(context, directIntent.addNewTaskIfNeeded(context), null)
+                    context.startActivity(directIntent.addNewTaskIfNeeded(context), null)
                 }.onFailure {
                     launchChooser(context, baseIntent, chatId)
                 }
@@ -90,7 +89,7 @@ object ExternalShareUtils {
             .map { info ->
                 ExternalShareTargetApp(
                     packageName = info.activityInfo.packageName,
-                    label = info.loadLabel(context.packageManager)?.toString().orEmpty().ifBlank { info.activityInfo.packageName },
+                    label = info.loadLabel(context.packageManager).toString().ifBlank { info.activityInfo.packageName },
                     resolveInfo = info
                 )
             }
@@ -114,7 +113,7 @@ object ExternalShareUtils {
         val pendingIntent = PendingIntent.getBroadcast(context, (System.currentTimeMillis() and 0xfffffff).toInt(), callback, flags)
         val chooser = Intent.createChooser(baseIntent, "分享到", pendingIntent.intentSender)
         runCatching {
-            ContextCompat.startActivity(context, chooser.addNewTaskIfNeeded(context), null)
+            context.startActivity(chooser.addNewTaskIfNeeded(context), null)
         }.onFailure {
             Toast.makeText(context, "没有可用的分享应用", Toast.LENGTH_SHORT).show()
         }

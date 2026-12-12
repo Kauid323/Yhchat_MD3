@@ -1,11 +1,10 @@
-package com.yhchat.canary.receiver
+package com.yhchat.canary.service
 
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
 import com.yhchat.canary.data.local.SecureTokenStorage
-import com.yhchat.canary.service.NotificationPushService
 
 /**
  * 开机自启：把消息推送的常驻服务重新拉起来。

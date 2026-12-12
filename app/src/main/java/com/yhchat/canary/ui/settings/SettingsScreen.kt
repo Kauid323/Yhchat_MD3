@@ -1736,7 +1736,7 @@ private fun LongPressSendMarkdownSettingItem(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = Icons.Default.Send,
+                    imageVector = Icons.AutoMirrored.Filled.Send,
                     contentDescription = "长按自动发送 Markdown",
                     modifier = Modifier.size(24.dp),
                     tint = MaterialTheme.colorScheme.primary
@@ -3031,7 +3031,7 @@ private fun ContentSettingsGroup(context: Context) {
             },
             {//不知道这个开关放这个位置合不合适
                 SettingsSwitchItem(
-                    icon = Icons.Default.Send,
+                    icon = Icons.AutoMirrored.Filled.Send,
                     title = "允许发送空文本消息",
                     subtitle = "允许发送空文本消息",
                     checked = is_send_text_allow_empty,

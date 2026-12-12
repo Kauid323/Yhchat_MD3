@@ -163,12 +163,15 @@ fun ConversationSearchOverlay(
     if (sheet != 0) {
         ModalBottomSheet(
             onDismissRequest = { sheet = 0 },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            sheetState = rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+        ),
             sheetMaxWidth = if (sheet == 2) androidx.compose.ui.unit.Dp.Unspecified else BottomSheetDefaults.SheetMaxWidth,
             shape = if (sheet == 2) androidx.compose.ui.graphics.RectangleShape else BottomSheetDefaults.ExpandedShape,
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             dragHandle = { if (sheet != 2) BottomSheetDefaults.DragHandle() },
-            contentWindowInsets = { if (sheet == 2) WindowInsets(0, 0, 0, 0) else BottomSheetDefaults.windowInsets }
+            contentWindowInsets = { if (sheet == 2) WindowInsets(0, 0, 0, 0) else BottomSheetDefaults.modalWindowInsets }
         ) {
             if (sheet == 2) {
                 Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {

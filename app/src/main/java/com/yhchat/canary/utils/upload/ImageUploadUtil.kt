@@ -346,7 +346,7 @@ object ImageUploadUtil {
                     val code = jsonObject.optInt("code", 0)
                     if (code == 1) {
                         val dataObject = jsonObject.optJSONObject("data")
-                        val uploadToken = dataObject?.optString("token", null)
+                        val uploadToken = dataObject?.optString("token", "")
                         uploadToken ?: ""
                     } else {
                         val msg = jsonObject.optString("msg", "未知错误")

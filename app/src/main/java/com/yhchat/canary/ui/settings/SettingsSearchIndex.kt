@@ -73,7 +73,7 @@ private fun defaultSettingsHighlightSection(title: String, page: SettingsPage?):
         "强制关闭大屏模式", "隐藏TopAppBar", "大屏下隐藏返回键", "TTS语音按钮", "刷新按钮" -> "聊天界面 - TopAppBar"
         "群主标识", "管理员标识", "成员标签" -> "聊天界面 - 成员标识"
         "麦克风按钮", "指令按钮", "表情按钮" -> "聊天界面 - 输入框按钮"
-        "背景模糊", "模糊程度" -> "聊天界面 - 输入区背景"
+        "背景模糊", "壁纸莫奈取色", "模糊程度", "模糊类型", "模糊范围" -> "聊天界面 - 背景模糊"
         "显示机器人看板", "显示菜单按钮栏" -> "聊天界面 - 其他显示"
         else -> null
     }
@@ -765,8 +765,11 @@ private fun layoutPageEntries(): List<SettingsEntry> {
         entry("成员标签", "成员标识", "标签", "level"),
         SettingsEntry("加号按钮", sectionOf, page, listOf("聊天", "输入框", "加号", "附件"),
             SettingsCategory.Appearance, "聊天界面 - 输入框按钮"),
-        entry("背景模糊", "聊天", "输入区", "毛玻璃", "背景", "blur"),
-        entry("模糊程度", "聊天", "输入区", "模糊强度", "滑动条", "blur"),
+        entry("背景模糊", "聊天", "输入区", "渐进", "毛玻璃", "背景", "blur"),
+        entry("壁纸莫奈取色", "聊天", "壁纸", "动态配色", "Monet", "取色", "palette"),
+        entry("模糊程度", "聊天", "背景", "模糊强度", "滑动条", "blur"),
+        entry("模糊类型", "聊天", "均匀", "渐进式", "背景模糊", "blur"),
+        entry("模糊范围", "聊天", "清晰区域", "拖动横条", "渐进式模糊", "blur"),
         entry("麦克风按钮", "输入框", "麦克风", "语音输入", "mic"),
         entry("指令按钮", "输入框", "指令", "command"),
         entry("表情按钮", "输入框", "表情", "emoji"),

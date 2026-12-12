@@ -25,7 +25,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.DropdownMenu
@@ -129,11 +129,11 @@ fun MessageContextMenu(
         if (message.contentType == 11) {
             val audioActions = buildList {
                 onSaveAudio?.let { add(MessageMenuEntry("保存语音", Icons.Default.Download, it)) }
-                onAddToPlaylist?.let { add(MessageMenuEntry("加入播放列表", Icons.Default.QueueMusic, it)) }
+                onAddToPlaylist?.let { add(MessageMenuEntry("加入播放列表", Icons.AutoMirrored.Filled.QueueMusic, it)) }
                 onSpeechToText?.let { add(MessageMenuEntry("语音转文字", Icons.Default.Edit, it)) }
             }
             if (audioActions.isNotEmpty()) {
-                add(MessageMenuEntry("语音操作", Icons.Default.QueueMusic, children = audioActions))
+                add(MessageMenuEntry("语音操作", Icons.AutoMirrored.Filled.QueueMusic, children = audioActions))
             }
         }
     }

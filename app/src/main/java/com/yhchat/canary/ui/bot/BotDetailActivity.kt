@@ -1,5 +1,6 @@
 package com.yhchat.canary.ui.bot
 
+import androidx.compose.material.icons.automirrored.filled.ManageSearch
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -332,7 +333,7 @@ private fun BotDetailScreen(
             ) {
                 SheetMenuGroup {
                     SheetMenuItem(
-                        icon = Icons.Default.ManageSearch,
+                        icon = Icons.AutoMirrored.Filled.ManageSearch,
                         title = "搜索聊天记录",
                         onClick = {
                             showMoreSheet = false

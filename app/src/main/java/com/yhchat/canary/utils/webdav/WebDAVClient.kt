@@ -166,7 +166,9 @@ object WebDAVClient {
                 if (lastModifiedNodes.length > 0) {
                     try {
                         val dateFormat = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.ENGLISH)
-                        lastModified = dateFormat.parse(lastModifiedNodes.item(0)?.textContent)?.time ?: 0L
+                        lastModified = lastModifiedNodes.item(0)?.textContent?.let { text ->
+                            dateFormat.parse(text)?.time
+                        } ?: 0L
                     } catch (e: Exception) {
                         // 忽略解析错误
                     }

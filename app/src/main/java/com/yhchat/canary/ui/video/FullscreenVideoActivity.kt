@@ -34,9 +34,9 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
-import androidx.compose.material.icons.filled.VolumeDown
-import androidx.compose.material.icons.filled.VolumeOff
-import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.automirrored.filled.VolumeDown
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -545,7 +545,7 @@ private fun FullscreenVideoPlayer(
                         modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
-                            imageVector = if (uiState.volume > 0f) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
+                            imageVector = if (uiState.volume > 0f) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
                             contentDescription = "音量",
                             tint = Color.White,
                             modifier = Modifier.size(28.dp)
@@ -562,7 +562,7 @@ private fun FullscreenVideoPlayer(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.VolumeDown,
+                            imageVector = Icons.AutoMirrored.Filled.VolumeDown,
                             contentDescription = null,
                             tint = Color.White,
                             modifier = Modifier.size(20.dp)
@@ -578,7 +578,7 @@ private fun FullscreenVideoPlayer(
                             modifier = Modifier.weight(1f)
                         )
                         Icon(
-                            imageVector = Icons.Default.VolumeUp,
+                            imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                             contentDescription = null,
                             tint = Color.White,
                             modifier = Modifier.size(20.dp)

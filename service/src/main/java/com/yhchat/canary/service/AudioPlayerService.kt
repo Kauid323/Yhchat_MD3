@@ -27,8 +27,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.documentfile.provider.DocumentFile
 import androidx.media.app.NotificationCompat.MediaStyle
-import com.yhchat.canary.MainActivity
-import com.yhchat.canary.R
+import com.yhchat.canary.data.websocket.WebSocketHostRegistry
 import com.yhchat.canary.data.local.AppDatabase
 import com.yhchat.canary.data.local.AudioPlayMode
 import com.yhchat.canary.ncm.NcmApiClient
@@ -1415,21 +1414,24 @@ class AudioPlayerService : Service() {
         progressJob = null
     }
     
+    private fun createContentPendingIntent(): PendingIntent {
+        val intent = WebSocketHostRegistry.requireHost().mainActivityIntent(this)
+        intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+        return PendingIntent.getActivity(
+            this,
+            0,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
     private fun createNotification(title: String, content: String): Notification {
         // 检查是否为 Flyme 系统
         if (isFlyme()) {
             return createFlymeLiveNotification(title, content)
         }
 
-        val intent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            this,
-            0,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val pendingIntent = createContentPendingIntent()
 
         fun servicePendingIntent(action: String): PendingIntent {
             val i = Intent(this, AudioPlayerService::class.java).apply { this.action = action }
@@ -1510,15 +1512,7 @@ class AudioPlayerService : Service() {
     }
 
     private fun createFlymeLiveNotification(title: String, content: String): Notification {
-        val intent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            this,
-            0,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val pendingIntent = createContentPendingIntent()
 
         fun servicePendingIntent(action: String): PendingIntent {
             val i = Intent(this, AudioPlayerService::class.java).apply { this.action = action }

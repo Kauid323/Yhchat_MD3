@@ -118,9 +118,18 @@ fun ChatScreen(
     val inputBackgroundBlurRadius by rememberFloatPreference(
         "layout_settings", "input_background_blur_radius", 24f
     )
+    val backgroundBlurType by com.yhchat.canary.ui.components.rememberStringPreference(
+        "layout_settings", "input_background_blur_type", "uniform"
+    )
+    val backgroundBlurStart by rememberFloatPreference(
+        "layout_settings", "chat_background_blur_start", 0.65f
+    )
+    val wallpaperMonetEnabled by rememberBooleanPreference(
+        "layout_settings", "chat_wallpaper_monet_enabled", false
+    )
+    val progressiveBackground = backgroundBlurType == "progressive"
+    val inputBackdropEnabled = inputBackgroundBlurEnabled && !progressiveBackground
     val inputBackdropState = rememberHazeState()
-    val inputBackdropColor = MaterialTheme.colorScheme.surface
-    val chatBackdropColor = MaterialTheme.colorScheme.background
     val liveRoomsViewModel: LiveRoomsViewModel = hiltViewModel()
 
     val voiceMessageViewModel = remember(context) {
@@ -130,6 +139,15 @@ fun ChatScreen(
         )
     }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val wallpaperMonetSeed by rememberChatWallpaperMonetSeed(
+        wallpaperUrl = uiState.chatBackgroundUrl,
+        enabled = wallpaperMonetEnabled
+    )
+    val baseChatColorScheme = MaterialTheme.colorScheme
+    val chatColorScheme = remember(baseChatColorScheme, wallpaperMonetSeed) {
+        wallpaperMonetSeed?.let { wallpaperMonetColorScheme(baseChatColorScheme, it) }
+            ?: baseChatColorScheme
+    }
     val liveRoomsState by liveRoomsViewModel.uiState.collectAsStateWithLifecycle()
     val pagingItems = viewModel.pagedMessages.collectAsLazyPagingItems()
     val currentPagingSnapshot: List<ChatMessage> = pagingItems.itemSnapshotList.items
@@ -635,27 +653,31 @@ fun ChatScreen(
         }
     }
 
-    // 下拉刷新状态（刷新最新消息）
-    // 应用聊天背景
+    // 应用聊天背景与局部动态主题
+    MaterialTheme(colorScheme = chatColorScheme) {
+    val inputBackdropColor = MaterialTheme.colorScheme.surface
+    val chatBackdropColor = MaterialTheme.colorScheme.background
+    CompositionLocalProvider(LocalChatWallpaper provides !uiState.chatBackgroundUrl.isNullOrBlank()) {
     Box(
-        modifier = modifier.fillMaxSize()
+        modifier = modifier.fillMaxSize().background(chatBackdropColor)
     ) {
-        // 背景图片
-        if (uiState.chatBackgroundUrl != null) {
+        // The wallpaper is blurred once, behind every component; foreground content stays sharp.
+        if (!uiState.chatBackgroundUrl.isNullOrBlank()) {
             coil.compose.AsyncImage(
                 model = uiState.chatBackgroundUrl,
-                contentDescription = "聊天背景",
+                contentDescription = null,
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(if (inputBackgroundBlurEnabled) Modifier.hazeSource(inputBackdropState, zIndex = -1f) else Modifier),
+                    .then(if (inputBackdropEnabled) Modifier.hazeSource(inputBackdropState, zIndex = -1f) else Modifier)
+                    .chatWallpaperBlur(inputBackgroundBlurEnabled, progressiveBackground, inputBackgroundBlurRadius, backgroundBlurStart),
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                alpha = 0.3f  // 半透明效果
+                alpha = 0.88f
             )
         }
     
     Surface(
             modifier = Modifier.fillMaxSize(),
-            color = if (uiState.chatBackgroundUrl != null) {
+            color = if (!uiState.chatBackgroundUrl.isNullOrBlank()) {
                 Color.Transparent
             } else {
                 MaterialTheme.colorScheme.background
@@ -779,7 +801,7 @@ fun ChatScreen(
                 .fillMaxSize()
                 .clipToBounds()
                 .then(
-                    if (inputBackgroundBlurEnabled) Modifier.hazeSource(inputBackdropState) else Modifier
+                    if (inputBackdropEnabled) Modifier.hazeSource(inputBackdropState) else Modifier
                 )
         ) {
             if (pagingItems.loadState.refresh is LoadState.Loading && messages.isEmpty()) {
@@ -1290,14 +1312,14 @@ fun ChatScreen(
                 .onSizeChanged { bottomOverlayHeightPx = it.height }
                 .clipToBounds()
                 .then(
-                    if (inputBackgroundBlurEnabled && !isMultiSelectMode) {
+                    if (inputBackdropEnabled && !isMultiSelectMode) {
                         // Only sample the wallpaper and message list; controls stay sharp.
                         Modifier.hazeEffect(inputBackdropState) {
                             backgroundColor = chatBackdropColor
-                            tints = listOf(HazeTint(inputBackdropColor.copy(alpha = 0.65f)))
+                            tints = listOf(HazeTint(inputBackdropColor.copy(alpha = 0.28f)))
                             blurRadius = inputBackgroundBlurRadius.coerceIn(0f, 60f).dp
                             noiseFactor = 0f
-                            fallbackTint = HazeTint(inputBackdropColor.copy(alpha = 0.95f))
+                            fallbackTint = HazeTint(inputBackdropColor.copy(alpha = 0.7f))
                         }
                     } else {
                         Modifier
@@ -1716,6 +1738,8 @@ fun ChatScreen(
         }  // 闭合Column
         }  // 闭合Surface
     }  // 闭合Box（聊天背景容器）
+    } // LocalChatWallpaper
+    } // MaterialTheme
     
     // 图片预览器
     if (showImageViewer && !currentImageUrl.isNullOrEmpty()) {

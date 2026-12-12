@@ -51,7 +51,7 @@ internal fun parseMarkdownTabs(lines: List<String>, start: Int): MarkdownTabs? {
             flush()
             val label = tab.groupValues[2]
             title = label.substringBefore('#').trim()
-            value = label.substringAfter('#', title!!).trim()
+            value = label.substringAfter('#', title).trim()
             active = tab.groupValues[1].isNotEmpty()
         } else {
             if (title == null && line.isNotBlank() && !line.trim().startsWith("<!--")) return null

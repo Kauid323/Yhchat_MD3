@@ -6,7 +6,7 @@ import android.content.Intent
 import com.yhchat.canary.data.websocket.ChatNotificationEntry
 import com.yhchat.canary.data.websocket.ChatNotificationTarget
 import com.yhchat.canary.data.websocket.WebSocketHost
-import com.yhchat.canary.receiver.NotificationReplyReceiver
+import com.yhchat.canary.service.NotificationReplyReceiver
 import com.yhchat.canary.ui.chat.ChatActivity
 import com.yhchat.canary.utils.NtfyNotifier
 

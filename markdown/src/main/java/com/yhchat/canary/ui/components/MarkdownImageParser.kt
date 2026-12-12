@@ -4,6 +4,7 @@ import org.intellij.markdown.MarkdownElementTypes
 import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.ast.findChildOfType
 import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
+import org.intellij.markdown.parser.CancellationToken
 import org.intellij.markdown.parser.MarkdownParser
 import com.mikepenz.markdown.utils.getUnescapedTextInNode
 
@@ -13,7 +14,7 @@ internal data class MarkdownImageRange(
 
 /** Let the Markdown grammar resolve balanced parentheses, escapes and code spans. */
 internal fun markdownImageRanges(content: String): List<MarkdownImageRange> {
-    val root = MarkdownParser(GFMFlavourDescriptor()).buildMarkdownTreeFromString(content)
+    val root = MarkdownParser(GFMFlavourDescriptor(), cancellationToken = CancellationToken.NonCancellable).buildMarkdownTreeFromString(content as CharSequence)
     val images = mutableListOf<MarkdownImageRange>()
     fun descendant(node: ASTNode, type: org.intellij.markdown.IElementType): ASTNode? {
         if (node.type == type) return node

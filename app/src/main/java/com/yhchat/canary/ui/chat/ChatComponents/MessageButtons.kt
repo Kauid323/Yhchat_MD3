@@ -131,7 +131,7 @@ private fun parseButtonRows(buttonsJson: String): List<List<ButtonData>> {
 
             pending.addLast(elements(row))
             while (pending.isNotEmpty()) {
-                val current = pending.peekLast()
+                val current = pending.last
                 if (!current.hasNext()) {
                     pending.removeLast()
                     continue

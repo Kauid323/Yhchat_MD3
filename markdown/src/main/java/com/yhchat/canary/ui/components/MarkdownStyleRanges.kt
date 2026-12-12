@@ -8,6 +8,7 @@ import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.unit.em
 import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
+import org.intellij.markdown.parser.CancellationToken
 import org.intellij.markdown.parser.MarkdownParser
 
 internal data class MarkdownStyleRange(val start: Int, val end: Int, val delimiter: String) {
@@ -20,7 +21,7 @@ internal fun markdownStyleRanges(source: String): List<MarkdownStyleRange> {
     if (source.length > 256 * 1024) return emptyList()
     val protected = mutableListOf<IntRange>()
     val pending = ArrayDeque<ASTNode>()
-    pending.addLast(MarkdownParser(GFMFlavourDescriptor()).buildMarkdownTreeFromString(source))
+    pending.addLast(MarkdownParser(GFMFlavourDescriptor(), cancellationToken = CancellationToken.NonCancellable).buildMarkdownTreeFromString(source as CharSequence))
     while (pending.isNotEmpty()) {
         val node = pending.removeLast()
         if (node.type.toString().removePrefix("Markdown:") in setOf("CODE_SPAN", "CODE_BLOCK", "CODE_FENCE", "HTML_TAG", "HTML_BLOCK", "LINK_DESTINATION", "LINK_TITLE")) {

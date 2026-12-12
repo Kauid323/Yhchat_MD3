@@ -16,8 +16,7 @@ import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
-import com.yhchat.canary.MainActivity
-import com.yhchat.canary.R
+import com.yhchat.canary.data.websocket.WebSocketHostRegistry
 import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.websocket.ConnectionState
 import com.yhchat.canary.data.websocket.WebSocketManager
@@ -244,11 +243,11 @@ class NotificationPushService : Service() {
 
     private fun buildNotification(text: String): Notification {
         val contentIntent = PendingIntent.getActivity(this, 0,
-            Intent(this, MainActivity::class.java).apply {
+            WebSocketHostRegistry.requireHost().mainActivityIntent(this).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(WebSocketHostRegistry.requireHost().notificationSmallIcon)
             .setContentTitle("消息推送")
             .setContentText(text)
             .setContentIntent(contentIntent)

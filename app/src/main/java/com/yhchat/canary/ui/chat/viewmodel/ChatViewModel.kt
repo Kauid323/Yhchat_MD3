@@ -148,6 +148,7 @@ class ChatViewModel @Inject constructor(
     private val jumpLoadedMessageIds = mutableSetOf<String>()
     val deletedMessageIds: SnapshotStateList<String> = mutableStateListOf()
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val pagedMessages = pagingChat
         .filterNotNull()
         .distinctUntilChanged()

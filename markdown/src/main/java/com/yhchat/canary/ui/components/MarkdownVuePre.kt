@@ -3,13 +3,14 @@ package com.yhchat.canary.ui.components
 import org.intellij.markdown.MarkdownElementTypes
 import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
+import org.intellij.markdown.parser.CancellationToken
 import org.intellij.markdown.parser.MarkdownParser
 
 /** Escape template braces only in prose; v-pre must not rewrite code or link destinations. */
 internal fun escapeVuePreExpressions(source: String): String {
     val protected = BooleanArray(source.length)
     val stack = ArrayDeque<ASTNode>()
-    stack.addLast(MarkdownParser(GFMFlavourDescriptor()).buildMarkdownTreeFromString(source))
+    stack.addLast(MarkdownParser(GFMFlavourDescriptor(), cancellationToken = CancellationToken.NonCancellable).buildMarkdownTreeFromString(source as CharSequence))
     while (stack.isNotEmpty()) {
         val node = stack.removeLast()
         if (node.type in setOf(MarkdownElementTypes.CODE_SPAN, MarkdownElementTypes.CODE_FENCE,

@@ -4,6 +4,7 @@ import android.content.Context
 import org.intellij.markdown.MarkdownElementTypes
 import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
+import org.intellij.markdown.parser.CancellationToken
 import org.intellij.markdown.parser.MarkdownParser
 import org.json.JSONObject
 
@@ -46,7 +47,7 @@ internal fun loadEmojiShortcodes(context: Context): Map<String, String> {
 internal fun replaceEmojiShortcodes(content: String, emoji: Map<String, String>): String {
     if (content.length > EMOJI_MAX_INPUT || ':' !in content || emoji.isEmpty()) return content
     val root = runCatching {
-        MarkdownParser(GFMFlavourDescriptor()).buildMarkdownTreeFromString(content)
+        MarkdownParser(GFMFlavourDescriptor(), cancellationToken = CancellationToken.NonCancellable).buildMarkdownTreeFromString(content as CharSequence)
     }.getOrElse { return content }
     val excluded = mutableListOf<IntRange>()
     val pending = ArrayDeque<ASTNode>()

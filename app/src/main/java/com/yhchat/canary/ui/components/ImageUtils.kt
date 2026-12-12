@@ -35,7 +35,8 @@ object ImageUtils {
     internal fun needsReferer(url: String): Boolean {
         if (url.isBlank()) return false
         val host = runCatching { java.net.URI(url).host }.getOrNull() ?: return false
-        return host.endsWith("jwznb.com")
+        return host.equals("jwznb.com", ignoreCase = true) ||
+            host.endsWith(".jwznb.com", ignoreCase = true)
     }
     
     /**
@@ -44,14 +45,28 @@ object ImageUtils {
     fun createImageLoader(context: Context): ImageLoader {
         return ImageLoader.Builder(context)
             .components {
-                // GIF支持
-                add(GifDecoder.Factory())
-                // Android 9+ 支持 AVIF, WEBP 等新格式
                 if (android.os.Build.VERSION.SDK_INT >= 28) {
                     add(ImageDecoderDecoder.Factory())
+                } else {
+                    add(GifDecoder.Factory())
                 }
-                // SVG支持
                 add(SvgDecoder.Factory())
+            }
+            .okHttpClient {
+                okhttp3.OkHttpClient.Builder()
+                    .addInterceptor { chain ->
+                        val request = chain.request()
+                        val host = request.url.host
+                        val imageRequest = if (host.equals("jwznb.com", ignoreCase = true) ||
+                            host.endsWith(".jwznb.com", ignoreCase = true)) {
+                            request.newBuilder()
+                                .header("Referer", "https://myapp.jwznb.com")
+                                .header("User-Agent", "Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36")
+                                .build()
+                        } else request
+                        chain.proceed(imageRequest)
+                    }
+                    .build()
             }
             .build()
     }

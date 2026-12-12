@@ -415,7 +415,7 @@ class StickerRepository @Inject constructor(
                 val queryReq = Request.Builder().url(queryUrl).get().build()
                 client.newCall(queryReq).execute().use { queryResp ->
                     if (queryResp.isSuccessful) {
-                        val queryJson = JSONObject(queryResp.body?.string() ?: "{}")
+                        val queryJson = JSONObject(queryResp.body.string())
                         queryJson.getJSONArray("hosts").getJSONObject(0).getJSONObject("up").getJSONArray("domains").getString(0)
                     } else "upload-z2.qiniup.com"
                 }

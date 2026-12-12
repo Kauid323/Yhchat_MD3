@@ -1,5 +1,7 @@
 package com.yhchat.canary.ui.chat.ChatComponents
 
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -53,6 +55,8 @@ import com.yhchat.canary.data.local.AppDatabase
 import com.yhchat.canary.data.local.AudioPlayMode
 import com.yhchat.canary.data.local.AudioPlaylist
 import com.yhchat.canary.data.local.AudioPlaylistItem
+import com.yhchat.canary.ui.chat.LocalChatWallpaper
+import com.yhchat.canary.ui.chat.chatChromeColor
 import com.yhchat.canary.ncm.NcmApiClient
 import com.yhchat.canary.ncm.NcmSong
 import com.yhchat.canary.service.AudioPlayerService
@@ -255,8 +259,8 @@ fun MiniAudioPlayerBar(modifier: Modifier = Modifier) {
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 4.dp),
             shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 3.dp,
+            color = chatChromeColor(MaterialTheme.colorScheme.surfaceContainerHigh, LocalChatWallpaper.current),
+            tonalElevation = if (LocalChatWallpaper.current) 0.dp else 3.dp,
             shadowElevation = 2.dp
         ) {
             Row(
@@ -640,7 +644,10 @@ private fun AudioPlayerBottomSheet(
     }
 
     // 真正全屏展开展示
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+        )
     var sheetHeightPx by remember { mutableIntStateOf(0) }
     var cardHeightPx by remember { mutableIntStateOf(0) }
     var minSheetOffset by remember { mutableFloatStateOf(Float.MAX_VALUE) }
@@ -661,7 +668,7 @@ private fun AudioPlayerBottomSheet(
         ) {
             // ── 顶部：现代胶囊风格 Tab 选择器 ─────────────────────────────
             val tabs = listOf(
-                TabItem("当前播放", Icons.Default.QueueMusic),
+                TabItem("当前播放", Icons.AutoMirrored.Filled.QueueMusic),
                 TabItem("网络音乐", Icons.Default.CloudQueue),
                 TabItem("本地音频", Icons.Default.FolderOpen),
                 TabItem("我的歌单", Icons.Default.LibraryMusic)
@@ -1412,7 +1419,7 @@ private fun AudioPlayerBottomSheet(
                             color = Color.Transparent
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.QueueMusic, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 Spacer(Modifier.width(12.dp))
                                 Text(playlist.name, style = MaterialTheme.typography.bodyLarge)
                             }
@@ -1772,7 +1779,7 @@ private fun NcmSongItemCard(
                     modifier = Modifier.size(36.dp)
                 ) {
                     Icon(
-                        Icons.Default.PlaylistAdd,
+                        Icons.AutoMirrored.Filled.PlaylistAdd,
                         contentDescription = "添加到播放列表",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)

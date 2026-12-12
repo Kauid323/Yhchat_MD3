@@ -52,7 +52,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.ManageSearch
+import androidx.compose.material.icons.automirrored.filled.ManageSearch
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
@@ -590,7 +590,7 @@ fun UserDetailScreen(
                         SheetMenuHeader(title = "互动")
 
                         SheetMenuItem(
-                            icon = Icons.Default.ManageSearch,
+                            icon = Icons.AutoMirrored.Filled.ManageSearch,
                             title = "搜索聊天记录",
                             onClick = {
                                 viewModel.dismissMoreSheet()

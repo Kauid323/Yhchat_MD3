@@ -20,6 +20,7 @@ import org.intellij.markdown.MarkdownElementTypes as E
 import org.intellij.markdown.MarkdownTokenTypes as T
 import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
+import org.intellij.markdown.parser.CancellationToken
 import org.intellij.markdown.parser.MarkdownParser
 import org.jsoup.parser.Parser
 import java.text.Normalizer
@@ -31,7 +32,7 @@ private val headingAttribute = Regex("""\s+\{#([^\s{}]+)\}\s*$""")
 /** Compare token identities, never toString(): Markdown tokens print as "Markdown:TEXT". */
 internal fun markdownHeadingPlainText(text: String): String {
     val input = text.replace(headingAttribute, "")
-    val root = MarkdownParser(GFMFlavourDescriptor()).buildMarkdownTreeFromString(input)
+    val root = MarkdownParser(GFMFlavourDescriptor(), cancellationToken = CancellationToken.NonCancellable).buildMarkdownTreeFromString(input as CharSequence)
     return buildString {
         fun visit(node: ASTNode) {
             when (node.type) {
@@ -97,7 +98,7 @@ private fun headingContent(node: ASTNode): ASTNode? {
 
 /** IDs are assigned from the entire source, including headings that are not composed yet. */
 internal fun markdownHeadingIndex(source: String): List<MarkdownHeadingAnchor> {
-    val root = MarkdownParser(GFMFlavourDescriptor()).buildMarkdownTreeFromString(source)
+    val root = MarkdownParser(GFMFlavourDescriptor(), cancellationToken = CancellationToken.NonCancellable).buildMarkdownTreeFromString(source as CharSequence)
     val nodes = mutableListOf<ASTNode>()
     val pending = ArrayDeque<ASTNode>()
     pending.addLast(root)

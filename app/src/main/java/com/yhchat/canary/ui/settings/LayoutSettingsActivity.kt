@@ -26,7 +26,7 @@ import androidx.compose.material.icons.filled.AddBox
 import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.Article
+import androidx.compose.material.icons.automirrored.filled.Article
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.Block
@@ -41,17 +41,18 @@ import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FormatAlignLeft
+import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Groups
-import androidx.compose.material.icons.filled.Label
-import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.automirrored.filled.Label
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
@@ -354,7 +355,7 @@ private fun ConversationLayoutSettingsGroup(context: Context) {
                 if (stickyLayoutMode == "list" || highlightTarget.matches("显示折叠/展开按钮", "会话列表 - 置顶设置")) {
                     add {
                         SettingsSwitchItem(
-                            icon = Icons.Default.List,
+                            icon = Icons.AutoMirrored.Filled.List,
                             title = "显示折叠/展开按钮",
                             subtitle = if (showStickyCollapseToggle) "显示置顶会话的折叠与展开栏" else "直接展示所有置顶会话",
                             checked = showStickyCollapseToggle,
@@ -378,7 +379,7 @@ private fun ConversationLayoutSettingsGroup(context: Context) {
                     if (stickyLayoutMode == "grid" || highlightTarget.matches("平铺对齐方式", "会话列表 - 置顶设置")) {
                         add {
                             SettingsItemCell(
-                                icon = Icons.Default.FormatAlignLeft,
+                                icon = Icons.AutoMirrored.Filled.FormatAlignLeft,
                                 title = "平铺对齐方式",
                                 subtitle = "当前: $currentAlignmentLabel",
                                 onClick = { showAlignmentDialog = true }
@@ -407,7 +408,7 @@ private fun ConversationLayoutSettingsGroup(context: Context) {
             },
             {
                 SettingsSwitchItem(
-                    icon = Icons.Default.List,
+                    icon = Icons.AutoMirrored.Filled.List,
                     title = "会话列表",
                     subtitle = if (showConversationList) "显示会话列表" else "隐藏会话列表",
                     checked = showConversationList,
@@ -616,7 +617,7 @@ private fun CommunityLayoutSettingsGroup(context: Context) {
             items = listOf(
                 {
                     SettingsSwitchItem(
-                        icon = Icons.Default.Article,
+                        icon = Icons.AutoMirrored.Filled.Article,
                         title = "我的文章",
                         subtitle = if (showMyPosts) "显示我的文章" else "隐藏我的文章",
                         checked = showMyPosts,
@@ -992,9 +993,19 @@ private fun ChatLayoutSettingsGroup(context: Context) {
     var inputBackgroundBlurEnabled by remember {
         mutableStateOf(prefs.getBoolean("input_background_blur_enabled", false))
     }
+    var wallpaperMonetEnabled by remember {
+        mutableStateOf(prefs.getBoolean("chat_wallpaper_monet_enabled", false))
+    }
     var inputBackgroundBlurRadius by remember {
         mutableStateOf(prefs.getFloat("input_background_blur_radius", 24f).coerceIn(0f, 60f))
     }
+    var inputBackgroundBlurType by remember {
+        mutableStateOf(prefs.getString("input_background_blur_type", "uniform") ?: "uniform")
+    }
+    var chatBackgroundBlurStart by remember {
+        mutableStateOf(prefs.getFloat("chat_background_blur_start", 0.65f).coerceIn(0.02f, 0.98f))
+    }
+    var showChatBlurPreview by remember { mutableStateOf(false) }
     var showBotBoard by remember { mutableStateOf(chatPrefs.getBoolean("show_bot_board", true)) }
     var showMenuButtons by remember { mutableStateOf(chatPrefs.getBoolean("show_menu_buttons", true)) }
     
@@ -1093,7 +1104,7 @@ private fun ChatLayoutSettingsGroup(context: Context) {
             },
             {
                 SettingsSwitchItem(
-                    icon = Icons.Default.Label,
+                    icon = Icons.AutoMirrored.Filled.Label,
                     title = "成员标签",
                     subtitle = if (showMemberTags) "显示成员标签" else "隐藏成员标签",
                     checked = showMemberTags,
@@ -1161,19 +1172,90 @@ private fun ChatLayoutSettingsGroup(context: Context) {
     )
 
     SettingsGroup(
-        title = "聊天界面 - 输入区背景",
+        title = "聊天界面 - 背景模糊",
         items = listOf(
             {
                 SettingsSwitchItem(
                     icon = Icons.Default.BlurOn,
                     title = "背景模糊",
-                    subtitle = "模糊输入区后面的消息和壁纸，旧版 Android 使用半透明底色",
+                    subtitle = if (!inputBackgroundBlurEnabled) "开启后可选择输入区均匀模糊或整页渐进模糊"
+                        else if (inputBackgroundBlurType == "progressive") "渐进模糊需要 Android 13 及以上；消息与按钮保持清晰"
+                        else "均匀模糊输入区后面的内容，浅色遮罩保留可读性",
                     checked = inputBackgroundBlurEnabled,
                     onCheckedChange = {
                         inputBackgroundBlurEnabled = it
                         prefs.edit().putBoolean("input_background_blur_enabled", it).apply()
                     }
                 )
+            },
+            {
+                SettingsSwitchItem(
+                    icon = Icons.Default.Palette,
+                    title = "壁纸莫奈取色",
+                    subtitle = if (wallpaperMonetEnabled) {
+                        "根据当前聊天壁纸生成聊天界面的动态配色"
+                    } else {
+                        "使用应用主题配色，不从聊天壁纸取色"
+                    },
+                    checked = wallpaperMonetEnabled,
+                    onCheckedChange = {
+                        wallpaperMonetEnabled = it
+                        prefs.edit().putBoolean("chat_wallpaper_monet_enabled", it).apply()
+                    }
+                )
+            },
+            {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .settingsSearchHighlight("模糊类型")
+                        .clickable {
+                            inputBackgroundBlurType = "uniform"
+                            prefs.edit().putString("input_background_blur_type", "uniform").apply()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("均匀模糊", style = MaterialTheme.typography.bodyLarge)
+                        Text("只模糊输入区后方", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    RadioButton(selected = inputBackgroundBlurType == "uniform", onClick = {
+                        inputBackgroundBlurType = "uniform"
+                        prefs.edit().putString("input_background_blur_type", "uniform").apply()
+                    })
+                }
+            },
+            {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .settingsSearchHighlight("渐进式模糊")
+                        .clickable {
+                            inputBackgroundBlurType = "progressive"
+                            prefs.edit().putString("input_background_blur_type", "progressive").apply()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("渐进式模糊", style = MaterialTheme.typography.bodyLarge)
+                        Text("从横条位置向下逐渐模糊壁纸", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    RadioButton(selected = inputBackgroundBlurType == "progressive", onClick = {
+                        inputBackgroundBlurType = "progressive"
+                        prefs.edit().putString("input_background_blur_type", "progressive").apply()
+                    })
+                }
+            },
+            {
+                TextButton(
+                    onClick = { showChatBlurPreview = true },
+                    enabled = inputBackgroundBlurEnabled && inputBackgroundBlurType == "progressive",
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)
+                ) {
+                    Text("设置聊天模糊范围 · ${ (chatBackgroundBlurStart * 100).toInt()}%")
+                }
             },
             {
                 Column(
@@ -1237,4 +1319,17 @@ private fun ChatLayoutSettingsGroup(context: Context) {
             }
         )
     )
+
+    if (showChatBlurPreview) {
+        ChatBlurPreviewDialog(
+            initialStartFraction = chatBackgroundBlurStart,
+            blurRadius = inputBackgroundBlurRadius,
+            onDismiss = { showChatBlurPreview = false },
+            onSave = { fraction ->
+                chatBackgroundBlurStart = fraction
+                prefs.edit().putFloat("chat_background_blur_start", fraction).apply()
+                showChatBlurPreview = false
+            }
+        )
+    }
 }

@@ -7,6 +7,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Article
+import androidx.compose.material.icons.automirrored.filled.NavigateNext
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -190,18 +194,18 @@ private fun traceCategory(function: String): String = when (function) {
 }
 
 private fun traceIcon(function: String): ImageVector = when (function) {
-    "sendMessage" -> Icons.Default.Send
-    "recallMessage" -> Icons.Default.Undo
+    "sendMessage" -> Icons.AutoMirrored.Filled.Send
+    "recallMessage" -> Icons.AutoMirrored.Filled.Undo
     "Toast", "Alert", "Notify" -> Icons.Default.Notifications
     "Copy" -> Icons.Default.ContentCopy
     "Share" -> Icons.Default.Share
     "OpenUrl" -> Icons.Default.Link
     "Http" -> Icons.Default.Cloud
-    "Log" -> Icons.Default.Article
+    "Log" -> Icons.AutoMirrored.Filled.Article
     "Vibrate" -> Icons.Default.Phone
     "RestartApp" -> Icons.Default.Refresh
     "OpenChat" -> Icons.Default.ChatBubble
-    "StartActivity" -> Icons.Default.NavigateNext
+    "StartActivity" -> Icons.AutoMirrored.Filled.NavigateNext
     "readData", "writeData" -> Icons.Default.Storage
     "getValue", "setValue" -> Icons.Default.Tune
     "addFloatingView", "removeFloatingView" -> Icons.Default.Layers

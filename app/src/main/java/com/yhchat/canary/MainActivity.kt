@@ -30,9 +30,6 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import coil.Coil
-import coil.ImageLoader
-import coil.request.CachePolicy
 import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.websocket.WebSocketService
 import com.yhchat.canary.ui.base.BaseActivity
@@ -61,7 +58,6 @@ import com.yhchat.canary.ui.user.UserDetailActivity
 import com.yhchat.canary.utils.UnifiedLinkHandler
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.delay
-import okhttp3.OkHttpClient
 import javax.inject.Inject
 import kotlin.Boolean
 import kotlin.Int
@@ -88,8 +84,6 @@ class MainActivity : BaseActivity() {
         }
         // 处理 Deep Link
         handleDeepLink()
-        // 配置Coil ImageLoader，为chat-img.jwznb.com添加Referer，支持GIF和WebP
-        setupImageLoader()
         
         setContent {
             YhchatCanaryTheme {
@@ -1095,50 +1089,6 @@ class MainActivity : BaseActivity() {
     }
     
     
-    /**
-     * 配置 ImageLoader
-     */
-    private fun setupImageLoader() {
-        val imageLoader = ImageLoader.Builder(this)
-            .components {
-                // 添加GIF支持
-                if (android.os.Build.VERSION.SDK_INT >= 28) {
-                    add(coil.decode.ImageDecoderDecoder.Factory())
-                } else {
-                    add(coil.decode.GifDecoder.Factory())
-                }
-                // WebP支持已经内置在Coil中
-            }
-            .okHttpClient {
-                OkHttpClient.Builder()
-                    .addInterceptor { chain ->
-                        val request = chain.request()
-                        val host = request.url.host
-
-                        // 图床域名要带 Referer，否则服务端 403、图片空白。
-                        //
-                        // 判断用「主机名后缀」而不是 contains("chat-img.jwznb.com")：
-                        // 图床有多套，chat-img.jwznb.com 和 chat-img3.jwznb.com 并存，
-                        // 后者不包含前者这个子串 —— 之前就是这么漏的，
-                        // 一部分用户头像（走 chat-img3）一直加载不出来。
-                        // 按 .jwznb.com 后缀判断，以后再加 chat-img4 之类也不用改。
-                        if (host.endsWith("jwznb.com")) {
-                            val newRequest = request.newBuilder()
-                                .addHeader("Referer", "https://myapp.jwznb.com")
-                                .build()
-                            chain.proceed(newRequest)
-                        } else {
-                            chain.proceed(request)
-                        }
-                    }
-                    .build()
-            }
-            .memoryCachePolicy(CachePolicy.ENABLED)
-            .diskCachePolicy(CachePolicy.ENABLED)
-            .build()
-        
-        Coil.setImageLoader(imageLoader)
-    }
 }
 
 

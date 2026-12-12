@@ -41,6 +41,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.yhchat.canary.ui.chat.ChatUiState
+import com.yhchat.canary.ui.chat.LocalChatWallpaper
+import com.yhchat.canary.ui.chat.chatChromeColor
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -103,7 +105,7 @@ fun ChatTopAppBar(
             }
         }
     }
-    val topBarContainerColor = MaterialTheme.colorScheme.surface
+    val topBarContainerColor = chatChromeColor(MaterialTheme.colorScheme.surface, LocalChatWallpaper.current)
 
     val onTitleAreaClick = remember(context, chatId, chatType, safeChatName) {
         {
@@ -138,9 +140,9 @@ fun ChatTopAppBar(
     // so the avatar/title can truly align to the left edge.
     if (!shouldShowBackButton) {
         Surface(
+            color = topBarContainerColor,
             shadowElevation = 0.dp,
             modifier = modifier
-                .background(topBarContainerColor)
                 .statusBarsPadding()
         ) {
             Row(
@@ -274,9 +276,9 @@ fun ChatTopAppBar(
     }
 
     Surface(
+        color = topBarContainerColor,
         shadowElevation = 0.dp,
         modifier = modifier
-            .background(topBarContainerColor)
             .statusBarsPadding()
     ) {
         Row(

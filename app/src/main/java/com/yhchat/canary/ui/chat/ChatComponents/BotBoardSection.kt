@@ -17,6 +17,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.yhchat.canary.data.model.BotLlmParamValue
@@ -24,6 +25,7 @@ import com.yhchat.canary.proto.bot.board
 import com.yhchat.canary.proto.group.Bot_data
 import com.yhchat.canary.ui.chat.BotBoardContent
 import com.yhchat.canary.ui.chat.ChatUiState
+import com.yhchat.canary.ui.chat.LocalChatWallpaper
 import com.yhchat.canary.ui.components.rememberBooleanPreference
 import com.yhchat.canary.ui.chat.GroupBotBoardsSection as GroupBotBoardsSectionImpl
 
@@ -52,7 +54,10 @@ fun SingleBotBoardSection(
                 Column(
                     modifier = modifier
                         .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                        .background(
+                            if (LocalChatWallpaper.current) Color.Transparent
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                        )
                         .animateContentSize(
                             animationSpec = tween(
                                 durationMillis = 180,
@@ -146,7 +151,8 @@ fun GroupBotBoardsSection(
             botLlmRefParams = botLlmRefParams,
             botLlmParamValues = botLlmParamValues,
             onOpenBotLlmParams = onOpenBotLlmParams,
-            onImageClick = onImageClick
+            onImageClick = onImageClick,
+            modifier = modifier
         )
     }
 }

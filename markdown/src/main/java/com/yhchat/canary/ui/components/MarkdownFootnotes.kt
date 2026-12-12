@@ -2,6 +2,7 @@ package com.yhchat.canary.ui.components
 
 import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
+import org.intellij.markdown.parser.CancellationToken
 import org.intellij.markdown.parser.MarkdownParser
 
 private const val FOOTNOTE_INPUT_LIMIT = 256 * 1024
@@ -117,7 +118,7 @@ internal fun normalizeMarkdownFootnotes(source: String): String {
 private fun footnoteProtectedOffsets(source: String, protectLinks: Boolean): BooleanArray {
     val protectedOffsets = BooleanArray(source.length)
     val pending = ArrayDeque<ASTNode>()
-    pending.addLast(MarkdownParser(GFMFlavourDescriptor()).buildMarkdownTreeFromString(source))
+    pending.addLast(MarkdownParser(GFMFlavourDescriptor(), cancellationToken = CancellationToken.NonCancellable).buildMarkdownTreeFromString(source as CharSequence))
     while (pending.isNotEmpty()) {
         val node = pending.removeLast()
         val type = node.type.toString().removePrefix("Markdown:")

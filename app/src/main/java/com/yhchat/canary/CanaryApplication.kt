@@ -28,6 +28,9 @@ class CanaryApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         CrashHandler.install(this)
+        coil.Coil.setImageLoader {
+            com.yhchat.canary.ui.components.ImageUtils.createImageLoader(this)
+        }
         com.yhchat.canary.ui.base.SystemBarUtils.installNavigationBarPolicy(this)
         com.yhchat.canary.ui.base.CupertinoPredictiveBack.install(this)
         AppForegroundTracker.init(this)

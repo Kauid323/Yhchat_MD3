@@ -61,7 +61,7 @@ class StickerCatalogRepository {
                     return@withContext emptyList()
                 }
 
-                val body = response.body?.string().orEmpty()
+                val body = response.body.string()
                 if (body.isBlank()) return@withContext emptyList()
 
                 parsePacks(body)

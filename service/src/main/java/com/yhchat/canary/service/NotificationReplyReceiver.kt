@@ -1,4 +1,4 @@
-package com.yhchat.canary.receiver
+package com.yhchat.canary.service
 
 import android.app.NotificationManager
 import android.content.BroadcastReceiver
@@ -7,7 +7,7 @@ import android.content.Intent
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
-import com.yhchat.canary.R
+import com.yhchat.canary.data.websocket.WebSocketHostRegistry
 import com.yhchat.canary.data.di.RepositoryFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -117,7 +117,7 @@ class NotificationReplyReceiver : BroadcastReceiver() {
         chatName: String
     ) {
         val notification = NotificationCompat.Builder(context, "chat_messages")
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(WebSocketHostRegistry.requireHost().notificationSmallIcon)
             .setContentTitle(chatName)
             .setContentText("发送中...")
             .setProgress(0, 0, true)
@@ -152,7 +152,7 @@ class NotificationReplyReceiver : BroadcastReceiver() {
             )
         
         val notification = NotificationCompat.Builder(context, "chat_messages")
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(WebSocketHostRegistry.requireHost().notificationSmallIcon)
             .setStyle(messagingStyle)
             .setContentText("消息已发送")
             .setTimeoutAfter(3000)
@@ -173,7 +173,7 @@ class NotificationReplyReceiver : BroadcastReceiver() {
         errorMessage: String?
     ) {
         val notification = NotificationCompat.Builder(context, "chat_messages")
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(WebSocketHostRegistry.requireHost().notificationSmallIcon)
             .setContentTitle(chatName)
             .setContentText("发送失败: ${errorMessage ?: "未知错误"}")
             .setTimeoutAfter(5000)

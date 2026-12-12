@@ -87,7 +87,7 @@ class GroupRepository @Inject constructor(
                 return@withContext Result.failure(Exception("网络请求失败: ${response.code}"))
             }
 
-            val responseBytes = response.body?.bytes() ?: return@withContext Result.failure(Exception("响应为空"))
+            val responseBytes = response.body.bytes()
             val editResponse = edit_group.parseFrom(responseBytes)
             if (editResponse.status.code == 1) {
                 Result.success(true)
@@ -125,7 +125,7 @@ class GroupRepository @Inject constructor(
                 .build()
 
             val response = client.newCall(request).execute()
-            val bodyText = response.body?.string().orEmpty()
+            val bodyText = response.body.string()
             if (!response.isSuccessful) {
                 return@withContext Result.failure(Exception("网络请求失败: ${response.code}"))
             }
@@ -174,7 +174,7 @@ class GroupRepository @Inject constructor(
                                 botName = "",
                                 name = item.commandName,
                                 desc = item.commandDescription,
-                                id = item.commandId.toLong(),
+                                id = item.commandId,
                                 sort = 0,
                                 auth = 0,
                                 type = item.instructionType.toInt(),
@@ -266,16 +266,12 @@ class GroupRepository @Inject constructor(
 
 
             if (!response.isSuccessful) {
-                val errorBody = response.body?.string() ?: "No error body"
+                val errorBody = response.body.string()
                 Log.e(tag, "❌ Request failed with code ${response.code}: $errorBody")
                 return@withContext Result.failure(IOException("请求失败: ${response.code} - ${response.message}"))
             }
 
-            val responseBody = response.body?.bytes()
-            if (responseBody == null) {
-                Log.e(tag, "❌ Response body is null")
-                return@withContext Result.failure(IOException("响应为空"))
-            }
+            val responseBody = response.body.bytes()
 
 
             // 解析protobuf响应
@@ -373,13 +369,12 @@ class GroupRepository @Inject constructor(
             val response = client.newCall(httpRequest).execute()
 
             if (!response.isSuccessful) {
-                val errorBody = response.body?.string() ?: "No error body"
+                val errorBody = response.body.string()
                 Log.e(tag, "❌ info-add-friend failed: ${response.code} - $errorBody")
                 return@withContext Result.failure(IOException("请求失败: ${response.code}"))
             }
 
-            val responseBody = response.body?.bytes()
-                ?: return@withContext Result.failure(IOException("响应为空"))
+            val responseBody = response.body.bytes()
 
             val infoResponse = info_add_friend.parseFrom(responseBody)
 
@@ -481,8 +476,7 @@ class GroupRepository @Inject constructor(
                 return@withContext Result.failure(IOException("请求失败: ${response.code}"))
             }
 
-            val responseBody = response.body?.bytes()
-                ?: return@withContext Result.failure(IOException("响应为空"))
+            val responseBody = response.body.bytes()
 
             // 解析protobuf响应
             val listResponse = list_member.parseFrom(responseBody)
@@ -576,18 +570,13 @@ class GroupRepository @Inject constructor(
             val response = client.newCall(request).execute()
 
             if (response.isSuccessful) {
-                val responseData = response.body?.bytes()
-                if (responseData != null) {
-                    val editResponse = edit_group.parseFrom(responseData)
-                    if (editResponse.status.code == 1) {
-                        Result.success(true)
-                    } else {
-                        Log.e(tag, "❌ Edit failed: ${editResponse.status.msg}")
-                        Result.failure(Exception(editResponse.status.msg))
-                    }
+                val responseData = response.body.bytes()
+                val editResponse = edit_group.parseFrom(responseData)
+                if (editResponse.status.code == 1) {
+                    Result.success(true)
                 } else {
-                    Log.e(tag, "❌ Empty response body")
-                    Result.failure(Exception("响应为空"))
+                    Log.e(tag, "❌ Edit failed: ${editResponse.status.msg}")
+                    Result.failure(Exception(editResponse.status.msg))
                 }
             } else {
                 Log.e(tag, "❌ HTTP error: ${response.code}")
@@ -632,7 +621,7 @@ class GroupRepository @Inject constructor(
             val response = client.newCall(request).execute()
 
             if (response.isSuccessful) {
-                val responseText = response.body?.string()
+                response.body.string()
                 Result.success(true)
             } else {
                 Log.e(tag, "❌ HTTP error: ${response.code}")
@@ -674,7 +663,7 @@ class GroupRepository @Inject constructor(
             val response = client.newCall(request).execute()
 
             if (response.isSuccessful) {
-                val responseText = response.body?.string()
+                response.body.string()
                 Result.success(true)
             } else {
                 Log.e(tag, "❌ HTTP error: ${response.code}")
@@ -716,7 +705,7 @@ class GroupRepository @Inject constructor(
             val response = client.newCall(request).execute()
 
             if (response.isSuccessful) {
-                val responseText = response.body?.string()
+                response.body.string()
                 Result.success(true)
             } else {
                 Log.e(tag, "❌ HTTP error: ${response.code}")
@@ -761,7 +750,7 @@ class GroupRepository @Inject constructor(
             val response = client.newCall(request).execute()
 
             if (response.isSuccessful) {
-                val responseText = response.body?.string()
+                response.body.string()
                 Result.success(true)
             } else {
                 Log.e(tag, "❌ HTTP error: ${response.code}")
@@ -805,7 +794,7 @@ class GroupRepository @Inject constructor(
             val response = client.newCall(request).execute()
 
             if (response.isSuccessful) {
-                val responseText = response.body?.string()
+                response.body.string()
                 Result.success(true)
             } else {
                 Log.e(tag, "❌ HTTP error: ${response.code}")

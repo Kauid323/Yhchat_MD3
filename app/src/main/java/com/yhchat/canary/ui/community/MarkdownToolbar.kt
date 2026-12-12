@@ -13,7 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.FormatBold
 import androidx.compose.material.icons.filled.FormatItalic
-import androidx.compose.material.icons.filled.FormatListBulleted
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.FormatStrikethrough
 import androidx.compose.material.icons.filled.Image
@@ -55,7 +55,7 @@ private val MarkdownActions = listOf(
     MarkdownAction(Icons.Default.FormatItalic, "斜体", "*", "*"),
     MarkdownAction(Icons.Default.FormatStrikethrough, "删除线", "~~", "~~"),
     MarkdownAction(Icons.Default.FormatQuote, "引用", "> ", ""),
-    MarkdownAction(Icons.Default.FormatListBulleted, "列表", "- ", ""),
+    MarkdownAction(Icons.AutoMirrored.Filled.FormatListBulleted, "列表", "- ", ""),
     MarkdownAction(Icons.Default.Code, "代码", "`", "`"),
     MarkdownAction(Icons.Default.Link, "链接", "[", "](url)")
 )

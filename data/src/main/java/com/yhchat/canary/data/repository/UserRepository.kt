@@ -775,7 +775,7 @@ class UserRepository @Inject constructor(
             val requestBytes = requestBuilder.build().toByteArray()
             val requestBody = requestBytes.toRequestBody(
                 "application/x-protobuf".toMediaType()
-            ) as okhttp3.RequestBody
+            )
             
             val response = apiService.listMessageBySeq(token, requestBody)
             
@@ -822,28 +822,28 @@ class UserRepository @Inject constructor(
                                 postContent = protoMsg.content.postContent.takeIf { it.isNotEmpty() },
                                 postContentType = protoMsg.content.postContentType.takeIf { it.isNotEmpty() },
                                 expressionId = protoMsg.content.expressionId.takeIf { it.isNotEmpty() },
-                                fileSize = if (protoMsg.content.fileSize > 0) protoMsg.content.fileSize.toLong() else null,
+                                fileSize = if (protoMsg.content.fileSize > 0) protoMsg.content.fileSize else null,
                                 videoUrl = protoMsg.content.videoUrl.takeIf { it.isNotEmpty() },
                                 audioUrl = protoMsg.content.audioUrl.takeIf { it.isNotEmpty() },
-                                audioTime = if (protoMsg.content.audioTime > 0) protoMsg.content.audioTime.toLong() else null,
-                                stickerItemId = if (protoMsg.content.stickerItemId > 0) protoMsg.content.stickerItemId.toLong() else null,
-                                stickerPackId = if (protoMsg.content.stickerPackId > 0) protoMsg.content.stickerPackId.toLong() else null,
+                                audioTime = if (protoMsg.content.audioTime > 0) protoMsg.content.audioTime else null,
+                                stickerItemId = if (protoMsg.content.stickerItemId > 0) protoMsg.content.stickerItemId else null,
+                                stickerPackId = if (protoMsg.content.stickerPackId > 0) protoMsg.content.stickerPackId else null,
                                 callText = protoMsg.content.callText.takeIf { it.isNotEmpty() },
                                 callStatusText = protoMsg.content.callStatusText.takeIf { it.isNotEmpty() },
-                                width = if (protoMsg.content.width > 0) protoMsg.content.width.toLong() else null,
-                                height = if (protoMsg.content.height > 0) protoMsg.content.height.toLong() else null
+                                width = if (protoMsg.content.width > 0) protoMsg.content.width else null,
+                                height = if (protoMsg.content.height > 0) protoMsg.content.height else null
                             ),
-                            sendTime = protoMsg.sendTime.toLong(),
+                            sendTime = protoMsg.sendTime,
                             cmd = if (protoMsg.hasCmd()) {
                                 MessageCmd(
                                     name = protoMsg.cmd.name,
-                                    type = protoMsg.cmd.type.toInt()
+                                    type = protoMsg.cmd.type
                                 )
                             } else null,
-                            msgDeleteTime = if (protoMsg.msgDeleteTime > 0) protoMsg.msgDeleteTime.toLong() else null,
-                            quoteMsgId = protoMsg.quoteMsgId.takeIf { (it as? String)?.isNotEmpty() == true },
-                            msgSeq = if (protoMsg.msgSeq > 0) protoMsg.msgSeq.toLong() else null,
-                            editTime = if (protoMsg.editTime > 0) protoMsg.editTime.toLong() else null
+                            msgDeleteTime = if (protoMsg.msgDeleteTime > 0) protoMsg.msgDeleteTime else null,
+                            quoteMsgId = protoMsg.quoteMsgId.takeIf { it.isNotEmpty() },
+                            msgSeq = if (protoMsg.msgSeq > 0) protoMsg.msgSeq else null,
+                            editTime = if (protoMsg.editTime > 0) protoMsg.editTime else null
                         )
                     }
                     Result.success(messages)
@@ -883,7 +883,7 @@ class UserRepository @Inject constructor(
             val requestBytes = requestBuilder.build().toByteArray()
             val requestBody = requestBytes.toRequestBody(
                 "application/x-protobuf".toMediaType()
-            ) as okhttp3.RequestBody
+            )
 
             val response = apiService.sendMessage(token, requestBody)
 

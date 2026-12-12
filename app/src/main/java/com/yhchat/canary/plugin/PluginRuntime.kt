@@ -16,6 +16,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.yhchat.canary.R
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Article
+import androidx.compose.material.icons.automirrored.filled.NavigateNext
 import androidx.compose.material.icons.filled.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -74,11 +76,11 @@ object PluginPermissions {
         READ_SETTINGS -> Icons.Default.Settings
         READ_ACCOUNT -> Icons.Default.Person
         OPEN_CHAT -> Icons.Default.ChatBubble
-        START_ACTIVITY -> Icons.Default.NavigateNext
+        START_ACTIVITY -> Icons.AutoMirrored.Filled.NavigateNext
         RESTART -> Icons.Default.Refresh
         OPEN_URL -> Icons.Default.Link
         STORAGE -> Icons.Default.Storage
-        LOG -> Icons.Default.Article
+        LOG -> Icons.AutoMirrored.Filled.Article
         SHARE -> Icons.Default.Share
         USER_BOT -> Icons.Default.SmartToy
         ALL -> Icons.Default.AdminPanelSettings

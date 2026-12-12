@@ -1,5 +1,7 @@
 package com.yhchat.canary.ui.profile
 
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -1021,7 +1023,10 @@ private fun UserDataEditBottomSheet(
                 onDismiss()
             }
         },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        sheetState = rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+        )
     ) {
         val activity = LocalContext.current as? Activity
         val sheetColor = MaterialTheme.colorScheme.surface

@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -120,7 +121,7 @@ private fun PluginManagerScreen(onBack: () -> Unit) {
                             putExtra("post_title", "插件开发文档")
                         })
                     }) {
-                        Icon(Icons.Default.HelpOutline, "教程与开发文档")
+                        Icon(Icons.AutoMirrored.Filled.HelpOutline, "教程与开发文档")
                     }
                 }
             )
