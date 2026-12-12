@@ -1,13 +1,18 @@
 package com.yhchat.canary.ui.background
 
 import android.content.Context
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.ScaleFactor
 import androidx.compose.ui.unit.IntOffset
@@ -91,23 +96,40 @@ internal fun WallpaperImageContent(
         }
     }
     val context = androidx.compose.ui.platform.LocalContext.current
-    val model = remember(context, wallpaperUrl, fadeOnLoad) {
+    val model = remember(context, wallpaperUrl) {
         coil.request.ImageRequest.Builder(context)
             .data(wallpaperUrl)
-            .crossfade(if (fadeOnLoad) 280 else 0)
+            // Custom ContentScale is not recognized as Crop by Coil's scale inference.
+            .scale(coil.size.Scale.FILL)
+            // CrossfadePainter applies contentScale again, including our zoom, even
+            // after its transition ends. Cache hits skip it and used to crop differently.
+            .crossfade(false)
             .build()
     }
+    var imageReady by remember(model) { mutableStateOf(false) }
+    val loadAlpha = animateFloatAsState(
+        targetValue = if (!fadeOnLoad || imageReady) 1f else 0f,
+        animationSpec = tween(if (fadeOnLoad) 280 else 0),
+        label = "wallpaperLoadAlpha"
+    )
     AsyncImage(
         model = model,
         contentDescription = null,
-        modifier = modifier.clipToBounds(),
+        modifier = modifier.clipToBounds().graphicsLayer { alpha = loadAlpha.value },
         contentScale = scale,
         alignment = position,
-        onLoading = { onLoading() },
+        onLoading = {
+            imageReady = false
+            onLoading()
+        },
         onSuccess = { state ->
+            imageReady = true
             val drawable = state.result.drawable
             onSuccess(Size(drawable.intrinsicWidth.toFloat(), drawable.intrinsicHeight.toFloat()))
         },
-        onError = { onError() }
+        onError = {
+            imageReady = true
+            onError()
+        }
     )
 }
