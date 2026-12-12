@@ -722,14 +722,14 @@ private fun MikepenzMarkdownText(
             fontSynthesis = androidx.compose.ui.text.font.FontSynthesis.All,
             lineHeight = 30.sp
         ),
-        h3 = MaterialTheme.typography.titleMedium.copy(
+        h3 = MaterialTheme.typography.titleLarge.copy(
             color = baseColor,
             fontWeight = FontWeight.Bold,
             fontFamily = FontFamily.SansSerif,
             fontSynthesis = androidx.compose.ui.text.font.FontSynthesis.All,
-            lineHeight = 24.sp
+            lineHeight = 28.sp
         ),
-        h4 = MaterialTheme.typography.titleSmall.copy(
+        h4 = MaterialTheme.typography.titleMedium.copy(
             color = baseColor,
             fontWeight = FontWeight.Bold,
             fontFamily = FontFamily.SansSerif,
@@ -838,7 +838,21 @@ private fun MikepenzMarkdownText(
         paragraph = { MarkdownSearchComponent(it, defaults.paragraph, it.typography.paragraph) },
         heading1 = { model -> MarkdownAnchorHeading(model) { MarkdownSearchComponent(it, defaults.heading1, it.typography.h1, true, org.intellij.markdown.MarkdownTokenTypes.ATX_CONTENT) } },
         heading2 = { model -> MarkdownAnchorHeading(model) { MarkdownSearchComponent(it, defaults.heading2, it.typography.h2, true, org.intellij.markdown.MarkdownTokenTypes.ATX_CONTENT) } },
-        heading3 = { model -> MarkdownAnchorHeading(model) { MarkdownSearchComponent(it, defaults.heading3, it.typography.h3, true, org.intellij.markdown.MarkdownTokenTypes.ATX_CONTENT) } },
+        heading3 = { model ->
+            MarkdownAnchorHeading(model) { headingModel ->
+                Column(Modifier.fillMaxWidth()) {
+                    MarkdownSearchComponent(
+                        headingModel, defaults.heading3, headingModel.typography.h3, true,
+                        org.intellij.markdown.MarkdownTokenTypes.ATX_CONTENT
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    androidx.compose.material3.HorizontalDivider(
+                        thickness = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                    )
+                }
+            }
+        },
         heading4 = { model -> MarkdownAnchorHeading(model) { MarkdownSearchComponent(it, defaults.heading4, it.typography.h4, true, org.intellij.markdown.MarkdownTokenTypes.ATX_CONTENT) } },
         heading5 = { model -> MarkdownAnchorHeading(model) { MarkdownSearchComponent(it, defaults.heading5, it.typography.h5, true, org.intellij.markdown.MarkdownTokenTypes.ATX_CONTENT) } },
         heading6 = { model -> MarkdownAnchorHeading(model) { MarkdownSearchComponent(it, defaults.heading6, it.typography.h6, true, org.intellij.markdown.MarkdownTokenTypes.ATX_CONTENT) } },
@@ -1988,7 +2002,7 @@ private fun normalizeHeadingSpacing(markdown: String): String {
     if (lines.isEmpty()) return markdown
     val output = mutableListOf<String>()
     var inFence = false
-    val h1Regex = Regex("^\\s{0,3}#\\s+.+$")
+    val headingRegex = Regex("^\\s{0,3}#{1,6}[ \\t]+.+$")
 
     for (index in lines.indices) {
         val line = lines[index]
@@ -2000,7 +2014,7 @@ private fun normalizeHeadingSpacing(markdown: String): String {
             continue
         }
 
-        if (!inFence && h1Regex.matches(line)) {
+        if (!inFence && headingRegex.matches(line)) {
             if (output.isNotEmpty() && output.last().isNotBlank()) {
                 output += ""
             }
