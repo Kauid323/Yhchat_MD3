@@ -80,9 +80,9 @@ internal fun ChatBlurPreviewDialog(
                             Box(Modifier.fillMaxWidth().height(38.dp).padding(10.dp))
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            SkeletonBubble(Alignment.CenterStart, 0.72f)
-                            SkeletonBubble(Alignment.CenterEnd, 0.58f)
-                            SkeletonBubble(Alignment.CenterStart, 0.62f)
+                            SkeletonBubble(Alignment.Start, 0.72f)
+                            SkeletonBubble(Alignment.End, 0.58f)
+                            SkeletonBubble(Alignment.Start, 0.62f)
                         }
                         Surface(color = Color.White.copy(alpha = 0.82f), shape = RoundedCornerShape(22.dp)) {
                             Box(Modifier.fillMaxWidth().height(44.dp).padding(10.dp))
