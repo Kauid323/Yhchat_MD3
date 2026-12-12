@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 val LocalChatWallpaper = staticCompositionLocalOf { false }
 val LocalChatWallpaperDarkText = staticCompositionLocalOf { false }
 val LocalChatWallpaperColors = staticCompositionLocalOf { false }
+val LocalChatWallpaperLabelColor = staticCompositionLocalOf { Color.Unspecified }
 val LocalChatWallpaperTextAdaptive = staticCompositionLocalOf { true }
 val LocalChatWallpaperTextStrength = staticCompositionLocalOf { 1f }
 val LocalChatWallpaperLabelEnabled = staticCompositionLocalOf { false }
@@ -46,7 +47,8 @@ fun Modifier.chatWallpaperLabel(): Modifier {
 @androidx.compose.runtime.Composable
 fun chatWallpaperTextColor(fallback: Color): Color {
     if (!LocalChatWallpaper.current || !LocalChatWallpaperTextAdaptive.current) return fallback
-    val target = if (LocalChatWallpaperDarkText.current) Color.Black else Color.White
+    val target = LocalChatWallpaperLabelColor.current
+    if (target == Color.Unspecified) return fallback
     return androidx.compose.ui.graphics.lerp(
         fallback, target, LocalChatWallpaperTextStrength.current.chatEffectFraction(1f)
     )

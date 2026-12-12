@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -64,7 +65,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import com.yhchat.canary.ui.chat.LocalChatWallpaper
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import com.yhchat.canary.ui.chat.chatEffectFraction
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -468,19 +471,19 @@ fun ChatInputBar(
                 )
             }
             
-            // 整体输入框背景 - 圆角矩形，包含所有按钮和输入框
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 8.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .then(innerBlurModifier),
-                shape = RoundedCornerShape(24.dp),
-                color = if (innerBlurModifier != Modifier) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant.copy(
-                    alpha = if (LocalChatWallpaper.current) 0.96f else 0.6f
-                ),
-                shadowElevation = 0.dp
+            val defaultOpacity = 0.8f
+            val savedOpacity by rememberFloatPreference("layout_settings", "input_pill_opacity", defaultOpacity)
+            val pillOpacity = savedOpacity.chatEffectFraction(defaultOpacity)
+            Box(
+                modifier = Modifier.fillMaxWidth().padding(8.dp).clip(RoundedCornerShape(24.dp))
             ) {
+                // Composite the two background layers together before drawing the controls.
+                Box(Modifier.matchParentSize().graphicsLayer { alpha = pillOpacity }
+                    .background(MaterialTheme.colorScheme.surfaceVariant)) {
+                    if (innerBlurModifier != Modifier) {
+                        Spacer(Modifier.matchParentSize().graphicsLayer { alpha = 0.72f }.then(innerBlurModifier))
+                    }
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -679,6 +682,7 @@ fun ChatInputBar(
                     } else {
                         // 文本模式：显示输入框
                         BasicTextField(
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
                             readOnly = editSubmitting,
                             value = text,
                             onValueChange = { newText: String ->
@@ -1161,6 +1165,7 @@ private fun ExpandedInputEditorSheet(
                         .padding(16.dp)
                 ) {
                     BasicTextField(
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
                         value = text,
                         onValueChange = onTextChange,
                         modifier = Modifier

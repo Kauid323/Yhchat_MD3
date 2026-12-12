@@ -28,7 +28,7 @@ import kotlin.math.roundToInt
 
 private const val WALLPAPER_SAMPLE_SIZE = 112
 
-data class ChatWallpaperAppearance(val seed: Color?, val darkText: Boolean)
+data class ChatWallpaperAppearance(val seed: Color?, val darkText: Boolean, val labelColor: Color)
 
 /** One bounded decode supplies both the optional accent and wallpaper text contrast. */
 @Composable
@@ -66,14 +66,37 @@ fun rememberChatWallpaperAppearance(
                     )
                     val pixels = IntArray(bitmap.width * bitmap.height)
                     bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-                    val meanLuminance = pixels.map { pixel ->
+                    var red = 0.0
+                    var green = 0.0
+                    var blue = 0.0
+                    var luminance = 0.0
+                    for (pixel in pixels) {
                         val color = Color(pixel)
-                        color.copy(alpha = color.alpha * 0.88f).compositeOver(backdrop).luminance()
-                    }.average()
-                    ChatWallpaperAppearance(
-                        seed = if (monetEnabled) extractWallpaperSeed(bitmap) else null,
-                        darkText = meanLuminance > 0.179
-                    )
+                        val visible = color.copy(alpha = color.alpha * 0.88f).compositeOver(backdrop)
+                        red += visible.red
+                        green += visible.green
+                        blue += visible.blue
+                        luminance += visible.luminance()
+                    }
+                    val count = pixels.size
+                    val mean = luminance / count
+                    val seed = if (monetEnabled) extractWallpaperSeed(bitmap) else null
+                    val average = Color((red / count).toFloat(), (green / count).toFloat(), (blue / count).toFloat())
+                    val palette = Hct.fromInt((seed ?: average).toArgb())
+                    val darkText = mean > 0.179
+                    // Keep some wallpaper hue, then increase contrast only as far as needed.
+                    var tone = if (darkText) 30.0 else 82.0
+                    fun atTone() = Color(Hct.from(palette.hue, palette.chroma.coerceAtMost(40.0), tone).toInt())
+                    var label = atTone()
+                    fun contrast(): Double {
+                        val foreground = label.luminance().toDouble()
+                        return (maxOf(mean, foreground) + 0.05) / (minOf(mean, foreground) + 0.05)
+                    }
+                    while (contrast() < 4.5 && tone > 0.0 && tone < 100.0) {
+                        tone = (tone + if (darkText) -3.0 else 3.0).coerceIn(0.0, 100.0)
+                        label = atTone()
+                    }
+                    ChatWallpaperAppearance(seed, darkText, label)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {

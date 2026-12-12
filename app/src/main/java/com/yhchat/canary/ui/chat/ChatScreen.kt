@@ -718,6 +718,7 @@ fun ChatScreen(
     CompositionLocalProvider(
         LocalChatWallpaper provides hasWallpaper,
         LocalChatWallpaperDarkText provides wallpaperDarkText,
+        LocalChatWallpaperLabelColor provides (wallpaperAppearance?.labelColor ?: Color.Unspecified),
         LocalChatWallpaperTextAdaptive provides wallpaperTextAdaptive,
         LocalChatWallpaperTextStrength provides wallpaperTextStrength,
         LocalChatWallpaperLabelEnabled provides wallpaperLabelEnabled,

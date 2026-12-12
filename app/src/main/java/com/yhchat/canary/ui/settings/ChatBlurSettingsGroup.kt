@@ -25,6 +25,7 @@ internal fun ChatBlurSettingsGroup(context: Context) {
     val inputInnerEnabled by rememberBooleanPreference("layout_settings", "input_inner_blur_enabled", false)
     val inputType by rememberStringPreference("layout_settings", "input_background_blur_type", "uniform")
     val inputRadius by rememberFloatPreference("layout_settings", "input_background_blur_radius", 24f)
+    val pillOpacity by rememberFloatPreference("layout_settings", "input_pill_opacity", 0.8f)
     val inputInnerRadius by rememberFloatPreference("layout_settings", "input_inner_blur_radius", 24f)
     val wallpaperEnabled by rememberBooleanPreference("layout_settings", "chat_wallpaper_blur_enabled", false)
     val wallpaperType by rememberStringPreference("layout_settings", "chat_wallpaper_blur_type", "progressive")
@@ -69,7 +70,7 @@ internal fun ChatBlurSettingsGroup(context: Context) {
     SettingsGroup(title = "聊天界面 - 壁纸文字", items = listOf(
         {
             SettingsSwitchItem(Icons.Default.Palette, "文字自适应壁纸",
-                "根据壁纸明暗调整直接显示在壁纸上的文字，与莫奈取色独立", textAdaptive,
+                "按壁纸色调和明暗调整昵称、时间等文字。0% 使用主题文字色，100% 使用壁纸适配色。", textAdaptive,
                 { prefs.edit().putBoolean("chat_wallpaper_text_adaptive", it).apply() })
         },
         {
@@ -100,6 +101,11 @@ internal fun ChatBlurSettingsGroup(context: Context) {
                 "模糊输入框和两侧按钮共用的圆角条背景，文字和图标保持清晰",
                 inputInnerEnabled,
                 { prefs.edit().putBoolean("input_inner_blur_enabled", it).apply() })
+        },
+        {
+            ChatEffectStrengthSetting("输入框圆角条不透明度", pillOpacity, true, fallback = 0.8f) {
+                prefs.edit().putFloat("input_pill_opacity", it).apply()
+            }
         },
         {
             BlurRadiusSetting("输入框内模糊程度", inputInnerRadius, inputInnerEnabled) {
