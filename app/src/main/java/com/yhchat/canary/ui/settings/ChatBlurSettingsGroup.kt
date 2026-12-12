@@ -33,6 +33,14 @@ internal fun ChatBlurSettingsGroup(context: Context) {
     val start by rememberFloatPreference("layout_settings", "chat_background_blur_start", 0.65f)
     val reverse by rememberBooleanPreference("layout_settings", "chat_wallpaper_blur_reverse", false)
     val topEnabled by rememberBooleanPreference("layout_settings", "chat_top_blur_enabled", false)
+    val topType by rememberStringPreference("layout_settings", "chat_top_blur_type", "progressive")
+    val topRadius by rememberFloatPreference("layout_settings", "chat_top_blur_radius", 24f)
+    val topReverse by rememberBooleanPreference("layout_settings", "chat_top_blur_reverse", false)
+    val groupBoardEnabled by rememberBooleanPreference("layout_settings", "group_board_blur_enabled", false)
+    val groupBoardType by rememberStringPreference("layout_settings", "group_board_blur_type", "progressive")
+    val groupBoardRadius by rememberFloatPreference("layout_settings", "group_board_blur_radius", 24f)
+    val groupBoardReverse by rememberBooleanPreference("layout_settings", "group_board_blur_reverse", false)
+    val blurOnlyWithWallpaper by rememberBooleanPreference("layout_settings", "blur_only_with_wallpaper", false)
     val monet by rememberBooleanPreference("layout_settings", "chat_wallpaper_monet_enabled", false)
     val topGradient by rememberBooleanPreference("layout_settings", "chat_top_gradient_enabled", true)
     val topStrength by rememberFloatPreference("layout_settings", "chat_top_gradient_strength", 1f)
@@ -90,6 +98,14 @@ internal fun ChatBlurSettingsGroup(context: Context) {
         }
     ))
 
+    SettingsGroup(title = "聊天界面 - 模糊条件", items = listOf(
+        {
+            SettingsSwitchItem(Icons.Default.BlurOn, "仅有聊天背景时模糊",
+                "开启后，输入区、顶栏和群看板仅在当前聊天设置了背景图片时启用模糊。", blurOnlyWithWallpaper,
+                { prefs.edit().putBoolean("blur_only_with_wallpaper", it).apply() })
+        }
+    ))
+
     SettingsGroup(title = "聊天界面 - 输入框模糊", items = listOf(
         {
             SettingsSwitchItem(Icons.Default.BlurOn, "输入框背景模糊",
@@ -127,11 +143,56 @@ internal fun ChatBlurSettingsGroup(context: Context) {
         }
     ))
     SettingsGroup(title = "聊天界面 - 顶栏模糊", items = listOf(
-        { ChatBlurMapEditor("top", "顶栏渐进模糊映射", topEnabled) },
         {
-            SettingsSwitchItem(Icons.Default.BlurOn, "启用顶栏渐变式模糊",
-                "使用顶栏自己的渐进映射，默认从顶部向下逐渐清晰", topEnabled,
+            SettingsSwitchItem(Icons.Default.BlurOn, "顶栏背景模糊",
+                "模糊顶栏后方的聊天内容；可选择均匀模糊或自定义渐变模糊", topEnabled,
                 { prefs.edit().putBoolean("chat_top_blur_enabled", it).apply() })
+        },
+        {
+            SettingsSwitchItem(Icons.Default.BlurOn, "顶栏渐变式模糊",
+                "开启后使用顶栏自定义渐进映射；关闭时整个顶栏均匀模糊", topType == "progressive",
+                { prefs.edit().putString("chat_top_blur_type", if (it) "progressive" else "uniform").apply() },
+                enabled = topEnabled)
+        },
+        {
+            SettingsSwitchItem(Icons.Default.BlurOn, "反转顶栏渐变方向",
+                if (topReverse) "顶栏上方较清晰，向下逐渐模糊" else "顶栏上方较模糊，向下逐渐清晰",
+                topReverse,
+                { prefs.edit().putBoolean("chat_top_blur_reverse", it).apply() },
+                enabled = topEnabled && topType == "progressive")
+        },
+        { ChatBlurMapEditor("top", "顶栏渐进模糊映射", topEnabled && topType == "progressive") },
+        {
+            BlurRadiusSetting("顶栏模糊程度", topRadius, topEnabled) {
+                prefs.edit().putFloat("chat_top_blur_radius", it).apply()
+            }
+        }
+    ))
+    SettingsGroup(title = "聊天界面 - 群看板模糊", items = listOf(
+        {
+            SettingsSwitchItem(Icons.Default.BlurOn, "群看板背景模糊",
+                "模糊群看板后方的聊天内容，文字和控件保持清晰", groupBoardEnabled,
+                { prefs.edit().putBoolean("group_board_blur_enabled", it).apply() })
+        },
+        {
+            SettingsSwitchItem(Icons.Default.BlurOn, "群看板渐变式模糊",
+                "开启后使用群看板自定义渐进映射；关闭时整块看板均匀模糊",
+                groupBoardType == "progressive",
+                { prefs.edit().putString("group_board_blur_type", if (it) "progressive" else "uniform").apply() },
+                enabled = groupBoardEnabled)
+        },
+        {
+            SettingsSwitchItem(Icons.Default.BlurOn, "反转群看板渐变方向",
+                if (groupBoardReverse) "看板上方较清晰，向下逐渐模糊" else "看板上方较模糊，向下逐渐清晰",
+                groupBoardReverse,
+                { prefs.edit().putBoolean("group_board_blur_reverse", it).apply() },
+                enabled = groupBoardEnabled && groupBoardType == "progressive")
+        },
+        { ChatBlurMapEditor("group_board", "群看板渐进模糊映射", groupBoardEnabled && groupBoardType == "progressive") },
+        {
+            BlurRadiusSetting("群看板模糊程度", groupBoardRadius, groupBoardEnabled) {
+                prefs.edit().putFloat("group_board_blur_radius", it).apply()
+            }
         }
     ))
     SettingsGroup(title = "聊天界面 - 壁纸效果", items = listOf(
