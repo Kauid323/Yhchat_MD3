@@ -136,7 +136,7 @@ fun ChatScreen(
     val wallpaperMonetEnabled by rememberBooleanPreference(
         "layout_settings", "chat_wallpaper_monet_enabled", false
     )
-    val wallpaperBlurEnabled by rememberBooleanPreference(
+    val wallpaperBlurSettingEnabled by rememberBooleanPreference(
         "layout_settings", "chat_wallpaper_blur_enabled", false
     )
     val wallpaperBlurType by com.yhchat.canary.ui.components.rememberStringPreference(
@@ -171,6 +171,9 @@ fun ChatScreen(
     )
     val groupBoardBlurReverse by rememberBooleanPreference(
         "layout_settings", "group_board_blur_reverse", false
+    )
+    val chatBlurEnabled by rememberBooleanPreference(
+        "layout_settings", "chat_blur_enabled", true
     )
     val blurOnlyWithWallpaper by rememberBooleanPreference(
         "layout_settings", "blur_only_with_wallpaper", false
@@ -211,7 +214,8 @@ fun ChatScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val baseChatColorScheme = MaterialTheme.colorScheme
     val hasWallpaper = !uiState.chatBackgroundUrl.isNullOrBlank()
-    val blurAllowed = !blurOnlyWithWallpaper || hasWallpaper
+    val blurAllowed = chatBlurEnabled && (!blurOnlyWithWallpaper || hasWallpaper)
+    val wallpaperBlurEnabled = wallpaperBlurSettingEnabled && blurAllowed
     val inputBackdropEnabled = inputBackgroundBlurEnabled && inputBackgroundBlurRadius.isFinite() &&
         inputBackgroundBlurRadius > 0f && blurAllowed
     val inputInnerBackdropEnabled = inputInnerBlurEnabled && inputInnerBlurRadius.isFinite() &&
