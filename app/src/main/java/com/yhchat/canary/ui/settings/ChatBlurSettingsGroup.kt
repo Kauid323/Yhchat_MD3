@@ -41,6 +41,7 @@ internal fun ChatBlurSettingsGroup(context: Context) {
     val textStrength by rememberFloatPreference("layout_settings", "chat_wallpaper_text_strength", 1f)
     val labelEnabled by rememberBooleanPreference("layout_settings", "chat_wallpaper_label_enabled", false)
     val labelOpacity by rememberFloatPreference("layout_settings", "chat_wallpaper_label_opacity", 0.3f)
+    val wallpaperMap = com.yhchat.canary.ui.chat.rememberChatBlurMap("wallpaper")
     var showRange by rememberSaveable { mutableStateOf(false) }
 
     SettingsGroup(title = "聊天界面 - 背景渐变", items = listOf(
@@ -107,10 +108,11 @@ internal fun ChatBlurSettingsGroup(context: Context) {
         },
         {
             SettingsSwitchItem(Icons.Default.BlurOn, "输入框渐变式模糊",
-                if (inputType == "progressive") "输入区从上往下越来越模糊" else "输入区使用均匀模糊",
+                if (inputType == "progressive") "按输入区的渐进映射调整模糊程度" else "输入区使用均匀模糊",
                 inputType == "progressive",
                 { prefs.edit().putString("input_background_blur_type", if (it) "progressive" else "uniform").apply() })
         },
+        { ChatBlurMapEditor("input", "输入区渐进模糊映射", inputEnabled && inputType == "progressive") },
         {
             BlurRadiusSetting("输入框模糊程度", inputRadius, inputEnabled) {
                 prefs.edit().putFloat("input_background_blur_radius", it).apply()
@@ -118,9 +120,10 @@ internal fun ChatBlurSettingsGroup(context: Context) {
         }
     ))
     SettingsGroup(title = "聊天界面 - 顶栏模糊", items = listOf(
+        { ChatBlurMapEditor("top", "顶栏渐进模糊映射", topEnabled) },
         {
             SettingsSwitchItem(Icons.Default.BlurOn, "启用顶栏渐变式模糊",
-                "顶部最模糊，向消息列表方向逐渐清晰", topEnabled,
+                "使用顶栏自己的渐进映射，默认从顶部向下逐渐清晰", topEnabled,
                 { prefs.edit().putBoolean("chat_top_blur_enabled", it).apply() })
         }
     ))
@@ -132,20 +135,22 @@ internal fun ChatBlurSettingsGroup(context: Context) {
         },
         {
             SettingsSwitchItem(Icons.Default.BlurOn, "壁纸渐变式模糊",
-                if (wallpaperType == "progressive") "按分界线和方向逐渐模糊；关闭后使用普通模糊" else "普通模糊：整张壁纸均匀模糊",
+                if (wallpaperType == "progressive") "按壁纸的渐进映射调整模糊程度" else "普通模糊：整张壁纸均匀模糊",
                 wallpaperType == "progressive",
                 { prefs.edit().putString("chat_wallpaper_blur_type", if (it) "progressive" else "uniform").apply() })
         },
         {
             SettingsSwitchItem(Icons.Default.BlurOn, "反转壁纸模糊方向",
-                if (reverse) "分界线上方：向上越来越模糊" else "分界线下方：向下越来越模糊",
+                if (wallpaperMap.mode != "legacy") "翻转映射的清晰区域和模糊区域"
+                else if (reverse) "分界线上方：向上越来越模糊" else "分界线下方：向下越来越模糊",
                 reverse, { prefs.edit().putBoolean("chat_wallpaper_blur_reverse", it).apply() },
                 enabled = wallpaperEnabled && wallpaperType == "progressive")
         },
+        { ChatBlurMapEditor("wallpaper", "壁纸渐进模糊映射", wallpaperEnabled && wallpaperType == "progressive") },
         {
-            TextButton(onClick = { showRange = true }, enabled = wallpaperEnabled && wallpaperType == "progressive",
+            TextButton(onClick = { showRange = true }, enabled = wallpaperEnabled && wallpaperType == "progressive" && wallpaperMap.mode == "legacy",
                 modifier = Modifier.fillMaxWidth().settingsSearchHighlight("壁纸模糊范围")) {
-                Text("壁纸模糊范围 · 分界线 ${(start * 100).toInt()}%")
+                Text(if (wallpaperMap.mode == "legacy") "壁纸模糊范围 · 分界线 ${(start * 100).toInt()}%" else "模糊范围由壁纸渐进模糊映射控制")
             }
         },
         {

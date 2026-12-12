@@ -386,6 +386,10 @@ fun ChatScreen(
     val showTtsButton by rememberBooleanPreference("layout_settings", "chat_show_tts_button", true)
     val showRefreshButton by rememberBooleanPreference("layout_settings", "chat_show_refresh_button", true)
     val hideTopAppBar by rememberBooleanPreference("layout_settings", "chat_hide_top_app_bar", false)
+    val wallpaperMap = rememberChatBlurMap("wallpaper")
+    val inputMap = rememberMappedHaze(rememberChatBlurMap("input"),
+        inputBackdropEnabled && backgroundBlurType == "progressive" && !isMultiSelectMode)
+    val topMap = rememberMappedHaze(rememberChatBlurMap("top"), topBlurEnabled && !hideTopAppBar, reverse = true)
     val enableChatContextMenu by rememberBooleanPreference(
         "chat_settings",
         "enable_chat_context_menu",
@@ -740,13 +744,10 @@ fun ChatScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .then(if (chromeBackdropEnabled) Modifier.hazeSource(inputBackdropState, zIndex = -1f) else Modifier)
-                    .chatWallpaperBlur(
-                        enabled = wallpaperBlurEnabled,
-                        progressive = wallpaperBlurType == "progressive",
-                        radius = wallpaperBlurRadius,
-                        startFraction = backgroundBlurStart,
-                        reverse = wallpaperBlurReverse
-                    )
+                    .then(if (wallpaperBlurEnabled && wallpaperBlurType == "progressive" && wallpaperMap.mode != "legacy") {
+                        Modifier.mappedWallpaperBlur(wallpaperMap, wallpaperBlurRadius, wallpaperBlurReverse)
+                    } else Modifier.chatWallpaperBlur(wallpaperBlurEnabled, wallpaperBlurType == "progressive",
+                        wallpaperBlurRadius, backgroundBlurStart, wallpaperBlurReverse))
                     .then(Modifier.graphicsLayer { alpha = 0.88f })
             )
         }
@@ -1317,7 +1318,7 @@ fun ChatScreen(
                         tints = listOf(HazeTint(inputBackdropColor.copy(alpha = 0.28f)))
                         blurRadius = inputBackgroundBlurRadius.coerceIn(1f, 60f).dp
                         progressive = if (backgroundBlurType == "progressive") {
-                            dev.chrisbanes.haze.HazeProgressive.verticalGradient(startIntensity = 0f, endIntensity = 1f)
+                            inputMap.value ?: dev.chrisbanes.haze.HazeProgressive.verticalGradient(startIntensity = 0f, endIntensity = 1f)
                         } else null
                         noiseFactor = 0f
                         fallbackTint = HazeTint(inputBackdropColor.copy(alpha = 0.7f))
@@ -1746,7 +1747,7 @@ fun ChatScreen(
                 modifier = if (topBlurEnabled && !hideTopAppBar) Modifier.hazeEffect(inputBackdropState) {
                     backgroundColor = chatBackdropColor
                     blurRadius = 24.dp
-                    progressive = dev.chrisbanes.haze.HazeProgressive.verticalGradient(startIntensity = 1f, endIntensity = 0f)
+                    progressive = topMap.value ?: dev.chrisbanes.haze.HazeProgressive.verticalGradient(startIntensity = 1f, endIntensity = 0f)
                     tints = emptyList()
                     noiseFactor = 0f
                     fallbackTint = HazeTint((if (hasWallpaper && !wallpaperDarkText) Color.Black else if (hasWallpaper) Color.White else chatBackdropColor).copy(alpha = 0.8f))
