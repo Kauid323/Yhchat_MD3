@@ -70,7 +70,7 @@ dependencies {
     api("com.google.protobuf:protobuf-kotlin-lite:${libs.versions.protobuf.get()}")
 
     // DeviceInfo and NavigationConfig retain their existing ImageVector API.
-    implementation(platform(libs.androidx.compose.bom))
+    api(platform(libs.androidx.compose.bom))
     api(libs.androidx.compose.ui.graphics)
     implementation("androidx.compose.material:material-icons-extended")
 }
