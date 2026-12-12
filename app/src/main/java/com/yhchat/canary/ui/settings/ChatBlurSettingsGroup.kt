@@ -40,6 +40,7 @@ internal fun ChatBlurSettingsGroup(context: Context) {
     val groupBoardType by rememberStringPreference("layout_settings", "group_board_blur_type", "progressive")
     val groupBoardRadius by rememberFloatPreference("layout_settings", "group_board_blur_radius", 24f)
     val groupBoardReverse by rememberBooleanPreference("layout_settings", "group_board_blur_reverse", false)
+    val chatBlurEnabled by rememberBooleanPreference("layout_settings", "chat_blur_enabled", true)
     val blurOnlyWithWallpaper by rememberBooleanPreference("layout_settings", "blur_only_with_wallpaper", false)
     val monet by rememberBooleanPreference("layout_settings", "chat_wallpaper_monet_enabled", false)
     val topGradient by rememberBooleanPreference("layout_settings", "chat_top_gradient_enabled", true)
@@ -98,11 +99,17 @@ internal fun ChatBlurSettingsGroup(context: Context) {
         }
     ))
 
-    SettingsGroup(title = "聊天界面 - 模糊条件", items = listOf(
+    SettingsGroup(title = "聊天界面 - 全局模糊", items = listOf(
         {
-            SettingsSwitchItem(Icons.Default.BlurOn, "仅有聊天背景时模糊",
-                "开启后，输入区、顶栏和群看板仅在当前聊天设置了背景图片时启用模糊。", blurOnlyWithWallpaper,
-                { prefs.edit().putBoolean("blur_only_with_wallpaper", it).apply() })
+            SettingsSwitchItem(Icons.Default.BlurOn, "启用聊天界面模糊",
+                "总开关：关闭后，壁纸、输入区、顶栏和群看板的所有模糊效果都会关闭；各区域开关的保存状态不变。", chatBlurEnabled,
+                { prefs.edit().putBoolean("chat_blur_enabled", it).apply() })
+        },
+        {
+            SettingsSwitchItem(Icons.Default.BlurOn, "仅有背景壁纸时模糊",
+                "开启后，没有聊天背景壁纸时不启用输入区、顶栏和群看板模糊。", blurOnlyWithWallpaper,
+                { prefs.edit().putBoolean("blur_only_with_wallpaper", it).apply() },
+                enabled = chatBlurEnabled)
         }
     ))
 
