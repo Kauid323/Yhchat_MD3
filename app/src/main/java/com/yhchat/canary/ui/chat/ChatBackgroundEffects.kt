@@ -112,7 +112,9 @@ fun ChatTopScrim(
     } else themeGround
     val strength = gradientStrength.chatEffectFraction(1f)
     androidx.compose.foundation.layout.Box(
-        modifier.then(if (!gradientEnabled) Modifier.background(themeGround) else Modifier.drawWithCache {
+        modifier.then(if (!gradientEnabled) {
+            Modifier.background(ground.copy(alpha = strength * if (blurred) 0.28f else 1f))
+        } else Modifier.drawWithCache {
             val fadeEnd = size.height + 24.dp.toPx()
             val brush = androidx.compose.ui.graphics.Brush.verticalGradient(
                 0f to ground.copy(alpha = strength * if (blurred) 0.35f else if (hasWallpaper) 0.92f else 1f),
