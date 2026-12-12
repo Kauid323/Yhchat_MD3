@@ -128,6 +128,8 @@ dependencies {
     implementation(project(":data"))
     implementation(project(":service"))
     implementation(project(":markdown"))
+    // MarkdownSearchComponents in app source directly uses renderer/annotator APIs.
+    implementation(libs.mikepenz.markdown.m3)
     coreLibraryDesugaring(libs.desugar.jdk.libs)
     add("playerImplementation", project(":player"))
     add("liveImplementation", project(":live"))
