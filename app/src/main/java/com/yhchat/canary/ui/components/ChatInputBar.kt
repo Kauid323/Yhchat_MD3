@@ -473,14 +473,16 @@ fun ChatInputBar(
             
             val defaultOpacity = 0.8f
             val savedOpacity by rememberFloatPreference("layout_settings", "input_pill_opacity", defaultOpacity)
-            val pillOpacity = savedOpacity.chatEffectFraction(defaultOpacity)
+            val pillMode by com.yhchat.canary.ui.components.rememberStringPreference("layout_settings", "input_pill_background_mode", "legacy")
+            val pillSolid = pillMode == "solid" || (pillMode == "blur" && innerBlurModifier == Modifier)
+            val pillOpacity = if (pillSolid) 1f else if (pillMode == "transparent") 0f else savedOpacity.chatEffectFraction(defaultOpacity)
             Box(
                 modifier = Modifier.fillMaxWidth().padding(8.dp).clip(RoundedCornerShape(24.dp))
             ) {
                 // Composite the two background layers together before drawing the controls.
                 Box(Modifier.matchParentSize().graphicsLayer { alpha = pillOpacity }
-                    .background(MaterialTheme.colorScheme.surfaceVariant)) {
-                    if (innerBlurModifier != Modifier) {
+                    .background(if (pillSolid) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceVariant)) {
+                    if (!pillSolid && pillMode != "transparent" && innerBlurModifier != Modifier) {
                         Spacer(Modifier.matchParentSize().graphicsLayer { alpha = 0.72f }.then(innerBlurModifier))
                     }
                 }

@@ -25,6 +25,33 @@ val LocalChatWallpaperTextStrength = staticCompositionLocalOf { 1f }
 val LocalChatWallpaperLabelEnabled = staticCompositionLocalOf { false }
 val LocalChatWallpaperLabelOpacity = staticCompositionLocalOf { 0.3f }
 
+val LocalChatBoardBackgroundMode = staticCompositionLocalOf { "legacy" }
+
+/** Accept RGB and ARGB values without allowing a malformed preference to crash chat. */
+internal fun parseChatGradientColor(value: String): Color? {
+    val hex = value.trim().removePrefix("#")
+    if ((hex.length != 6 && hex.length != 8) || hex.any { it.digitToIntOrNull(16) == null }) return null
+    return hex.toLongOrNull(16)?.let {
+        Color((if (hex.length == 6) it or 0xFF000000 else it).toInt())
+    }
+}
+
+@Composable
+fun chatBoardBackground(fallback: Color): Color = when (LocalChatBoardBackgroundMode.current) {
+    "solid" -> MaterialTheme.colorScheme.surfaceContainer
+    "legacy" -> if (LocalChatWallpaper.current) Color.Transparent else fallback
+    else -> Color.Transparent
+}
+
+internal fun chatRegionBlur(mode: String, legacyEnabled: Boolean): Boolean = when (mode) {
+    "blur", "progressive" -> true
+    "legacy" -> legacyEnabled
+    else -> false
+}
+
+internal fun chatRegionProgressive(mode: String, legacyType: String): Boolean =
+    mode == "progressive" || (mode == "legacy" && legacyType == "progressive")
+
 internal fun Float.chatEffectFraction(fallback: Float): Float =
     if (isFinite()) coerceIn(0f, 1f) else fallback
 
@@ -104,15 +131,21 @@ fun ChatTopScrim(
     blurred: Boolean = false,
     gradientEnabled: Boolean = true,
     gradientStrength: Float = 1f,
+    customGradientColor: Color? = null,
+    backgroundMode: String = "legacy",
     content: @androidx.compose.runtime.Composable () -> Unit
 ) {
-    val themeGround = androidx.compose.material3.MaterialTheme.colorScheme.background
-    val ground = if (hasWallpaper) {
+    val themeGround = if (backgroundMode == "legacy") MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surfaceContainer
+    val ground = customGradientColor ?: if (hasWallpaper) {
         if (darkText) Color.White else Color.Black
     } else themeGround
-    val strength = gradientStrength.chatEffectFraction(1f)
+    val strength = gradientStrength.chatEffectFraction(1f) * ground.alpha
     androidx.compose.foundation.layout.Box(
-        modifier.then(if (!gradientEnabled) {
+        modifier.then(if (backgroundMode == "solid") {
+            Modifier.background(themeGround)
+        } else if (!gradientEnabled && backgroundMode != "legacy") {
+            Modifier
+        } else if (!gradientEnabled) {
             Modifier.background(ground.copy(alpha = strength * if (blurred) 0.28f else 1f))
         } else Modifier.drawWithCache {
             val fadeEnd = size.height + 24.dp.toPx()
@@ -131,7 +164,7 @@ fun ChatTopScrim(
 
 /** Draw the gradient behind the full-width bottom overlay. */
 fun Modifier.chatInputGradient(enabled: Boolean, color: Color, strength: Float): Modifier {
-    val opacity = strength.chatEffectFraction(1f)
+    val opacity = strength.chatEffectFraction(1f) * color.alpha
     if (!enabled || opacity == 0f) return this
     return drawWithCache {
         val brush = androidx.compose.ui.graphics.Brush.verticalGradient(

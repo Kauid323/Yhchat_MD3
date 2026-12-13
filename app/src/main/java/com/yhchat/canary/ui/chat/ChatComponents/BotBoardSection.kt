@@ -55,8 +55,7 @@ fun SingleBotBoardSection(
                     modifier = modifier
                         .fillMaxWidth()
                         .background(
-                            if (LocalChatWallpaper.current) Color.Transparent
-                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                            com.yhchat.canary.ui.chat.chatBoardBackground(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
                         )
                         .animateContentSize(
                             animationSpec = tween(

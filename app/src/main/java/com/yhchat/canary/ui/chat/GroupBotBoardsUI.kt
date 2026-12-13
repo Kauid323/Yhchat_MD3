@@ -69,7 +69,7 @@ fun BotBoardContent(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (LocalChatWallpaper.current) Color.Transparent else MaterialTheme.colorScheme.surface
+            containerColor = chatBoardBackground(MaterialTheme.colorScheme.surface)
         )
     ) {
         Column(
@@ -249,8 +249,7 @@ fun GroupBotBoardsSection(
         modifier = modifier
             .fillMaxWidth()
             .background(
-                if (LocalChatWallpaper.current) Color.Transparent
-                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                chatBoardBackground(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
             )
             .animateContentSize(
                 animationSpec = tween(

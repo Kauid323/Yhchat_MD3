@@ -22,6 +22,7 @@ import com.yhchat.canary.ui.share.ExternalShareManagerActivity
  */
 internal enum class SettingsPage(val label: String) {
     Layout("布局设置"),
+    ChatEffects("聊天背景与模糊"),
     Navigation("底部导航栏设置"),
     Html("HTML设置"),
     OnlineDevices("在线设备"),
@@ -83,6 +84,7 @@ private fun defaultSettingsHighlightSection(title: String, page: SettingsPage?):
         "显示机器人看板", "显示菜单按钮栏" -> "聊天界面 - 其他显示"
         else -> null
     }
+    SettingsPage.ChatEffects -> chatEffectSection(title)
     SettingsPage.Html -> when (title) {
         "启用JavaScript", "允许缩放", "加载图片" -> "基本设置"
         "缓存模式", "User Agent" -> "高级设置"
@@ -668,6 +670,9 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
     addAll(
         layoutPageEntries()
     )
+    addAll(
+        chatEffectEntries()
+    )
 
     // ==================== 二级页：HTML 设置 ====================
     addAll(
@@ -776,31 +781,7 @@ private fun layoutPageEntries(): List<SettingsEntry> {
         entry("成员标签", "成员标识", "标签", "level"),
         SettingsEntry("加号按钮", sectionOf, page, listOf("聊天", "输入框", "加号", "附件"),
             SettingsCategory.Appearance, "聊天界面 - 输入框按钮"),
-        entry("输入框背景模糊", "聊天", "输入区", "毛玻璃", "背景模糊", "blur"),
-        entry("输入框圆角条不透明度", "聊天", "按钮背景", "透明度", "输入框本体"),
-        entry("输入框内模糊", "聊天", "输入框本体", "圆角条", "按钮背景", "独立开关", "blur"),
-        entry("输入框内模糊程度", "聊天", "输入框内部", "模糊强度", "滑动条", "blur"),
-        entry("输入框渐变式模糊", "聊天", "均匀", "渐进式", "模糊类型", "blur"),
-        entry("输入框模糊程度", "聊天", "模糊强度", "滑动条", "blur"),
-        entry("顶栏背景渐变", "聊天", "背景", "渐变开关", "Material 3", "普通背景"),
-        entry("顶栏背景渐变强度", "聊天", "透明度", "渐变程度", "滑动条"),
-        entry("输入框背景渐变", "聊天", "输入区", "渐变开关", "透明背景"),
-        entry("输入框背景渐变强度", "聊天", "输入区", "透明度", "滑动条"),
-        entry("文字自适应壁纸", "聊天", "字体", "明暗", "文字颜色", "独立开关"),
-        entry("文字自适应强度", "聊天", "字体", "文字颜色", "滑动条"),
-        entry("壁纸文字衬底", "聊天", "文字背景", "昵称", "时间", "标签"),
-        entry("文字衬底不透明度", "聊天", "文字背景", "透明度", "滑动条"),
-        entry("圆角条渐进模糊映射", "输入框内模糊", "线性", "角度", "径向", "AGSL"),
-        entry("输入区渐进模糊映射", "聊天", "垂直", "水平", "径向", "AGSL", "RuntimeShader"),
-        entry("顶栏渐进模糊映射", "聊天", "垂直", "水平", "径向", "AGSL", "RuntimeShader"),
-        entry("壁纸渐进模糊映射", "聊天", "垂直", "水平", "径向", "AGSL", "RuntimeShader"),
-        entry("启用顶栏渐变式模糊", "聊天", "顶栏", "TopAppBar", "blur"),
-        entry("壁纸模糊", "聊天", "背景", "界面模糊设置", "普通模糊", "均匀模糊", "blur"),
-        entry("壁纸渐变式模糊", "聊天", "背景", "渐进", "普通模糊", "均匀模糊", "模糊类型", "blur"),
-        entry("反转壁纸模糊方向", "聊天", "向上", "向下", "反向", "blur"),
-        entry("壁纸莫奈取色", "聊天", "壁纸", "动态配色", "Monet", "取色", "palette"),
-        entry("壁纸模糊程度", "聊天", "背景", "模糊强度", "滑动条", "blur"),
-        entry("壁纸模糊范围", "聊天", "清晰区域", "拖动横条", "渐进式模糊", "blur"),
+        entry("聊天背景与模糊", "背景", "模糊", "渐变", "纯色", "M3"),
         entry("麦克风按钮", "输入框", "麦克风", "语音输入", "mic"),
         entry("指令按钮", "输入框", "指令", "command"),
         entry("表情按钮", "输入框", "表情", "emoji"),
@@ -808,6 +789,28 @@ private fun layoutPageEntries(): List<SettingsEntry> {
         entry("显示菜单按钮栏", "聊天其他", "菜单", "按钮栏")
     )
 }
+
+private fun chatEffectSection(title: String): String = when {
+    title.startsWith("顶栏") -> "顶栏"
+    title.startsWith("底部") || title.startsWith("输入区") -> "底部底板"
+    title.startsWith("输入框") || title.startsWith("圆角条") -> "输入框圆角条"
+    title.startsWith("机器人看板") || title.startsWith("群看板") -> "机器人看板"
+    title.startsWith("文字") || title.startsWith("壁纸文字") -> "壁纸上的文字"
+    title.startsWith("壁纸") || title.startsWith("反转壁纸") -> "聊天壁纸"
+    else -> "全局"
+}
+
+private fun chatEffectEntries(): List<SettingsEntry> = listOf(
+    "聊天背景与模糊", "启用聊天界面模糊", "仅有背景壁纸时模糊",
+    "顶栏背景", "顶栏模糊程度", "顶栏背景渐变", "顶栏背景渐变强度", "顶栏自定义渐变颜色", "顶栏渐变颜色", "顶栏渐进模糊映射",
+    "底部底板背景", "底部底板模糊程度", "底部背景渐变", "底部背景渐变强度", "底部自定义渐变颜色", "底部渐变颜色", "输入区渐进模糊映射",
+    "输入框圆角条背景", "输入框圆角条不透明度", "输入框内模糊", "输入框内模糊程度", "圆角条渐进模糊映射",
+    "机器人看板背景", "机器人看板模糊程度", "群看板渐进模糊映射",
+    "壁纸模糊", "壁纸模糊程度", "壁纸渐进模糊映射", "反转壁纸模糊方向", "壁纸模糊范围", "壁纸莫奈取色",
+    "文字自适应壁纸", "文字自适应强度", "壁纸文字衬底", "文字衬底不透明度"
+).map { title -> SettingsEntry(title, SettingsCategory.Appearance.title, SettingsPage.ChatEffects,
+    listOf("聊天", "背景", "模糊", "渐变", "纯色", "M3", "颜色", "blur", "毛玻璃"),
+    SettingsCategory.Appearance, if (title == "聊天背景与模糊") null else chatEffectSection(title)) }
 
 /** HTML 设置二级页的条目。 */
 private fun htmlPageEntries(): List<SettingsEntry> {
@@ -847,6 +850,7 @@ internal fun openSettingsPage(
 ) {
     val activityClass = when (page) {
         SettingsPage.Layout -> LayoutSettingsActivity::class.java
+        SettingsPage.ChatEffects -> ChatEffectsSettingsActivity::class.java
         SettingsPage.Html -> HtmlSettingsActivity::class.java
         SettingsPage.OnlineDevices -> OnlineDevicesActivity::class.java
         SettingsPage.AppInfo -> AppInfoActivity::class.java

@@ -2,12 +2,10 @@ package com.yhchat.canary.ui.settings
 
 import android.content.Context
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BlurOn
-import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.yhchat.canary.ui.chat.migrateChatBlurSettings
@@ -21,258 +19,203 @@ internal fun ChatBlurSettingsGroup(context: Context) {
         migrateChatBlurSettings(context)
         context.getSharedPreferences("layout_settings", Context.MODE_PRIVATE)
     }
-    val inputEnabled by rememberBooleanPreference("layout_settings", "input_background_blur_enabled", false)
-    val inputInnerEnabled by rememberBooleanPreference("layout_settings", "input_inner_blur_enabled", false)
-    val inputType by rememberStringPreference("layout_settings", "input_background_blur_type", "uniform")
-    val inputRadius by rememberFloatPreference("layout_settings", "input_background_blur_radius", 24f)
-    val pillOpacity by rememberFloatPreference("layout_settings", "input_pill_opacity", 0.8f)
-    val inputInnerRadius by rememberFloatPreference("layout_settings", "input_inner_blur_radius", 24f)
-    val wallpaperEnabled by rememberBooleanPreference("layout_settings", "chat_wallpaper_blur_enabled", false)
-    val wallpaperType by rememberStringPreference("layout_settings", "chat_wallpaper_blur_type", "progressive")
-    val wallpaperRadius by rememberFloatPreference("layout_settings", "chat_wallpaper_blur_radius", 24f)
-    val start by rememberFloatPreference("layout_settings", "chat_background_blur_start", 0.65f)
-    val reverse by rememberBooleanPreference("layout_settings", "chat_wallpaper_blur_reverse", false)
-    val topEnabled by rememberBooleanPreference("layout_settings", "chat_top_blur_enabled", false)
-    val topType by rememberStringPreference("layout_settings", "chat_top_blur_type", "progressive")
-    val topRadius by rememberFloatPreference("layout_settings", "chat_top_blur_radius", 24f)
-    val topReverse by rememberBooleanPreference("layout_settings", "chat_top_blur_reverse", false)
-    val groupBoardEnabled by rememberBooleanPreference("layout_settings", "group_board_blur_enabled", false)
-    val groupBoardType by rememberStringPreference("layout_settings", "group_board_blur_type", "progressive")
-    val groupBoardRadius by rememberFloatPreference("layout_settings", "group_board_blur_radius", 24f)
-    val groupBoardReverse by rememberBooleanPreference("layout_settings", "group_board_blur_reverse", false)
-    val chatBlurEnabled by rememberBooleanPreference("layout_settings", "chat_blur_enabled", true)
-    val blurOnlyWithWallpaper by rememberBooleanPreference("layout_settings", "blur_only_with_wallpaper", false)
-    val monet by rememberBooleanPreference("layout_settings", "chat_wallpaper_monet_enabled", false)
-    val topGradient by rememberBooleanPreference("layout_settings", "chat_top_gradient_enabled", true)
-    val topStrength by rememberFloatPreference("layout_settings", "chat_top_gradient_strength", 1f)
-    val inputGradient by rememberBooleanPreference("layout_settings", "input_background_gradient_enabled", true)
-    val inputStrength by rememberFloatPreference("layout_settings", "input_background_gradient_strength", 1f)
-    val textAdaptive by rememberBooleanPreference("layout_settings", "chat_wallpaper_text_adaptive", true)
-    val textStrength by rememberFloatPreference("layout_settings", "chat_wallpaper_text_strength", 1f)
-    val labelEnabled by rememberBooleanPreference("layout_settings", "chat_wallpaper_label_enabled", false)
-    val labelOpacity by rememberFloatPreference("layout_settings", "chat_wallpaper_label_opacity", 0.3f)
-    val wallpaperMap = com.yhchat.canary.ui.chat.rememberChatBlurMap("wallpaper")
-    var showRange by rememberSaveable { mutableStateOf(false) }
-
-    SettingsGroup(title = "聊天界面 - 背景渐变", items = listOf(
-        {
-            SettingsSwitchItem(Icons.Default.Palette, "顶栏背景渐变",
-                "与模糊独立；关闭后恢复普通 Material 3 背景", topGradient,
-                { prefs.edit().putBoolean("chat_top_gradient_enabled", it).apply() })
-        },
-        {
-            ChatEffectStrengthSetting("顶栏背景渐变强度", topStrength, topGradient) {
-                prefs.edit().putFloat("chat_top_gradient_strength", it).apply()
-            }
-        },
-        {
-            SettingsSwitchItem(Icons.Default.Palette, "输入框背景渐变",
-                "调节底部整块底板。关闭渐变和背景模糊后，底板完全透明。", inputGradient,
-                { prefs.edit().putBoolean("input_background_gradient_enabled", it).apply() })
-        },
-        {
-            ChatEffectStrengthSetting("输入框背景渐变强度", inputStrength, inputGradient) {
-                prefs.edit().putFloat("input_background_gradient_strength", it).apply()
+    val global by rememberBooleanPreference("layout_settings", "chat_blur_enabled", true)
+    val wallpaperOnly by rememberBooleanPreference("layout_settings", "blur_only_with_wallpaper", false)
+    EffectSection("全局", "这里的开关只控制模糊，不影响纯色、颜色渐变或各区域已保存的设置。") {
+        EffectSwitch("启用聊天界面模糊", global) { prefs.edit().putBoolean("chat_blur_enabled", it).apply() }
+        EffectSwitch("仅有背景壁纸时模糊", wallpaperOnly, enabled = global) {
+            prefs.edit().putBoolean("blur_only_with_wallpaper", it).apply()
+        }
+        if (!global) EffectHint("模糊已暂停。选择模糊背景的区域将使用主题底色。")
+    }
+    EffectSection("顶栏", "聊天标题、返回键所在的顶部区域。M3 纯色完全遮住后方内容，并跟随深浅主题。") {
+        RegionBackground("顶栏背景", "chat_top_background_mode", "chat_top_blur", "top", global)
+        GradientControls("顶栏", "chat_top", "chat_top_background_mode")
+    }
+    EffectSection("底部底板", "输入框、附件和表情面板下面的整块底板；不包含输入框自己的圆角背景。") {
+        RegionBackground("底部底板背景", "input_background_mode", "input_background_blur", "input", global)
+        GradientControls("底部", "input_background", "input_background_mode")
+    }
+    EffectSection("输入框圆角条", "文字输入框和两侧按钮共用的小圆角背景，独立于底部底板。") {
+        val mode by rememberStringPreference("layout_settings", "input_pill_background_mode", "legacy")
+        EffectChoices("输入框圆角条背景", mode, listOf("legacy" to "保持原设置", "solid" to "M3 纯色", "blur" to "普通模糊", "transparent" to "透明")) {
+            prefs.edit().putString("input_pill_background_mode", it).apply()
+        }
+        if (mode == "legacy") {
+            val blur by rememberBooleanPreference("layout_settings", "input_inner_blur_enabled", false)
+            EffectSwitch("输入框内模糊", blur, global) { prefs.edit().putBoolean("input_inner_blur_enabled", it).apply() }
+        }
+        if (mode == "legacy" || mode == "blur") {
+            PreferenceSlider("输入框圆角条不透明度", "input_pill_opacity", 0.8f)
+            PreferenceSlider("输入框内模糊程度", "input_inner_blur_radius", 24f, 60f, global)
+            if (mode == "legacy") AdvancedEffects { ChatBlurMapEditor("inner", "圆角条渐进模糊映射", global) }
+        }
+    }
+    EffectSection("机器人看板", "群聊与单机器人聊天中的看板。普通模糊保持整块看板的模糊程度一致。") {
+        RegionBackground("机器人看板背景", "group_board_background_mode", "group_board_blur", "group_board", global)
+    }
+    EffectSection("聊天壁纸", "这里只处理壁纸图片，不会模糊消息文字。普通模糊需要 Android 12+；壁纸渐进模糊需要 Android 13+。") {
+        val enabled by rememberBooleanPreference("layout_settings", "chat_wallpaper_blur_enabled", false)
+        val type by rememberStringPreference("layout_settings", "chat_wallpaper_blur_type", "progressive")
+        EffectChoices("壁纸模糊", if (!enabled) "off" else type,
+            listOf("off" to "关闭", "uniform" to "普通模糊", "progressive" to "渐进模糊")) {
+            prefs.edit().putBoolean("chat_wallpaper_blur_enabled", it != "off")
+                .putString("chat_wallpaper_blur_type", if (it == "off") type else it).apply()
+        }
+        if (enabled) {
+            PreferenceSlider("壁纸模糊程度", "chat_wallpaper_blur_radius", 24f, 60f, global)
+            if (type == "progressive") {
+                val reverse by rememberBooleanPreference("layout_settings", "chat_wallpaper_blur_reverse", false)
+                EffectSwitch("反转壁纸模糊方向", reverse, global) { prefs.edit().putBoolean("chat_wallpaper_blur_reverse", it).apply() }
+                AdvancedEffects {
+                    ChatBlurMapEditor("wallpaper", "壁纸渐进模糊映射", global)
+                    val map = com.yhchat.canary.ui.chat.rememberChatBlurMap("wallpaper")
+                    if (map.mode == "legacy") {
+                        val start by rememberFloatPreference("layout_settings", "chat_background_blur_start", 0.65f)
+                        val radius by rememberFloatPreference("layout_settings", "chat_wallpaper_blur_radius", 24f)
+                        var preview by rememberSaveable { mutableStateOf(false) }
+                        TextButton(onClick = { preview = true }, enabled = global,
+                            modifier = Modifier.settingsSearchHighlight("壁纸模糊范围")) { Text("预览并调整壁纸模糊范围") }
+                        if (preview) ChatBlurPreviewDialog(start, radius, reverse,
+                            onDismiss = { preview = false }, onSave = {
+                                prefs.edit().putFloat("chat_background_blur_start", it).apply()
+                                preview = false
+                            })
+                    }
+                }
             }
         }
-    ))
-    SettingsGroup(title = "聊天界面 - 壁纸文字", items = listOf(
-        {
-            SettingsSwitchItem(Icons.Default.Palette, "文字自适应壁纸",
-                "按壁纸色调和明暗调整昵称、时间等文字。0% 使用主题文字色，100% 使用壁纸适配色。", textAdaptive,
-                { prefs.edit().putBoolean("chat_wallpaper_text_adaptive", it).apply() })
-        },
-        {
-            ChatEffectStrengthSetting("文字自适应强度", textStrength, textAdaptive) {
-                prefs.edit().putFloat("chat_wallpaper_text_strength", it).apply()
-            }
-        },
-        {
-            SettingsSwitchItem(Icons.Default.Palette, "壁纸文字衬底",
-                "为昵称、时间等壁纸上的标签添加衬底，与文字自适应独立", labelEnabled,
-                { prefs.edit().putBoolean("chat_wallpaper_label_enabled", it).apply() })
-        },
-        {
-            ChatEffectStrengthSetting("文字衬底不透明度", labelOpacity, labelEnabled, fallback = 0.3f) {
-                prefs.edit().putFloat("chat_wallpaper_label_opacity", it).apply()
-            }
-        }
-    ))
-
-    SettingsGroup(title = "聊天界面 - 全局模糊", items = listOf(
-        {
-            SettingsSwitchItem(Icons.Default.BlurOn, "启用聊天界面模糊",
-                "总开关：关闭后，壁纸、输入区、顶栏和群看板的所有模糊效果都会关闭；各区域开关的保存状态不变。", chatBlurEnabled,
-                { prefs.edit().putBoolean("chat_blur_enabled", it).apply() })
-        },
-        {
-            SettingsSwitchItem(Icons.Default.BlurOn, "仅有背景壁纸时模糊",
-                "开启后，没有聊天背景壁纸时不启用输入区、顶栏和群看板模糊。", blurOnlyWithWallpaper,
-                { prefs.edit().putBoolean("blur_only_with_wallpaper", it).apply() },
-                enabled = chatBlurEnabled)
-        }
-    ))
-
-    SettingsGroup(title = "聊天界面 - 输入框模糊", items = listOf(
-        {
-            SettingsSwitchItem(Icons.Default.BlurOn, "输入框背景模糊",
-                "模糊底部整块底板后方的内容", inputEnabled,
-                { prefs.edit().putBoolean("input_background_blur_enabled", it).apply() })
-        },
-        {
-            SettingsSwitchItem(Icons.Default.BlurOn, "输入框内模糊",
-                "模糊输入框和两侧按钮共用的圆角条背景，文字和图标保持清晰",
-                inputInnerEnabled,
-                { prefs.edit().putBoolean("input_inner_blur_enabled", it).apply() })
-        },
-        {
-            ChatEffectStrengthSetting("输入框圆角条不透明度", pillOpacity, true, fallback = 0.8f) {
-                prefs.edit().putFloat("input_pill_opacity", it).apply()
-            }
-        },
-        {
-            BlurRadiusSetting("输入框内模糊程度", inputInnerRadius, inputInnerEnabled) {
-                prefs.edit().putFloat("input_inner_blur_radius", it).apply()
-            }
-        },
-        {
-            SettingsSwitchItem(Icons.Default.BlurOn, "输入框渐变式模糊",
-                if (inputType == "progressive") "按输入区的渐进映射调整模糊程度" else "输入区使用均匀模糊",
-                inputType == "progressive",
-                { prefs.edit().putString("input_background_blur_type", if (it) "progressive" else "uniform").apply() })
-        },
-        { ChatBlurMapEditor("inner", "圆角条渐进模糊映射", inputInnerEnabled) },
-        { ChatBlurMapEditor("input", "输入区渐进模糊映射", inputEnabled && inputType == "progressive") },
-        {
-            BlurRadiusSetting("输入框模糊程度", inputRadius, inputEnabled) {
-                prefs.edit().putFloat("input_background_blur_radius", it).apply()
-            }
-        }
-    ))
-    SettingsGroup(title = "聊天界面 - 顶栏模糊", items = listOf(
-        {
-            SettingsSwitchItem(Icons.Default.BlurOn, "顶栏背景模糊",
-                "模糊顶栏后方的聊天内容；可选择均匀模糊或自定义渐变模糊", topEnabled,
-                { prefs.edit().putBoolean("chat_top_blur_enabled", it).apply() })
-        },
-        {
-            SettingsSwitchItem(Icons.Default.BlurOn, "顶栏渐变式模糊",
-                "开启后使用顶栏自定义渐进映射；关闭时整个顶栏均匀模糊", topType == "progressive",
-                { prefs.edit().putString("chat_top_blur_type", if (it) "progressive" else "uniform").apply() },
-                enabled = topEnabled)
-        },
-        {
-            SettingsSwitchItem(Icons.Default.BlurOn, "反转顶栏渐变方向",
-                if (topReverse) "顶栏上方较清晰，向下逐渐模糊" else "顶栏上方较模糊，向下逐渐清晰",
-                topReverse,
-                { prefs.edit().putBoolean("chat_top_blur_reverse", it).apply() },
-                enabled = topEnabled && topType == "progressive")
-        },
-        { ChatBlurMapEditor("top", "顶栏渐进模糊映射", topEnabled && topType == "progressive") },
-        {
-            BlurRadiusSetting("顶栏模糊程度", topRadius, topEnabled) {
-                prefs.edit().putFloat("chat_top_blur_radius", it).apply()
-            }
-        }
-    ))
-    SettingsGroup(title = "聊天界面 - 群看板模糊", items = listOf(
-        {
-            SettingsSwitchItem(Icons.Default.BlurOn, "群看板背景模糊",
-                "模糊群看板后方的聊天内容，文字和控件保持清晰", groupBoardEnabled,
-                { prefs.edit().putBoolean("group_board_blur_enabled", it).apply() })
-        },
-        {
-            SettingsSwitchItem(Icons.Default.BlurOn, "群看板渐变式模糊",
-                "开启后使用群看板自定义渐进映射；关闭时整块看板均匀模糊",
-                groupBoardType == "progressive",
-                { prefs.edit().putString("group_board_blur_type", if (it) "progressive" else "uniform").apply() },
-                enabled = groupBoardEnabled)
-        },
-        {
-            SettingsSwitchItem(Icons.Default.BlurOn, "反转群看板渐变方向",
-                if (groupBoardReverse) "看板上方较清晰，向下逐渐模糊" else "看板上方较模糊，向下逐渐清晰",
-                groupBoardReverse,
-                { prefs.edit().putBoolean("group_board_blur_reverse", it).apply() },
-                enabled = groupBoardEnabled && groupBoardType == "progressive")
-        },
-        { ChatBlurMapEditor("group_board", "群看板渐进模糊映射", groupBoardEnabled && groupBoardType == "progressive") },
-        {
-            BlurRadiusSetting("群看板模糊程度", groupBoardRadius, groupBoardEnabled) {
-                prefs.edit().putFloat("group_board_blur_radius", it).apply()
-            }
-        }
-    ))
-    SettingsGroup(title = "聊天界面 - 壁纸效果", items = listOf(
-        {
-            SettingsSwitchItem(Icons.Default.BlurOn, "壁纸模糊",
-                "仅模糊壁纸：普通模式需 Android 12+，渐变模式需 Android 13+", wallpaperEnabled,
-                { prefs.edit().putBoolean("chat_wallpaper_blur_enabled", it).apply() })
-        },
-        {
-            SettingsSwitchItem(Icons.Default.BlurOn, "壁纸渐变式模糊",
-                if (wallpaperType == "progressive") "按壁纸的渐进映射调整模糊程度" else "普通模糊：整张壁纸均匀模糊",
-                wallpaperType == "progressive",
-                { prefs.edit().putString("chat_wallpaper_blur_type", if (it) "progressive" else "uniform").apply() })
-        },
-        {
-            SettingsSwitchItem(Icons.Default.BlurOn, "反转壁纸模糊方向",
-                if (wallpaperMap.mode != "legacy") "翻转映射的清晰区域和模糊区域"
-                else if (reverse) "分界线上方：向上越来越模糊" else "分界线下方：向下越来越模糊",
-                reverse, { prefs.edit().putBoolean("chat_wallpaper_blur_reverse", it).apply() },
-                enabled = wallpaperEnabled && wallpaperType == "progressive")
-        },
-        { ChatBlurMapEditor("wallpaper", "壁纸渐进模糊映射", wallpaperEnabled && wallpaperType == "progressive") },
-        {
-            TextButton(onClick = { showRange = true }, enabled = wallpaperEnabled && wallpaperType == "progressive" && wallpaperMap.mode == "legacy",
-                modifier = Modifier.fillMaxWidth().settingsSearchHighlight("壁纸模糊范围")) {
-                Text(if (wallpaperMap.mode == "legacy") "壁纸模糊范围 · 分界线 ${(start * 100).toInt()}%" else "模糊范围由壁纸渐进模糊映射控制")
-            }
-        },
-        {
-            BlurRadiusSetting("壁纸模糊程度", wallpaperRadius, wallpaperEnabled) {
-                prefs.edit().putFloat("chat_wallpaper_blur_radius", it).apply()
-            }
-        },
-        {
-            SettingsSwitchItem(Icons.Default.Palette, "壁纸莫奈取色",
-                "根据当前聊天壁纸生成聊天界面的动态配色", monet,
-                { prefs.edit().putBoolean("chat_wallpaper_monet_enabled", it).apply() })
-        }
-    ))
-    if (showRange) {
-        ChatBlurPreviewDialog(
-            initialStartFraction = start,
-            blurRadius = wallpaperRadius,
-            reverse = reverse,
-            onDismiss = { showRange = false },
-            onSave = { fraction ->
-                prefs.edit().putFloat("chat_background_blur_start", fraction).apply()
-                showRange = false
-            }
-        )
+        val monet by rememberBooleanPreference("layout_settings", "chat_wallpaper_monet_enabled", false)
+        EffectSwitch("壁纸莫奈取色", monet) { prefs.edit().putBoolean("chat_wallpaper_monet_enabled", it).apply() }
+        EffectHint("开启取色后，聊天界面的 M3 主题颜色随当前壁纸变化。")
+    }
+    EffectSection("壁纸上的文字", "调整直接显示在壁纸上的昵称、时间等标签，不影响气泡里的正文。") {
+        val adaptive by rememberBooleanPreference("layout_settings", "chat_wallpaper_text_adaptive", true)
+        val backing by rememberBooleanPreference("layout_settings", "chat_wallpaper_label_enabled", false)
+        EffectSwitch("文字自适应壁纸", adaptive) { prefs.edit().putBoolean("chat_wallpaper_text_adaptive", it).apply() }
+        if (adaptive) PreferenceSlider("文字自适应强度", "chat_wallpaper_text_strength", 1f)
+        EffectSwitch("壁纸文字衬底", backing) { prefs.edit().putBoolean("chat_wallpaper_label_enabled", it).apply() }
+        if (backing) PreferenceSlider("文字衬底不透明度", "chat_wallpaper_label_opacity", 0.3f)
     }
 }
 
 @Composable
-private fun ChatEffectStrengthSetting(
-    title: String,
-    value: Float,
-    enabled: Boolean,
-    fallback: Float = 1f,
-    onChange: (Float) -> Unit
-) {
-    val safeValue = if (value.isFinite()) value.coerceIn(0f, 1f) else fallback
-    Column(Modifier.fillMaxWidth().settingsSearchHighlight(title).padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Text("$title：${(safeValue * 100).toInt()}%", style = MaterialTheme.typography.bodyLarge)
-        Slider(value = safeValue, onValueChange = onChange, valueRange = 0f..1f, enabled = enabled)
+private fun RegionBackground(title: String, modeKey: String, blurPrefix: String, mapTarget: String, global: Boolean) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("layout_settings", Context.MODE_PRIVATE) }
+    val mode by rememberStringPreference("layout_settings", modeKey, "legacy")
+    val oldEnabled by rememberBooleanPreference("layout_settings", "${blurPrefix}_enabled", false)
+    val type by rememberStringPreference("layout_settings", "${blurPrefix}_type", if (mapTarget == "input") "uniform" else "progressive")
+    EffectChoices(title, mode, listOf("legacy" to "保持原设置", "solid" to "M3 纯色", "transparent" to "透明", "blur" to "普通模糊", "progressive" to "渐进模糊")) {
+        prefs.edit().putString(modeKey, it).apply()
+    }
+    if (mode == "legacy") {
+        EffectHint("保持升级前的外观。选择一种背景样式即可使用新的独立设置。")
+        EffectChoices("原有模糊", if (!oldEnabled) "off" else type, listOf("off" to "关闭", "uniform" to "普通", "progressive" to "渐进")) {
+            prefs.edit().putBoolean("${blurPrefix}_enabled", it != "off")
+                .putString("${blurPrefix}_type", if (it == "off") type else it).apply()
+        }
+    }
+    val blurred = mode == "blur" || mode == "progressive" || (mode == "legacy" && oldEnabled)
+    val progressive = mode == "progressive" || (mode == "legacy" && oldEnabled && type == "progressive")
+    if (blurred) PreferenceSlider("${title.removeSuffix("背景")}模糊程度", "${blurPrefix}_radius", 24f, 60f, global)
+    if (progressive) {
+        val reverseKey = "${blurPrefix}_reverse"
+        val reverse by rememberBooleanPreference("layout_settings", reverseKey, false)
+        EffectSwitch("反转模糊方向", reverse, global) { prefs.edit().putBoolean(reverseKey, it).apply() }
+        AdvancedEffects { ChatBlurMapEditor(mapTarget, when (mapTarget) {
+            "top" -> "顶栏渐进模糊映射"
+            "input" -> "输入区渐进模糊映射"
+            else -> "群看板渐进模糊映射"
+        }, global) }
     }
 }
 
 @Composable
-private fun BlurRadiusSetting(title: String, radius: Float, enabled: Boolean, onChange: (Float) -> Unit) {
-    val safeRadius = if (radius.isFinite()) radius.coerceIn(0f, 60f) else 24f
-    Column(Modifier.fillMaxWidth().settingsSearchHighlight(title).padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Text("$title：${(safeRadius / 60f * 100).toInt()}%", style = MaterialTheme.typography.bodyLarge)
-        Slider(value = safeRadius, onValueChange = onChange, valueRange = 0f..60f, enabled = enabled)
+private fun GradientControls(label: String, prefix: String, modeKey: String) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("layout_settings", Context.MODE_PRIVATE) }
+    val mode by rememberStringPreference("layout_settings", modeKey, "legacy")
+    if (mode == "solid") {
+        EffectHint("M3 纯色使用不透明的主题底色；切换其他背景样式后可设置颜色渐变。")
+        return
+    }
+    val enabled by rememberBooleanPreference("layout_settings", "${prefix}_gradient_enabled", true)
+    val custom by rememberBooleanPreference("layout_settings", "${prefix}_gradient_custom_color_enabled", false)
+    EffectSwitch("${label}背景渐变", enabled) { prefs.edit().putBoolean("${prefix}_gradient_enabled", it).apply() }
+    if (enabled) {
+        PreferenceSlider("${label}背景渐变强度", "${prefix}_gradient_strength", 1f)
+        EffectSwitch("${label}自定义渐变颜色", custom) { prefs.edit().putBoolean("${prefix}_gradient_custom_color_enabled", it).apply() }
+        if (custom) GradientColorSetting("${label}渐变颜色", "${prefix}_gradient_color")
+        else EffectHint("颜色自动跟随主题或壁纸明暗。开启自定义可选择任意颜色。")
+    }
+}
+
+@Composable
+internal fun EffectSection(title: String, description: String, content: @Composable ColumnScope.() -> Unit) {
+    CompositionLocalProvider(LocalSettingsHighlightSection provides title) {
+        Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                EffectHint(description)
+                content()
+            }
+        }
+    }
+}
+
+@Composable
+internal fun EffectHint(text: String) {
+    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+internal fun EffectSwitch(title: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().settingsSearchHighlight(title), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun EffectChoices(title: String, value: String, options: List<Pair<String, String>>, onChange: (String) -> Unit) {
+    Column(Modifier.fillMaxWidth().settingsSearchHighlight(title)) {
+        Text(title, style = MaterialTheme.typography.labelLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEach { (key, label) -> FilterChip(selected = value == key, onClick = { onChange(key) }, label = { Text(label) }) }
+        }
+    }
+}
+
+@Composable
+private fun PreferenceSlider(title: String, key: String, fallback: Float, max: Float = 1f, enabled: Boolean = true) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("layout_settings", Context.MODE_PRIVATE) }
+    val stored by rememberFloatPreference("layout_settings", key, fallback)
+    val value = if (stored.isFinite()) stored.coerceIn(0f, max) else fallback
+    var draft by remember(stored) { mutableStateOf(value) }
+    Column(Modifier.fillMaxWidth().settingsSearchHighlight(title)) {
+        Text("$title · ${(draft / max * 100).toInt()}%", style = MaterialTheme.typography.labelLarge)
+        Slider(value = draft, onValueChange = { draft = it }, onValueChangeFinished = {
+            prefs.edit().putFloat(key, draft).apply()
+        }, valueRange = 0f..max, enabled = enabled)
+    }
+}
+
+@Composable
+private fun AdvancedEffects(content: @Composable ColumnScope.() -> Unit) {
+    val target = LocalSettingsHighlightTarget.current
+    val section = LocalSettingsHighlightSection.current
+    val reveal = target != null && (target.section == null || target.section == section)
+    var expanded by rememberSaveable(reveal) { mutableStateOf(reveal) }
+    TextButton(onClick = { expanded = !expanded }, contentPadding = PaddingValues(horizontal = 0.dp)) {
+        Text(if (expanded) "收起高级设置" else "高级：自定义模糊分布")
+    }
+    if (expanded) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        EffectHint("映射决定哪些位置清晰、哪些位置模糊。默认即可使用；需要特殊方向或形状时再调整。")
+        content()
     }
 }

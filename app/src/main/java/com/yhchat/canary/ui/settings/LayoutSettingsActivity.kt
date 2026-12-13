@@ -1155,7 +1155,14 @@ private fun ChatLayoutSettingsGroup(context: Context) {
         )
     )
 
-    ChatBlurSettingsGroup(context)
+    SettingsGroup(title = "聊天背景与模糊", items = listOf({
+        SettingsItemCell(
+            icon = Icons.Default.Palette,
+            title = "聊天背景与模糊",
+            subtitle = "分区域设置纯色、渐变颜色和模糊效果",
+            onClick = { ChatEffectsSettingsActivity.start(context) }
+        )
+    }))
 
     SettingsGroup(
         title = "聊天界面 - 其他显示",
