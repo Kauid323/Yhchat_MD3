@@ -1087,7 +1087,9 @@ internal fun HtmlImageNode(
         Text(node.attrs["alt"].orEmpty().ifBlank { "图片格式无效或过大" })
         return
     }
-    val baseRequest = com.yhchat.canary.ui.components.ImageUtils.createImageRequest(context, src)
+    val factory = context.applicationContext as? HtmlImageRequestFactory
+    val baseRequest = factory?.createHtmlImageRequest(context, src)
+        ?: coil.request.ImageRequest.Builder(context).data(src).build()
     val model = baseRequest.newBuilder(context)
         .apply {
             // ImageUtils replaces data when data saver is active. Only decode a

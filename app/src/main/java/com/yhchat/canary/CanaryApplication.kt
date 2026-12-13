@@ -18,7 +18,10 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 @HiltAndroidApp
-class CanaryApplication : Application() {
+class CanaryApplication : Application(), com.yhchat.canary.ui.components.htmltext.HtmlImageRequestFactory {
+
+    override fun createHtmlImageRequest(context: Context, url: String) =
+        com.yhchat.canary.ui.components.ImageUtils.createImageRequest(context, url)
 
     @javax.inject.Inject
     lateinit var pluginWebSocketService: com.yhchat.canary.data.websocket.WebSocketService

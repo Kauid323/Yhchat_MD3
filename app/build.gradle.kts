@@ -147,6 +147,8 @@ dependencies {
     implementation(project(":data"))
     implementation(project(":service"))
     implementation(project(":markdown"))
+    implementation(project(":htmltext"))
+    implementation(project(":javascript"))
     coreLibraryDesugaring(libs.desugar.jdk.libs)
     add("playerImplementation", project(":player"))
     add("liveImplementation", project(":live"))
@@ -194,20 +196,11 @@ dependencies {
         exclude(group = "xmlpull", module = "xmlpull")
     }
     
-    // HTML 渲染仍使用公式组件；Markdown 专用依赖由 :markdown 管理。
-    implementation(libs.latex.renderer)
-
     // .tgs渲染
     implementation(libs.lottie.compose)
 
-    implementation(libs.ksoup.html)
-    implementation(libs.jsoup) // HTML5 tree construction for the native HTML renderer
-    // Pinned pure-Java fork with class/async support; always run the Android interpreter.
-    implementation(project(":rhino-android"))
-    
-    // HTML 文本渲染支持
-    implementation("androidx.compose.ui:ui-text-google-fonts")
-    
+    implementation(libs.jsoup) // Native test page loader and static-text fallback
+
     // Protobuf - 只使用Lite版本避免冲突
     implementation("com.google.protobuf:protobuf-javalite:${libs.versions.protobuf.get()}")
     implementation("com.google.protobuf:protobuf-kotlin-lite:${libs.versions.protobuf.get()}")

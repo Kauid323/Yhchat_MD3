@@ -477,7 +477,7 @@ private fun resolveDetailsOpenDeclaration(tag: String, rules: List<CssRule>): St
  * 单条 HTML 消息交给高级渲染器处理的最大长度。超过后降级为纯文本，
  * 避免解析/渲染体量过大的 HTML 导致内存溢出（OOM）或栈溢出。
  */
-internal const val MAX_HTML_INPUT_LENGTH = 60_000
+const val MAX_HTML_INPUT_LENGTH = 60_000
 
 /** 高级渲染器允许渲染的最大节点数。 */
 internal const val MAX_HTML_NODE_COUNT = 1_500
@@ -494,7 +494,7 @@ private val htmlBlankLineRegex = Regex("\\n{2,}")
 /**
  * 在索引 [maxChars] 处截断字符串，但不会把一个代理对（surrogate pair）从中间切开。
  */
-internal fun truncateAtSafeBoundary(text: String, maxChars: Int): String {
+fun truncateAtSafeBoundary(text: String, maxChars: Int): String {
     if (maxChars <= 0) return ""
     if (text.length <= maxChars) return text
     var end = maxChars
@@ -503,7 +503,7 @@ internal fun truncateAtSafeBoundary(text: String, maxChars: Int): String {
 }
 
 /** Bounded, iterative text fallback, independent of the render-tree depth/node limits. */
-internal fun htmlToPlainText(html: String, maxRawChars: Int = MAX_HTML_INPUT_LENGTH): String {
+fun htmlToPlainText(html: String, maxRawChars: Int = MAX_HTML_INPUT_LENGTH): String {
     if (html.isEmpty() || maxRawChars <= 0) return ""
     val raw = truncateAtSafeBoundary(html, maxRawChars.coerceAtMost(MAX_HTML_INPUT_LENGTH))
     val document = Parser.htmlParser().parseInput(raw, "")

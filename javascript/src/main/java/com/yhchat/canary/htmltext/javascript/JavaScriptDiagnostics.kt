@@ -33,11 +33,14 @@ internal data class JavaScriptSource(
     }
 }
 
+fun describeJavaScriptFailure(label: String, failure: Throwable): String =
+    describeJavaScriptFailure(label, failure, emptyMap())
+
 /** JS location/source comes first; the native cause chain remains available below it. */
 internal fun describeJavaScriptFailure(
     label: String,
     failure: Throwable,
-    sources: Map<String, JavaScriptSource> = emptyMap()
+    sources: Map<String, JavaScriptSource>
 ): String = buildString {
     appendLine(label)
     var cause: Throwable? = failure

@@ -1,5 +1,15 @@
 # Native HTML compatibility update
 
+## Gradle modules
+
+- `:htmltext` owns HTML parsing, CSS, layout and Compose rendering. It uses the
+  rendered-text search state from `:markdown`. An application can implement
+  `HtmlImageRequestFactory` to customize Coil requests using the rendering context.
+- `:javascript` uses the parser and URL resolution from `:htmltext` and owns the
+  DOM bridge, script sessions, fetch and diagnostics. It depends on `:rhino-android`.
+- `:app` selects the renderer, supplies the image policy and manages the test page
+  lifecycle. Rendering ordinary HTML does not initialize a JavaScript session.
+
 ## Native renderer test route and JavaScript interpreter
 
 Settings → HTML renderer test has separate HTTP(S) URL and pasted-HTML inputs and opens

@@ -14,7 +14,7 @@ import org.jsoup.parser.Parser
  * content. Do not reconstruct a second tree from tokenizer open/close callbacks:
  * those callbacks cannot represent reparented or reconstructed elements.
  */
-internal data class ParsedHtmlDocument(
+data class ParsedHtmlDocument(
     val document: Document,
     // Document order, excluding the inert contents of HTML template elements.
     val activeElements: List<Element>,
@@ -49,7 +49,7 @@ data class HtmlParseLimits(
     }
 }
 
-internal fun parseNativeHtmlDocument(
+fun parseNativeHtmlDocument(
     html: String,
     limits: HtmlParseLimits = HtmlParseLimits.Message,
     baseUrl: String? = null,
@@ -91,7 +91,7 @@ internal fun parseNativeHtmlDocument(
 }
 
 /** HTTP(S) URL resolution, including protocol-relative, Unicode and query-only references. */
-internal fun resolveHtmlHttpUrl(reference: String, base: String?): String? {
+fun resolveHtmlHttpUrl(reference: String, base: String?): String? {
     val raw = reference.trim()
     val url = raw.toHttpUrlOrNull() ?: base?.toHttpUrlOrNull()?.resolve(raw) ?: return null
     if (url.username.isNotEmpty() || url.password.isNotEmpty()) return null
