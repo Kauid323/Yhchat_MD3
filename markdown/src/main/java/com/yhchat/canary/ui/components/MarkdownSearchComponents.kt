@@ -73,6 +73,7 @@ private fun MarkdownSearchLeaf(
         sourceContent = source,
         style = style,
         modifier = modifier.then(if (isHeading) Modifier.semantics { heading() } else Modifier).then(binding.modifier),
+        extendedSpans = com.mikepenz.markdown.compose.LocalMarkdownExtendedSpans.current.extendedSpans?.invoke(),
         onTextLayout = { result, _ -> binding.onTextLayout(result) }
     )
 }

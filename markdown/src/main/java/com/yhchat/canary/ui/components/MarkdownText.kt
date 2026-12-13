@@ -81,7 +81,15 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.TextLayoutResult
+import com.mikepenz.markdown.compose.extendedspans.ExtendedSpanPainter
+import com.mikepenz.markdown.compose.extendedspans.ExtendedSpans
+import com.mikepenz.markdown.compose.extendedspans.RoundedCornerSpanPainter
+import com.mikepenz.markdown.model.markdownExtendedSpans
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.hrm.latex.renderer.Latex
@@ -681,6 +689,30 @@ private fun MarkdownTextRun(
     }
 }
 
+// The library's rounded painter normally replaces every span background, including
+// search results and spoilers. Only the inline code style uses a monospace background.
+private class InlineCodePainter : ExtendedSpanPainter() {
+    private val rounded = RoundedCornerSpanPainter(
+        cornerRadius = 6.sp,
+        padding = RoundedCornerSpanPainter.TextPaddingValues(horizontal = 0.sp, vertical = 0.sp),
+        topMargin = 1.sp,
+        bottomMargin = 1.sp
+    )
+
+    override fun decorate(
+        span: SpanStyle, start: Int, end: Int, text: AnnotatedString, builder: AnnotatedString.Builder
+    ): SpanStyle = if (span.fontFamily == FontFamily.Monospace && span.background != Color.Unspecified) {
+        rounded.decorate(span, start, end, text, builder)
+    } else span
+
+    override fun decorate(
+        linkAnnotation: LinkAnnotation, start: Int, end: Int, text: AnnotatedString, builder: AnnotatedString.Builder
+    ): LinkAnnotation = linkAnnotation
+
+    override fun drawInstructionsFor(layoutResult: TextLayoutResult, color: Color?) =
+        rounded.drawInstructionsFor(layoutResult, color)
+}
+
 @Composable
 private fun MikepenzMarkdownText(
     markdown: String,
@@ -707,7 +739,15 @@ private fun MikepenzMarkdownText(
             mode = LineHeightStyle.Mode.PerLine
         )
     )
-    val colors = com.mikepenz.markdown.m3.markdownColor(text = baseColor)
+    val colors = com.mikepenz.markdown.m3.markdownColor(
+        text = baseColor,
+        inlineCodeBackground = baseColor.copy(alpha = 0.11f)
+    )
+    val extendedSpans = if ('`' in markdown) {
+        markdownExtendedSpans { remember { ExtendedSpans(InlineCodePainter()) } }
+    } else {
+        markdownExtendedSpans()
+    }
     val typography = com.mikepenz.markdown.m3.markdownTypography(
         h1 = MaterialTheme.typography.headlineMedium.copy(
             color = baseColor,
@@ -766,7 +806,6 @@ private fun MikepenzMarkdownText(
         textLink = TextLinkStyles(
             style = SpanStyle(
                 color = LocalMarkdownLinkColor.current.takeUnless { it == Color.Unspecified } ?: MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.Medium,
                 textDecoration = TextDecoration.Underline
             )
         ),
@@ -779,7 +818,7 @@ private fun MikepenzMarkdownText(
     val defaultAnnotationSettings = annotatorSettings(
         annotator = defaultAnnotator,
         linkTextSpanStyle = typography.textLink,
-        codeSpanStyle = typography.inlineCode.toSpanStyle(),
+        codeSpanStyle = typography.inlineCode.toSpanStyle().copy(background = colors.inlineCodeBackground),
         referenceLinkHandler = referenceLinkHandler,
         uriHandler = uriHandler,
         highlightSpanStyle = SpanStyle(background = MaterialTheme.colorScheme.tertiaryContainer)
@@ -808,7 +847,8 @@ private fun MikepenzMarkdownText(
                         stylizeMarkdownText(rendered, highlightColor, revealSpoilers)
                     } else rendered)
                     addStyle(SpanStyle(
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 1.06.em,
                         fontSynthesis = androidx.compose.ui.text.font.FontSynthesis.All
                     ), start, length)
                 } else if (headingAttributes.any { it.first < child.endOffset && it.last >= child.startOffset }) {
@@ -908,6 +948,7 @@ private fun MikepenzMarkdownText(
                 colors = colors,
                 typography = typography,
                 components = components,
+                extendedSpans = extendedSpans,
                 annotator = annotator
             )
         } else {
@@ -926,6 +967,7 @@ private fun MikepenzMarkdownText(
                 colors = colors,
                 typography = typography,
                 components = components,
+                extendedSpans = extendedSpans,
                 annotator = annotator
             )
         }
