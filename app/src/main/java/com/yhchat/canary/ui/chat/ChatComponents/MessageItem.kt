@@ -64,6 +64,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -96,6 +101,24 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+
+// Unequal radii turn the clip into a path. At y >= 8192 px Skia can drop
+// Compose's 0.01 px hit-test rectangle during path intersection. A uniform
+// round rect keeps the geometric hit test even after images resize the bubble.
+internal class MessageBubbleShape(isMyMessage: Boolean) : Shape {
+    private val regular = RoundedCornerShape(
+        topStart = if (isMyMessage) 16.dp else 4.dp,
+        topEnd = if (isMyMessage) 4.dp else 16.dp,
+        bottomStart = 16.dp,
+        bottomEnd = 16.dp
+    )
+    private val tall = RoundedCornerShape(16.dp)
+
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val shape = if (size.height >= 8192f) tall else regular
+        return shape.createOutline(size, layoutDirection, density)
+    }
+}
 
 /** Hit-test visible regions only on down; dragging is owned by the stationary message root. */
 private class MessageSwipeHitTargets {
@@ -542,14 +565,7 @@ fun MessageItem(
                 )
             }
 
-            val bubbleShape = remember(isMyMessage) {
-                RoundedCornerShape(
-                    topStart = if (isMyMessage) 16.dp else 4.dp,
-                    topEnd = if (isMyMessage) 4.dp else 16.dp,
-                    bottomStart = 16.dp,
-                    bottomEnd = 16.dp
-                )
-            }
+            val bubbleShape = remember(isMyMessage) { MessageBubbleShape(isMyMessage) }
             val bubbleColor = com.yhchat.canary.ui.chat.chatBubbleBackground(isMyMessage)
             val bubbleContentColor = com.yhchat.canary.ui.chat.chatBubbleContentColor(isMyMessage)
 
