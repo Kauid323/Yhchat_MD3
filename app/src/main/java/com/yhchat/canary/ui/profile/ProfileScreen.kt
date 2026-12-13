@@ -95,14 +95,12 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
-import com.yhchat.canary.data.api.ApiClient
 import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.model.BetaInfo
 import com.yhchat.canary.data.model.SaveUserDataRequest
 import com.yhchat.canary.data.model.UserProfile
 import com.yhchat.canary.data.repository.NavigationRepository
 import com.yhchat.canary.data.repository.TokenRepository
-import com.yhchat.canary.data.repository.UserRepository
 import com.yhchat.canary.ui.base.SystemBarUtils
 import com.yhchat.canary.ui.coin.CoinDetailActivity
 import com.yhchat.canary.ui.coin.CoinRecordActivity
@@ -129,20 +127,18 @@ import java.util.Locale
 @Composable
 fun ProfileScreen(
     modifier: Modifier = Modifier,
-    userRepository: UserRepository? = null,
+    viewModel: ProfileViewModel = androidx.lifecycle.viewmodel.compose.viewModel(),
     tokenRepository: TokenRepository? = null,
     navigationRepository: NavigationRepository? = null,
     navigationState: ScrollAwareNavigationState? = null
 ) {
     val context = LocalContext.current
-    val viewModel = remember {
-        val repo = userRepository ?: UserRepository(ApiClient.apiService, null, context)
-        if (tokenRepository != null) {
-            repo.setTokenRepository(tokenRepository)
-        }
-        ProfileViewModel(repo)
-    }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    LaunchedEffect(uiState.error) {
+        if (uiState.userProfile != null && viewModel.providerAccount != null) {
+            uiState.error?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
+        }
+    }
     val changeInviteCodeState by viewModel.changeInviteCodeState.collectAsStateWithLifecycle()
     val changeNicknameState by viewModel.changeNicknameState.collectAsStateWithLifecycle()
     val changeAvatarState by viewModel.changeAvatarState.collectAsStateWithLifecycle()
@@ -169,8 +165,8 @@ fun ProfileScreen(
     }
     
     // 仅在首次加载时拉取用户资料（切换Tab不重复加载）
-    LaunchedEffect(Unit) {
-        if (uiState.userProfile == null && !uiState.isLoading) {
+    LaunchedEffect(viewModel) {
+        if ((viewModel.providerAccount != null || uiState.userProfile == null) && !uiState.isLoading) {
             viewModel.loadUserProfile()
         }
     }
@@ -643,6 +639,7 @@ private fun UserProfileContent(
             }
         }
         
+        val providerAccount = viewModel.providerAccount
         val detailItems = mutableListOf<@Composable () -> Unit>()
 
         if (showPersonalInfo) {
@@ -650,13 +647,24 @@ private fun UserProfileContent(
                 ProfileSettingsInfoRow(
                     icon = Icons.Default.Person,
                     title = "个人信息",
-                    subtitle = "完善资料，体现自己个性",
+                    subtitle = if (providerAccount == null) "完善资料，体现自己个性"
+                        else userDataState.userData?.introduction.orEmpty().ifBlank { "暂无个性签名" },
                     trailingContent = {
                         TextButton(onClick = onShowUserDataDialog) {
                             Text("编辑")
                         }
                     }
                 )
+            }
+        }
+
+        if (providerAccount != null) {
+            detailItems += {
+                ProfileSettingsInfoRow(icon = Icons.Default.AccountCircle, title = "我的朋友圈",
+                    onClick = {
+                        com.yhchat.canary.ui.user.UserDetailActivity.startProvider(context, providerAccount,
+                            providerAccount.substringAfter(':').toLong())
+                    })
             }
         }
 
@@ -682,7 +690,7 @@ private fun UserProfileContent(
         }
 
         // 邮箱
-        if (showEmail) {
+        if (providerAccount == null && showEmail) {
             detailItems += {
                 val hasEmail = !userProfile.email.isNullOrEmpty()
                 ProfileSettingsInfoRow(
@@ -788,6 +796,7 @@ private fun UserProfileContent(
 
         if (showUserDataDialog) {
             UserDataEditBottomSheet(
+                bioOnly = providerAccount != null,
                 userDataState = userDataState,
                 saveUserDataState = saveUserDataState,
                 onDismiss = { onDismissUserDataDialog() },
@@ -975,6 +984,7 @@ private fun CoinMenuItem(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun UserDataEditBottomSheet(
+    bioOnly: Boolean,
     userDataState: UserDataState,
     saveUserDataState: SaveUserDataState,
     onDismiss: () -> Unit,
@@ -1084,146 +1094,149 @@ private fun UserDataEditBottomSheet(
             OutlinedTextField(
                 value = introduction,
                 onValueChange = { introduction = it },
-                label = { Text("个人简介") },
+                label = { Text(if (bioOnly) "个性签名" else "个人简介") },
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !saveUserDataState.isLoading
             )
 
-            Text(
-                text = "性别",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            if (!bioOnly) {
+                Text(
+                    text = "性别",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(
-                        selected = gender == "1",
-                        onClick = { if (!saveUserDataState.isLoading) gender = "1" },
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(
+                            selected = gender == "1",
+                            onClick = { if (!saveUserDataState.isLoading) gender = "1" },
+                            enabled = !saveUserDataState.isLoading
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("男")
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(
+                            selected = gender == "2",
+                            onClick = { if (!saveUserDataState.isLoading) gender = "2" },
+                            enabled = !saveUserDataState.isLoading
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("女")
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(
+                            selected = gender == "3",
+                            onClick = { if (!saveUserDataState.isLoading) gender = "3" },
+                            enabled = !saveUserDataState.isLoading
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("其他")
+                    }
+                }
+
+                Text(
+                    text = "生日（年 / 月 / 日）",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                val nowCal = remember { Calendar.getInstance() }
+                val currentYear = nowCal.get(Calendar.YEAR)
+                val yearOptions = remember(currentYear) { (1900..currentYear).toList().reversed() }
+                val monthOptions = remember { (1..12).toList() }
+
+                val maxDayInMonth = remember(selectedYear, selectedMonth) {
+                    val year = selectedYear ?: 2000
+                    val month = selectedMonth ?: 1
+                    Calendar.getInstance().apply {
+                        set(Calendar.YEAR, year)
+                        set(Calendar.MONTH, month - 1)
+                    }.getActualMaximum(Calendar.DAY_OF_MONTH)
+                }
+                val dayOptions = remember(maxDayInMonth) { (1..maxDayInMonth).toList() }
+
+                LaunchedEffect(maxDayInMonth) {
+                    val cur = selectedDay
+                    if (cur != null && cur > maxDayInMonth) {
+                        selectedDay = maxDayInMonth
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    ProfileDropdownSelector(
+                        items = yearOptions.map { it.toString() },
+                        selectedIndex = yearOptions.indexOf(selectedYear),
+                        onSelectedIndexChange = { index ->
+                            selectedYear = yearOptions.getOrNull(index)
+                        },
+                        modifier = Modifier.weight(1f),
+                        label = "年",
                         enabled = !saveUserDataState.isLoading
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("男")
-                }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(
-                        selected = gender == "2",
-                        onClick = { if (!saveUserDataState.isLoading) gender = "2" },
+                    ProfileDropdownSelector(
+                        items = monthOptions.map { it.toString() },
+                        selectedIndex = monthOptions.indexOf(selectedMonth),
+                        onSelectedIndexChange = { index ->
+                            selectedMonth = monthOptions.getOrNull(index)
+                        },
+                        modifier = Modifier.weight(1f),
+                        label = "月",
                         enabled = !saveUserDataState.isLoading
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("女")
-                }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(
-                        selected = gender == "3",
-                        onClick = { if (!saveUserDataState.isLoading) gender = "3" },
+                    ProfileDropdownSelector(
+                        items = dayOptions.map { it.toString() },
+                        selectedIndex = dayOptions.indexOf(selectedDay),
+                        onSelectedIndexChange = { index ->
+                            selectedDay = dayOptions.getOrNull(index)
+                        },
+                        modifier = Modifier.weight(1f),
+                        label = "日",
                         enabled = !saveUserDataState.isLoading
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("其他")
                 }
-            }
 
-            Text(
-                text = "生日（年 / 月 / 日）",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-
-            val nowCal = remember { Calendar.getInstance() }
-            val currentYear = nowCal.get(Calendar.YEAR)
-            val yearOptions = remember(currentYear) { (1900..currentYear).toList().reversed() }
-            val monthOptions = remember { (1..12).toList() }
-
-            val maxDayInMonth = remember(selectedYear, selectedMonth) {
-                val year = selectedYear ?: 2000
-                val month = selectedMonth ?: 1
-                Calendar.getInstance().apply {
-                    set(Calendar.YEAR, year)
-                    set(Calendar.MONTH, month - 1)
-                }.getActualMaximum(Calendar.DAY_OF_MONTH)
-            }
-            val dayOptions = remember(maxDayInMonth) { (1..maxDayInMonth).toList() }
-
-            LaunchedEffect(maxDayInMonth) {
-                val cur = selectedDay
-                if (cur != null && cur > maxDayInMonth) {
-                    selectedDay = maxDayInMonth
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                ProfileDropdownSelector(
-                    items = yearOptions.map { it.toString() },
-                    selectedIndex = yearOptions.indexOf(selectedYear),
-                    onSelectedIndexChange = { index ->
-                        selectedYear = yearOptions.getOrNull(index)
-                    },
-                    modifier = Modifier.weight(1f),
-                    label = "年",
+                OutlinedTextField(
+                    value = province,
+                    onValueChange = { province = it },
+                    label = { Text("省") },
+                    modifier = Modifier.fillMaxWidth(),
                     enabled = !saveUserDataState.isLoading
                 )
 
-                ProfileDropdownSelector(
-                    items = monthOptions.map { it.toString() },
-                    selectedIndex = monthOptions.indexOf(selectedMonth),
-                    onSelectedIndexChange = { index ->
-                        selectedMonth = monthOptions.getOrNull(index)
-                    },
-                    modifier = Modifier.weight(1f),
-                    label = "月",
+                OutlinedTextField(
+                    value = city,
+                    onValueChange = { city = it },
+                    label = { Text("市") },
+                    modifier = Modifier.fillMaxWidth(),
                     enabled = !saveUserDataState.isLoading
                 )
 
-                ProfileDropdownSelector(
-                    items = dayOptions.map { it.toString() },
-                    selectedIndex = dayOptions.indexOf(selectedDay),
-                    onSelectedIndexChange = { index ->
-                        selectedDay = dayOptions.getOrNull(index)
-                    },
-                    modifier = Modifier.weight(1f),
-                    label = "日",
+                OutlinedTextField(
+                    value = district,
+                    onValueChange = { district = it },
+                    label = { Text("区") },
+                    modifier = Modifier.fillMaxWidth(),
                     enabled = !saveUserDataState.isLoading
                 )
+
+                OutlinedTextField(
+                    value = locationCode,
+                    onValueChange = { locationCode = it },
+                    label = { Text("地区编码") },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !saveUserDataState.isLoading
+                )
+
             }
-
-            OutlinedTextField(
-                value = province,
-                onValueChange = { province = it },
-                label = { Text("省") },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !saveUserDataState.isLoading
-            )
-
-            OutlinedTextField(
-                value = city,
-                onValueChange = { city = it },
-                label = { Text("市") },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !saveUserDataState.isLoading
-            )
-
-            OutlinedTextField(
-                value = district,
-                onValueChange = { district = it },
-                label = { Text("区") },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !saveUserDataState.isLoading
-            )
-
-            OutlinedTextField(
-                value = locationCode,
-                onValueChange = { locationCode = it },
-                label = { Text("地区编码") },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !saveUserDataState.isLoading
-            )
 
             Spacer(modifier = Modifier.height(4.dp))
 

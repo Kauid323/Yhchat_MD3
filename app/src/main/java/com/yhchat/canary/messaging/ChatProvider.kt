@@ -4,6 +4,9 @@ import com.yhchat.canary.data.model.ChatMessage
 import com.yhchat.canary.data.model.Conversation
 import com.yhchat.canary.ui.contacts.Contact
 import kotlinx.coroutines.flow.StateFlow
+import android.net.Uri
+import com.yhchat.oldchat.api.Moment
+import com.yhchat.oldchat.api.SocialProfile
 
 enum class AttachmentKind { IMAGE, VIDEO, VOICE, FILE }
 
@@ -19,11 +22,20 @@ internal fun ChatMessage.attachmentPreview(): String = when (contentType) {
 /** A secondary service owns its credentials and exposes only display models to the app. */
 interface ChatProvider {
     val account: StateFlow<String?>
+    fun updates(target: String): kotlinx.coroutines.flow.Flow<Unit>
     fun owns(id: String): Boolean
     suspend fun restore()
     suspend fun login(identifier: String, password: String)
     suspend fun logout()
+    suspend fun profile(user: String, target: Long): SocialProfile
+    suspend fun editProfile(user: String, name: String?, bio: String?, avatar: Uri?)
+    suspend fun moments(user: String, target: Long?, before: Long?, friendsOnly: Boolean): List<Moment>
+    suspend fun post(user: String, body: String, photos: List<Uri>, visibility: Int)
+    suspend fun like(user: String, moment: Moment): Moment
+    suspend fun comment(user: String, id: Long, body: String, replyTo: Long?)
+    suspend fun removeMoment(user: String, moment: Moment)
     suspend fun conversations(user: String): List<Conversation>
+    suspend fun createGroup(user: String, name: String, isPublic: Boolean): String?
     suspend fun contacts(user: String): List<Contact>
     suspend fun resolveChat(user: String, contact: Contact): String
     suspend fun history(chat: String, type: Int, before: String?): List<ChatMessage>

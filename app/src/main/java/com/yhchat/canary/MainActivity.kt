@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.yhchat.canary.data.di.RepositoryFactory
@@ -207,6 +208,12 @@ class MainActivity : BaseActivity() {
         
         // 保持ConversationScreen的ViewModel状态，避免重新创建
         val conversationViewModel: ConversationViewModel = viewModel(key = secondaryAccount ?: "yunhu")
+        LaunchedEffect(conversationViewModel, secondaryAccount) {
+            val account = secondaryAccount ?: return@LaunchedEffect
+            this@MainActivity.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+                conversationViewModel.observeProvider(account)
+            }
+        }
         val searchViewModel: SearchViewModel = viewModel()
 
         // 左右滑动切换主页面已废除：固定禁用 pager 的手势滑动
@@ -215,9 +222,17 @@ class MainActivity : BaseActivity() {
         val navigationRepository = remember { RepositoryFactory.getNavigationRepository(this@MainActivity) }
         val accountRepository = remember { RepositoryFactory.getAccountRepository(this@MainActivity) }
         val navigationConfig by navigationRepository.navigationConfig.collectAsStateWithLifecycle()
-        val visibleNavItems = navigationConfig.items.filter {
-            if (secondaryAccount != null) it.id == "conversation" || it.id == "contacts" else it.isVisible
-        }.sortedBy { it.order }
+        val visibleNavItems = if (secondaryAccount == null) {
+            navigationConfig.items.filter { it.isVisible }.sortedBy { it.order }
+        } else {
+            com.yhchat.canary.data.model.NavigationConfig.getDefault().items.mapNotNull {
+                when (it.id) {
+                    "conversation", "contacts", "profile" -> it
+                    "discover" -> it.copy(name = "朋友圈", title = "朋友圈")
+                    else -> null
+                }
+            }
+        }
 
         // 申请/邀请红点：WS 收到 invite_apply 推送时点亮，点击通讯录导航图标后清除
         val inviteApplyUnread by webSocketService.inviteApplyUnread.collectAsStateWithLifecycle()
@@ -761,13 +776,15 @@ class MainActivity : BaseActivity() {
                                             )
                                         }
                                         "discover" -> {
-                                            DiscoverScreen(
+                                            if (secondaryAccount != null) {
+                                                com.yhchat.canary.ui.social.SocialScreen(userId, null)
+                                            } else DiscoverScreen(
                                                 navigationState = navigationState
                                             )
                                         }
                                         "profile" -> {
                                             ProfileScreen(
-                                                userRepository = userRepository,
+                                                viewModel = viewModel(key = "profile:$userId"),
                                                 tokenRepository = tokenRepository,
                                                 navigationRepository = navigationRepository,
                                                 navigationState = navigationState
@@ -878,13 +895,15 @@ class MainActivity : BaseActivity() {
                                                 )
                                             }
                                             "discover" -> {
-                                                DiscoverScreen(
+                                                if (secondaryAccount != null) {
+                                                    com.yhchat.canary.ui.social.SocialScreen(userId, null)
+                                                } else DiscoverScreen(
                                                     navigationState = navigationState
                                                 )
                                             }
                                             "profile" -> {
                                                 ProfileScreen(
-                                                    userRepository = userRepository,
+                                                    viewModel = viewModel(key = "profile:$userId"),
                                                     tokenRepository = tokenRepository,
                                                     navigationRepository = navigationRepository,
                                                     navigationState = navigationState

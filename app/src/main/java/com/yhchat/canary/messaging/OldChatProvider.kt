@@ -2,6 +2,8 @@ package com.yhchat.canary.messaging
 
 import android.content.Context
 import android.os.Build
+import android.net.Uri
+import com.yhchat.oldchat.api.Moment
 import com.yhchat.canary.data.model.ChatMessage
 import com.yhchat.canary.data.model.Conversation
 import com.yhchat.canary.data.model.MessageContent
@@ -22,8 +24,14 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import com.yhchat.oldchat.wire.OldChatSocket
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -45,12 +53,76 @@ internal class OldChatProvider(
     private val active = MutableStateFlow<String?>(null)
     override val account = active.asStateFlow()
     private val lock = Mutex()
-    @Volatile private var session: Session? = null
+    private val sessions = MutableStateFlow<Session?>(null)
+    private val session get() = sessions.value
+    private val socket = OldChatSocket()
+    private val connected = MutableStateFlow<Session?>(null)
+    private class Update(val owner: Session, val chat: Long?)
+
+    // One connection for the foreground list and any open chat, including split screen.
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val changes = sessions.flatMapLatest { current ->
+        if (current == null) emptyFlow<Update>() else flow<Update> {
+            var backoff = 1_000L
+            try {
+                while (currentCoroutineContext().isActive && session === current) {
+                    try {
+                        socket.events(current.token).catch { error ->
+                            if (error is RpcException && error.code == "UNAUTHORIZED") expire(current)
+                            else if (error !is Exception || error is CancellationException) throw error
+                        }.collect { chat ->
+                            connected.value = current
+                            backoff = 1_000L
+                            emit(Update(current, chat))
+                        }
+                    } finally {
+                        connected.compareAndSet(current, null)
+                    }
+                    delay(backoff)
+                    backoff = (backoff * 2).coerceAtMost(30_000L)
+                }
+            } finally {
+                connected.compareAndSet(current, null)
+            }
+        }
+    }.shareIn(CoroutineScope(SupervisorJob() + Dispatchers.IO), SharingStarted.WhileSubscribed(1_500L))
+
+    override fun updates(target: String): Flow<Unit> = channelFlow {
+        val current = session ?: return@channelFlow
+        val isList = target == current.key
+        if (!isList && !target.startsWith("${current.key}:")) return@channelFlow
+        val listener = launch {
+            changes.collect { event ->
+                if (event.owner === current && (isList || event.chat == null || target == "${current.key}:${event.chat}")) {
+                    send(Unit)
+                }
+            }
+        }
+        send(Unit)
+        val interval = if (isList) 15_000L else 4_000L
+        var elapsed = 0L
+        while (isActive && current === session) {
+            delay(interval)
+            elapsed += interval
+            if (connected.value !== current || elapsed >= 60_000L) {
+                send(Unit)
+                elapsed = 0L
+            }
+        }
+        listener.cancel()
+    }.conflate()
+
+    private suspend fun expire(current: Session) = lock.withLock {
+        if (session === current) {
+            store.clear()
+            publish(null)
+        }
+    }
     private val Session.key get() = "oldchat:$userId"
     override fun owns(id: String) = id.startsWith("oldchat:")
 
     private fun publish(value: Session?) {
-        session = value
+        sessions.value = value
         active.value = value?.key
     }
 
@@ -89,33 +161,73 @@ internal class OldChatProvider(
             check(lock.withLock { current === session }) { "旧聊账号已切换" }
             result
         } catch (error: RpcException) {
-            if (error.code == "UNAUTHORIZED") lock.withLock {
-                if (session === current) {
-                    store.clear()
-                    publish(null)
-                }
-            }
+            if (error.code == "UNAUTHORIZED") expire(current)
             throw error
         }
     }
 
+    override suspend fun profile(user: String, target: Long) = request(user) { api.social.profile(it, target) }
+
+    private suspend fun withPhotos(user: String, photos: List<Uri>, avatar: Boolean,
+                                   send: (Session, List<Long>) -> Unit) {
+        val job = currentCoroutineContext()
+        request(user) { account ->
+            fun checkActive() {
+                job.ensureActive()
+                check(session === account) { "旧聊账号已切换" }
+            }
+            val ids = mutableListOf<Long>()
+            for (uri in photos) {
+                withUploadFile(context, uri, AttachmentKind.IMAGE, ::checkActive) { file, image ->
+                    require(!avatar || file.length() <= 5L * 1024 * 1024) { "头像不能超过 5 MB" }
+                    ids += api.uploadPhoto(account, file, image, ::checkActive)
+                }
+            }
+            checkActive()
+            send(account, ids)
+        }
+    }
+
+    override suspend fun editProfile(user: String, name: String?, bio: String?, avatar: Uri?) =
+        withPhotos(user, listOfNotNull(avatar), true) { account, ids -> api.social.edit(account, name, bio, ids.firstOrNull()) }
+
+    override suspend fun moments(user: String, target: Long?, before: Long?, friendsOnly: Boolean) =
+        request(user) { api.social.moments(it, target, before, friendsOnly) }
+
+    override suspend fun post(user: String, body: String, photos: List<Uri>, visibility: Int) =
+        withPhotos(user, photos, false) { account, ids -> api.social.post(account, body, ids, visibility) }
+
+    override suspend fun like(user: String, moment: Moment) = request(user) { api.social.like(it, moment) }
+    override suspend fun comment(user: String, id: Long, body: String, replyTo: Long?) =
+        request(user) { api.social.comment(it, id, body, replyTo) }
+    override suspend fun removeMoment(user: String, moment: Moment) = request(user) { api.social.remove(it, moment) }
+
     override suspend fun conversations(user: String) = request(user) { account ->
-        api.dialogs(account).map { dialog ->
+        val dialogs = api.dialogs(account)
+        val avatars = api.avatars(account, dialogs.map { it.avatar })
+        dialogs.map { dialog ->
             Conversation(chatId = "$user:${dialog.id}", chatType = if (dialog.group) 2 else 1,
                 name = dialog.title, chatContent = dialog.preview, timestampMs = dialog.activityMs,
                 timestamp = dialog.activityMs / 1000, unreadMessage = dialog.unread,
-                at = if (dialog.mentioned) 1 else 0, avatarUrl = dialog.avatar.httpAvatar(),
+                at = if (dialog.mentioned) 1 else 0, avatarUrl = avatars[dialog.avatar].orEmpty(),
                 doNotDisturb = if (dialog.muted) 1 else 0)
         }
     }
 
+    override suspend fun createGroup(user: String, name: String, isPublic: Boolean) = request(user) { account ->
+        api.createGroup(account, name, isPublic)?.let { "$user:$it" }
+    }
+
     override suspend fun contacts(user: String) = request(user) { account ->
-        val friends = api.friends(account).map {
+        val people = api.friends(account)
+        val groups = api.dialogs(account).filter { it.group }
+        val avatars = api.avatars(account, people.map { it.avatar } + groups.map { it.avatar })
+        val friends = people.map {
             val target = if (it.chatId > 0) "$user:${it.chatId}" else "$user:peer:${it.id}"
-            Contact(target, it.name, it.avatar.httpAvatar())
+            Contact(target, it.name, avatars[it.avatar].orEmpty(), providerPeer = it.id)
         }
-        friends + api.dialogs(account).filter { it.group }.map {
-            Contact("$user:${it.id}", it.title, it.avatar.httpAvatar(), chatType = 2)
+        friends + groups.map {
+            Contact("$user:${it.id}", it.title, avatars[it.avatar].orEmpty(), chatType = 2)
         }
     }
 
@@ -126,7 +238,12 @@ internal class OldChatProvider(
         }
     }
 
-    private fun Message.toChatMessage(chat: String, chatType: Int, account: Session): ChatMessage {
+    private fun List<Message>.toChatMessages(chat: String, type: Int, account: Session): List<ChatMessage> {
+        val avatars = api.avatars(account, map { it.avatar })
+        return map { it.toChatMessage(chat, type, account, avatars[it.avatar].orEmpty()) }
+    }
+
+    private fun Message.toChatMessage(chat: String, chatType: Int, account: Session, avatarUrl: String): ChatMessage {
         val preview = quote?.let { if (it.name.isBlank()) it.text else "${it.name}：${it.text}" }
         val attachment = media
         val url = attachment?.url
@@ -146,7 +263,7 @@ internal class OldChatProvider(
             else -> type
         }
         return ChatMessage(msgId = "$chat:$seq", chatId = chat, chatType = chatType, msgSeq = seq,
-            sender = MessageSender("oldchat:$senderId", 1, name, avatar.httpAvatar()),
+            sender = MessageSender("oldchat:$senderId", 1, name, avatarUrl),
             direction = if (senderId == account.userId) "right" else "left", sendTime = createdMs,
             msgDeleteTime = if (deleted) 0L else null, quoteMsgId = quote?.seq?.let { "$chat:$it" },
             contentType = displayType, content = content)
@@ -161,18 +278,18 @@ internal class OldChatProvider(
     override suspend fun history(chat: String, type: Int, before: String?) = request(chat) { account ->
         val anchor = before?.sequenceIn(chat) ?: 0L
         api.history(account, chat.numericId(), anchor).filter { anchor == 0L || it.seq < anchor }
-            .map { it.toChatMessage(chat, type, account) }
+            .toChatMessages(chat, type, account)
     }
 
     override suspend fun refreshAttachments(chat: String, type: Int, sequences: List<Long>) = request(chat) { account ->
-        api.refreshMedia(account, chat.numericId(), sequences).map { it.toChatMessage(chat, type, account) }
+        api.refreshMedia(account, chat.numericId(), sequences).toChatMessages(chat, type, account)
     }
 
     override suspend fun findMessage(chat: String, type: Int, messageId: String) = request(chat) { account ->
         val seq = messageId.sequenceIn(chat)
         require(seq < Long.MAX_VALUE)
-        api.history(account, chat.numericId(), seq + 1).firstOrNull { it.seq == seq }
-            ?.toChatMessage(chat, type, account)
+        api.history(account, chat.numericId(), seq + 1).filter { it.seq == seq }
+            .toChatMessages(chat, type, account).firstOrNull()
     }
 
     override suspend fun send(chat: String, text: String, quote: ChatMessage?, mentions: List<String>) = request(chat) { account ->
@@ -232,5 +349,4 @@ internal class OldChatProvider(
     override suspend fun markRead(chat: String, sequence: Long) = request(chat) { api.read(it, chat.numericId(), sequence) }
 
     private fun String.numericId() = substringAfterLast(':').toLong()
-    private fun String.httpAvatar() = takeIf { startsWith("https://") || startsWith("http://") }.orEmpty()
 }

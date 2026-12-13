@@ -41,6 +41,9 @@ class OldChatTransport : Rpc {
         error("unreachable")
     }
 
+    // Keep WebSocket counters and session expiry independent from serialized RPC calls.
+    internal fun socketSession() = NoiseSession.connect(::post)
+
     private fun post(frame: ByteArray): ByteArray {
         val request = Request.Builder().url(ENDPOINT)
             .post(frame.toRequestBody("application/octet-stream".toMediaType())).build()

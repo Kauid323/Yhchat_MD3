@@ -85,7 +85,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.computedStateOf
 import androidx.compose.runtime.getValue
@@ -111,7 +111,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
-import androidx.lifecycle.ViewModelProvider
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.yhchat.canary.data.model.MedalInfo
@@ -133,21 +132,23 @@ import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 /**
  * 用户详情Activity
  */
+@dagger.hilt.android.AndroidEntryPoint
 class UserDetailActivity : BaseActivity() {
-    private val viewModel: UserDetailViewModel by viewModels {
-        object : ViewModelProvider.Factory {
-            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
-                @Suppress("UNCHECKED_CAST")
-                return UserDetailViewModel(this@UserDetailActivity) as T
-            }
-        }
-    }
-    
+    private val viewModel: UserDetailViewModel by viewModels()
+
     companion object {
         private const val EXTRA_USER_ID = "user_id"
         private const val EXTRA_USER_NAME = "user_name"
         private const val EXTRA_GROUP_ID = "group_id"
         
+        fun startProvider(context: Context, account: String, target: Long) {
+            if (target <= 0) return
+            context.startActivity(Intent(context, UserDetailActivity::class.java).apply {
+                putExtra("providerAccount", account)
+                putExtra("providerPeer", target)
+            })
+        }
+
         fun start(context: Context, userId: String, userName: String = "", groupId: String? = null) {
             val intent = Intent(context, UserDetailActivity::class.java).apply {
                 putExtra(EXTRA_USER_ID, userId)
@@ -167,7 +168,11 @@ class UserDetailActivity : BaseActivity() {
         
         setContent {
             YhchatCanaryTheme {
-                UserDetailScreen(
+                val account = intent.getStringExtra("providerAccount")
+                if (account != null) {
+                    com.yhchat.canary.ui.social.SocialScreen(account, intent.getLongExtra("providerPeer", 0L),
+                        onBack = { finish() })
+                } else UserDetailScreen(
                     userId = userId,
                     userName = userName,
                     groupId = groupId,
@@ -314,7 +319,7 @@ fun UserDetailScreen(
     val context = LocalContext.current
     val view = LocalView.current
     val activity = context as? Activity
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val showCollapsedTitle by remember { computedStateOf { listState.firstVisibleItemIndex > 0 } }
 
@@ -1299,7 +1304,7 @@ private fun EmptyTabHint(text: String) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun UserHeroCard(
+internal fun UserHeroCard(
     avatarUrl: String,
     name: String,
     idText: String,
@@ -1309,7 +1314,8 @@ private fun UserHeroCard(
     primaryButtonText: String,
     onPrimaryAction: () -> Unit,
     onInfoClick: () -> Unit,
-    onAvatarClick: (String) -> Unit
+    onAvatarClick: (String) -> Unit,
+    showPrimary: Boolean = true
 ) {
     val context = LocalContext.current
     Column(
@@ -1412,7 +1418,7 @@ private fun UserHeroCard(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Button(
+            if (showPrimary) Button(
                 onClick = onPrimaryAction,
                 modifier = Modifier.heightIn(min = 56.dp),
                 shape = RoundedCornerShape(20.dp),

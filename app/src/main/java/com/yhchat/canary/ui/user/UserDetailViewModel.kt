@@ -1,9 +1,7 @@
 package com.yhchat.canary.ui.user
 
-import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.model.BoardsByCreateItem
 import com.yhchat.canary.data.model.GroupMemberInfo
 import com.yhchat.canary.data.model.RemarkExtraEntry
@@ -74,17 +72,17 @@ sealed class RemarkEditorMode {
     data class Other(val isNew: Boolean) : RemarkEditorMode()
 }
 
-class UserDetailViewModel(context: Context) : ViewModel() {
-    private val appContext = context.applicationContext
-    private val tokenRepository: TokenRepository = RepositoryFactory.getTokenRepository(appContext)
-    private val userRepository: UserRepository = RepositoryFactory.getUserRepository(appContext).also {
-        it.setTokenRepository(tokenRepository)
-    }
-    private val communityRepository: CommunityRepository = RepositoryFactory.getCommunityRepository(appContext)
-    private val friendRepository: FriendRepository = RepositoryFactory.getFriendRepository(appContext)
-    private val groupRepository: GroupRepository = RepositoryFactory.getGroupRepository(appContext)
-    private val stickerCatalogRepository =
-        com.yhchat.canary.data.repository.StickerCatalogRepository()
+@dagger.hilt.android.lifecycle.HiltViewModel
+class UserDetailViewModel @javax.inject.Inject constructor(
+    private val tokenRepository: TokenRepository,
+    private val userRepository: UserRepository,
+    private val communityRepository: CommunityRepository,
+    private val friendRepository: FriendRepository,
+    private val groupRepository: GroupRepository,
+    private val cacheRepository: CacheRepository,
+    private val stickerCatalogRepository: com.yhchat.canary.data.repository.StickerCatalogRepository
+) : ViewModel() {
+    init { groupRepository.setTokenRepository(tokenRepository) }
 
     private val _uiState = MutableStateFlow(UserDetailUiState())
     val uiState: StateFlow<UserDetailUiState> = _uiState.asStateFlow()
@@ -262,7 +260,7 @@ class UserDetailViewModel(context: Context) : ViewModel() {
                 val localToken = tokenRepository.getTokenSync() ?: ""
                 _uiState.update { it.copy(token = localToken) }
 
-                val cachedConversation = CacheRepository(appContext)
+                val cachedConversation = cacheRepository
                     .getCachedConversationsSync()
                     .firstOrNull { it.chatId == userId && it.chatType == 1 }
                 _uiState.update { it.copy(isNoNotify = cachedConversation?.doNotDisturb == 1) }
@@ -404,7 +402,7 @@ class UserDetailViewModel(context: Context) : ViewModel() {
                 noNotify = if (checked) 1 else 0
             ).fold(
                 onSuccess = {
-                    CacheRepository(appContext).updateConversationDoNotDisturb(
+                    cacheRepository.updateConversationDoNotDisturb(
                         chatId = userId,
                         doNotDisturb = if (checked) 1 else 0
                     )

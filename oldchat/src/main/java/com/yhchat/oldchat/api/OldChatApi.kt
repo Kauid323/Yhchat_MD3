@@ -68,15 +68,24 @@ data class Message(
     }
 }
 
-private fun JSONObject.text(key: String) = if (isNull(key)) "" else optString(key)
-private fun JSONObject.name() = text("nickname").ifBlank { text("username") }
-private fun JSONObject.rows(key: String): List<JSONObject> {
+internal fun JSONObject.text(key: String) = if (isNull(key)) "" else optString(key)
+internal fun JSONObject.name() = text("nickname").ifBlank { text("display_name") }.ifBlank { text("username") }
+internal fun JSONObject.avatarRef() = text("avatar_url").ifBlank { text("avatar") }.ifBlank {
+    optLong("avatar_media_id").takeIf { it > 0 }?.let { "ocmedia://pub/$it/orig" }.orEmpty()
+}
+internal fun JSONObject.rows(key: String): List<JSONObject> {
     val array = optJSONArray(key) ?: return emptyList()
     return (0 until array.length()).mapNotNull { array.optJSONObject(it) }
 }
 
 class OldChatApi(private val rpc: Rpc) {
     private val random = SecureRandom()
+    val social = SocialApi(rpc)
+
+    fun uploadPhoto(session: Session, file: java.io.File, image: Upload, checkActive: () -> Unit): Long {
+        require(image.kind == MediaKind.IMAGE)
+        return rpc.uploadMedia(session, file, image) { checkActive() }
+    }
 
     fun login(identifier: String, password: String, model: String, os: String): Session {
         val result = rpc.call("auth.login", JSONObject().put("username", identifier.trim())
@@ -89,13 +98,24 @@ class OldChatApi(private val rpc: Rpc) {
         return Session(token, id, user.name().ifBlank { identifier.trim() })
     }
 
+    fun avatars(session: Session, values: List<String>) = session.links.avatars(rpc, session, values)
+
+    fun createGroup(session: Session, name: String, isPublic: Boolean): Long? {
+        require(name.isNotBlank()) { "请输入群聊名称" }
+        val params = JSONObject().put("title", name.trim()).put("member_ids", JSONArray())
+        if (isPublic) params.put("discoverable", true)
+        val result = rpc.call("chats.createGroup", params, session.token)
+        // Some servers only acknowledge creation. Never retry or guess by non-unique title.
+        return (result.optJSONObject("chat") ?: result).optLong("chat_id").takeIf { it > 0 }
+    }
+
     fun dialogs(session: Session): List<Dialog> = rpc.call("dialogs.get",
         JSONObject().put("since_ms", 0).put("limit", 200), session.token
     ).rows("dialogs").mapNotNull { row ->
         val id = row.optLong("chat_id").takeIf { it > 0 } ?: return@mapNotNull null
         val preview = row.text("last_preview")
         Dialog(id, row.text("title").ifBlank { id.toString() }, row.optInt("type") == 2,
-            row.text("avatar_url"), preview.quoteBody()?.text("text") ?: preview, row.optLong("activity_ms"),
+            row.avatarRef(), preview.quoteBody()?.text("text") ?: preview, row.optLong("activity_ms"),
             row.optInt("unread").coerceIn(0, 9999), row.optInt("mentions") > 0,
             row.optBoolean("pinned"), row.optBoolean("muted"), row.optInt("member_count"),
             row.optBoolean("folded"), row.optLong("top_seq"))
@@ -106,7 +126,7 @@ class OldChatApi(private val rpc: Rpc) {
             val user = row.optJSONObject("user") ?: row
             val id = user.optLong("user_id", user.optLong("uid")).takeIf { it > 0 } ?: return@mapNotNull null
             val name = row.text("remark").ifBlank { user.name() }.ifBlank { id.toString() }
-            Friend(id, name, user.text("avatar_url"), row.optLong("chat_id"))
+            Friend(id, name, user.avatarRef(), row.optLong("chat_id"))
         }.distinctBy { it.id }
 
     fun openDirect(session: Session, friend: Friend): Dialog {
@@ -126,14 +146,14 @@ class OldChatApi(private val rpc: Rpc) {
             val seq = item.optLong("seq")
             if (seq <= 0 || item.optLong("chat_id", chatId) != chatId) return@mapNotNull null
             val sender = item.optLong("sender_id")
-            val user = users[sender]
+            val user = users[sender] ?: row.optJSONObject("sender") ?: item.optJSONObject("sender")
             val name = user?.name().orEmpty().ifBlank { if (sender == session.userId) session.name else sender.toString() }
             val time = item.optLong("created_at")
             val deleted = item.optBoolean("deleted")
             val type = item.optInt("type", 1)
             val raw = if (deleted) "" else item.text("body")
             val envelope = if (type == 1) raw.quoteBody() else null
-            Message(seq, sender, name, user?.text("avatar_url").orEmpty(),
+            Message(seq, sender, name, user?.avatarRef().orEmpty(),
                 if (time in 1..9999999999L) time * 1000 else time, type,
                 envelope?.text("text") ?: raw, deleted, envelope?.optJSONObject("quote")?.parseQuote(chatId),
                 if (deleted) null else item.parseMedia(type, raw))

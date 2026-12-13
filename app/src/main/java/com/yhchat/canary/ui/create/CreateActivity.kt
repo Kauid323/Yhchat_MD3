@@ -43,7 +43,8 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +61,7 @@ import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 /**
  * 创建群聊/机器人 Activity
  */
+@dagger.hilt.android.AndroidEntryPoint
 class CreateActivity : BaseActivity() {
     private val viewModel: CreateViewModel by viewModels()
     
@@ -86,6 +88,7 @@ class CreateActivity : BaseActivity() {
             YhchatCanaryTheme {
                 CreateScreen(
                     initialTab = initialTab,
+                    providerAccount = intent.getStringExtra("providerAccount"),
                     viewModel = viewModel,
                     onBackClick = { finish() }
                 )
@@ -97,16 +100,14 @@ class CreateActivity : BaseActivity() {
 @Composable
 fun CreateScreen(
     initialTab: Int = CreateActivity.TAB_GROUP,
+    providerAccount: String? = null,
     viewModel: CreateViewModel,
     onBackClick: () -> Unit
 ) {
     val context = LocalContext.current
     
-    LaunchedEffect(Unit) {
-        viewModel.init(context)
-    }
     
-    var selectedTab by remember { mutableStateOf(initialTab) }
+    var selectedTab by remember(providerAccount) { mutableStateOf(if (providerAccount == null) initialTab else CreateActivity.TAB_GROUP) }
     val tabs = listOf("创建群聊", "创建机器人")
     
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
@@ -116,7 +117,7 @@ fun CreateScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = "创建",
+                        text = if (providerAccount == null) "创建" else "创建旧聊群聊",
                         fontWeight = FontWeight.SemiBold
                     )
                 },
@@ -139,7 +140,7 @@ fun CreateScreen(
                 .padding(padding)
         ) {
             // 选项卡
-            Row(
+            if (providerAccount == null) Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(16.dp)
@@ -159,6 +160,7 @@ fun CreateScreen(
                 CreateActivity.TAB_GROUP -> {
                     CreateGroupContent(
                         viewModel = viewModel,
+                        providerAccount = providerAccount,
                         onSuccess = { groupId ->
                             Toast.makeText(context, "群聊创建成功！", Toast.LENGTH_SHORT).show()
                             onBackClick()
@@ -182,12 +184,28 @@ fun CreateScreen(
 @Composable
 fun CreateGroupContent(
     viewModel: CreateViewModel,
+    providerAccount: String? = null,
     onSuccess: (String) -> Unit
 ) {
     val context = LocalContext.current
-    val uiState by viewModel.groupUiState.collectAsState()
+    val uiState by viewModel.groupUiState.collectAsStateWithLifecycle()
     
-    var name by remember { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf("") }
+    var discoverable by rememberSaveable { mutableStateOf(false) }
+    if (providerAccount != null) {
+        LaunchedEffect(uiState.createdName) {
+            val title = uiState.createdName ?: return@LaunchedEffect
+            uiState.createdId?.let { id ->
+                context.startActivity(Intent(context, com.yhchat.canary.ui.chat.ChatActivity::class.java).apply {
+                    putExtra("chatId", id)
+                    putExtra("chatType", 2)
+                    putExtra("chatName", title)
+                    putExtra("userId", providerAccount)
+                })
+            }
+            onSuccess(uiState.createdId.orEmpty())
+        }
+    }
     var introduction by remember { mutableStateOf("") }
     var avatarUrl by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("") }
@@ -210,41 +228,43 @@ fun CreateGroupContent(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // 群聊头像
-        Surface(
-            modifier = Modifier
-                .size(100.dp)
-                .align(Alignment.CenterHorizontally),
-            shape = MaterialTheme.shapes.large,
-            onClick = { imagePickerLauncher.launch("image/*") }
-        ) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
+        if (providerAccount == null) {
+            // 群聊头像
+            Surface(
+                modifier = Modifier
+                    .size(100.dp)
+                    .align(Alignment.CenterHorizontally),
+                shape = MaterialTheme.shapes.large,
+                onClick = { imagePickerLauncher.launch("image/*") }
             ) {
-                if (avatarUrl.isNotEmpty()) {
-                    AsyncImage(
-                        model = avatarUrl,
-                        contentDescription = "群聊头像",
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = "添加头像",
-                        modifier = Modifier.size(48.dp)
-                    )
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (avatarUrl.isNotEmpty()) {
+                        AsyncImage(
+                            model = avatarUrl,
+                            contentDescription = "群聊头像",
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "添加头像",
+                            modifier = Modifier.size(48.dp)
+                        )
+                    }
                 }
             }
+
+            Text(
+                text = "点击上方添加群聊头像",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+            )
         }
-        
-        Text(
-            text = "点击上方添加群聊头像",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.align(Alignment.CenterHorizontally)
-        )
-        
+
         // 群聊名称
         OutlinedTextField(
             value = name,
@@ -254,34 +274,42 @@ fun CreateGroupContent(
             singleLine = true
         )
         
-        // 群聊简介
-        OutlinedTextField(
-            value = introduction,
-            onValueChange = { introduction = it },
-            label = { Text("群聊简介") },
-            modifier = Modifier.fillMaxWidth(),
-            minLines = 3,
-            maxLines = 5
-        )
-        
-        // 分类名称
-        OutlinedTextField(
-            value = category,
-            onValueChange = { category = it },
-            label = { Text("分类名称") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true
-        )
-        
-        // 分类ID
-        OutlinedTextField(
-            value = if (categoryId == 0) "" else categoryId.toString(),
-            onValueChange = { categoryId = it.toIntOrNull() ?: 0 },
-            label = { Text("分类ID") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true
-        )
-        
+        if (providerAccount != null) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("允许公开搜索此群")
+                Switch(checked = discoverable, onCheckedChange = { discoverable = it }, enabled = !uiState.isLoading)
+            }
+        } else {
+            // 群聊简介
+            OutlinedTextField(
+                value = introduction,
+                onValueChange = { introduction = it },
+                label = { Text("群聊简介") },
+                modifier = Modifier.fillMaxWidth(),
+                minLines = 3,
+                maxLines = 5
+            )
+
+            // 分类名称
+            OutlinedTextField(
+                value = category,
+                onValueChange = { category = it },
+                label = { Text("分类名称") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+
+            // 分类ID
+            OutlinedTextField(
+                value = if (categoryId == 0) "" else categoryId.toString(),
+                onValueChange = { categoryId = it.toIntOrNull() ?: 0 },
+                label = { Text("分类ID") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+        }
+
         Spacer(modifier = Modifier.height(16.dp))
         
         // 创建按钮
@@ -289,6 +317,10 @@ fun CreateGroupContent(
             onClick = {
                 if (name.isBlank()) {
                     Toast.makeText(context, "请输入群聊名称", Toast.LENGTH_SHORT).show()
+                    return@Button
+                }
+                if (providerAccount != null) {
+                    viewModel.createProviderGroup(providerAccount, name, discoverable)
                     return@Button
                 }
                 viewModel.createGroup(
@@ -301,7 +333,7 @@ fun CreateGroupContent(
                 )
             },
             modifier = Modifier.fillMaxWidth(),
-            enabled = !uiState.isLoading
+            enabled = !uiState.isLoading && uiState.createdName == null
         ) {
             if (uiState.isLoading) {
                 CircularProgressIndicator(modifier = Modifier.size(24.dp))
@@ -327,7 +359,7 @@ fun CreateBotContent(
     onSuccess: (String) -> Unit
 ) {
     val context = LocalContext.current
-    val uiState by viewModel.botUiState.collectAsState()
+    val uiState by viewModel.botUiState.collectAsStateWithLifecycle()
     
     var name by remember { mutableStateOf("") }
     var introduction by remember { mutableStateOf("") }

@@ -355,19 +355,19 @@ class ChatViewModel @Inject constructor(
 
     suspend fun observeProvider(chatId: String, chatType: Int, visibleRows: () -> List<ChatMessage>) {
         val generation = chatGeneration
-        while (generation == chatGeneration && currentChatId == chatId) {
-            delay(4000L)
+        provider.updates(chatId).collect {
+            if (generation != chatGeneration || currentChatId != chatId) return@collect
             try {
                 val page = provider.history(chatId, chatType, null)
-                if (generation != chatGeneration) return
+                if (generation != chatGeneration) return@collect
                 val previous = maxOf(latestPagedMessage?.msgSeq ?: 0L, _messages.maxOfOrNull { it.msgSeq ?: 0L } ?: 0L)
                 val latest = page.firstOrNull()?.msgSeq ?: 0L
                 if (previous > 0 && latest > previous && page.none { it.msgSeq == previous }) {
                     refreshLatestMessages()
-                    continue
+                    return@collect
                 }
                 for (message in page) {
-                    // A poll started before a successful recall may still contain the original.
+                    // A refresh started before a successful recall may still contain the original.
                     if (message.msgId in confirmedRecalls && message.msgDeleteTime == null) continue
                     val paged = loadedPagedMessagesSnapshot.firstOrNull { it.msgId == message.msgId }
                     if (paged != message) updateMessageOverlay(message)
@@ -381,13 +381,13 @@ class ChatViewModel @Inject constructor(
                     provider.markRead(chatId, latest)
                     if (generation == chatGeneration) readSequence = latest
                 }
-                if (generation != chatGeneration) return
+                if (generation != chatGeneration) return@collect
                 val older = visibleRows().mapNotNull { row ->
                     row.msgSeq?.takeIf { row.contentType in setOf(0, 2, 4, 10, 11) && page.none { fresh -> fresh.msgId == row.msgId } }
                 }
                 if (older.isNotEmpty()) {
                     val refreshed = provider.refreshAttachments(chatId, chatType, older)
-                    if (generation != chatGeneration) return
+                    if (generation != chatGeneration) return@collect
                     for (item in refreshed) {
                         val previousItem = loadedMessage(item.msgId) ?: continue
                         if (previousItem.msgDeleteTime == null && item.msgId !in confirmedRecalls && item != previousItem) {

@@ -117,7 +117,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -354,14 +353,6 @@ fun ConversationScreen(
 
     // 回到前台时（从后台切回来 / 从聊天页返回）如果列表数据比较旧且有网，静默刷新一次
     val lifecycleOwner = LocalLifecycleOwner.current
-    LaunchedEffect(lifecycleOwner, userId) {
-        if (useProvider) lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            while (true) {
-                viewModel.refreshProvider(userId)
-                kotlinx.coroutines.delay(15_000)
-            }
-        }
-    }
     DisposableEffect(lifecycleOwner, token, useProvider) {
         val observer = LifecycleEventObserver { _, event ->
             if (!useProvider && event == Lifecycle.Event.ON_RESUME) {
@@ -447,6 +438,12 @@ fun ConversationScreen(
                             }
                         }
                         if (useProvider) {
+                            IconButton(onClick = {
+                                context.startActivity(Intent(context, com.yhchat.canary.ui.create.CreateActivity::class.java)
+                                    .putExtra("providerAccount", userId))
+                            }, enabled = !isSearchActive) {
+                                Icon(Icons.Default.Add, contentDescription = "创建旧聊群聊")
+                            }
                             var confirm by remember { mutableStateOf(false) }
                             androidx.compose.material3.TextButton(onClick = { confirm = true }) { Text("退出旧聊") }
                             if (confirm) androidx.compose.material3.AlertDialog(
@@ -1418,9 +1415,10 @@ fun ConversationItem(
     val previewLines by com.yhchat.canary.ui.components.rememberIntPreference(
         "display_settings", "conversation_preview_lines", 1
     )
-    val avatarUrl72 = remember(conversation.avatarUrl) {
+    val providerAvatar = conversation.chatId.startsWith("oldchat:")
+    val avatarUrl72 = remember(conversation.avatarUrl, providerAvatar) {
         val url = conversation.avatarUrl
-        if (url.isNullOrBlank()) {
+        if (providerAvatar || url.isNullOrBlank()) {
             url
         } else if (url.contains("?")) {
             url
@@ -1487,8 +1485,10 @@ fun ConversationItem(
                 // 头像 - 性能优化：remember ImageRequest避免重复构建
                 Box {
                     val context = LocalContext.current
-                    val avatarModel = remember(avatarUrl72) {
-                        if (avatarUrl72 != null) {
+                    val avatarModel = remember(context, avatarUrl72, providerAvatar) {
+                        if (providerAvatar) {
+                            com.yhchat.canary.ui.components.ImageUtils.createAvatarImageRequest(context, avatarUrl72.orEmpty())
+                        } else if (avatarUrl72 != null) {
                             ImageRequest.Builder(context)
                                 .data(avatarUrl72)
                                 .addHeader("Referer", "https://myapp.jwznb.com")

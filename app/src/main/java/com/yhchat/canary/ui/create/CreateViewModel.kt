@@ -5,7 +5,6 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.repository.BotRepository
 import com.yhchat.canary.data.repository.GroupRepository
 import com.yhchat.canary.utils.ImageUploadUtil
@@ -14,9 +13,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-class CreateViewModel : ViewModel() {
-    private lateinit var groupRepository: GroupRepository
-    private lateinit var botRepository: BotRepository
+@dagger.hilt.android.lifecycle.HiltViewModel
+class CreateViewModel @javax.inject.Inject constructor(
+    private val provider: com.yhchat.canary.messaging.ChatProvider,
+    private val groupRepository: GroupRepository,
+    private val botRepository: BotRepository,
+    private val tokenRepository: com.yhchat.canary.data.repository.TokenRepository,
+    private val apiService: com.yhchat.canary.data.api.ApiService
+) : ViewModel() {
+    init { groupRepository.setTokenRepository(tokenRepository) }
 
     private val _groupUiState = MutableStateFlow(CreateUiState())
     val groupUiState: StateFlow<CreateUiState> = _groupUiState.asStateFlow()
@@ -28,22 +33,33 @@ class CreateViewModel : ViewModel() {
         private const val TAG = "CreateViewModel"
     }
 
-    fun init(context: Context) {
-        groupRepository = RepositoryFactory.getGroupRepository(context)
-        botRepository = RepositoryFactory.getBotRepository(context)
+    fun createProviderGroup(account: String, name: String, discoverable: Boolean) {
+        if (_groupUiState.value.isLoading || _groupUiState.value.createdName != null) return
+        _groupUiState.value = CreateUiState(isLoading = true)
+        viewModelScope.launch {
+            try {
+                provider.restore()
+                check(provider.account.value == account) { "旧聊账号已切换，请重新进入" }
+                val id = provider.createGroup(account, name.trim(), discoverable)
+                _groupUiState.value = CreateUiState(createdName = name.trim(), createdId = id)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _groupUiState.value = CreateUiState(error = e.message ?: "创建群聊失败")
+            }
+        }
     }
 
     fun uploadGroupAvatar(context: Context, uri: Uri, onSuccess: (String) -> Unit) {
         viewModelScope.launch {
             _groupUiState.value = _groupUiState.value.copy(isLoading = true, error = null)
             try {
-                val tokenRepository = RepositoryFactory.getTokenRepository(context)
                 val userToken = tokenRepository.getTokenSync()
                 if (userToken.isNullOrEmpty()) {
                     throw Exception("未登录")
                 }
 
-                val tokenResponse = RepositoryFactory.apiService.getQiniuImageToken(userToken)
+                val tokenResponse = apiService.getQiniuImageToken(userToken)
                 if (!tokenResponse.isSuccessful || tokenResponse.body()?.code != 1) {
                     throw Exception("获取上传token失败")
                 }
@@ -75,13 +91,12 @@ class CreateViewModel : ViewModel() {
         viewModelScope.launch {
             _botUiState.value = _botUiState.value.copy(isLoading = true, error = null)
             try {
-                val tokenRepository = RepositoryFactory.getTokenRepository(context)
                 val userToken = tokenRepository.getTokenSync()
                 if (userToken.isNullOrEmpty()) {
                     throw Exception("未登录")
                 }
 
-                val tokenResponse = RepositoryFactory.apiService.getQiniuImageToken(userToken)
+                val tokenResponse = apiService.getQiniuImageToken(userToken)
                 if (!tokenResponse.isSuccessful || tokenResponse.body()?.code != 1) {
                     throw Exception("获取上传token失败")
                 }
@@ -176,5 +191,7 @@ class CreateViewModel : ViewModel() {
 
 data class CreateUiState(
     val isLoading: Boolean = false,
-    val error: String? = null
+    val error: String? = null,
+    val createdName: String? = null,
+    val createdId: String? = null
 )

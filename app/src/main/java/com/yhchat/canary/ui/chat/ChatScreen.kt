@@ -1007,7 +1007,12 @@ fun ChatScreen(
                                 showImageViewer = true
                             },
                             onAvatarClick = avatar@ { senderId, name, senderChatType ->
-                                if (useProvider) return@avatar
+                                if (useProvider) {
+                                    senderId.removePrefix("oldchat:").toLongOrNull()?.let { peer ->
+                                        com.yhchat.canary.ui.user.UserDetailActivity.startProvider(context, userId, peer)
+                                    }
+                                    return@avatar
+                                }
                                 // 处理头像点击事件
                                 if (senderChatType == 3) { // 机器人
                                     val intent = Intent(context, BotDetailActivity::class.java).apply {

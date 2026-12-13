@@ -24,7 +24,7 @@ import java.util.concurrent.TimeUnit
  * 而且将来可能只增不减。手工解析可以做到「缺字段就当没有」，不会因为
  * 服务端多返回一个没见过的字段或少了某个可选字段就抛异常。
  */
-class StickerCatalogRepository {
+class StickerCatalogRepository @javax.inject.Inject constructor() {
 
     companion object {
         private const val TAG = "StickerCatalog"

@@ -233,6 +233,7 @@ fun ContactsScreen(
                                 ) { contact ->
                                     ContactItem(
                                         contact = contact,
+                                        account = providerUser,
                                         onClick = {
                                             viewModel.openContact(contact) { id ->
                                                 context.startActivity(Intent(context, ChatActivity::class.java).apply {
@@ -423,6 +424,7 @@ private fun ContactGroupHeader(
 @Composable
 private fun ContactItem(
     contact: Contact,
+    account: String? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -449,7 +451,10 @@ private fun ContactItem(
                 contentDescription = contact.name,
                 modifier = Modifier
                     .size(48.dp)
-                    .clip(CircleShape),
+                    .clip(CircleShape)
+                    .then(if (account != null && contact.providerPeer != null) Modifier.clickable {
+                        com.yhchat.canary.ui.user.UserDetailActivity.startProvider(context, account, contact.providerPeer)
+                    } else Modifier),
                 contentScale = ContentScale.Crop
             )
             
@@ -466,7 +471,7 @@ private fun ContactItem(
                 )
                 
                 Text(
-                    text = "ID: ${contact.chatId}",
+                    text = "ID: ${contact.providerPeer ?: contact.chatId}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

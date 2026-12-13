@@ -42,11 +42,40 @@ internal fun JSONObject.parseMedia(type: Int, body: String): Media? {
         dimension("w", "width"), dimension("h", "height"))
 }
 
+private data class MediaKey(val chat: Long, val id: Long, val kind: String = "orig")
+
+private fun String.avatarKey(): MediaKey? {
+    if (!startsWith("ocmedia://")) return null
+    val parts = removePrefix("ocmedia://").split('/')
+    val chat = if (parts[0] == "pub") 0L else parts[0].toLongOrNull()?.takeIf { it >= 0 } ?: return null
+    val id = parts.getOrNull(1)?.toLongOrNull()?.takeIf { it > 0 } ?: return null
+    val kind = parts.getOrNull(2).orEmpty().ifBlank { "orig" }
+    return MediaKey(chat, id, kind)
+}
+
+private fun String.avatarUrl(): String {
+    val path = removePrefix("/")
+    val url = when (path.substringBefore('/')) {
+        "avatars", "media", "covers", "uploads", "oss", "v1" -> {
+            val key = when {
+                path.startsWith("v1/uploads/") -> path.removePrefix("v1/uploads/")
+                path.startsWith("uploads/") -> path.removePrefix("uploads/")
+                path.startsWith("oss/") -> path.removePrefix("oss/")
+                path.startsWith("v1/") -> return (OLDCHAT_ORIGIN + "/" + path).toHttpUrlOrNull()?.toString().orEmpty()
+                else -> path
+            }
+            "https://ocf.oss-cn-shanghai.aliyuncs.com/$key"
+        }
+        else -> if (startsWith('/') && !startsWith("//")) OLDCHAT_ORIGIN + this else this
+    }
+    return url.toHttpUrlOrNull()?.takeIf { it.username.isEmpty() && it.password.isEmpty() }?.toString().orEmpty()
+}
+
 private class Link(val url: String?, val expiry: Long)
 
 /** One bounded cache per login. Ignore incomplete URL results without losing the text history. */
 internal class MediaLinks {
-    private val cache = linkedMapOf<Pair<Long, Long>, Link>()
+    private val cache = linkedMapOf<MediaKey, Link>()
 
     // Older pages can outlive the signed links. Keep only attachment metadata, never message bodies.
     private val attachments = linkedMapOf<Pair<Long, Long>, Message>()
@@ -65,13 +94,32 @@ internal class MediaLinks {
     }
 
     fun resolve(rpc: Rpc, account: Session, chat: Long, rows: List<Message>): List<Message> {
-        val ids = rows.mapNotNull { it.media?.id }.distinct()
-        if (ids.isEmpty()) return rows
+        val keys = rows.mapNotNull { it.media?.let { media -> MediaKey(chat, media.id) } }
+        val links = fetch(rpc, account, keys)
+        return rows.map { row ->
+            val media = row.media ?: return@map row
+            row.copy(media = media.copy(url = links[MediaKey(chat, media.id)]))
+        }
+    }
+
+    fun avatars(rpc: Rpc, account: Session, values: List<String>): Map<String, String> {
+        val keys = values.distinct().associateWith { it.trim().avatarKey() }
+        val urls = fetch(rpc, account, keys.values.filterNotNull())
+        return keys.mapValues { (raw, key) -> if (key == null) raw.trim().avatarUrl() else urls[key].orEmpty() }
+    }
+
+    private fun fetch(rpc: Rpc, account: Session, keys: List<MediaKey>): Map<MediaKey, String?> {
+        if (keys.isEmpty()) return emptyMap()
         val now = System.currentTimeMillis()
-        val missing = synchronized(cache) { ids.filter { (cache[chat to it]?.expiry ?: 0L) <= now } }
-        if (missing.isNotEmpty()) {
+        val results = synchronized(cache) {
+            keys.distinct().filter { (cache[it]?.expiry ?: 0L) > now }.associateWith { cache[it]?.url }.toMutableMap()
+        }
+        val groups = keys.distinct().filterNot { it in results }.groupBy { it.chat to it.kind }
+        for ((scope, group) in groups) for (batch in group.chunked(50)) {
+            val (chat, kind) = scope
+            val missing = batch.map { it.id }
             val items = JSONArray()
-            missing.forEach { items.put(JSONObject().put("media_id", it).put("kind", "orig")) }
+            missing.forEach { items.put(JSONObject().put("media_id", it).put("kind", kind)) }
             val links = try {
                 rpc.call("media.getUrls", JSONObject().put("chat_id", chat).put("items", items), account.token)
                     .optJSONArray("urls")
@@ -82,7 +130,7 @@ internal class MediaLinks {
             if (links != null) for (index in 0 until links.length()) {
                 val row = links.optJSONObject(index) ?: continue
                 val id = row.optLong("media_id")
-                if (id !in missing || row.optString("kind").ifBlank { "orig" } != "orig") continue
+                if (id !in missing || row.optString("kind").ifBlank { kind } != kind) continue
                 val url = sequenceOf("url", "fallback_url").mapNotNull { key ->
                     val raw = row.optString(key).trim()
                     val absolute = if (raw.startsWith('/') && !raw.startsWith("//")) OLDCHAT_ORIGIN + raw else raw
@@ -91,23 +139,20 @@ internal class MediaLinks {
                 val ttl = row.optLong("ttl_ms").takeIf { it > 0 } ?: row.optLong("expires_at", now + 240_000L) - now
                 val expiry = now + ttl.coerceIn(0L, 3_600_000L)
                 synchronized(cache) {
-                    cache[chat to id] = Link(url, expiry - minOf(30_000L, ttl.coerceAtLeast(0L) / 4))
+                    cache[MediaKey(chat, id, kind)] = Link(url, expiry - minOf(30_000L, ttl.coerceAtLeast(0L) / 4))
                 }
             }
             synchronized(cache) {
                 for (id in missing) {
-                    if ((cache[chat to id]?.expiry ?: 0L) <= now) {
-                        cache[chat to id] = Link(null, now + 30_000L)
+                    if ((cache[MediaKey(chat, id, kind)]?.expiry ?: 0L) <= now) {
+                        cache[MediaKey(chat, id, kind)] = Link(null, now + 30_000L)
                     }
                 }
+                batch.forEach { results[it] = cache[it]?.url }
                 while (cache.size > 512) cache.remove(cache.keys.first())
             }
         }
-        return rows.map { row ->
-            val media = row.media ?: return@map row
-            val link = synchronized(cache) { cache[chat to media.id] }?.takeIf { it.expiry > now } ?: return@map row
-            row.copy(media = media.copy(url = link.url))
-        }
+        return results
     }
 }
 

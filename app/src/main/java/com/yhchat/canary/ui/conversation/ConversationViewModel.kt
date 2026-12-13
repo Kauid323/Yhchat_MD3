@@ -133,6 +133,15 @@ class ConversationViewModel @Inject constructor(
         }
     }
 
+    suspend fun observeProvider(user: String) {
+        provider.updates(user).collect {
+            // If a push arrives during a pull, conflate pending pushes and pull again afterwards.
+            conversationLoadJob?.join()
+            refreshProvider(user)
+            conversationLoadJob?.join()
+        }
+    }
+
     fun refreshProvider(user: String) {
         if (provider.account.value != user) return
         if (currentActiveUserId != user) {

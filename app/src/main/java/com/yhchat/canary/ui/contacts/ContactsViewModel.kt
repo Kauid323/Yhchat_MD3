@@ -23,7 +23,8 @@ data class Contact(
     val avatarUrl: String,
     val permissionLevel: Int = 0,
     val noDisturb: Boolean = false,
-    val chatType: Int = 1 // 1-用户，2-群聊，3-机器人
+    val chatType: Int = 1, // 1-用户，2-群聊，3-机器人
+    val providerPeer: Long? = null
 )
 
 /**
