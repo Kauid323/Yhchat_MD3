@@ -1,33 +1,29 @@
 package com.yhchat.canary.ui.components
 
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.decode.SvgDecoder
 import coil.request.ImageRequest
-import com.yhchat.canary.ui.webview.WebViewActivity
-import com.yhchat.canary.utils.UnifiedLinkHandler
 import java.util.regex.Pattern
+
+private val expressionOrLinkPattern = Pattern.compile(
+    "\\[\\..*?\\]|${LinkDetector.urlPattern.pattern()}",
+    Pattern.CASE_INSENSITIVE
+)
 
 @Composable
 fun ExpressionText(
@@ -37,8 +33,7 @@ fun ExpressionText(
     linkColor: Color = MaterialTheme.colorScheme.primary
 ) {
     val context = LocalContext.current
-    val layoutResult = remember { mutableStateOf<TextLayoutResult?>(null) }
-    val inlineContent = remember { mutableMapOf<String, InlineTextContent>() }
+    val inlineContent = remember(text, context) { mutableMapOf<String, InlineTextContent>() }
 
     val assetFileNameMap = remember(context) {
         runCatching {
@@ -47,10 +42,10 @@ fun ExpressionText(
         }.getOrDefault(emptyMap())
     }
     
-    val annotatedString = remember(text, linkColor) {
+    val annotatedString = remember(text, linkColor, context) {
         buildAnnotatedString {
             var lastIndex = 0
-            val matcher = Pattern.compile("(\\[\\.(.*?)\\])|((https?://[^\\s\\u4e00-\\u9fff]+|yunhu://[^\\s\\u4e00-\\u9fff]*))", Pattern.CASE_INSENSITIVE).matcher(text)
+            val matcher = expressionOrLinkPattern.matcher(text)
             
             while (matcher.find()) {
                 val start = matcher.start()
@@ -88,17 +83,7 @@ fun ExpressionText(
                         )
                     }
                 } else {
-                    // Link
-                    pushStringAnnotation(tag = "URL", annotation = match)
-                    withStyle(
-                        style = SpanStyle(
-                            color = linkColor,
-                            textDecoration = TextDecoration.Underline
-                        )
-                    ) {
-                        append(match)
-                    }
-                    pop()
+                    appendMessageLink(context, match, linkColor)
                 }
                 
                 lastIndex = end
@@ -112,25 +97,9 @@ fun ExpressionText(
 
     BasicText(
         text = annotatedString,
-        modifier = modifier.pointerInput(Unit) {
-            detectTapGestures { pos ->
-                layoutResult.value?.let { layoutResult ->
-                    val offset = layoutResult.getOffsetForPosition(pos)
-                    annotatedString.getStringAnnotations(tag = "URL", start = offset, end = offset)
-                        .firstOrNull()?.let { annotation ->
-                            val url = annotation.item
-                            if (UnifiedLinkHandler.isHandleableLink(url)) {
-                                UnifiedLinkHandler.handleLink(context, url)
-                            } else {
-                                WebViewActivity.start(context, url)
-                            }
-                        }
-                }
-            }
-        },
+        modifier = modifier,
         style = style,
-        inlineContent = inlineContent,
-        onTextLayout = { layoutResult.value = it }
+        inlineContent = inlineContent
     )
 }
 
