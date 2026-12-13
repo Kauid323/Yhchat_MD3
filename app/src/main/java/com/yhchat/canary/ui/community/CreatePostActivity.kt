@@ -49,7 +49,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -57,7 +56,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,15 +66,47 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.yield
 import com.yhchat.canary.R
 import com.yhchat.canary.data.di.RepositoryFactory
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.text.style.Hyphens
+import com.yhchat.canary.ui.components.rememberPageScrollState
+import com.yhchat.canary.ui.components.rememberScrollProgress
+import com.yhchat.canary.ui.components.rememberBooleanPreference
+import com.yhchat.canary.ui.components.rememberSharedPreferences
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
+
+/** Keep list markers attached to their text without changing Markdown or caret offsets. */
+private val MarkdownListPrefix = Regex("(?m)^([ \\t]*(?:[-+*]|[0-9]+[.)]))( +)(?=\\S)")
+private val MarkdownListWrapTransformation = VisualTransformation { original ->
+    val display = original.text.toCharArray()
+    MarkdownListPrefix.findAll(original.text).forEach { match ->
+        match.groups[2]?.range?.forEach { index -> display[index] = '\u00a0' }
+    }
+    TransformedText(AnnotatedString(String(display)), OffsetMapping.Identity)
+}
 
 /**
  * 创建文章Activity
@@ -233,10 +263,12 @@ fun CreatePostScreen(
     var pendingInsertPosition by remember { mutableStateOf<Int?>(null) }
     val insertState by viewModel.insertImagesState.collectAsState()
 
-    // 滚动状态：输入时把内容滚到底，否则写满一屏之后新输入的文字在屏幕外，
-    // 得手动划一下才看得到
+    // Let the text field reveal the caret; never scroll to the document end on edits.
     val scrollState = rememberScrollState()
-    val scrollScope = rememberCoroutineScope()
+    val horizontalScrollState = rememberScrollState()
+    val editorPreferences = rememberSharedPreferences("article_editor")
+    val noWrap by rememberBooleanPreference("article_editor", "no_wrap", false)
+    var showEditorMenu by rememberSaveable { mutableStateOf(false) }
 
     // 系统图片选择器（支持多选）。
     // 用 PickMultipleVisualMedia 而不是老的 GetContent：前者是系统照片选择器，
@@ -313,13 +345,25 @@ fun CreatePostScreen(
         }
     }
     
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
-
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
+    val pageScroll = rememberPageScrollState()
+    val barAway = rememberScrollProgress(away = 64.dp, page = pageScroll)
+    // Only finger scrolling drives chrome. Caret relocation and IME layout must not hide it.
+    val editorScrollConnection = remember(pageScroll) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput) {
+                    pageScroll.scrollWatcher.onPostScroll(consumed, available, source)
+                }
+                return Offset.Zero
+            }
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity =
+                pageScroll.scrollWatcher.onPostFling(consumed, available)
+        }
+    }
+    val editorTopBar: @Composable () -> Unit = {
         TopAppBar(
+            modifier = Modifier.graphicsLayer { translationY = -size.height * barAway.value },
+            windowInsets = WindowInsets(0, 0, 0, 0),
             title = {
                 Text(
                     // 有 draftId 说明是接着写草稿，标题要说清楚，否则用户会以为
@@ -331,7 +375,9 @@ fun CreatePostScreen(
                     } else {
                         "发布到 $displayBoardName"
                     },
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     fontWeight = FontWeight.Bold
                 )
             },
@@ -350,6 +396,29 @@ fun CreatePostScreen(
                 }
             },
             actions = {
+                Box {
+                    IconButton(onClick = { showEditorMenu = true }) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "编辑器选项")
+                    }
+                    DropdownMenu(expanded = showEditorMenu, onDismissRequest = { showEditorMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("自动换行") },
+                            leadingIcon = { if (!noWrap) Icon(Icons.Default.Check, null) },
+                            onClick = {
+                                editorPreferences.edit().putBoolean("no_wrap", false).apply()
+                                showEditorMenu = false
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("完全不换行（保留手动回车）") },
+                            leadingIcon = { if (noWrap) Icon(Icons.Default.Check, null) },
+                            onClick = {
+                                editorPreferences.edit().putBoolean("no_wrap", true).apply()
+                                showEditorMenu = false
+                            }
+                        )
+                    }
+                }
                 IconButton(
                     onClick = { isMarkdownMode = !isMarkdownMode }
                 ) {
@@ -400,13 +469,15 @@ fun CreatePostScreen(
                     }
                 }
             },
-            scrollBehavior = scrollBehavior,
             colors = TopAppBarDefaults.topAppBarColors(
                 containerColor = MaterialTheme.colorScheme.background,
                 scrolledContainerColor = MaterialTheme.colorScheme.background
             )
         )
-        }
+    }
+    Scaffold(
+        modifier = modifier.fillMaxSize().nestedScroll(editorScrollConnection),
+        containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
         // 用 Box 承载「内容 + 底部悬浮工具栏」两层。
         //
@@ -418,6 +489,7 @@ fun CreatePostScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .imePadding()
+                .clipToBounds()
         ) {
         Column(
             modifier = Modifier
@@ -471,9 +543,9 @@ fun CreatePostScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
                 .verticalScroll(scrollState)
-                // 左右各 16dp 保持版式；上下收窄，避免和工具栏之间空一段
+                // The header overlays the scroller; its initial space scrolls away with the page.
+                .padding(top = 64.dp)
                 .padding(horizontal = 16.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -511,37 +583,22 @@ fun CreatePostScreen(
                         }
                     }
 
-                    // 正文输入：无边框、默认高度，内容变多自动长高，且不滚动截断。
-                    //
-                    // 用 BasicTextField + 自己的装饰，而不是 OutlinedTextField：
-                    //   - OutlinedTextField 自带描边和 label，想要"无边框"必须把
-                    //     colors 里的 border/label 全设成透明，既别扭又容易漏；
-                    //   - 它内部是裁切滚动的，长文本来回滚动，作者看不到全文，
-                    //     而写文章时"一眼看到全文"比"固定高度省地方"重要得多。
+                    // Preserve explicit newlines in both modes. Horizontal scrolling supplies
+                    // unbounded width only when soft wrapping is disabled.
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val viewportWidth = maxWidth
+                    Box(Modifier.then(if (noWrap) Modifier.horizontalScroll(horizontalScrollState) else Modifier)) {
                     BasicTextField(
                         value = content,
-                        onValueChange = { new ->
-                            content = new
-                            // 每次输入后滚到底部，让刚写的那行保持可见。
-                            //
-                            // 为什么用 scrollState 而不是 LazyColumn：
-                            // 这里其实只有一个会无限长高的输入框，不是一堆独立条目。
-                            // LazyColumn 只能"把某个 item 顶部对齐视口顶部"，
-                            // 没有"滚到底"这个概念；而 ScrollState 的 maxValue
-                            // 就是内容底边，scrollTo 到它才是真正的"跟着输入走"。
-                            scrollScope.launch {
-                                // 先让出一帧：输入框高度变化要到下一次布局才反映到
-                                // maxValue 上，不 yield 的话这里读到的是改之前的旧高度，
-                                // 结果就是"永远差一截"，写长文时还是看不到最后一行。
-                                yield()
-                                scrollState.animateScrollTo(scrollState.maxValue)
-                            }
-                        },
+                        onValueChange = { content = it },
+                        visualTransformation = if (isMarkdownMode && !noWrap) MarkdownListWrapTransformation else VisualTransformation.None,
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .then(if (noWrap) Modifier.widthIn(min = viewportWidth) else Modifier.fillMaxWidth())
                             .onFocusChanged { contentFocused = it.isFocused },
                         textStyle = MaterialTheme.typography.bodyLarge.copy(
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
+                            lineBreak = LineBreak.Simple,
+                            hyphens = Hyphens.None
                         ),
                         cursorBrush = androidx.compose.ui.graphics.SolidColor(
                             MaterialTheme.colorScheme.primary
@@ -569,9 +626,14 @@ fun CreatePostScreen(
                             }
                         }
                     )
+                    }
+                    }
                 }
             }
         }
+
+        // Draw after the editor so the returning header is above the content.
+        editorTopBar()
 
         // 底部悬浮 Markdown 工具栏。
         //
