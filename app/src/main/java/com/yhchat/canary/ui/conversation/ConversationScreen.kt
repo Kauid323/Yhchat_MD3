@@ -117,6 +117,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -164,6 +165,7 @@ fun ConversationScreen(
     modifier: Modifier = Modifier,
     navigationState: com.yhchat.canary.ui.components.ScrollAwareNavigationState? = null
 ) {
+    val useProvider = viewModel.usesProvider(userId)
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val conversations by viewModel.conversations.collectAsStateWithLifecycle()
     val stickyData by viewModel.stickyData.collectAsStateWithLifecycle()
@@ -195,8 +197,8 @@ fun ConversationScreen(
     val focusManager = LocalFocusManager.current
     
     // 长按菜单状态
-    var showConversationMenu by rememberSaveable { mutableStateOf(false) }
-    var selectedConversation by remember { mutableStateOf<Conversation?>(null) }
+    var showConversationMenu by remember(userId) { mutableStateOf(false) }
+    var selectedConversation by remember(userId) { mutableStateOf<Conversation?>(null) }
     var isSelectedConversationSticky by remember { mutableStateOf(false) }
     
     // 添加菜单 BottomSheet 状态
@@ -213,8 +215,8 @@ fun ConversationScreen(
     val layoutShowScan by rememberBooleanPreference("layout_settings", "add_menu_show_scan", true)
 
     // 顶部搜索栏状态
-    var searchQuery by rememberSaveable { mutableStateOf("") }
-    var isSearchActive by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable(userId) { mutableStateOf("") }
+    var isSearchActive by rememberSaveable(userId) { mutableStateOf(false) }
     val searchFocusRequester = remember { FocusRequester() }
     // 搜索栏"展开程度"：0 = 完全收起，1 = 完全展开。
     // 整段过渡（高度、图标、列表切换）都只由这一个值驱动，避免出现
@@ -268,16 +270,19 @@ fun ConversationScreen(
     val searchResult by searchViewModel.searchResult.collectAsStateWithLifecycle()
 
     // 本地会话过滤（按名称匹配）
-    val filteredConversations = remember(conversations, searchQuery) {
+    val filteredConversations = remember(conversations, searchQuery, useProvider) {
         if (searchQuery.isBlank()) conversations
-        else conversations.filter { it.name.contains(searchQuery, ignoreCase = true) }
+        else conversations.filter {
+            it.name.contains(searchQuery, ignoreCase = true) ||
+                (useProvider && it.chatContent.contains(searchQuery, ignoreCase = true))
+        }
     }
 
     // 搜索激活时拦截返回键
     BackHandler(enabled = isSearchActive) {
         if (searchQuery.isNotEmpty()) {
             searchQuery = ""
-            searchViewModel.clearSearch()
+            if (!useProvider) searchViewModel.clearSearch()
         } else {
             isSearchActive = false
             focusManager.clearFocus()
@@ -342,16 +347,24 @@ fun ConversationScreen(
     
     // 监听账号变化：当切换账号或初次进入时，初始化对应账号专属数据库与会话缓存
     LaunchedEffect(userId, token) {
-        if (userId.isNotEmpty() && token.isNotEmpty()) {
+        if (!useProvider && userId.isNotEmpty() && token.isNotEmpty()) {
             viewModel.initForUser(userId, token)
         }
     }
 
     // 回到前台时（从后台切回来 / 从聊天页返回）如果列表数据比较旧且有网，静默刷新一次
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, token) {
+    LaunchedEffect(lifecycleOwner, userId) {
+        if (useProvider) lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                viewModel.refreshProvider(userId)
+                kotlinx.coroutines.delay(15_000)
+            }
+        }
+    }
+    DisposableEffect(lifecycleOwner, token, useProvider) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
+            if (!useProvider && event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshConversationsIfStale(token)
             }
         }
@@ -369,12 +382,12 @@ fun ConversationScreen(
             LargeTopAppBar(
                 title = {
                     Text(
-                        text = "消息",
+                        text = if (useProvider) "消息 · 旧聊" else "消息",
                         fontWeight = FontWeight.SemiBold
                     )
                 },
                 navigationIcon = {
-                    if (layoutShowAvatar) {
+                    if (layoutShowAvatar && !useProvider) {
                         val avatarOuterSize = 32.dp
                         val avatarRingWidth = 2.dp
                         Box(
@@ -423,7 +436,7 @@ fun ConversationScreen(
                     ) {
                         if (layoutShowSearch) {
                             IconButton(
-                                onClick = onSearchClick,
+                                onClick = { if (useProvider) isSearchActive = true else onSearchClick() },
                                 modifier = Modifier.onGloballyPositioned { onSearchBoundsChanged(it.boundsInWindow()) }
                             ) {
                                 Icon(
@@ -433,7 +446,18 @@ fun ConversationScreen(
                                 )
                             }
                         }
-                        if (layoutShowAddButton) {
+                        if (useProvider) {
+                            var confirm by remember { mutableStateOf(false) }
+                            androidx.compose.material3.TextButton(onClick = { confirm = true }) { Text("退出旧聊") }
+                            if (confirm) androidx.compose.material3.AlertDialog(
+                                onDismissRequest = { confirm = false }, title = { Text("退出旧聊登录？") },
+                                confirmButton = { androidx.compose.material3.TextButton(onClick = {
+                                    confirm = false
+                                    viewModel.logoutProvider()
+                                }) { Text("退出") } },
+                                dismissButton = { androidx.compose.material3.TextButton(onClick = { confirm = false }) { Text("取消") } }
+                            )
+                        } else if (layoutShowAddButton) {
                             IconButton(
                                 onClick = { showAddMenuBottomSheet = true },
                                 enabled = !isSearchActive
@@ -466,29 +490,30 @@ fun ConversationScreen(
             query = searchQuery,
             onQueryChange = { newValue ->
                 searchQuery = newValue
-                if (newValue.isNotEmpty()) {
+                if (!useProvider && newValue.isNotEmpty()) {
                     searchViewModel.search(newValue)
                 } else {
-                    searchViewModel.clearSearch()
+                    if (!useProvider) searchViewModel.clearSearch()
                 }
             },
             onClose = {
                 if (searchQuery.isNotEmpty()) {
                     searchQuery = ""
-                    searchViewModel.clearSearch()
+                    if (!useProvider) searchViewModel.clearSearch()
                 }
                 isSearchActive = false
                 focusManager.clearFocus()
             },
             onClear = {
                 searchQuery = ""
-                searchViewModel.clearSearch()
+                if (!useProvider) searchViewModel.clearSearch()
             },
             onSearchAction = {
-                if (searchQuery.isNotEmpty()) searchViewModel.search(searchQuery)
+                if (!useProvider && searchQuery.isNotEmpty()) searchViewModel.search(searchQuery)
                 focusManager.clearFocus()
             },
             focusRequester = searchFocusRequester,
+            hint = if (useProvider) "搜索会话名称、最新消息" else "搜索会话、联系人...",
             enabled = isSearchActive
         )
 
@@ -550,7 +575,7 @@ fun ConversationScreen(
                             onLongClick = {
                                 selectedConversation = conversation
                                 coroutineScope.launch {
-                                    isSelectedConversationSticky = viewModel.isConversationSticky(conversation.chatId)
+                                    isSelectedConversationSticky = !useProvider && viewModel.isConversationSticky(conversation.chatId)
                                     showConversationMenu = true
                                 }
                             },
@@ -563,7 +588,7 @@ fun ConversationScreen(
                 }
 
                 // API搜索结果
-                if (searchUiState.isLoading) {
+                if (!useProvider && searchUiState.isLoading) {
                     item(key = "search_loading") {
                         Box(
                             modifier = Modifier.fillMaxWidth().padding(24.dp),
@@ -574,7 +599,7 @@ fun ConversationScreen(
                     }
                 }
 
-                searchResult?.let { result ->
+                if (!useProvider) searchResult?.let { result ->
                     result.list.forEachIndexed { catIndex, category ->
                         category.list?.let { items ->
                             if (items.isNotEmpty()) {
@@ -676,7 +701,7 @@ fun ConversationScreen(
                 }
 
                 // 无结果提示
-                if (searchQuery.isNotBlank() && filteredConversations.isEmpty() && searchResult == null && !searchUiState.isLoading) {
+                if (searchQuery.isNotBlank() && filteredConversations.isEmpty() && (useProvider || (searchResult == null && !searchUiState.isLoading))) {
                     item(key = "no_results") {
                         Box(
                             modifier = Modifier.fillMaxWidth().padding(32.dp),
@@ -698,8 +723,10 @@ fun ConversationScreen(
                 isRefreshing = refreshing,
                 onRefresh = {
                     refreshing = true
-                    viewModel.loadConversations(token, isForceOrPullRefresh = true)
-                    viewModel.loadStickyConversations()
+                    if (useProvider) viewModel.refreshProvider(userId) else {
+                        viewModel.loadConversations(token, isForceOrPullRefresh = true)
+                        viewModel.loadStickyConversations()
+                    }
                     coroutineScope.launch {
                         kotlinx.coroutines.delay(600)
                         refreshing = false
@@ -966,7 +993,7 @@ fun ConversationScreen(
                                     onLongClick = {
                                         selectedConversation = conversation
                                         coroutineScope.launch {
-                                            isSelectedConversationSticky = viewModel.isConversationSticky(conversation.chatId)
+                                            isSelectedConversationSticky = !useProvider && viewModel.isConversationSticky(conversation.chatId)
                                             showConversationMenu = true
                                         }
                                     },
@@ -1027,27 +1054,24 @@ fun ConversationScreen(
     } // end Scaffold
     
     // 长按菜单弹窗
-    if (showConversationMenu && selectedConversation != null) {
+    val menuConversation = selectedConversation
+    if (showConversationMenu && menuConversation != null) {
         ConversationMenuDialog(
-            conversation = selectedConversation!!,
+            conversation = menuConversation,
             isSticky = isSelectedConversationSticky,
-            onDismiss = { 
+            onDismiss = {
                 showConversationMenu = false
                 selectedConversation = null
             },
-            onToggleSticky = {
-                selectedConversation?.let { conversation ->
-                    viewModel.toggleStickyConversation(conversation)
-                }
-            },
-            onDelete = {
-                selectedConversation?.let { conversation ->
-                    viewModel.deleteConversation(conversation.chatId)
-                }
-            }
+            onToggleSticky = if (useProvider) null else ({ viewModel.toggleStickyConversation(menuConversation) }),
+            onDelete = if (useProvider) null else ({ viewModel.deleteConversation(menuConversation.chatId) }),
+            onToggleMute = if (useProvider) ({
+                viewModel.setConversationMuted(menuConversation.chatId, menuConversation.doNotDisturb != 1)
+            }) else null,
+            onMarkRead = if (useProvider) ({ viewModel.markDialogRead(menuConversation.chatId) }) else null
         )
     }
-    
+
     // 扫描方式选择弹窗
     if (showScanMethodDialog) {
         AlertDialog(
@@ -1137,6 +1161,7 @@ private fun ConversationSearchBar(
     onClear: () -> Unit,
     onSearchAction: () -> Unit,
     focusRequester: FocusRequester,
+    hint: String,
     enabled: Boolean
 ) {
     val progress = reveal.value.coerceIn(0f, 1f)
@@ -1178,7 +1203,7 @@ private fun ConversationSearchBar(
             ) {
                 if (query.isEmpty()) {
                     Text(
-                        text = "搜索会话、联系人...",
+                        text = hint,
                         style = MaterialTheme.typography.bodyMedium,
                         color = contentColor.copy(alpha = 0.6f),
                         maxLines = 1

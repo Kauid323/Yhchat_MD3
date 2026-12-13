@@ -47,6 +47,16 @@ class LoginActivity : BaseActivity() {
         loginViewModel.setAccountRepositories(accountRepository, userRepository)
 
         setContent {
+            androidx.compose.runtime.LaunchedEffect(loginViewModel) {
+                loginViewModel.secondaryAccount.collect { account ->
+                    if (account != null) {
+                        startActivity(Intent(this@LoginActivity, MainActivity::class.java).apply {
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                        })
+                        finish()
+                    }
+                }
+            }
             YhchatCanaryTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),

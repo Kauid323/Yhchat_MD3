@@ -5,6 +5,7 @@ import com.yhchat.canary.ui.chat.chatWallpaperLabel
 import com.yhchat.canary.ui.chat.chatWallpaperTextColor
 
 import android.content.Context
+import com.yhchat.canary.messaging.attachmentPreview
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -202,6 +203,7 @@ fun MessageItem(
     onToggleCollapse: (() -> Unit)? = null,
     isStreaming: Boolean = false,
     enableContextMenu: Boolean = true,
+    basicActionsOnly: Boolean = false,
     /** 是否启用消息滑动操作（可在设置中关闭，保留旧参数名以兼容引用设置） */
     enableSwipeToQuote: Boolean = true,
     swipeToQuoteDirection: SwipeToQuoteDirection = SwipeToQuoteDirection.BOTH,
@@ -242,8 +244,8 @@ fun MessageItem(
             }
         }
     }
-    val messageOperationText = remember(message.contentType, message.content) {
-        message.content.operationText(message.contentType)
+    val messageOperationText = remember(message.contentType, message.content, basicActionsOnly) {
+        if (basicActionsOnly) message.attachmentPreview() else message.content.operationText(message.contentType)
     }
     val copyAllMessage: () -> Unit = {
         if (messageOperationText.isNotBlank()) {
@@ -319,8 +321,10 @@ fun MessageItem(
     } else {
         null
     }
-    val canEditMessage = isMyMessage && message.contentType in listOf(1, 3, 8, 14)
-    val showRecall = when (conversationChatType) {
+    val canQuote = !basicActionsOnly || message.contentType in setOf(1, 2, 4, 10, 11)
+    val canRepeatText = !basicActionsOnly || message.contentType == 1
+    val canEditMessage = !basicActionsOnly && isMyMessage && message.contentType in listOf(1, 3, 8, 14)
+    val showRecall = if (basicActionsOnly) isMyMessage else when (conversationChatType) {
         2 -> true
         1, 3 -> isMyMessage
         else -> false
@@ -334,25 +338,25 @@ fun MessageItem(
                 showFreeCopyDialog = true
             }
         } else null,
-        onQuote = quoteMessage,
-        onForward = { onForward(message) },
+        onQuote = if (canQuote) quoteMessage else null,
+        onForward = if (basicActionsOnly) null else ({ onForward(message) }),
         onEdit = if (canEditMessage) {
             { onEdit(message) }
         } else null,
         onDelete = if (showRecall) {
             { onRecall(message.msgId) }
         } else null,
-        onPlusOne = { onPlusOne(message) },
-        onFavorite = favoriteMessage,
-        onMultiSelect = onMultiSelect,
+        onPlusOne = if (canRepeatText) ({ onPlusOne(message) }) else null,
+        onFavorite = if (basicActionsOnly) null else favoriteMessage,
+        onMultiSelect = if (basicActionsOnly) null else onMultiSelect,
         onOpenInInternalBrowser = if (message.contentType == 8) openHtmlInInternalBrowser else null,
         onAddExpression = addExpressionAction,
-        onBlockUser = if (!isMyMessage) {
+        onBlockUser = if (!basicActionsOnly && !isMyMessage) {
             { onBlockUser(message.sender.chatId, message.sender.name, message.sender.avatarUrl) }
         } else null,
-        onSaveAudio = saveAudioAction,
-        onSpeechToText = speechToTextAction,
-        onExternalShare = externalShareMessage
+        onSaveAudio = if (basicActionsOnly) null else saveAudioAction,
+        onSpeechToText = if (basicActionsOnly) null else speechToTextAction,
+        onExternalShare = if (basicActionsOnly && message.contentType != 1) null else externalShareMessage
     )
     val openMessageActions: () -> Unit = {
         if (!isMultiSelectMode) {
@@ -368,7 +372,7 @@ fun MessageItem(
     }
 
     // 滑动编辑与菜单共用编辑资格，只处理自己发送的可编辑消息。
-    val swipeActionEnabled = enableSwipeToQuote &&
+    val swipeActionEnabled = enableSwipeToQuote && canQuote &&
         (swipeMessageAction != SwipeMessageAction.EDIT || canEditMessage)
     val swipeOffsetX = remember(message.msgId) { Animatable(0f) }
     val currentSwipeAction by rememberUpdatedState<(SwipeMessageAction) -> Unit> { gestureAction ->
@@ -648,11 +652,12 @@ fun MessageItem(
                             onPlusOne = onPlusOne,
                             onForward = onForward,
                             onFavorite = { _ -> favoriteMessage() },
-                            onMultiSelect = onMultiSelect,
+                            onMultiSelect = if (basicActionsOnly) null else onMultiSelect,
                             isStreaming = isStreaming,
                             onSplitFileClick = onSplitFileClick,
                             // 文章卡片单击打开详情；气泡空白区域仍由父级打开操作菜单。
                             onMessageClick = null,
+                            basicActionsOnly = basicActionsOnly,
                             enablePostPreview = !isMultiSelectMode
                         )
                     }
@@ -681,24 +686,24 @@ fun MessageItem(
                         freeCopyText = messageOperationText
                         showFreeCopyDialog = true
                     },
-                    onQuote = quoteMessage,
-                    onForward = { onForward(message) },
+                    onQuote = if (canQuote) quoteMessage else null,
+                    onForward = if (basicActionsOnly) null else ({ onForward(message) }),
                     onRecall = { onRecall(message.msgId) },
                     onEdit = if (canEditMessage) {
                         { onEdit(message) }
                     } else null,
                     onAddExpression = addExpressionAction,
-                    onBlockUser = if (!isMyMessage) {
+                    onBlockUser = if (!basicActionsOnly && !isMyMessage) {
                         { onBlockUser(message.sender.chatId, message.sender.name, message.sender.avatarUrl) }
                     } else null,
-                    onSaveAudio = saveAudioAction,
-                    onAddToPlaylist = addToPlaylistAction,
-                    onSpeechToText = speechToTextAction,
-                    onPlusOne = { onPlusOne(message) },
-                    onFavorite = favoriteMessage,
-                    onMultiSelect = onMultiSelect,
+                    onSaveAudio = if (basicActionsOnly) null else saveAudioAction,
+                    onAddToPlaylist = if (basicActionsOnly) null else addToPlaylistAction,
+                    onSpeechToText = if (basicActionsOnly) null else speechToTextAction,
+                    onPlusOne = if (canRepeatText) ({ onPlusOne(message) }) else null,
+                    onFavorite = if (basicActionsOnly) null else favoriteMessage,
+                    onMultiSelect = if (basicActionsOnly) null else onMultiSelect,
                     onOpenInInternalBrowser = if (message.contentType == 8) openHtmlInInternalBrowser else null,
-                    onExternalShare = externalShareMessage
+                    onExternalShare = if (basicActionsOnly && message.contentType != 1) null else externalShareMessage
                 )
             }
 
@@ -820,7 +825,9 @@ fun RecallMessageItem(
         horizontalArrangement = Arrangement.Center
     ) {
         Text(
-            text = "${message.sender.name} 在 ${formatRecallTime(message.msgDeleteTime!!)} 撤回了一条消息",
+            text = message.msgDeleteTime?.takeIf { it > 0 }?.let {
+                "${message.sender.name} 在 ${formatRecallTime(it)} 撤回了一条消息"
+            } ?: "${message.sender.name} 撤回了一条消息",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -1113,6 +1120,7 @@ fun AnimatedMessageItem(
     onToggleCollapse: (() -> Unit)? = null,
     isStreaming: Boolean = false,
     enableContextMenu: Boolean = true,
+    basicActionsOnly: Boolean = false,
     /** 是否启用消息滑动操作（可在设置中关闭，保留旧参数名以兼容引用设置） */
     enableSwipeToQuote: Boolean = true,
     swipeToQuoteDirection: SwipeToQuoteDirection = SwipeToQuoteDirection.BOTH,
@@ -1184,6 +1192,7 @@ fun AnimatedMessageItem(
                     onToggleCollapse = onToggleCollapse,
                     isStreaming = isStreaming,
                     enableContextMenu = enableContextMenu,
+                    basicActionsOnly = basicActionsOnly,
                     enableSwipeToQuote = enableSwipeToQuote,
                     swipeToQuoteDirection = swipeToQuoteDirection,
                     swipeMessageAction = swipeMessageAction,

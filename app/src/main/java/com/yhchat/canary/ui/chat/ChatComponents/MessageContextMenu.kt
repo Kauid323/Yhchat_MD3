@@ -60,8 +60,8 @@ fun MessageContextMenu(
     onDismiss: () -> Unit,
     onCopyAll: () -> Unit,
     onFreeCopy: () -> Unit,
-    onQuote: () -> Unit,
-    onForward: () -> Unit,
+    onQuote: (() -> Unit)?,
+    onForward: (() -> Unit)?,
     onRecall: () -> Unit,
     onEdit: (() -> Unit)? = null,
     onAddExpression: (() -> Unit)? = null,
@@ -85,8 +85,8 @@ fun MessageContextMenu(
     val primary = MaterialTheme.colorScheme.primary
     val error = MaterialTheme.colorScheme.error
     val items = buildList {
-        add(MessageMenuEntry("引用", Icons.Default.FormatQuote, onQuote))
-        add(MessageMenuEntry("转发", Icons.AutoMirrored.Filled.Send, onForward))
+        onQuote?.let { add(MessageMenuEntry("引用", Icons.Default.FormatQuote, it)) }
+        onForward?.let { add(MessageMenuEntry("转发", Icons.AutoMirrored.Filled.Send, it)) }
         add(
             MessageMenuEntry(
                 label = "复制与分享",

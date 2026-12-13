@@ -69,7 +69,8 @@ fun ChatTopAppBar(
     onRefreshClick: () -> Unit,
     onTtsClick: () -> Unit,
     onLiveClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enableDetails: Boolean = true
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
@@ -91,7 +92,7 @@ fun ChatTopAppBar(
     )
     
     // 判断是否应该显示返回按钮
-    val shouldShowBackButton = if (isLargeScreen) {
+    val shouldShowBackButton = if (isLargeScreen && enableDetails) {
         !hideBackButtonInLargeScreen
     } else {
         true // 小屏模式下总是显示返回按钮
@@ -162,7 +163,7 @@ fun ChatTopAppBar(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable(onClick = onTitleAreaClick)
+                            .clickable(enabled = enableDetails, onClick = onTitleAreaClick)
                             .padding(vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -231,7 +232,7 @@ fun ChatTopAppBar(
                         )
                     }
                 }
-                if (chatType == 1) {
+                if (enableDetails && chatType == 1) {
                     IconButton(onClick = {
                         com.yhchat.canary.ui.user.UserDetailActivity.start(
                             context = context,
@@ -245,7 +246,7 @@ fun ChatTopAppBar(
                         )
                     }
                 }
-                if (chatType == 2) {
+                if (enableDetails && chatType == 2) {
                     IconButton(onClick = {
                         val intent = Intent(context, com.yhchat.canary.ui.group.GroupInfoActivity::class.java)
                         intent.putExtra(com.yhchat.canary.ui.group.GroupInfoActivity.EXTRA_GROUP_ID, chatId)
@@ -258,7 +259,7 @@ fun ChatTopAppBar(
                         )
                     }
                 }
-                if (chatType == 3) {
+                if (enableDetails && chatType == 3) {
                     IconButton(onClick = {
                         com.yhchat.canary.ui.bot.BotDetailActivity.start(
                             context = context,
@@ -302,7 +303,7 @@ fun ChatTopAppBar(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(12.dp))
-                    .clickable(onClick = onTitleAreaClick)
+                    .clickable(enabled = enableDetails, onClick = onTitleAreaClick)
                     .padding(vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -372,7 +373,7 @@ fun ChatTopAppBar(
                 }
             }
             // 用户详情按钮（只在单聊时显示）
-            if (chatType == 1) {
+            if (enableDetails && chatType == 1) {
                 IconButton(onClick = {
                     com.yhchat.canary.ui.user.UserDetailActivity.start(
                         context = context,
@@ -387,7 +388,7 @@ fun ChatTopAppBar(
                 }
             }
             // 群聊信息菜单（只在群聊时显示）
-            if (chatType == 2) {
+            if (enableDetails && chatType == 2) {
                 IconButton(onClick = {
                     val intent = Intent(context, com.yhchat.canary.ui.group.GroupInfoActivity::class.java)
                     intent.putExtra(com.yhchat.canary.ui.group.GroupInfoActivity.EXTRA_GROUP_ID, chatId)
@@ -401,7 +402,7 @@ fun ChatTopAppBar(
                 }
             }
             // 机器人信息菜单（只在机器人聊天时显示）
-            if (chatType == 3) {
+            if (enableDetails && chatType == 3) {
                 IconButton(onClick = {
                     com.yhchat.canary.ui.bot.BotDetailActivity.start(
                         context = context,

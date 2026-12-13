@@ -171,22 +171,26 @@ class MainActivity : BaseActivity() {
         val mainViewModel: MainViewModel = viewModel()
         val loginViewModel: LoginViewModel = viewModel()
         val isInitialized by mainViewModel.isInitialized.collectAsStateWithLifecycle()
-        val isLoggedIn by mainViewModel.isLoggedIn.collectAsStateWithLifecycle()
+        val cloudLoggedIn by mainViewModel.isLoggedIn.collectAsStateWithLifecycle()
+        val secondaryAccount by loginViewModel.secondaryAccount.collectAsStateWithLifecycle()
+        val isLoggedIn = cloudLoggedIn && secondaryAccount == null
         val savedToken by mainViewModel.savedToken.collectAsStateWithLifecycle()
         val savedUserId by mainViewModel.userId.collectAsStateWithLifecycle()
         val tokenRepository by mainViewModel.tokenRepositoryState.collectAsStateWithLifecycle()
         val userRepository by mainViewModel.userRepositoryState.collectAsStateWithLifecycle()
 
         // 本地状态
-        var token by remember { mutableStateOf(savedToken ?: "") }
-        var userId by remember { mutableStateOf(savedUserId ?: "") }
-        var currentScreen by rememberSaveable { mutableStateOf("conversation") }
+        var cloudToken by remember { mutableStateOf(savedToken ?: "") }
+        val token = if (secondaryAccount == null) cloudToken else ""
+        var cloudUserId by remember { mutableStateOf(savedUserId ?: "") }
+        val userId = secondaryAccount ?: cloudUserId
+        var currentScreen by rememberSaveable(secondaryAccount) { mutableStateOf("conversation") }
         var currentChatId by rememberSaveable { mutableStateOf("") }
         var currentChatType by rememberSaveable { mutableStateOf(0) }
         var currentChatName by rememberSaveable { mutableStateOf("") }
         var currentChatAvatarUrl by rememberSaveable { mutableStateOf<String?>(null) }
         // 大屏分屏模式：当前选中的聊天（右侧面板）
-        var splitChatId by rememberSaveable { mutableStateOf("") }
+        var splitChatId by rememberSaveable(secondaryAccount) { mutableStateOf("") }
         var splitChatType by rememberSaveable { mutableStateOf(0) }
         var splitChatName by rememberSaveable { mutableStateOf("") }
         var splitChatAvatarUrl by rememberSaveable { mutableStateOf<String?>(null) }
@@ -202,7 +206,7 @@ class MainActivity : BaseActivity() {
         var communityPrevBoardName by rememberSaveable { mutableStateOf("") }
         
         // 保持ConversationScreen的ViewModel状态，避免重新创建
-        val conversationViewModel: ConversationViewModel = viewModel()
+        val conversationViewModel: ConversationViewModel = viewModel(key = secondaryAccount ?: "yunhu")
         val searchViewModel: SearchViewModel = viewModel()
 
         // 左右滑动切换主页面已废除：固定禁用 pager 的手势滑动
@@ -211,20 +215,22 @@ class MainActivity : BaseActivity() {
         val navigationRepository = remember { RepositoryFactory.getNavigationRepository(this@MainActivity) }
         val accountRepository = remember { RepositoryFactory.getAccountRepository(this@MainActivity) }
         val navigationConfig by navigationRepository.navigationConfig.collectAsStateWithLifecycle()
-        val visibleNavItems = navigationConfig.items.filter { it.isVisible }.sortedBy { it.order }
+        val visibleNavItems = navigationConfig.items.filter {
+            if (secondaryAccount != null) it.id == "conversation" || it.id == "contacts" else it.isVisible
+        }.sortedBy { it.order }
 
         // 申请/邀请红点：WS 收到 invite_apply 推送时点亮，点击通讯录导航图标后清除
         val inviteApplyUnread by webSocketService.inviteApplyUnread.collectAsStateWithLifecycle()
-        val navBadgeItemIds = if (inviteApplyUnread) setOf("contacts") else emptySet()
+        val navBadgeItemIds = if (secondaryAccount == null && inviteApplyUnread) setOf("contacts") else emptySet()
         // 点击通讯录导航图标时自增，通知通讯录页重新请求「申请/邀请列表」
         var contactsReloadKey by rememberSaveable { mutableStateOf(0) }
 
         // 同步ViewModel状态到本地状态
         LaunchedEffect(savedToken) {
-            savedToken?.let { token = it }
+            savedToken?.let { cloudToken = it }
         }
         LaunchedEffect(savedUserId) {
-            savedUserId?.let { userId = it }
+            savedUserId?.let { cloudUserId = it }
         }
 
         LaunchedEffect(tokenRepository) {
@@ -280,20 +286,20 @@ class MainActivity : BaseActivity() {
         }
 
         when {
-            !isLoggedIn -> {
+            !isLoggedIn && secondaryAccount == null -> {
                 // 未登录，显示登录界面
                 LoginScreen(
                     viewModel = loginViewModel,
                     onLoginSuccess = { loginToken, loginUserId ->
-                        token = loginToken
-                        userId = loginUserId
+                        cloudToken = loginToken
+                        cloudUserId = loginUserId
                         mainViewModel.onLoginSuccess(loginToken, loginUserId)
                     }
                 )
             }
             else -> {
                 // 主界面
-                var currentPageItem by rememberSaveable { mutableStateOf(currentScreen) }
+                var currentPageItem by rememberSaveable(secondaryAccount) { mutableStateOf(currentScreen) }
                 var isPageFading by remember { mutableStateOf(false) }
                 val pagerAlpha by animateFloatAsState(
                     targetValue = if (isPageFading) 0f else 1f,
@@ -749,6 +755,7 @@ class MainActivity : BaseActivity() {
                                         }
                                         "contacts" -> {
                                             ContactsScreen(
+                                                    viewModel = viewModel(key = "contacts:$secondaryAccount"),
                                                 navigationState = navigationState,
                                                 reloadKey = contactsReloadKey
                                             )
@@ -865,6 +872,7 @@ class MainActivity : BaseActivity() {
                                             }
                                             "contacts" -> {
                                                 ContactsScreen(
+                                                    viewModel = viewModel(key = "contacts:$secondaryAccount"),
                                                     navigationState = navigationState,
                                                     reloadKey = contactsReloadKey
                                                 )
@@ -935,7 +943,7 @@ class MainActivity : BaseActivity() {
                         )
                     }
                 }
-                if (searchOverlayVisible) {
+                if (searchOverlayVisible && secondaryAccount == null) {
                     com.yhchat.canary.ui.search.ConversationSearchOverlay(
                         origin = searchButtonBounds,
                         conversations = searchConversations,

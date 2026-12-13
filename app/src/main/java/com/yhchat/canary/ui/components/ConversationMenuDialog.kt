@@ -10,6 +10,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,13 +48,15 @@ fun ConversationMenuDialog(
     conversation: Conversation,
     isSticky: Boolean,
     onDismiss: () -> Unit,
-    onToggleSticky: () -> Unit,
-    onDelete: () -> Unit,
+    onToggleSticky: (() -> Unit)?,
+    onDelete: (() -> Unit)?,
+    onToggleMute: (() -> Unit)? = null,
+    onMarkRead: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var showDeleteConfirmation by remember { mutableStateOf(false) }
     
-    if (showDeleteConfirmation) {
+    if (showDeleteConfirmation && onDelete != null) {
         DeleteConfirmationDialog(
             conversationName = conversation.name,
             onConfirm = {
@@ -90,26 +95,31 @@ fun ConversationMenuDialog(
                     
                     Spacer(modifier = Modifier.height(8.dp))
                     
-                    // 置顶/取消置顶按钮
-                    MenuButton(
+                    if (onToggleSticky != null) MenuButton(
                         icon = if (isSticky) Icons.Filled.PushPin else Icons.Outlined.PushPin,
                         text = if (isSticky) "取消置顶" else "置顶会话",
-                        onClick = {
-                            onToggleSticky()
-                            onDismiss()
-                        }
+                        onClick = { onToggleSticky(); onDismiss() }
                     )
-                    
-                    // 删除会话按钮
-                    MenuButton(
+                    if (onMarkRead != null && (conversation.unreadMessage > 0 || conversation.at > 0)) MenuButton(
+                        icon = Icons.Filled.DoneAll,
+                        text = "标为已读",
+                        onClick = { onMarkRead(); onDismiss() }
+                    )
+                    if (onToggleMute != null) {
+                        val muted = conversation.doNotDisturb == 1
+                        MenuButton(
+                            icon = if (muted) Icons.Filled.Notifications else Icons.Filled.NotificationsOff,
+                            text = if (muted) "取消免打扰" else "消息免打扰",
+                            onClick = { onToggleMute(); onDismiss() }
+                        )
+                    }
+                    if (onDelete != null) MenuButton(
                         icon = Icons.Filled.Delete,
                         text = "删除会话",
                         isDestructive = true,
-                        onClick = {
-                            showDeleteConfirmation = true
-                        }
+                        onClick = { showDeleteConfirmation = true }
                     )
-                    
+
                     Spacer(modifier = Modifier.height(8.dp))
                     
                     // 取消按钮

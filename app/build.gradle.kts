@@ -145,6 +145,7 @@ kotlin {
 
 dependencies {
     implementation(project(":data"))
+    implementation(project(":oldchat"))
     implementation(project(":service"))
     implementation(project(":markdown"))
     implementation(project(":htmltext"))

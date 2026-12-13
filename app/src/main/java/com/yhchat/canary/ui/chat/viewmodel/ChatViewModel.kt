@@ -1,6 +1,7 @@
 package com.yhchat.canary.ui.chat
 
 import android.content.Context
+import com.yhchat.canary.messaging.AttachmentKind
 import android.content.SharedPreferences
 import android.util.Log
 import androidx.compose.runtime.mutableStateListOf
@@ -85,6 +86,7 @@ private data class ChatPagingRequest(
 @HiltViewModel
 class ChatViewModel @Inject constructor(
     @param:ApplicationContext private val context: Context,
+    private val provider: com.yhchat.canary.messaging.ChatProvider,
     private val messageRepository: MessageRepository,
     private val tokenRepository: TokenRepository,
     private val webSocketManager: WebSocketManager,
@@ -139,7 +141,7 @@ class ChatViewModel @Inject constructor(
     val messages: List<ChatMessage> = _messages
     private val pagingChat = MutableStateFlow<ChatPagingRequest?>(null)
     private var pagingRequestGeneration = 0L
-    @Volatile private var activeMessagePagingSource: ChatMessagePagingSource? = null
+    @Volatile private var activeMessagePagingSource: androidx.paging.PagingSource<com.yhchat.canary.data.repository.ChatMessagePageKey, ChatMessage>? = null
     private var latestPagedMessage: ChatMessage? = null
     private var loadedPagedMessagesSnapshot: List<ChatMessage> = emptyList()
     private val _loadedPagedMessages = MutableStateFlow<List<ChatMessage>>(emptyList())
@@ -164,18 +166,18 @@ class ChatViewModel @Inject constructor(
                     maxSize = DEFAULT_MSG_COUNT * 5
                 ),
                 pagingSourceFactory = {
-                    ChatMessagePagingSource(
+                    val source = if (provider.owns(request.chatId)) {
+                        com.yhchat.canary.messaging.ProviderHistorySource(provider, request.chatId, request.chatType)
+                    } else ChatMessagePagingSource(
                         messageRepository = messageRepository,
                         chatId = request.chatId,
                         chatType = request.chatType,
                         loadBlockedUserIds = blocklistRepository::getBlockedUserIdsSet,
                         initialMessages = request.initialMessages,
                         fetchLatestWithInitialMessages = request.fetchLatestWithInitialMessages
-                    ).also { source ->
-                        if (pagingChat.value?.generation == request.generation) {
-                            activeMessagePagingSource = source
-                        }
-                    }
+                    )
+                    if (pagingChat.value?.generation == request.generation) activeMessagePagingSource = source
+                    source
                 }
             ).flow
         }
@@ -306,7 +308,7 @@ class ChatViewModel @Inject constructor(
         // 监听多端草稿同步
         viewModelScope.launch {
             webSocketManager.getDraftUpdates().collect { draftUpdate ->
-                handleDraftUpdate(draftUpdate)
+                if (!provider.owns(currentChatId)) handleDraftUpdate(draftUpdate)
             }
         }
     }
@@ -342,6 +344,65 @@ class ChatViewModel @Inject constructor(
     /**
      * 初始化聊天
      */
+    fun usesProvider(chatId: String) = provider.owns(chatId)
+    val providerAccount = provider.account
+    private var readSequence = 0L
+    private var sendingText: Job? = null
+    private val confirmedRecalls = mutableSetOf<String>()
+
+    private fun loadedMessage(id: String) = _messages.firstOrNull { it.msgId == id }
+        ?: loadedPagedMessagesSnapshot.firstOrNull { it.msgId == id }
+
+    suspend fun observeProvider(chatId: String, chatType: Int, visibleRows: () -> List<ChatMessage>) {
+        val generation = chatGeneration
+        while (generation == chatGeneration && currentChatId == chatId) {
+            delay(4000L)
+            try {
+                val page = provider.history(chatId, chatType, null)
+                if (generation != chatGeneration) return
+                val previous = maxOf(latestPagedMessage?.msgSeq ?: 0L, _messages.maxOfOrNull { it.msgSeq ?: 0L } ?: 0L)
+                val latest = page.firstOrNull()?.msgSeq ?: 0L
+                if (previous > 0 && latest > previous && page.none { it.msgSeq == previous }) {
+                    refreshLatestMessages()
+                    continue
+                }
+                for (message in page) {
+                    // A poll started before a successful recall may still contain the original.
+                    if (message.msgId in confirmedRecalls && message.msgDeleteTime == null) continue
+                    val paged = loadedPagedMessagesSnapshot.firstOrNull { it.msgId == message.msgId }
+                    if (paged != message) updateMessageOverlay(message)
+                    else _messages.removeAll { it.msgId == message.msgId }
+                }
+                if (latest > previous) {
+                    handleAutoCollapseForMessages(page)
+                    _uiState.value = _uiState.value.copy(newMessageReceived = true)
+                }
+                if (latest > readSequence) {
+                    provider.markRead(chatId, latest)
+                    if (generation == chatGeneration) readSequence = latest
+                }
+                if (generation != chatGeneration) return
+                val older = visibleRows().mapNotNull { row ->
+                    row.msgSeq?.takeIf { row.contentType in setOf(0, 2, 4, 10, 11) && page.none { fresh -> fresh.msgId == row.msgId } }
+                }
+                if (older.isNotEmpty()) {
+                    val refreshed = provider.refreshAttachments(chatId, chatType, older)
+                    if (generation != chatGeneration) return
+                    for (item in refreshed) {
+                        val previousItem = loadedMessage(item.msgId) ?: continue
+                        if (previousItem.msgDeleteTime == null && item.msgId !in confirmedRecalls && item != previousItem) {
+                            updateMessageOverlay(item)
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (generation == chatGeneration) _uiState.value = _uiState.value.copy(error = e.message)
+            }
+        }
+    }
+
     fun initChat(chatId: String, chatType: Int, userId: String) {
         chatGeneration += 1
         streamRenderJob?.cancel()
@@ -377,6 +438,15 @@ class ChatViewModel @Inject constructor(
         // 清除远程草稿输入状态（切换聊天时）
         _remoteDraftInput.value = null
         
+        webSocketCollectorJob?.cancel()
+        readSequence = 0L
+        confirmedRecalls.clear()
+        sendingText?.cancel()
+        sendingText = null
+        if (provider.owns(chatId)) {
+            _uiState.value = ChatUiState(isConnected = true)
+            return
+        }
         // 清除该会话的通知历史
         webSocketManager.clearNotificationHistory(chatId, chatType)
 
@@ -907,6 +977,19 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    private suspend fun AttachmentUpload.sendViaProvider(uri: android.net.Uri, kind: AttachmentKind) {
+        provider.sendAttachment(chatId, uri, kind) { report(it) }
+        currentCoroutineContext().ensureActive()
+        if (currentChatId == chatId) requestPostSendRefresh()
+    }
+
+    fun sendVoiceAttachment(chat: String, uri: android.net.Uri) {
+        if (chat != currentChatId || !provider.owns(chat)) return
+        startAttachmentUpload("发送语音失败") { attachment ->
+            attachment.sendViaProvider(uri, AttachmentKind.VOICE)
+        }
+    }
+
     private suspend fun sendUploadedAttachment(attachment: AttachmentUpload, payload: SendMessagePayload) {
         currentCoroutineContext().ensureActive()
         val result = messageRepository.sendMessage(
@@ -940,6 +1023,10 @@ class ChatViewModel @Inject constructor(
         quoteVideoTime: Long? = null
     ): Job {
         return startAttachmentUpload("发送图片失败") { attachment ->
+            if (provider.owns(attachment.chatId)) {
+                attachment.sendViaProvider(imageUri, AttachmentKind.IMAGE)
+                return@startAttachmentUpload
+            }
             val uploadToken = getQiniuUploadToken("图片") {
                 apiService.getQiniuImageToken(it)
             } ?: return@startAttachmentUpload
@@ -1002,6 +1089,10 @@ class ChatViewModel @Inject constructor(
         quoteVideoTime: Long? = null
     ) {
         startAttachmentUpload("发送视频失败") { attachment ->
+            if (provider.owns(attachment.chatId)) {
+                attachment.sendViaProvider(videoUri, AttachmentKind.VIDEO)
+                return@startAttachmentUpload
+            }
             val uploadToken = getQiniuUploadToken("视频") {
                 apiService.getQiniuVideoToken(it)
             } ?: return@startAttachmentUpload
@@ -1054,6 +1145,10 @@ class ChatViewModel @Inject constructor(
         quoteVideoTime: Long? = null
     ) {
         startAttachmentUpload("发送文件失败") { attachment ->
+            if (provider.owns(attachment.chatId)) {
+                attachment.sendViaProvider(fileUri, AttachmentKind.FILE)
+                return@startAttachmentUpload
+            }
             // ---- 非 VIP 分块上传 ----
             // 开关打开且文件超过阈值时，走「切块 → 逐块上传 → 生成 .splitfiles」这条路，
             // 最终把清单本身当作一个小文件发出去。
@@ -1213,6 +1308,10 @@ class ChatViewModel @Inject constructor(
         quoteVideoTime: Long? = null
     ) {
         startAttachmentUpload("发送音频失败") { attachment ->
+            if (provider.owns(attachment.chatId)) {
+                attachment.sendViaProvider(audioUri, AttachmentKind.VOICE)
+                return@startAttachmentUpload
+            }
             val uploadToken = getQiniuUploadToken("音频") {
                 apiService.getQiniuAudioToken(it)
             } ?: return@startAttachmentUpload
@@ -1597,6 +1696,18 @@ class ChatViewModel @Inject constructor(
 
         messageJumpJob = viewModelScope.launch {
             try {
+                if (provider.owns(requestChatId)) {
+                    val source = provider.findMessage(requestChatId, requestChatType, quoteMsgId)
+                    if (chatGeneration != requestGeneration) return@launch
+                    if (source == null || source.msgDeleteTime != null || quoteMsgId in confirmedRecalls) {
+                        _uiState.value = _uiState.value.copy(error = "原消息已撤回或不可用")
+                        return@launch
+                    }
+                    updateMessageOverlay(source)
+                    jumpLoadedMessageIds.add(quoteMsgId)
+                    _uiState.value = _uiState.value.copy(scrollToMsgId = quoteMsgId)
+                    return@launch
+                }
                 val minExistingSendTime = _messages.minOfOrNull { it.sendTime }
                 val timeGapThresholdMs = 4 * 60 * 60 * 1000L
                 val accumulatedMessages = linkedMapOf<String, ChatMessage>()
@@ -1690,6 +1801,7 @@ class ChatViewModel @Inject constructor(
      * 保存草稿
      */
     fun saveDraft(content: String) {
+        if (provider.owns(currentChatId)) return
         if (currentChatId.isNotEmpty()) {
             draftStore.saveDraft(currentChatId, currentChatType, content)
         }
@@ -1699,6 +1811,7 @@ class ChatViewModel @Inject constructor(
      * 获取草稿
      */
     fun getDraft(chatId: String, chatType: Int): String? {
+        if (provider.owns(chatId)) return null
         return draftStore.getDraft(chatId, chatType)
     }
 
@@ -1706,6 +1819,7 @@ class ChatViewModel @Inject constructor(
      * 清除草稿
      */
     fun clearDraft() {
+        if (provider.owns(currentChatId)) return
         if (currentChatId.isNotEmpty()) {
             draftStore.clearDraft(currentChatId, currentChatType)
         }
@@ -1745,6 +1859,32 @@ class ChatViewModel @Inject constructor(
         if (currentChatId.isEmpty()) {
             Log.w(tag, "Chat not initialized")
             onError("Chat not initialized")
+            return
+        }
+        if (provider.owns(currentChatId)) {
+            if (sendingText?.isActive == true || text.isBlank()) return
+            val chat = currentChatId
+            val generation = chatGeneration
+            sendingText = viewModelScope.launch {
+                try {
+                    val quote = quoteMsgId?.takeIf { it.isNotBlank() }?.let { id ->
+                        loadedMessage(id) ?: provider.findMessage(chat, currentChatType, id)
+                            ?: error("原消息已不可用，请取消引用后重试")
+                    }
+                    if (generation != chatGeneration) return@launch
+                    provider.send(chat, text, quote, if (currentChatType == 2) mentionedIds.orEmpty() else emptyList())
+                    if (generation != chatGeneration) return@launch
+                    onSuccess()
+                    refreshLatestMessages()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (generation != chatGeneration) return@launch
+                    val reason = e.message ?: "消息发送失败"
+                    _uiState.value = _uiState.value.copy(error = reason)
+                    onError(reason)
+                }
+            }
             return
         }
         // 如果是指令消息，允许空文本；否则检查文本是否为空；如果设置了允许发送空文本消息的话也行
@@ -1956,6 +2096,7 @@ class ChatViewModel @Inject constructor(
      * 发送草稿输入（输入框内容变化时调用）
      */
     fun sendDraftInput(inputText: String) {
+        if (provider.owns(currentChatId)) return
         if (currentChatId.isNotEmpty()) {
             viewModelScope.launch {
                 try {
@@ -2280,6 +2421,26 @@ class ChatViewModel @Inject constructor(
      * 撤回消息
      */
     fun recallMessage(msgId: String, originalMessage: ChatMessage? = null) {
+        if (provider.owns(currentChatId)) {
+            val chat = currentChatId
+            val generation = chatGeneration
+            val source = loadedMessage(msgId) ?: originalMessage?.takeIf { it.msgId == msgId } ?: return
+            if (source.msgDeleteTime != null || msgId in confirmedRecalls) return
+            viewModelScope.launch {
+                try {
+                    provider.recall(chat, source)
+                    if (generation != chatGeneration) return@launch
+                    confirmedRecalls.add(msgId)
+                    updateMessageOverlay(source.copy(msgDeleteTime = System.currentTimeMillis(), quoteMsgId = null,
+                        content = com.yhchat.canary.data.model.MessageContent(text = "[消息已撤回]")))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (e: Exception) {
+                    if (generation == chatGeneration) _uiState.value = _uiState.value.copy(error = e.message ?: "撤回失败")
+                }
+            }
+            return
+        }
         viewModelScope.launch {
             try {
                 
@@ -2506,6 +2667,7 @@ class ChatViewModel @Inject constructor(
      * 保存当前读取位置（退出聊天时调用）
      */
     fun saveCurrentReadPosition() {
+        if (provider.owns(currentChatId)) return
         if (currentChatId.isEmpty()) return
 
         // 仅保留最近消息摘要，分页窗口淘汰旧页后仍能保存最新已知阅读位置。

@@ -131,13 +131,14 @@ fun MessageContentView(
     /** 文章卡片单击回调；为空时继续打开文章详情。 */
     onMessageClick: (() -> Unit)? = null,
     /** 多选等模式可关闭文章卡片自身的单击/长按响应，把手势留给父级。 */
-    enablePostPreview: Boolean = true
+    enablePostPreview: Boolean = true,
+    basicActionsOnly: Boolean = false
 ) {
     val textColor = com.yhchat.canary.ui.chat.chatBubbleContentColor(isMyMessage)
     val context = androidx.compose.ui.platform.LocalContext.current
 
-    val splitEnvelope = remember(contentType, content.text) {
-        if (contentType == 1) com.yhchat.canary.utils.splitfile.RickkobeSplitProtocol.parse(content.text) else null
+    val splitEnvelope = remember(contentType, content.text, basicActionsOnly) {
+        if (!basicActionsOnly && contentType == 1) com.yhchat.canary.utils.splitfile.RickkobeSplitProtocol.parse(content.text) else null
     }
     if (splitEnvelope != null) {
         Column(modifier = modifier) { RickkobeSplitFileCard(message, splitEnvelope) }
@@ -279,11 +280,9 @@ fun MessageContentView(
                 // 文件消息
                 content.fileName?.let { fileName ->
                     content.fileUrl?.let { fileUrl ->
-                        val downloadState by remember(fileUrl) { 
-                            androidx.compose.runtime.derivedStateOf { 
-                                DownloadManager.getDownloadState(fileUrl) 
-                            } 
-                        }
+                        // Signed URLs rotate. A download still belongs to the same account/chat/message.
+                        val stateKey = if (basicActionsOnly) message.msgId else fileUrl
+                        val downloadState = DownloadManager.getDownloadState(stateKey)
                         
                         Surface(
                             modifier = Modifier
@@ -291,7 +290,7 @@ fun MessageContentView(
                                 .combinedClickable(
                                     onClick = {
                                         // `.splitfiles` 不是普通文件，点了要走"解析清单 → 询问 → 下载还原"
-                                        if (com.yhchat.canary.utils.splitfile.SplitFileUploader
+                                        if (!basicActionsOnly && com.yhchat.canary.utils.splitfile.SplitFileUploader
                                                 .isSplitFile(fileName)
                                         ) {
                                             onSplitFileClick(fileUrl, fileName)
@@ -303,12 +302,15 @@ fun MessageContentView(
                                                         fileUrl = fileUrl,
                                                         fileName = fileName,
                                                         fileSize = content.fileSize ?: 0L,
-                                                        msgId = message.msgId
+                                                        msgId = if (basicActionsOnly) null else message.msgId,
+                                                        stateKey = stateKey
                                                     )
                                                 }
                                                 is DownloadState.Completed -> {
                                                     // 文件已下载完成，可以打开文件
-                                                    handleFileDownload(
+                                                    if (basicActionsOnly) {
+                                                        openDownloadedAttachment(context, downloadState.filePath, fileName, stateKey)
+                                                    } else handleFileDownload(
                                                         context = context,
                                                         fileUrl = fileUrl,
                                                         fileName = fileName,
@@ -402,7 +404,7 @@ fun MessageContentView(
                                         is DownloadState.Downloading -> {
                                             IconButton(
                                                 onClick = {
-                                                    DownloadManager.cancelDownload(context, fileUrl)
+                                                    DownloadManager.cancelDownload(context, stateKey)
                                                 },
                                                 modifier = Modifier.size(32.dp)
                                             ) {
@@ -464,7 +466,8 @@ fun MessageContentView(
                         audioUrl = audioUrl,
                         duration = content.audioTime ?: 0,
                         textColor = textColor,
-                        senderName = "语音消息"
+                        rememberInPlaylist = !basicActionsOnly,
+                        senderName = if (basicActionsOnly) message.sender.name else "语音消息"
                     )
                 }
             }
@@ -808,23 +811,23 @@ fun MessageContentView(
                                 onQuote = if (message.contentType in listOf(1, 3, 8)) {
                                     { onQuote(message.msgId, text) }
                                 } else null,
-                                onEdit = if (message.contentType in listOf(1, 3, 8) && isMyMessage) {
+                                onEdit = if (!basicActionsOnly && message.contentType in listOf(1, 3, 8) && isMyMessage) {
                                     { onEdit(message) }
                                 } else null,
                                 onDelete = when (conversationChatType) {
-                                    2 -> if (message.msgDeleteTime == null) {{ onRecall(message.msgId) }} else null
+                                    2 -> if ((!basicActionsOnly || isMyMessage) && message.msgDeleteTime == null) {{ onRecall(message.msgId) }} else null
                                     1, 3 -> if (isMyMessage && message.msgDeleteTime == null) {{ onRecall(message.msgId) }} else null
                                     else -> null
                                 },
-                                onPlusOne = { onPlusOne(message) },
-                                onFavorite = { onFavorite(message) },
+                                onPlusOne = if (!basicActionsOnly || contentType == 1) ({ onPlusOne(message) }) else null,
+                                onFavorite = if (basicActionsOnly) null else ({ onFavorite(message) }),
                                 onExternalShare = { selectedText ->
                                     ExternalShareUtils.shareText(context, selectedText?.takeIf { it.isNotBlank() } ?: text, message.chatId ?: message.recvId)
                                 }
                             ) {
                         val containsExpressionToken = text.contains("[.") && text.contains("]")
                         val containsLink = LinkDetector.containsLink(text)
-                        if (showInlineExpressions && (containsExpressionToken || containsLink)) {
+                        if (!basicActionsOnly && showInlineExpressions && (containsExpressionToken || containsLink)) {
                             ExpressionText(
                                 text = text,
                                 style = MaterialTheme.typography.bodyMedium.copy(color = textColor),

@@ -66,6 +66,7 @@ rootProject.name = "Yhchat Canary"
 
 include(":app")
 include(":data")
+include(":oldchat")
 include(":service")
 include(":markdown")
 include(":htmltext")

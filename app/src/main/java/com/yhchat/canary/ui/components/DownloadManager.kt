@@ -39,10 +39,11 @@ object DownloadManager {
         fileUrl: String,
         fileName: String,
         fileSize: Long,
-        msgId: String? = null
+        msgId: String? = null,
+        stateKey: String = fileUrl
     ) {
         // 如果已经在下载，不重复下载
-        if (_downloadStates[fileUrl] is DownloadState.Downloading) {
+        if (_downloadStates[stateKey] is DownloadState.Downloading) {
             return
         }
         
@@ -55,43 +56,43 @@ object DownloadManager {
             autoOpen = true,
             progressCallback = object : FileDownloadService.Companion.DownloadProgressCallback {
                 override fun onProgress(downloadId: String, progress: Int, total: Int) {
-                    _downloadStates[fileUrl] = DownloadState.Downloading(progress, total)
+                    _downloadStates[stateKey] = DownloadState.Downloading(progress, total)
                 }
                 
                 override fun onCompleted(downloadId: String, filePath: String) {
-                    _downloadStates[fileUrl] = DownloadState.Completed(filePath)
-                    downloadIds.remove(fileUrl)
+                    _downloadStates[stateKey] = DownloadState.Completed(filePath)
+                    downloadIds.remove(stateKey)
                     
                     // 下载完成后保持状态，不自动清除
                     // 用户可以通过点击已完成的文件来打开文件
                 }
                 
                 override fun onError(downloadId: String, error: String) {
-                    _downloadStates[fileUrl] = DownloadState.Error(error)
-                    downloadIds.remove(fileUrl)
+                    _downloadStates[stateKey] = DownloadState.Error(error)
+                    downloadIds.remove(stateKey)
                     
                     // 5秒后自动清除错误状态
                     scope.launch {
                         delay(5000)
-                        _downloadStates.remove(fileUrl)
+                        _downloadStates.remove(stateKey)
                     }
                 }
                 
                 override fun onCancelled(downloadId: String) {
-                    _downloadStates[fileUrl] = DownloadState.Cancelled
-                    downloadIds.remove(fileUrl)
+                    _downloadStates[stateKey] = DownloadState.Cancelled
+                    downloadIds.remove(stateKey)
                     
                     // 3秒后自动清除取消状态
                     scope.launch {
                         delay(3000)
-                        _downloadStates.remove(fileUrl)
+                        _downloadStates.remove(stateKey)
                     }
                 }
             }
         )
         
-        downloadIds[fileUrl] = downloadId
-        _downloadStates[fileUrl] = DownloadState.Downloading(0, 0)
+        downloadIds[stateKey] = downloadId
+        _downloadStates[stateKey] = DownloadState.Downloading(0, 0)
     }
     
     /**

@@ -22,6 +22,7 @@ class MainViewModel @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val apiService: ApiService,
     val tokenRepository: TokenRepository,
+    private val provider: com.yhchat.canary.messaging.ChatProvider,
     private val userRepository: UserRepository
 ) : ViewModel() {
 
@@ -55,6 +56,8 @@ class MainViewModel @Inject constructor(
             try {
                 _tokenRepositoryState.value = tokenRepository
                 _userRepositoryState.value = userRepository
+
+                provider.restore()
 
                 // 检查是否已登录
                 val savedToken = tokenRepository.getTokenSync()

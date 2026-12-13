@@ -86,11 +86,12 @@ fun ContactsScreen(
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
+    val providerUser = viewModel.providerUser
     val listState = rememberLazyListState()
 
     // 点击通讯录导航图标（reloadKey 变化）时重新请求「申请/邀请列表」
     LaunchedEffect(reloadKey) {
-        if (reloadKey > 0) {
+        if (providerUser != null && reloadKey > 0) viewModel.loadContacts() else if (reloadKey > 0) {
             viewModel.loadFriendRequestList()
         }
     }
@@ -120,7 +121,7 @@ fun ContactsScreen(
                     )
                 },
                 actions = {
-                    IconButton(onClick = {
+                    if (providerUser == null) IconButton(onClick = {
                         val intent = Intent(context, SearchActivity::class.java)
                         context.startActivity(intent)
                     }) {
@@ -176,7 +177,7 @@ fun ContactsScreen(
                             .nestedScroll(scrollBehavior.nestedScrollConnection),
                         contentPadding = PaddingValues(vertical = 8.dp)
                     ) {
-                        if (showRequests) {
+                        if (providerUser == null && showRequests) {
                             item(key = "header_requests") {
                                 ContactGroupHeader(
                                     title = "申请/邀请列表",
@@ -233,12 +234,15 @@ fun ContactsScreen(
                                     ContactItem(
                                         contact = contact,
                                         onClick = {
-                                            val intent = Intent(context, ChatActivity::class.java).apply {
-                                                putExtra("chatId", contact.chatId)
-                                                putExtra("chatType", 1)
-                                                putExtra("chatName", contact.name)
+                                            viewModel.openContact(contact) { id ->
+                                                context.startActivity(Intent(context, ChatActivity::class.java).apply {
+                                                    putExtra("chatId", id)
+                                                    putExtra("chatType", contact.chatType)
+                                                    putExtra("chatName", contact.name)
+                                                    putExtra("avatarUrl", contact.avatarUrl)
+                                                    providerUser?.let { putExtra("userId", it) }
+                                                })
                                             }
-                                            context.startActivity(intent)
                                         },
                                         modifier = Modifier.animateItem()
                                     )
@@ -265,12 +269,15 @@ fun ContactsScreen(
                                     ContactItem(
                                         contact = contact,
                                         onClick = {
-                                            val intent = Intent(context, ChatActivity::class.java).apply {
-                                                putExtra("chatId", contact.chatId)
-                                                putExtra("chatType", 2)
-                                                putExtra("chatName", contact.name)
+                                            viewModel.openContact(contact) { id ->
+                                                context.startActivity(Intent(context, ChatActivity::class.java).apply {
+                                                    putExtra("chatId", id)
+                                                    putExtra("chatType", contact.chatType)
+                                                    putExtra("chatName", contact.name)
+                                                    putExtra("avatarUrl", contact.avatarUrl)
+                                                    providerUser?.let { putExtra("userId", it) }
+                                                })
                                             }
-                                            context.startActivity(intent)
                                         },
                                         modifier = Modifier.animateItem()
                                     )
@@ -278,7 +285,7 @@ fun ContactsScreen(
                             }
                         }
 
-                        if (showBots) {
+                        if (providerUser == null && showBots) {
                             item(key = "header_bots") {
                                 ContactGroupHeader(
                                     title = "机器人",
@@ -310,7 +317,7 @@ fun ContactsScreen(
                             }
                         }
 
-                        if (showMyBots) {
+                        if (providerUser == null && showMyBots) {
                             item(key = "header_my_bots") {
                                 ContactGroupHeader(
                                     title = "我创建的机器人",
@@ -322,7 +329,7 @@ fun ContactsScreen(
                             }
                         }
 
-                        if (showMyBots && uiState.myBotsExpanded) {
+                        if (providerUser == null && showMyBots && uiState.myBotsExpanded) {
                             items(
                                 items = uiState.myBots,
                                 key = { "my_bot_${it.chatId}" }
