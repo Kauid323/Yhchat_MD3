@@ -255,7 +255,12 @@ internal fun Modifier.htmlBoxModel(style: CssStyle, declarations: Map<String, St
  * 群聊卡片里的圆头像一直显示成方图。这里单独抽一个函数，
  * 因为它需要父容器宽度来解百分比（[containerWidth]）。
  */
-internal fun Modifier.htmlMediaBoxModel(style: CssStyle, containerWidth: Dp?, containerHeight: Dp? = null): Modifier {
+internal fun Modifier.htmlMediaBoxModel(
+    style: CssStyle,
+    containerWidth: Dp?,
+    containerHeight: Dp? = null,
+    measuredBorder: Modifier = Modifier
+): Modifier {
     var modifier = this
     // 百分比宽高换算成实际 Dp；解析不出就退回绝对尺寸
     val resolvedWidth = style.width
@@ -267,7 +272,8 @@ internal fun Modifier.htmlMediaBoxModel(style: CssStyle, containerWidth: Dp?, co
         style.copy(
             width = resolvedWidth,
             height = resolvedHeight
-        )
+        ),
+        measuredBorder = measuredBorder
     )
     return modifier
 }

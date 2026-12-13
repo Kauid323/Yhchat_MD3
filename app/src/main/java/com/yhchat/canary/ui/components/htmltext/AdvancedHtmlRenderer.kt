@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -1124,25 +1125,40 @@ internal fun HtmlImageNode(
     val hasExplicitSize = effectiveStyle.width != null || effectiveStyle.height != null ||
         effectiveStyle.widthPercent != null || effectiveStyle.heightPercent != null
 
-    // 百分比宽度相对于当前可用容器，而不是整个屏幕。
-    BoxWithConstraints {
-        val modifier = Modifier
-            .then(if (onImageClick != null) Modifier.clickable { onImageClick(src) } else Modifier)
-            .htmlMediaBoxModel(effectiveStyle, maxWidth.takeIf { it > 0.dp && it < Dp.Infinity },
-                maxHeight.takeIf { it > 0.dp && it < Dp.Infinity })
-            // 没有显式尺寸的图片才给兜底最小尺寸；
-            // 有尺寸（比如 36px 头像）时再套 minWidth=120dp 会把头像撑成一块大方图
-            .then(
-                if (hasExplicitSize) Modifier
-                else Modifier.defaultMinSize(minWidth = 120.dp, minHeight = 80.dp)
-            )
-
-        AsyncImage(
-            model = model,
-            contentDescription = node.attrs["alt"] ?: "图片",
-            modifier = modifier,
-            contentScale = imageScale
-        )
+    // Keep the hit target on the measured CSS box, outside Coil's painter sizing.
+    // A width:100%;height:auto image changes height when its drawable arrives.
+    var intrinsicRatio by remember(src) { mutableStateOf<Float?>(null) }
+    val autoHeight = effectiveStyle.height == null && effectiveStyle.heightPercent == null
+    val sizedWidth = effectiveStyle.width != null || effectiveStyle.widthPercent != null
+    val ratio = intrinsicRatio?.takeIf { autoHeight && sizedWidth }
+    DisableSelection {
+        BoxWithConstraints {
+            val imageBox = Modifier
+                .htmlMediaBoxModel(
+                    effectiveStyle,
+                    maxWidth.takeIf { it > 0.dp && it < Dp.Infinity },
+                    maxHeight.takeIf { it > 0.dp && it < Dp.Infinity },
+                    measuredBorder = nativeHtmlNodeModifier(node).then(
+                        if (onImageClick != null) Modifier.clickable { onImageClick(src) } else Modifier
+                    )
+                )
+                .then(if (ratio != null) Modifier.aspectRatio(ratio) else Modifier)
+                .then(if (hasExplicitSize) Modifier else Modifier.defaultMinSize(minWidth = 120.dp, minHeight = 80.dp))
+            Box(modifier = imageBox, propagateMinConstraints = true) {
+                AsyncImage(
+                    model = model,
+                    contentDescription = node.attrs["alt"] ?: "图片",
+                    contentScale = imageScale,
+                    onSuccess = { state ->
+                        val drawable = state.result.drawable
+                        if (drawable.intrinsicWidth > 0 && drawable.intrinsicHeight > 0) {
+                            intrinsicRatio = (drawable.intrinsicWidth.toFloat() / drawable.intrinsicHeight)
+                                .takeIf { it.isFinite() && it > 0f }
+                        }
+                    }
+                )
+            }
+        }
     }
 }
 

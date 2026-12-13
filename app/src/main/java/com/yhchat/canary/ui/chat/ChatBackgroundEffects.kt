@@ -38,7 +38,7 @@ internal fun parseChatGradientColor(value: String): Color? {
 
 @Composable
 fun chatBoardBackground(fallback: Color): Color = when (LocalChatBoardBackgroundMode.current) {
-    "solid" -> MaterialTheme.colorScheme.surfaceContainer
+    "solid" -> MaterialTheme.colorScheme.background
     "legacy" -> if (LocalChatWallpaper.current) Color.Transparent else fallback
     else -> Color.Transparent
 }
@@ -135,7 +135,7 @@ fun ChatTopScrim(
     backgroundMode: String = "legacy",
     content: @androidx.compose.runtime.Composable () -> Unit
 ) {
-    val themeGround = if (backgroundMode == "legacy") MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surfaceContainer
+    val themeGround = if (backgroundMode == "legacy" || backgroundMode == "solid") MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surfaceContainer
     val ground = customGradientColor ?: if (hasWallpaper) {
         if (darkText) Color.White else Color.Black
     } else themeGround

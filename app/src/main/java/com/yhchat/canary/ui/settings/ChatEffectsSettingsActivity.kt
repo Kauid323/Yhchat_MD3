@@ -11,7 +11,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -46,18 +48,21 @@ class ChatEffectsSettingsActivity : TransitionActivity() {
 @Composable
 private fun ChatEffectsSettingsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
+    var showHelp by rememberSaveable { mutableStateOf(false) }
     Scaffold(topBar = {
         TopAppBar(title = { Text("聊天背景与模糊") }, navigationIcon = {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
+        }, actions = {
+            IconButton(onClick = { showHelp = true }) { Icon(Icons.Default.Info, "背景效果说明") }
         })
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
-            .padding(bottom = 24.dp)) {
-            Text("按区域设置外观。纯色跟随 Material 3 主题；普通模糊让整块背景均匀变糊；渐进模糊让清晰与模糊平滑过渡。颜色渐变只改变颜色，与模糊分开控制。",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(20.dp))
+            .padding(top = 8.dp, bottom = 24.dp)) {
             ChatBlurSettingsGroup(context)
         }
     }
+    if (showHelp) AlertDialog(onDismissRequest = { showHelp = false },
+        title = { Text("背景效果说明") },
+        text = { Text("M3 纯色：使用与聊天页面相同的不透明背景色，随深浅主题及聊天壁纸取色变化。\n\n普通模糊：整个区域的模糊程度相同。\n\n渐进模糊：从清晰平滑过渡到模糊，可在高级设置调整分布。\n\n背景渐变：颜色逐渐变透明，与模糊独立。顶栏和底部可分别选色。\n\n底部底板是输入区下面的整块背景；圆角条是输入框与两侧按钮共用的小背景。") },
+        confirmButton = { TextButton(onClick = { showHelp = false }) { Text("知道了") } })
 }

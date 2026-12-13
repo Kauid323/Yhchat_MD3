@@ -1370,7 +1370,7 @@ fun ChatScreen(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .onSizeChanged { bottomOverlayHeightPx = it.height }
-                .background(if (isMultiSelectMode) chatChromeColor(inputBackdropColor, hasWallpaper) else if (inputSolid) MaterialTheme.colorScheme.surfaceContainer else Color.Transparent)
+                .background(if (isMultiSelectMode) chatChromeColor(inputBackdropColor, hasWallpaper) else if (inputSolid) chatBackdropColor else Color.Transparent)
                 .clipToBounds()
                 .then(
                     if (!isMultiSelectMode && inputBackdropEnabled) Modifier.hazeEffect(inputBackdropState) {

@@ -33,11 +33,11 @@ internal fun GradientColorSetting(title: String, key: String) {
     val saved by rememberStringPreference("layout_settings", key, "#FF6750A4")
     var dialogVisible by rememberSaveable { mutableStateOf(false) }
     val color = remember(saved) { parseEffectColor(saved) ?: Color(0xFF6750A4) }
-    OutlinedButton(onClick = { dialogVisible = true }, modifier = Modifier.settingsSearchHighlight(title)) {
-        Box(Modifier.size(24.dp).clip(MaterialTheme.shapes.small).background(color))
-        Spacer(Modifier.width(8.dp))
-        Text("$title · $saved")
-    }
+    EffectPreferenceRow(title, saved, onClick = { dialogVisible = true }, trailing = {
+        Box(Modifier.size(28.dp).clip(MaterialTheme.shapes.small)
+            .background(MaterialTheme.colorScheme.outlineVariant).padding(2.dp)
+            .clip(MaterialTheme.shapes.small).background(color))
+    })
     if (dialogVisible) EffectColorDialog(title, color, onDismiss = { dialogVisible = false }, onSave = {
         prefs.edit().putString(key, it).apply()
         dialogVisible = false

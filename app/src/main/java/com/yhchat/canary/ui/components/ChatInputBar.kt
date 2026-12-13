@@ -481,7 +481,7 @@ fun ChatInputBar(
             ) {
                 // Composite the two background layers together before drawing the controls.
                 Box(Modifier.matchParentSize().graphicsLayer { alpha = pillOpacity }
-                    .background(if (pillSolid) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceVariant)) {
+                    .background(if (pillSolid) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surfaceVariant)) {
                     if (!pillSolid && pillMode != "transparent" && innerBlurModifier != Modifier) {
                         Spacer(Modifier.matchParentSize().graphicsLayer { alpha = 0.72f }.then(innerBlurModifier))
                     }
