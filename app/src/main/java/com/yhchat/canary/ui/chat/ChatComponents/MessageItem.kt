@@ -16,6 +16,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -79,7 +80,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -608,7 +609,6 @@ fun MessageItem(
                                     html = message.content.text.orEmpty(),
                                     modifier = Modifier.fillMaxWidth()
                                 )
-                                Spacer(modifier = Modifier.height(12.dp))
                             } else {
                                 message.content.text?.let { previewText ->
                                     Text(
@@ -618,24 +618,18 @@ fun MessageItem(
                                         maxLines = 3,
                                         modifier = Modifier.fillMaxWidth()
                                     )
-                                    Spacer(modifier = Modifier.height(8.dp))
                                 }
                             }
 
                             Text(
-                                text = "消息过长（${message.content.text?.length ?: 0}字），已自动折叠",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                text = "消息过长（${message.content.text?.length ?: 0}字），点击展开",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = com.yhchat.canary.ui.chat.chatBubbleLinkColor(isMyMessage),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(role = Role.Button, onClick = onToggleCollapse)
+                                    .padding(top = 6.dp, bottom = 2.dp)
                             )
-
-                            Spacer(modifier = Modifier.height(8.dp))
-
-                            OutlinedButton(
-                                onClick = onToggleCollapse,
-                                modifier = Modifier.align(Alignment.End)
-                            ) {
-                                Text("展开", style = MaterialTheme.typography.labelMedium)
-                            }
                         }
                     } else {
                         MessageContentView(

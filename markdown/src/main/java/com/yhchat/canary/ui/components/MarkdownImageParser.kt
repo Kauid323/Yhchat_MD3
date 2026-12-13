@@ -7,15 +7,25 @@ import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
 import org.intellij.markdown.parser.CancellationToken
 import org.intellij.markdown.parser.MarkdownParser
 import com.mikepenz.markdown.utils.getUnescapedTextInNode
+import org.intellij.markdown.flavours.gfm.GFMTokenTypes
 
-internal data class MarkdownImageRange(
-    val start: Int, val end: Int, val url: String, val alt: String?, val link: String?
-)
+internal sealed interface MarkdownEmbed {
+    val start: Int
+    val end: Int
 
-/** Let the Markdown grammar resolve balanced parentheses, escapes and code spans. */
-internal fun markdownImageRanges(content: String): List<MarkdownImageRange> {
+    data class Image(
+        override val start: Int, override val end: Int, val url: String, val alt: String?, val link: String?
+    ) : MarkdownEmbed
+
+    data class Quote(override val start: Int, override val end: Int, val body: String) : MarkdownEmbed
+}
+
+private val quotePrefix = Regex("(?m)^ {0,3}>[ \\t]?")
+
+/** Keep a rich quote together so extracting an image never strands its '>' in a text run. */
+internal fun markdownEmbeds(content: String): List<MarkdownEmbed> {
     val root = MarkdownParser(GFMFlavourDescriptor(), cancellationToken = CancellationToken.NonCancellable).buildMarkdownTreeFromString(content as CharSequence)
-    val images = mutableListOf<MarkdownImageRange>()
+    val embeds = mutableListOf<MarkdownEmbed>()
     fun descendant(node: ASTNode, type: org.intellij.markdown.IElementType): ASTNode? {
         if (node.type == type) return node
         return node.children.firstNotNullOfOrNull { descendant(it, type) }
@@ -25,6 +35,16 @@ internal fun markdownImageRanges(content: String): List<MarkdownImageRange> {
         ?.getUnescapedTextInNode(content)?.trim()?.removeSurrounding("<", ">")?.takeIf { it.isNotBlank() }
     fun visit(node: ASTNode) {
         if (node.type in setOf(MarkdownElementTypes.CODE_SPAN, MarkdownElementTypes.CODE_BLOCK, MarkdownElementTypes.CODE_FENCE)) return
+        if (node.type == MarkdownElementTypes.BLOCK_QUOTE &&
+            (descendant(node, GFMTokenTypes.CHECK_BOX) != null || descendant(node, MarkdownElementTypes.IMAGE) != null)
+        ) {
+            val source = content.substring(node.startOffset, node.endOffset)
+            val body = source.replace(quotePrefix, "")
+            if (body != source) {
+                embeds += MarkdownEmbed.Quote(node.startOffset, node.endOffset, body)
+                return
+            }
+        }
         if (node.type == MarkdownElementTypes.IMAGE) {
             val url = destination(node) ?: return
             val alt = node.findChildOfType(MarkdownElementTypes.LINK_TEXT)?.getUnescapedTextInNode(content)
@@ -37,7 +57,7 @@ internal fun markdownImageRanges(content: String): List<MarkdownImageRange> {
                 node.startOffset == it.startOffset + 1 && content.getOrNull(node.endOffset) == ']'
             }
             if (parentLink != null && link == null) return
-            images += MarkdownImageRange(
+            embeds += MarkdownEmbed.Image(
                 link?.startOffset ?: node.startOffset,
                 link?.endOffset ?: node.endOffset,
                 url, alt, link?.let(::destination)
@@ -47,5 +67,5 @@ internal fun markdownImageRanges(content: String): List<MarkdownImageRange> {
         node.children.forEach(::visit)
     }
     visit(root)
-    return images.sortedBy { it.start }
+    return embeds.sortedBy { it.start }
 }

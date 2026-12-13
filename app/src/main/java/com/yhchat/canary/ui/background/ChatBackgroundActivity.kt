@@ -24,7 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BlurOn
-import androidx.compose.material.icons.filled.Crop
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -62,7 +62,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.material3.TextButton
 import com.yhchat.canary.ui.components.ImageViewer
-import com.yhchat.canary.ui.settings.LayoutSettingsActivity
+import com.yhchat.canary.ui.settings.ChatEffectsSettingsActivity
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 
 /**
@@ -186,13 +186,7 @@ fun ChatBackgroundScreen(
             }
             
             TextButton(
-                onClick = {
-                    LayoutSettingsActivity.start(
-                        context = context,
-                        highlightTitle = "壁纸模糊",
-                        highlightSection = "聊天界面 - 壁纸效果"
-                    )
-                },
+                onClick = { ChatEffectsSettingsActivity.start(context) },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
             ) {
                 Icon(Icons.Default.BlurOn, contentDescription = null)
@@ -376,7 +370,7 @@ private fun BackgroundCard(
                 
                 IconButton(onClick = { onAdjust(background) }) {
                     Icon(
-                        imageVector = Icons.Default.Crop,
+                        imageVector = Icons.Default.Edit,
                         contentDescription = "调整显示区域",
                         tint = MaterialTheme.colorScheme.primary
                     )

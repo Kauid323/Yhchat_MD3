@@ -66,6 +66,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -408,18 +410,7 @@ fun MarkdownContent(
                                                     .padding(vertical = 2.dp),
                                                 verticalAlignment = Alignment.Top
                                             ) {
-                                                Icon(
-                                                    imageVector = if (run.checked) {
-                                                        Icons.Filled.CheckBox
-                                                    } else {
-                                                        Icons.Filled.CheckBoxOutlineBlank
-                                                    },
-                                                    contentDescription = if (run.checked) "checked task" else "unchecked task",
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier
-                                                        .size(18.dp)
-                                                        .padding(top = 2.dp)
-                                                )
+                                                MarkdownTaskIcon(run.checked)
                                                 Spacer(modifier = Modifier.width(6.dp))
                                                 Box(modifier = Modifier.fillMaxWidth()) {
                                                     MarkdownTextRun(
@@ -445,6 +436,21 @@ fun MarkdownContent(
                         }
                         textContent()
                     }
+                }
+
+                is MarkdownSegment.Quote -> {
+                    val quoteColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    MarkdownContent(
+                        markdown = segment.body,
+                        modifier = Modifier.fillMaxWidth().drawBehind {
+                            val x = 4.dp.toPx()
+                            drawLine(quoteColor, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
+                        }.padding(horizontal = 16.dp, vertical = 4.dp),
+                        textColor = textColor, onImageClick = onImageClick, imageReferer = imageReferer,
+                        enableHtmlRendering = enableHtmlRendering, highlightKeyword = highlightKeyword,
+                        enableTextSelection = enableTextSelection, persistRenderState = persistRenderState,
+                        enableMdx = false, enableVuePress = false, enableEmojiShortcodes = false
+                    )
                 }
 
                 is MarkdownSegment.Image -> {
@@ -732,7 +738,7 @@ private fun MikepenzMarkdownText(
         fontFamily = FontFamily.SansSerif,
         fontSynthesis = androidx.compose.ui.text.font.FontSynthesis.All,
         color = baseColor,
-        lineHeight = 22.sp,
+        lineHeight = markdownBodyLineHeight,
         lineHeightStyle = LineHeightStyle(
             alignment = LineHeightStyle.Alignment.Proportional,
             trim = LineHeightStyle.Trim.None,
@@ -1144,6 +1150,25 @@ private fun LatexInlineText(
     )
 }
 
+private val markdownBodyLineHeight = 22.sp
+
+@Composable
+private fun MarkdownTaskIcon(checked: Boolean) {
+    val fontSize = MaterialTheme.typography.bodyMedium.fontSize
+    val density = LocalDensity.current
+    // Material checkbox glyphs occupy 18 of the 24 viewport units.
+    val iconSize = with(density) { fontSize.toDp() * (24f / 18f) }
+    val lineHeight = with(density) { markdownBodyLineHeight.toDp() }
+    Box(Modifier.height(lineHeight.coerceAtLeast(iconSize)), contentAlignment = Alignment.Center) {
+        Icon(
+            imageVector = if (checked) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank,
+            contentDescription = if (checked) "已完成" else "未完成",
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(iconSize)
+        )
+    }
+}
+
 @Composable
 private fun MarkdownInlineImage(
     url: String,
@@ -1341,6 +1366,7 @@ private fun CodeBlockComponent(
 private sealed interface MarkdownSegment {
     data class Hint(val hint: MarkdownHint) : MarkdownSegment
     data class Tabs(val group: MarkdownTabs) : MarkdownSegment
+    data class Quote(val body: String) : MarkdownSegment
     data class Text(val content: String) : MarkdownSegment
     data class Image(val url: String, val alt: String?, val link: String? = null) : MarkdownSegment
     data class HtmlTable(val content: String) : MarkdownSegment
@@ -1437,7 +1463,7 @@ private object MarkdownRendererCache {
 
     fun getInlineSegments(content: String): List<MarkdownSegment> = inlineSegmentsCache.cached(content) {
         buildList {
-            extractImagesFromContent(
+            extractMarkdownEmbeds(
                 content = content,
                 segments = this
             )
@@ -1578,14 +1604,14 @@ private fun parseMarkdownSegments(markdown: String): List<MarkdownSegment> {
             if (detailsBlock != null) {
                 detailsBlock.prefix
                     ?.takeIf { it.isNotBlank() }
-                    ?.let { extractImagesFromContent(it, segments) }
+                    ?.let { extractMarkdownEmbeds(it, segments) }
                 segments += MarkdownSegment.Details(
                     summary = detailsBlock.summary,
                     content = detailsBlock.content
                 )
                 detailsBlock.suffix
                     ?.takeIf { it.isNotBlank() }
-                    ?.let { extractImagesFromContent(it, segments) }
+                    ?.let { extractMarkdownEmbeds(it, segments) }
                 i = detailsBlock.nextIndex
                 continue
             }
@@ -1594,11 +1620,11 @@ private fun parseMarkdownSegments(markdown: String): List<MarkdownSegment> {
             if (htmlTableBlock != null) {
                 htmlTableBlock.prefix
                     ?.takeIf { it.isNotBlank() }
-                    ?.let { extractImagesFromContent(it, segments) }
+                    ?.let { extractMarkdownEmbeds(it, segments) }
                 segments += MarkdownSegment.HtmlTable(htmlTableBlock.table)
                 htmlTableBlock.suffix
                     ?.takeIf { it.isNotBlank() }
-                    ?.let { extractImagesFromContent(it, segments) }
+                    ?.let { extractMarkdownEmbeds(it, segments) }
                 i = htmlTableBlock.nextIndex
                 continue
             }
@@ -1607,11 +1633,11 @@ private fun parseMarkdownSegments(markdown: String): List<MarkdownSegment> {
             if (htmlDivBlock != null) {
                 htmlDivBlock.prefix
                     ?.takeIf { it.isNotBlank() }
-                    ?.let { extractImagesFromContent(it, segments) }
+                    ?.let { extractMarkdownEmbeds(it, segments) }
                 segments += MarkdownSegment.HtmlBlock(htmlDivBlock.html)
                 htmlDivBlock.suffix
                     ?.takeIf { it.isNotBlank() }
-                    ?.let { extractImagesFromContent(it, segments) }
+                    ?.let { extractMarkdownEmbeds(it, segments) }
                 i = htmlDivBlock.nextIndex
                 continue
             }
@@ -1629,8 +1655,8 @@ private fun parseMarkdownSegments(markdown: String): List<MarkdownSegment> {
             
             val content = lines.subList(contentStart, i).joinToString("\n")
             if (content.isNotBlank()) {
-                // 在非表格、非代码块内容中提取图片
-                extractImagesFromContent(content, segments)
+                // 在普通 Markdown 中提取图片和含图片或待办的引用
+                extractMarkdownEmbeds(content, segments)
             }
         }
     }
@@ -1727,17 +1753,19 @@ private fun MarkdownDetailsBlock(
 
 
 /**
- * 从内容中提取图片，将图片和文本分离
+ * 先提取完整的富内容引用，引用内部再单独处理图片和待办。
  */
-private fun extractImagesFromContent(content: String, segments: MutableList<MarkdownSegment>) {
-    val images = markdownImageRanges(content)
+private fun extractMarkdownEmbeds(content: String, segments: MutableList<MarkdownSegment>) {
     var lastIndex = 0
-    for (image in images) {
-        if (image.start < lastIndex) continue
-        val before = content.substring(lastIndex, image.start)
+    for (embed in markdownEmbeds(content)) {
+        if (embed.start < lastIndex) continue
+        val before = content.substring(lastIndex, embed.start)
         if (before.isNotBlank()) segments += MarkdownSegment.Text(processLineBreaks(before))
-        segments += MarkdownSegment.Image(image.url, image.alt, image.link)
-        lastIndex = image.end
+        segments += when (embed) {
+            is MarkdownEmbed.Image -> MarkdownSegment.Image(embed.url, embed.alt, embed.link)
+            is MarkdownEmbed.Quote -> MarkdownSegment.Quote(embed.body)
+        }
+        lastIndex = embed.end
     }
     val tail = content.substring(lastIndex)
     if (tail.isNotBlank()) segments += MarkdownSegment.Text(processLineBreaks(tail))
