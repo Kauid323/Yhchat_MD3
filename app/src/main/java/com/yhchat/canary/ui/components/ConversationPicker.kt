@@ -21,7 +21,13 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -68,7 +74,8 @@ fun ConversationPicker(
     enabled: Boolean = true,
     maxSelection: Int? = null,
     viewModel: ContactsViewModel = hiltViewModel(),
-    showSelectionSummary: Boolean = true
+    showSelectionSummary: Boolean = true,
+    compact: Boolean = false
 ) {
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsState()
@@ -112,15 +119,61 @@ fun ConversationPicker(
                 )
             }
         }
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = { Text("搜索名称或会话 ID") },
-            enabled = enabled,
-            singleLine = true,
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
-        )
+        if (compact) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BasicTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    enabled = enabled,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier.weight(1f)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(16.dp)),
+                    decorationBox = { input ->
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Search, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Box(Modifier.weight(1f).padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
+                                if (query.isEmpty()) {
+                                    Text(
+                                        "搜索名称或会话 ID",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                input()
+                            }
+                            if (query.isNotEmpty()) {
+                                IconButton(onClick = { query = "" }, enabled = enabled) {
+                                    Icon(Icons.Default.Close, "清除搜索", Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                )
+                if (selected.isNotEmpty()) {
+                    TextButton(onClick = { onSelectionChange(emptySet()) }, enabled = enabled) { Text("清空已选") }
+                }
+            }
+        } else {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("搜索名称或会话 ID") },
+                enabled = enabled,
+                singleLine = true,
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+        }
         if (showSelectionSummary) Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -176,38 +229,46 @@ fun ConversationPicker(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        contentPadding = if (compact) PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            else PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 8.dp)
                     ) {
                         items(contacts, key = { "${it.chatType}_${it.chatId}" }) { contact ->
                             val target = SendToChatTarget(contact.chatId, contact.chatType)
                             val checked = target in selected
                             Row(
                                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                    .then(if (compact && checked) Modifier.background(MaterialTheme.colorScheme.secondaryContainer) else Modifier)
                                     .toggleable(
                                         value = checked,
                                         enabled = enabled,
                                         role = Role.Checkbox,
                                         onValueChange = { toggle(target) }
-                                    ).padding(8.dp),
+                                    ).padding(horizontal = if (compact) 12.dp else 8.dp, vertical = if (compact) 6.dp else 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
-                                Spacer(Modifier.width(16.dp))
+                                if (!compact) {
+                                    Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
+                                    Spacer(Modifier.width(16.dp))
+                                }
                                 AsyncImage(
                                     model = ImageUtils.createAvatarImageRequest(context, contact.avatarUrl),
                                     contentDescription = null,
-                                    modifier = Modifier.size(40.dp).clip(CircleShape),
+                                    modifier = Modifier.size(if (compact) 36.dp else 40.dp).clip(CircleShape),
                                     contentScale = ContentScale.Crop
                                 )
                                 Spacer(Modifier.width(12.dp))
                                 Text(
                                     text = contact.name,
-                                    style = MaterialTheme.typography.bodyLarge,
+                                    style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
+                                if (compact) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
+                                }
                             }
                         }
                     }

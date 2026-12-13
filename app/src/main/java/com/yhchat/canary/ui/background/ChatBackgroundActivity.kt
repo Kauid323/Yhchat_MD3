@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BlurOn
+import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -351,11 +352,7 @@ private fun BackgroundCard(
                     .clickable(onClickLabel = "预览背景图片") { onPreview(background) },
                 contentScale = ContentScale.Crop
             )
-            TextButton(
-                onClick = { onAdjust(background) },
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("调整显示区域") }
-            
+
             // 背景信息
             Row(
                 modifier = Modifier
@@ -377,6 +374,13 @@ private fun BackgroundCard(
                     )
                 }
                 
+                IconButton(onClick = { onAdjust(background) }) {
+                    Icon(
+                        imageVector = Icons.Default.Crop,
+                        contentDescription = "调整显示区域",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
                 IconButton(onClick = { onDelete(background) }) {
                     Icon(
                         imageVector = Icons.Default.Delete,

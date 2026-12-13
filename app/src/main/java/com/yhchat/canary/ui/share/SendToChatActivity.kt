@@ -10,8 +10,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.calculateEndPadding
-import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -39,7 +39,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -124,6 +128,37 @@ private fun SendToChatScreen(
     var remark by rememberSaveable { mutableStateOf("") }
     var selected by remember { mutableStateOf<Set<SendToChatTarget>>(emptySet()) }
 
+    var editingRemark by rememberSaveable { mutableStateOf(false) }
+    if (editingRemark) {
+        var draft by rememberSaveable { mutableStateOf(remark) }
+        val focus = remember { FocusRequester() }
+        AlertDialog(
+            onDismissRequest = { editingRemark = false },
+            title = { Text("备注") },
+            text = {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    placeholder = { Text("添加备注") },
+                    supportingText = { Text("备注会在分享内容之后单独发送") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus)
+                )
+                LaunchedEffect(Unit) { focus.requestFocus() }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    remark = draft
+                    editingRemark = false
+                }) { Text("确定") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingRemark = false }) { Text("取消") }
+            }
+        )
+    }
+
     val onSend: () -> Unit = {
         sendViewModel.send(content, selected.toList(), remark = remark) { result ->
             result.fold(
@@ -144,12 +179,22 @@ private fun SendToChatScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Text(
-                        text = title,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Column {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = remember(content) { content.summary },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 },
                 navigationIcon = {
                     IconButton(onClick = onClose) {
@@ -160,8 +205,12 @@ private fun SendToChatScreen(
                     }
                 },
                 actions = {
-                    // 顶栏主操作：发送
+                    TextButton(
+                        onClick = { editingRemark = true },
+                        enabled = !sending.isSending
+                    ) { Text(if (remark.isBlank()) "备注" else "已备注") }
                     Button(
+                        modifier = Modifier.padding(end = 8.dp),
                         onClick = onSend,
                         enabled = selected.isNotEmpty() && !sending.isSending,
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
@@ -172,7 +221,7 @@ private fun SendToChatScreen(
                                 strokeWidth = 2.dp
                             )
                         } else {
-                            Text("发送(${selected.size})")
+                            Text(if (selected.isEmpty()) "发送" else "发送 ${selected.size}/$MAX_TARGETS", maxLines = 1)
                         }
                     }
                 },
@@ -186,12 +235,9 @@ private fun SendToChatScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(
-                    top = paddingValues.calculateTopPadding(),
-                    bottom = paddingValues.calculateBottomPadding(),
-                    start = paddingValues.calculateStartPadding(LocalLayoutDirection.current),
-                    end = paddingValues.calculateEndPadding(LocalLayoutDirection.current)
-                )
+                .padding(paddingValues)
+                .consumeWindowInsets(paddingValues)
+                .imePadding()
         ) {
             // 发送进度（上传图片 / 附件时带百分比）
             if (sending.isSending) {
@@ -212,33 +258,13 @@ private fun SendToChatScreen(
                 )
             }
 
-            // 正在发送什么
-            Text(
-                text = content.summary,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-            )
-
-            OutlinedTextField(
-                value = remark,
-                onValueChange = { remark = it },
-                label = { Text("备注（可选）") },
-                supportingText = { Text("内容发送完成后，备注将作为普通文本消息发送") },
-                enabled = !sending.isSending,
-                maxLines = 3,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            )
-
             ConversationPicker(
                 selected = selected,
                 onSelectionChange = { selected = it },
                 enabled = !sending.isSending,
                 maxSelection = MAX_TARGETS,
+                showSelectionSummary = false,
+                compact = true,
                 modifier = Modifier.fillMaxWidth().weight(1f)
             )
         }
