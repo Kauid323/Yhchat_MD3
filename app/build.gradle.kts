@@ -115,6 +115,8 @@ android {
     packaging {
         resources {
             excludes += "/composeResources/**"
+            // LuaJ runs directly on Android. Its desktop JSR-223 provider requires javax.script.
+            excludes += "/META-INF/services/javax.script.ScriptEngineFactory"
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
