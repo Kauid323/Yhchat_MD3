@@ -70,7 +70,8 @@ fun ChatTopAppBar(
     onTtsClick: () -> Unit,
     onLiveClick: () -> Unit,
     modifier: Modifier = Modifier,
-    enableDetails: Boolean = true
+    enableDetails: Boolean = true,
+    onProviderDetails: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
@@ -163,7 +164,7 @@ fun ChatTopAppBar(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable(enabled = enableDetails, onClick = onTitleAreaClick)
+                            .clickable(enabled = enableDetails || onProviderDetails != null, onClick = onProviderDetails ?: onTitleAreaClick)
                             .padding(vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -232,27 +233,16 @@ fun ChatTopAppBar(
                         )
                     }
                 }
-                if (enableDetails && chatType == 1) {
-                    IconButton(onClick = {
-                        com.yhchat.canary.ui.user.UserDetailActivity.start(
-                            context = context,
-                            userId = chatId,
-                            userName = safeChatName
-                        )
-                    }) {
+                if ((enableDetails || onProviderDetails != null) && chatType == 1) {
+                    IconButton(onClick = onProviderDetails ?: onTitleAreaClick) {
                         Icon(
                             imageVector = Icons.Default.MoreVert,
                             contentDescription = "用户详情"
                         )
                     }
                 }
-                if (enableDetails && chatType == 2) {
-                    IconButton(onClick = {
-                        val intent = Intent(context, com.yhchat.canary.ui.group.GroupInfoActivity::class.java)
-                        intent.putExtra(com.yhchat.canary.ui.group.GroupInfoActivity.EXTRA_GROUP_ID, chatId)
-                        intent.putExtra(com.yhchat.canary.ui.group.GroupInfoActivity.EXTRA_GROUP_NAME, safeChatName)
-                        context.startActivity(intent)
-                    }) {
+                if ((enableDetails || onProviderDetails != null) && chatType == 2) {
+                    IconButton(onClick = onProviderDetails ?: onTitleAreaClick) {
                         Icon(
                             imageVector = Icons.Default.MoreVert,
                             contentDescription = "群聊详情"
@@ -303,7 +293,7 @@ fun ChatTopAppBar(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(12.dp))
-                    .clickable(enabled = enableDetails, onClick = onTitleAreaClick)
+                    .clickable(enabled = enableDetails || onProviderDetails != null, onClick = onProviderDetails ?: onTitleAreaClick)
                     .padding(vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -373,14 +363,8 @@ fun ChatTopAppBar(
                 }
             }
             // 用户详情按钮（只在单聊时显示）
-            if (enableDetails && chatType == 1) {
-                IconButton(onClick = {
-                    com.yhchat.canary.ui.user.UserDetailActivity.start(
-                        context = context,
-                        userId = chatId,
-                        userName = safeChatName
-                    )
-                }) {
+            if ((enableDetails || onProviderDetails != null) && chatType == 1) {
+                IconButton(onClick = onProviderDetails ?: onTitleAreaClick) {
                     Icon(
                         imageVector = Icons.Default.MoreVert,
                         contentDescription = "用户详情"
@@ -388,13 +372,8 @@ fun ChatTopAppBar(
                 }
             }
             // 群聊信息菜单（只在群聊时显示）
-            if (enableDetails && chatType == 2) {
-                IconButton(onClick = {
-                    val intent = Intent(context, com.yhchat.canary.ui.group.GroupInfoActivity::class.java)
-                    intent.putExtra(com.yhchat.canary.ui.group.GroupInfoActivity.EXTRA_GROUP_ID, chatId)
-                    intent.putExtra(com.yhchat.canary.ui.group.GroupInfoActivity.EXTRA_GROUP_NAME, safeChatName)
-                    context.startActivity(intent)
-                }) {
+            if ((enableDetails || onProviderDetails != null) && chatType == 2) {
+                IconButton(onClick = onProviderDetails ?: onTitleAreaClick) {
                     Icon(
                         imageVector = Icons.Default.MoreVert,
                         contentDescription = "群聊详情"

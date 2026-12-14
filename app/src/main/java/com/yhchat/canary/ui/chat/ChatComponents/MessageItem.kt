@@ -883,7 +883,7 @@ fun SenderNameAndTags(
     val showOwnerBadge by rememberBooleanPreference("layout_settings", "chat_show_owner_badge", true)
     val showAdminBadge by rememberBooleanPreference("layout_settings", "chat_show_admin_badge", true)
     val showMemberTags by rememberBooleanPreference("layout_settings", "chat_show_member_tags", true)
-    val shouldHideTagsForPrivateChat = conversationChatType == 1
+    val shouldHideTagsForPrivateChat = conversationChatType == 1 && !message.sender.chatId.startsWith("oldchat:")
 
     val tags = message.sender.tag ?: emptyList()
     val hasMultipleTags = tags.size > 1

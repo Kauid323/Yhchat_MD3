@@ -6,7 +6,8 @@ import org.json.JSONObject
 
 data class SocialProfile(
     val id: Long, val name: String, val username: String, val code: String,
-    val avatar: String, val cover: String, val title: String, val bio: String, val friend: Boolean
+    val avatar: String, val cover: String, val title: String, val bio: String, val friend: Boolean,
+    val streak: Int = 0, val titleColor: String = ""
 )
 
 data class MomentComment(val userId: Long, val name: String, val replyTo: String, val body: String)
@@ -24,13 +25,14 @@ class SocialApi internal constructor(private val rpc: Rpc) {
             else rpc.call("users.profile", JSONObject().put("user_id", target), session.token)
         val user = result.optJSONObject("user") ?: result
         check(user.optLong("user_id", user.optLong("uid", target)) == target) { "旧聊资料不匹配" }
-        val avatar = user.avatarRef()
-        val cover = user.text("cover_url")
+        val avatar = user.avatarRef().ifBlank { result.avatarRef() }
+        val cover = user.text("cover_url").ifBlank { result.text("cover_url") }
         val urls = session.links.avatars(rpc, session, listOf(avatar, cover))
         return SocialProfile(target, user.name().ifBlank { target.toString() }, user.text("username"),
             user.text("uid_code").ifBlank { user.text("ncuid") }, urls[avatar].orEmpty(), urls[cover].orEmpty(),
             user.text("title").ifBlank { user.text("user_title") }, user.text("bio").ifBlank { user.text("signature") },
-            result.optBoolean("is_friend", user.optBoolean("is_friend")))
+            result.optBoolean("is_friend", user.optBoolean("is_friend")),
+            result.optInt("checkin_streak", user.optInt("checkin_streak")).coerceAtLeast(0), user.text("title_color"))
     }
 
     fun edit(session: Session, name: String?, bio: String?, avatar: Long?) {

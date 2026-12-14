@@ -159,6 +159,7 @@ fun SocialScreen(account: String, target: Long?, onBack: (() -> Unit)? = null) {
         TopAppBar(title = { Text(title) }, navigationIcon = {
             if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
         }, actions = {
+            if (target == null) com.yhchat.oldchat.miniapp.MiniAppsEntry(account)
             IconButton(onClick = { model.refresh() }, enabled = !state.busy) { Icon(Icons.Default.Refresh, "刷新") }
             if (mine || target == null) TextButton(enabled = !state.busy, onClick = {
                 model.clearError()
@@ -173,7 +174,14 @@ fun SocialScreen(account: String, target: Long?, onBack: (() -> Unit)? = null) {
                 TextButton(onClick = { model.refresh() }, enabled = !state.busy) { Text("重新加载") }
             }
             if (profile != null) item {
+                val access = remember(account, model) { model.detailAccess(account) }
                 com.yhchat.canary.ui.user.UserHeroCard(
+                    coverUrl = profile.cover,
+                    identityExtra = {
+                        if (profile.username.isNotBlank()) Text("用户名：${profile.username}")
+                        Text("连续签到 ${profile.streak} 天")
+                        com.yhchat.oldchat.api.TitleLabel(profile.title, profile.titleColor)
+                    },
                     avatarUrl = profile.avatar, name = profile.name,
                     idText = profile.code.ifBlank { profile.id.toString() },
                     isVip = false, medals = emptyList(), isPrimaryLoading = state.busy,
@@ -181,6 +189,7 @@ fun SocialScreen(account: String, target: Long?, onBack: (() -> Unit)? = null) {
                     onPrimaryAction = { model.startChat(profile) }, onInfoClick = { showInfo = true },
                     onAvatarClick = { preview = listOf(it) to 0 }
                 )
+                com.yhchat.oldchat.api.ProfileActions(access, profile, mine)
                 if (profile.bio.isNotBlank()) Text(profile.bio, Modifier.padding(top = 12.dp))
                 Spacer(Modifier.height(16.dp))
                 Text(if (mine) "我的动态" else "对方的动态", style = MaterialTheme.typography.titleMedium)
@@ -211,7 +220,7 @@ fun SocialScreen(account: String, target: Long?, onBack: (() -> Unit)? = null) {
         title = { Text("账号信息") }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(profile.name)
-                if (profile.username.isNotBlank()) Text("@${profile.username}")
+                if (profile.username.isNotBlank()) Text("用户名：${profile.username}")
                 Text("旧聊号 ${profile.code.ifBlank { profile.id.toString() }}")
                 if (profile.title.isNotBlank()) Text(profile.title)
                 Text(profile.bio.ifBlank { "暂无个性签名" })

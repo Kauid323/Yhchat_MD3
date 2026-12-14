@@ -30,6 +30,7 @@ internal data class SocialState(
 class SocialViewModel @Inject constructor(private val provider: ChatProvider) : ViewModel() {
     private val mutable = MutableStateFlow(SocialState())
     internal val state = mutable.asStateFlow()
+    fun detailAccess(user: String) = provider.access(user)
     val account = provider.account
     private lateinit var owner: String
     private var target: Long? = null

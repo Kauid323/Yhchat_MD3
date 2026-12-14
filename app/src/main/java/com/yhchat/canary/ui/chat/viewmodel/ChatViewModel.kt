@@ -345,6 +345,7 @@ class ChatViewModel @Inject constructor(
      * 初始化聊天
      */
     fun usesProvider(chatId: String) = provider.owns(chatId)
+    fun detailAccess(chat: String) = provider.access(chat)
     val providerAccount = provider.account
     private var readSequence = 0L
     private var sendingText: Job? = null

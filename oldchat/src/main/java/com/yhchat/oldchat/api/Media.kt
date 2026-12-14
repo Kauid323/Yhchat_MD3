@@ -45,9 +45,10 @@ internal fun JSONObject.parseMedia(type: Int, body: String): Media? {
 private data class MediaKey(val chat: Long, val id: Long, val kind: String = "orig")
 
 private fun String.avatarKey(): MediaKey? {
+    toLongOrNull()?.takeIf { it > 0 }?.let { return MediaKey(0, it) }
     if (!startsWith("ocmedia://")) return null
     val parts = removePrefix("ocmedia://").split('/')
-    val chat = if (parts[0] == "pub") 0L else parts[0].toLongOrNull()?.takeIf { it >= 0 } ?: return null
+    val chat = if (parts[0] == "pub" || parts[0] == "id") 0L else parts[0].toLongOrNull()?.takeIf { it >= 0 } ?: return null
     val id = parts.getOrNull(1)?.toLongOrNull()?.takeIf { it > 0 } ?: return null
     val kind = parts.getOrNull(2).orEmpty().ifBlank { "orig" }
     return MediaKey(chat, id, kind)
@@ -129,7 +130,7 @@ internal class MediaLinks {
             } catch (_: java.io.IOException) { null }
             if (links != null) for (index in 0 until links.length()) {
                 val row = links.optJSONObject(index) ?: continue
-                val id = row.optLong("media_id")
+                val id = row.optLong("media_id", missing.singleOrNull() ?: 0L)
                 if (id !in missing || row.optString("kind").ifBlank { kind } != kind) continue
                 val url = sequenceOf("url", "fallback_url").mapNotNull { key ->
                     val raw = row.optString(key).trim()

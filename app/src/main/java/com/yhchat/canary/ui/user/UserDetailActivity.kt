@@ -170,8 +170,10 @@ class UserDetailActivity : BaseActivity() {
             YhchatCanaryTheme {
                 val account = intent.getStringExtra("providerAccount")
                 if (account != null) {
-                    com.yhchat.canary.ui.social.SocialScreen(account, intent.getLongExtra("providerPeer", 0L),
-                        onBack = { finish() })
+                    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                        com.yhchat.canary.ui.social.SocialScreen(account, intent.getLongExtra("providerPeer", 0L),
+                            onBack = { finish() })
+                    }
                 } else UserDetailScreen(
                     userId = userId,
                     userName = userName,
@@ -1315,7 +1317,9 @@ internal fun UserHeroCard(
     onPrimaryAction: () -> Unit,
     onInfoClick: () -> Unit,
     onAvatarClick: (String) -> Unit,
-    showPrimary: Boolean = true
+    showPrimary: Boolean = true,
+    coverUrl: String = "",
+    identityExtra: (@Composable () -> Unit)? = null
 ) {
     val context = LocalContext.current
     Column(
@@ -1332,6 +1336,9 @@ internal fun UserHeroCard(
                 modifier = Modifier.padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                if (coverUrl.isNotBlank()) AsyncImage(coverUrl, "个人封面",
+                    Modifier.fillMaxWidth().height(144.dp).clip(MaterialTheme.shapes.large).clickable { onAvatarClick(coverUrl) },
+                    contentScale = ContentScale.Crop)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1362,6 +1369,7 @@ internal fun UserHeroCard(
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                         if (isVip) VipBadge()
+                        identityExtra?.invoke()
                     }
                 }
                 // 昵称独占一行，长昵称和放大字体都不会挤掉 VIP 标识。

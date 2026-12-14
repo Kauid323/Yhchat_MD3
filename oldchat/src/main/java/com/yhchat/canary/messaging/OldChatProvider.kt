@@ -8,7 +8,7 @@ import com.yhchat.canary.data.model.ChatMessage
 import com.yhchat.canary.data.model.Conversation
 import com.yhchat.canary.data.model.MessageContent
 import com.yhchat.canary.data.model.MessageSender
-import com.yhchat.canary.ui.contacts.Contact
+import com.yhchat.canary.data.model.Contact
 import com.yhchat.oldchat.RpcException
 import com.yhchat.oldchat.api.Friend
 import com.yhchat.oldchat.api.OldChatApi
@@ -17,12 +17,6 @@ import com.yhchat.oldchat.api.Quote
 import com.yhchat.oldchat.api.Message
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import com.yhchat.oldchat.wire.OldChatTransport
-import dagger.Module
-import dagger.Provides
-import dagger.hilt.InstallIn
-import dagger.hilt.android.qualifiers.ApplicationContext
-import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -166,6 +160,15 @@ internal class OldChatProvider(
         }
     }
 
+    override fun access(owner: String) = object : com.yhchat.oldchat.api.OldAccess {
+        override suspend fun <T> run(block: (OldChatApi, Session) -> T): T = request(owner) { block(api, it) }
+        override suspend fun upload(uri: Uri): String {
+            var id = 0L
+            withPhotos(owner, listOf(uri), false) { _, ids -> id = ids.single() }
+            return id.toString()
+        }
+    }
+
     override suspend fun profile(user: String, target: Long) = request(user) { api.social.profile(it, target) }
 
     private suspend fun withPhotos(user: String, photos: List<Uri>, avatar: Boolean,
@@ -204,12 +207,19 @@ internal class OldChatProvider(
 
     override suspend fun conversations(user: String) = request(user) { account ->
         val dialogs = api.dialogs(account)
+        val friends = if (dialogs.any { !it.group }) api.dialogFriends(account) else emptyList()
+        val byId = friends.associateBy { it.id }
+        val byChat = friends.filter { it.chatId > 0 }.associateBy { it.chatId }
         val avatars = api.avatars(account, dialogs.map { it.avatar })
         dialogs.map { dialog ->
+            val peer = if (dialog.group) null else byId[dialog.peer] ?: byChat[dialog.id]
             Conversation(chatId = "$user:${dialog.id}", chatType = if (dialog.group) 2 else 1,
                 name = dialog.title, chatContent = dialog.preview, timestampMs = dialog.activityMs,
                 timestamp = dialog.activityMs / 1000, unreadMessage = dialog.unread,
                 at = if (dialog.mentioned) 1 else 0, avatarUrl = avatars[dialog.avatar].orEmpty(),
+                displayTag = peer?.takeIf { it.title.isNotBlank() }?.let {
+                    com.yhchat.canary.data.model.MessageTag(it.id, it.title, it.color)
+                },
                 doNotDisturb = if (dialog.muted) 1 else 0)
         }
     }
@@ -240,33 +250,7 @@ internal class OldChatProvider(
 
     private fun List<Message>.toChatMessages(chat: String, type: Int, account: Session): List<ChatMessage> {
         val avatars = api.avatars(account, map { it.avatar })
-        return map { it.toChatMessage(chat, type, account, avatars[it.avatar].orEmpty()) }
-    }
-
-    private fun Message.toChatMessage(chat: String, chatType: Int, account: Session, avatarUrl: String): ChatMessage {
-        val preview = quote?.let { if (it.name.isBlank()) it.text else "${it.name}：${it.text}" }
-        val attachment = media
-        val url = attachment?.url
-        val content = when {
-            attachment == null || url == null -> MessageContent(text = displayText, quoteMsgText = preview)
-            type == 2 -> MessageContent(imageUrl = url, width = attachment.width.toLong(), height = attachment.height.toLong())
-            type == 3 -> MessageContent(audioUrl = url, audioTime = (attachment.durationMs + 999L) / 1000L)
-            type == 4 -> MessageContent(fileUrl = url, fileName = attachment.fileName, fileSize = attachment.size)
-            type == 9 -> MessageContent(videoUrl = url, audioTime = attachment.durationMs)
-            else -> MessageContent(text = displayText)
-        }
-        val displayType = when {
-            type == 1 -> 1
-            url == null -> 0
-            type == 3 -> 11
-            type == 9 -> 10
-            else -> type
-        }
-        return ChatMessage(msgId = "$chat:$seq", chatId = chat, chatType = chatType, msgSeq = seq,
-            sender = MessageSender("oldchat:$senderId", 1, name, avatarUrl),
-            direction = if (senderId == account.userId) "right" else "left", sendTime = createdMs,
-            msgDeleteTime = if (deleted) 0L else null, quoteMsgId = quote?.seq?.let { "$chat:$it" },
-            contentType = displayType, content = content)
+        return map { it.toChatMessage(chat, type, account.userId, avatars[it.avatar].orEmpty()) }
     }
 
     private fun String.sequenceIn(chat: String): Long {
@@ -349,4 +333,33 @@ internal class OldChatProvider(
     override suspend fun markRead(chat: String, sequence: Long) = request(chat) { api.read(it, chat.numericId(), sequence) }
 
     private fun String.numericId() = substringAfterLast(':').toLong()
+}
+
+internal fun Message.toChatMessage(chat: String, chatType: Int, self: Long, avatarUrl: String = avatar): ChatMessage {
+    val preview = quote?.let { if (it.name.isBlank()) it.text else "${it.name}：${it.text}" }
+    val attachment = media
+    val url = attachment?.url
+    val content = when {
+        attachment == null || url == null -> MessageContent(text = displayText, quoteMsgText = preview)
+        type == 2 -> MessageContent(imageUrl = url, width = attachment.width.toLong(), height = attachment.height.toLong())
+        type == 3 -> MessageContent(audioUrl = url, audioTime = (attachment.durationMs + 999L) / 1000L)
+        type == 4 -> MessageContent(fileUrl = url, fileName = attachment.fileName, fileSize = attachment.size)
+        type == 9 -> MessageContent(videoUrl = url, audioTime = attachment.durationMs)
+        else -> MessageContent(text = displayText)
+    }
+    val displayType = when {
+        type == 1 -> 1
+        url == null -> 0
+        type == 3 -> 11
+        type == 9 -> 10
+        else -> type
+    }
+    return ChatMessage(msgId = "$chat:$seq", chatId = chat, chatType = chatType, msgSeq = seq,
+        sender = MessageSender("oldchat:$senderId", 1, name, avatarUrl,
+            tag = title.takeIf { it.isNotBlank() }?.let {
+                listOf(com.yhchat.canary.data.model.MessageTag(senderId, it, titleColor.ifBlank { "#526CAB" }))
+            }),
+        direction = if (senderId == self) "right" else "left", sendTime = createdMs,
+        msgDeleteTime = if (deleted) 0L else null, quoteMsgId = quote?.seq?.let { "$chat:$it" },
+        contentType = displayType, content = content)
 }

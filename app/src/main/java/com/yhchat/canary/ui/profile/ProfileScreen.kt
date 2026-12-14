@@ -471,7 +471,8 @@ private fun UserProfileContent(
                 ) {
                     if (!userProfile.avatarUrl.isNullOrEmpty()) {
                         AsyncImage(
-                            model = userProfile.avatarUrl,
+                            model = if (viewModel.providerAccount == null) userProfile.avatarUrl else
+                                com.yhchat.canary.ui.components.ImageUtils.createAvatarImageRequest(context, userProfile.avatarUrl.orEmpty()),
                             contentDescription = "用户头像",
                             modifier = Modifier
                                 .size(80.dp)
@@ -659,6 +660,11 @@ private fun UserProfileContent(
         }
 
         if (providerAccount != null) {
+            viewModel.accountAccess?.let { access ->
+                detailItems += {
+                    com.yhchat.oldchat.api.OldAccountPanel(access) { viewModel.loadUserProfile(true) }
+                }
+            }
             detailItems += {
                 ProfileSettingsInfoRow(icon = Icons.Default.AccountCircle, title = "我的朋友圈",
                     onClick = {

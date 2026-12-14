@@ -32,6 +32,9 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import com.yhchat.canary.ui.group.GroupInfoActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -117,6 +120,20 @@ fun ChatScreen(
 ) {
     val context = LocalContext.current
     val useProvider = viewModel.usesProvider(chatId)
+    val groupDetails = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK &&
+            result.data?.getStringExtra(GroupInfoActivity.EXTRA_GROUP_ID) == chatId
+        ) onBackClick()
+    }
+    var resolvingPeer by rememberSaveable(chatId) { mutableStateOf(false) }
+    if (useProvider && chatType == 1 && resolvingPeer) {
+        com.yhchat.oldchat.api.ResolveChatPeer(
+            remember(chatId, viewModel) { viewModel.detailAccess(chatId) },
+            chatId.substringAfterLast(':').toLong(),
+            close = { resolvingPeer = false },
+            openUser = { com.yhchat.canary.ui.user.UserDetailActivity.startProvider(context, userId, it) }
+        )
+    }
     remember(context) { migrateChatBlurSettings(context) }
     val inputBackgroundBlurEnabled by rememberBooleanPreference(
         "layout_settings", "input_background_blur_enabled", false
@@ -1866,6 +1883,11 @@ fun ChatScreen(
                         avatarUrl = chatAvatarUrl,
                         uiState = uiState,
                         enableDetails = !useProvider,
+                        onProviderDetails = if (useProvider) ({
+                            if (chatType == 2) {
+                                groupDetails.launch(GroupInfoActivity.createIntent(context, chatId, chatName))
+                            } else resolvingPeer = true
+                        }) else null,
                         showTtsButton = !useProvider && showTtsButton,
                         showRefreshButton = showRefreshButton,
                         showLiveButton = liveEnabled && liveRoomsState.rooms.isNotEmpty(),

@@ -8,16 +8,18 @@ import java.security.SecureRandom
 
 class Session(val token: String, val userId: Long, val name: String) {
     internal val links = MediaLinks()
+    @Volatile internal var friendSnapshot: Pair<Long, List<Friend>>? = null
 }
 
 data class Dialog(
     val id: Long, val title: String, val group: Boolean = false, val avatar: String = "",
     val preview: String = "", val activityMs: Long = 0, val unread: Int = 0,
     val mentioned: Boolean = false, val pinned: Boolean = false, val muted: Boolean = false,
-    val memberCount: Int = 0, val folded: Boolean = false, val topSeq: Long = 0
+    val memberCount: Int = 0, val folded: Boolean = false, val topSeq: Long = 0, val peer: Long = 0
 )
 
-data class Friend(val id: Long, val name: String, val avatar: String, val chatId: Long)
+data class Friend(val id: Long, val name: String, val avatar: String, val chatId: Long,
+                  val title: String = "", val color: String = "")
 
 data class Quote(val seq: Long?, val senderId: Long, val name: String, val text: String, val kind: String = "text")
 
@@ -53,7 +55,8 @@ private fun JSONObject.parseQuote(chatId: Long): Quote {
 data class Message(
     val seq: Long, val senderId: Long, val name: String, val avatar: String,
     val createdMs: Long, val type: Int, val body: String, val deleted: Boolean,
-    val quote: Quote? = null, val media: Media? = null
+    val quote: Quote? = null, val media: Media? = null,
+    val title: String = "", val titleColor: String = ""
 ) {
     val displayText: String get() = if (deleted) "[消息已撤回]" else when (type) {
         1, 6 -> body
@@ -78,7 +81,7 @@ internal fun JSONObject.rows(key: String): List<JSONObject> {
     return (0 until array.length()).mapNotNull { array.optJSONObject(it) }
 }
 
-class OldChatApi(private val rpc: Rpc) {
+class OldChatApi(internal val rpc: Rpc) {
     private val random = SecureRandom()
     val social = SocialApi(rpc)
 
@@ -118,7 +121,7 @@ class OldChatApi(private val rpc: Rpc) {
             row.avatarRef(), preview.quoteBody()?.text("text") ?: preview, row.optLong("activity_ms"),
             row.optInt("unread").coerceIn(0, 9999), row.optInt("mentions") > 0,
             row.optBoolean("pinned"), row.optBoolean("muted"), row.optInt("member_count"),
-            row.optBoolean("folded"), row.optLong("top_seq"))
+            row.optBoolean("folded"), row.optLong("top_seq"), row.optLong("peer_user_id"))
     }.distinctBy { it.id }.sortedWith(compareByDescending<Dialog> { it.pinned }.thenByDescending { it.activityMs })
 
     fun friends(session: Session): List<Friend> = rpc.call("friends.list", JSONObject(), session.token)
@@ -126,8 +129,19 @@ class OldChatApi(private val rpc: Rpc) {
             val user = row.optJSONObject("user") ?: row
             val id = user.optLong("user_id", user.optLong("uid")).takeIf { it > 0 } ?: return@mapNotNull null
             val name = row.text("remark").ifBlank { user.name() }.ifBlank { id.toString() }
-            Friend(id, name, user.avatarRef(), row.optLong("chat_id"))
+            Friend(id, name, user.avatarRef(), row.optLong("chat_id"), user.text("title"), user.text("title_color"))
         }.distinctBy { it.id }
+
+        .also { session.friendSnapshot = System.nanoTime() to it }
+
+    fun dialogFriends(session: Session): List<Friend> {
+        val previous = session.friendSnapshot
+        if (previous != null && System.nanoTime() - previous.first < 120_000_000_000L) return previous.second
+        return try { friends(session) } catch (e: RpcException) {
+            if (e.code == "UNAUTHORIZED") throw e
+            previous?.second.orEmpty()
+        } catch (_: java.io.IOException) { previous?.second.orEmpty() }
+    }
 
     fun openDirect(session: Session, friend: Friend): Dialog {
         val id = if (friend.chatId > 0) friend.chatId else rpc.call("chats.openDirect",
@@ -140,7 +154,18 @@ class OldChatApi(private val rpc: Rpc) {
         val params = JSONObject().put("chat_id", chatId).put("dir", "before").put("limit", PAGE_SIZE)
         if (before > 0) params.put("anchor_seq", before)
         val result = rpc.call("messages.getHistory", params, session.token)
+        return parsePage(session, chatId, result)
+    }
+
+    internal fun search(session: Session, chatId: Long, keyword: String, before: Long): List<Message> {
+        val params = JSONObject().put("chat_id", chatId).put("keyword", keyword)
+            .put("before_seq", before).put("limit", 30).put("link_only", false)
+        return parsePage(session, chatId, rpc.call("messages.search", params, session.token))
+    }
+
+    private fun parsePage(session: Session, chatId: Long, result: JSONObject): List<Message> {
         val users = result.rows("users").associateBy { it.optLong("user_id") }
+        val members = result.rows("members").associateBy { it.optLong("user_id") }
         val messages = result.rows("messages").mapNotNull { row ->
             val item = row.optJSONObject("message") ?: row
             val seq = item.optLong("seq")
@@ -156,7 +181,10 @@ class OldChatApi(private val rpc: Rpc) {
             Message(seq, sender, name, user?.avatarRef().orEmpty(),
                 if (time in 1..9999999999L) time * 1000 else time, type,
                 envelope?.text("text") ?: raw, deleted, envelope?.optJSONObject("quote")?.parseQuote(chatId),
-                if (deleted) null else item.parseMedia(type, raw))
+                if (deleted) null else item.parseMedia(type, raw),
+                members[sender]?.text("group_title").orEmpty().ifBlank { user?.text("title").orEmpty() }
+                    .ifBlank { item.text("sender_title") }.ifBlank { item.text("from_title") },
+                user?.text("title_color").orEmpty().ifBlank { item.text("title_color") })
         }.distinctBy { it.seq }.sortedByDescending { it.seq }
         session.links.retain(chatId, messages)
         return session.links.resolve(rpc, session, chatId, messages)

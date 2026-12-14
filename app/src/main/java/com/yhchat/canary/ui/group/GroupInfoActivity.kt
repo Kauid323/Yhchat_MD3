@@ -4,101 +4,69 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.viewModels
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.Modifier
-import com.yhchat.canary.crash.CrashHandler
 import com.yhchat.canary.ui.base.BaseActivity
-import androidx.compose.material3.Surface
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 import dagger.hilt.android.AndroidEntryPoint
+import com.yhchat.canary.messaging.ChatProvider
+import com.yhchat.canary.ui.user.UserDetailActivity
+import com.yhchat.oldchat.api.OldGroupDetailsScreen
+import javax.inject.Inject
 
 @AndroidEntryPoint
 class GroupInfoActivity : BaseActivity() {
-    
-    private val viewModel: GroupInfoViewModel by viewModels()
-    
+
+    @Inject lateinit var provider: ChatProvider
+
     companion object {
         const val EXTRA_GROUP_ID = "groupId"
         const val EXTRA_GROUP_NAME = "groupName"
-        
-        fun start(context: android.content.Context, groupId: String, groupName: String) {
-            val intent = Intent(context, GroupInfoActivity::class.java).apply {
+
+        fun createIntent(context: android.content.Context, groupId: String, groupName: String) =
+            Intent(context, GroupInfoActivity::class.java).apply {
                 putExtra(EXTRA_GROUP_ID, groupId)
                 putExtra(EXTRA_GROUP_NAME, groupName)
             }
-            context.startActivity(intent)
+
+        fun start(context: android.content.Context, groupId: String, groupName: String) {
+            context.startActivity(createIntent(context, groupId, groupName))
         }
     }
-    
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        
-        val groupId = intent.getStringExtra(EXTRA_GROUP_ID) ?: run {
-            android.util.Log.e("GroupInfoActivity", "Missing groupId in intent")
+
+        val groupId = intent.getStringExtra(EXTRA_GROUP_ID)
+        if (groupId.isNullOrBlank()) {
             finish()
             return
         }
-        
         val groupName = intent.getStringExtra(EXTRA_GROUP_NAME) ?: "群聊"
-        
-        
+        if (!provider.owns(groupId)) {
+            setContent { GroupInfoScreen(groupId, groupName, onBackClick = { finish() }) }
+            return
+        }
+
+        val account = groupId.substringBeforeLast(':')
+        val chat = groupId.substringAfterLast(':').toLongOrNull()
+        if (chat == null || account == "oldchat") {
+            finish()
+            return
+        }
+        val access = provider.access(groupId)
         setContent {
             YhchatCanaryTheme {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.surfaceContainer
-                ) {
-                    GroupInfoScreenRoot(
-                        groupId = groupId,
-                        groupName = groupName,
-                        viewModel = viewModel,
-                        onBackClick = { finish() },
-                        onSettingsClick = {
-                            try {
-                                val intent = Intent(this@GroupInfoActivity, GroupSettingsActivity::class.java).apply {
-                                    putExtra(GroupSettingsActivity.EXTRA_GROUP_ID, groupId)
-                                    putExtra(GroupSettingsActivity.EXTRA_GROUP_NAME, groupName)
-                                }
-                                startActivity(intent)
-                            } catch (e: Exception) {
-                                android.util.Log.e("GroupInfoActivity", "Failed to open settings", e)
-                                CrashHandler.showCaughtException(this@GroupInfoActivity, e)
-                                android.widget.Toast.makeText(
-                                    this@GroupInfoActivity,
-                                    "无法打开群聊设置",
-                                    android.widget.Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        },
-                        onShareClick = {
-                            // 分享功能已在GroupInfoScreen中集成
-                        },
-                        onReportClick = {
-                            // 举报功能已在GroupInfoScreen中集成
-                        },
-                        onSearchChatClick = {
-                            try {
-                                ChatSearchActivity.start(
-                                    context = this@GroupInfoActivity,
-                                    chatId = groupId,
-                                    chatType = 2, // 群聊类型
-                                    chatName = groupName
-                                )
-                            } catch (e: Exception) {
-                                android.util.Log.e("GroupInfoActivity", "Failed to open chat search", e)
-                                CrashHandler.showCaughtException(this@GroupInfoActivity, e)
-                                android.widget.Toast.makeText(
-                                    this@GroupInfoActivity,
-                                    "无法打开聊天记录搜索",
-                                    android.widget.Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        }
-                    )
-                }
+                OldGroupDetailsScreen(
+                    access = access,
+                    chat = chat,
+                    groupName = groupName,
+                    onClose = { finish() },
+                    onUser = { id -> if (id > 0) UserDetailActivity.startProvider(this, account, id) },
+                    onLeave = {
+                        setResult(RESULT_OK, Intent().putExtra(EXTRA_GROUP_ID, groupId))
+                        finish()
+                    }
+                )
             }
         }
     }

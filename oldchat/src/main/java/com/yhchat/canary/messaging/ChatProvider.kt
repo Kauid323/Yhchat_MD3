@@ -2,7 +2,7 @@ package com.yhchat.canary.messaging
 
 import com.yhchat.canary.data.model.ChatMessage
 import com.yhchat.canary.data.model.Conversation
-import com.yhchat.canary.ui.contacts.Contact
+import com.yhchat.canary.data.model.Contact
 import kotlinx.coroutines.flow.StateFlow
 import android.net.Uri
 import com.yhchat.oldchat.api.Moment
@@ -11,7 +11,7 @@ import com.yhchat.oldchat.api.SocialProfile
 enum class AttachmentKind { IMAGE, VIDEO, VOICE, FILE }
 
 /** Safe for quotes and clipboard actions: never include temporary download URLs. */
-internal fun ChatMessage.attachmentPreview(): String = when (contentType) {
+fun ChatMessage.attachmentPreview(): String = when (contentType) {
     2 -> "[图片]"
     4 -> "[文件] ${content.fileName.orEmpty()}".trimEnd()
     10 -> "[视频]"
@@ -21,6 +21,7 @@ internal fun ChatMessage.attachmentPreview(): String = when (contentType) {
 
 /** A secondary service owns its credentials and exposes only display models to the app. */
 interface ChatProvider {
+    fun access(owner: String): com.yhchat.oldchat.api.OldAccess
     val account: StateFlow<String?>
     fun updates(target: String): kotlinx.coroutines.flow.Flow<Unit>
     fun owns(id: String): Boolean

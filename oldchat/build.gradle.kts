@@ -1,8 +1,12 @@
 plugins {
+    alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.android.library)
+    alias(libs.plugins.ksp)
+    alias(libs.plugins.hilt)
 }
 
 android {
+    buildFeatures { compose = true }
     namespace = "com.yhchat.oldchat"
     compileSdk = 37
     compileSdkMinor = 1
@@ -17,7 +21,16 @@ android {
 kotlin { jvmToolchain(21) }
 
 dependencies {
+    api(project(":data"))
+    implementation(libs.hilt.android)
+    ksp(libs.hilt.compiler)
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.coil.compose)
+    implementation("androidx.compose.material:material-icons-extended")
     coreLibraryDesugaring(libs.desugar.jdk.libs)
+    implementation("org.luaj:luaj-jse:3.0.1")
     implementation(libs.okhttp)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
     implementation("org.bouncycastle:bcprov-jdk15to18:1.83")

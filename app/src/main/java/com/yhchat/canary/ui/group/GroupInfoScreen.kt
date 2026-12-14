@@ -2,6 +2,10 @@
 
 package com.yhchat.canary.ui.group
 
+import android.content.Intent
+import android.widget.Toast
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.yhchat.canary.crash.CrashHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -87,6 +91,40 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+@Composable
+internal fun GroupInfoScreen(groupId: String, groupName: String, onBackClick: () -> Unit) {
+    val context = LocalContext.current
+    fun openPage(errorMessage: String, launch: () -> Unit) {
+        try {
+            launch()
+        } catch (e: Exception) {
+            android.util.Log.e("GroupInfoScreen", errorMessage, e)
+            CrashHandler.showCaughtException(context, e)
+            Toast.makeText(context, errorMessage, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    GroupInfoScreenRoot(
+        groupId = groupId,
+        groupName = groupName,
+        viewModel = viewModel(),
+        onBackClick = onBackClick,
+        onSettingsClick = {
+            openPage("无法打开群聊设置") {
+                context.startActivity(Intent(context, GroupSettingsActivity::class.java).apply {
+                    putExtra(GroupSettingsActivity.EXTRA_GROUP_ID, groupId)
+                    putExtra(GroupSettingsActivity.EXTRA_GROUP_NAME, groupName)
+                })
+            }
+        },
+        onSearchChatClick = {
+            openPage("无法打开聊天记录搜索") {
+                ChatSearchActivity.start(context, groupId, 2, groupName)
+            }
+        }
+    )
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

@@ -1533,12 +1533,17 @@ fun ConversationItem(
                         ) {
                             Text(
                                 text = conversation.name,
+                                modifier = Modifier.weight(1f, fill = false),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             
+                            conversation.displayTag?.let { tag ->
+                                Spacer(Modifier.width(4.dp))
+                                com.yhchat.oldchat.api.TitleLabel(tag.text, tag.color)
+                            }
                             // 认证标识
                             val certificationLevel = conversation.certificationLevel
                             if (certificationLevel != null && certificationLevel > 0) {

@@ -14,18 +14,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-/**
- * 联系人数据
- */
-data class Contact(
-    val chatId: String,
-    val name: String,
-    val avatarUrl: String,
-    val permissionLevel: Int = 0,
-    val noDisturb: Boolean = false,
-    val chatType: Int = 1, // 1-用户，2-群聊，3-机器人
-    val providerPeer: Long? = null
-)
+typealias Contact = com.yhchat.canary.data.model.Contact
 
 /**
  * 联系人分组

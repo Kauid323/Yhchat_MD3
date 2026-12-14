@@ -49,6 +49,7 @@ class ProfileViewModel @javax.inject.Inject constructor(
 
     // MainActivity keys this ViewModel by account, so edits stay bound to the opening login.
     val providerAccount = provider.account.value
+    val accountAccess = providerAccount?.let { provider.access(it) }
     private var profileLoad: kotlinx.coroutines.Job? = null
 
     private fun loadProviderProfile(account: String) {
@@ -63,7 +64,7 @@ class ProfileViewModel @javax.inject.Inject constructor(
                 _uiState.value = ProfileUiState(userProfile = UserProfile(
                     userId = profile.code.ifBlank { profile.id.toString() }, nickname = profile.name,
                     avatarUrl = profile.avatar, registerTime = 0, registerTimeText = "", onLineDay = 0,
-                    continuousOnLineDay = 0, isVip = 0))
+                    continuousOnLineDay = profile.streak, isVip = 0))
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
