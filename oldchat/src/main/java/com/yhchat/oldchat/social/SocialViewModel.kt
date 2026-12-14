@@ -1,10 +1,10 @@
-package com.yhchat.canary.ui.social
+package com.yhchat.oldchat.social
 
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.messaging.ChatProvider
-import com.yhchat.canary.ui.contacts.Contact
+import com.yhchat.canary.data.model.Contact
 import com.yhchat.oldchat.api.Moment
 import com.yhchat.oldchat.api.MomentComment
 import com.yhchat.oldchat.api.SocialProfile

@@ -21,7 +21,8 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.json.JSONArray
 
-private data class MemberRow(val id: Long, val name: String, val role: Int, val banned: Boolean)
+private data class MemberRow(val id: Long, val name: String, val role: Int, val banned: Boolean,
+    val avatar: String, val title: String, val color: String)
 private data class GroupOperation(val label: String, val method: String, val params: JSONObject)
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -73,12 +74,7 @@ private fun OldHistoryMessage(message: Message, onUser: (Long) -> Unit) {
         Column(Modifier.weight(1f)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(message.name, style = MaterialTheme.typography.labelMedium, modifier = Modifier.clickable { onUser(message.senderId) })
-                if (message.title.isNotBlank()) {
-                    val color = remember(message.titleColor) {
-                        message.titleColor.removePrefix("#").toLongOrNull(16)?.let { androidx.compose.ui.graphics.Color(it or 0xff000000) }
-                    } ?: MaterialTheme.colorScheme.primary
-                    Text(message.title, color = color, style = MaterialTheme.typography.labelSmall)
-                }
+                TitleLabel(message.title, message.titleColor)
             }
             Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                 Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
@@ -110,12 +106,23 @@ private fun OldGroupContent(access: OldAccess, chat: Long, onHistory: () -> Unit
     suspend fun loadMembers(cursor: Long) {
         val page = access.call("chat.members.diff", params().put("since_ver", cursor).put("limit", 200))
         val users = page.rows("users").associateBy { it.optLong("user_id") }
-        val batch = page.rows("members").filterNot { it.optBoolean("left") }.mapNotNull { row ->
-            val id = row.optLong("user_id").takeIf { it > 0 } ?: return@mapNotNull null
-            MemberRow(id, row.text("group_nick").ifBlank { users[id]?.name().orEmpty() }.ifBlank { id.toString() },
-                row.optInt("role"), row.optLong("ban_until") > System.currentTimeMillis())
+        val urls = access.run { api, session -> api.avatars(session, users.values.map { it.avatarRef() }) }
+        val merged = if (cursor == 0L) linkedMapOf<Long, MemberRow>() else members.associateByTo(linkedMapOf()) { it.id }
+        for (row in page.rows("members")) {
+            val id = row.optLong("user_id")
+            if (id <= 0) continue
+            if (row.optBoolean("left")) {
+                merged.remove(id)
+                continue
+            }
+            val user = users[id]
+            val until = row.optLong("ban_until")
+            merged[id] = MemberRow(id, row.text("group_nick").ifBlank { user?.name().orEmpty() }.ifBlank { id.toString() },
+                row.optInt("role"), until > (if (until < 10000000000L) System.currentTimeMillis() / 1000 else System.currentTimeMillis()),
+                urls[user?.avatarRef().orEmpty()].orEmpty(), row.text("group_title").ifBlank { user?.text("title").orEmpty() },
+                user?.text("title_color").orEmpty())
         }
-        members = if (cursor == 0L) batch.distinctBy { it.id } else (members + batch).distinctBy { it.id }
+        members = merged.values.sortedByDescending { it.role }
         version = page.optLong("next_ver")
         more = page.optBoolean("has_more") && version > cursor
     }
@@ -217,7 +224,9 @@ private fun OldGroupContent(access: OldAccess, chat: Long, onHistory: () -> Unit
                 Text("群成员", style = MaterialTheme.typography.titleMedium)
             }
             items(members, key = { it.id }) { member ->
-                ListItem(headlineContent = { Text(member.name) }, supportingContent = { Text(member.id.toString()) },
+                ListItem(headlineContent = { Text(member.name) },
+                    leadingContent = { AsyncImage(member.avatar, "${member.name}的头像", Modifier.size(42.dp)) },
+                    supportingContent = { Column { TitleLabel(member.title, member.color); Text(member.id.toString()) } },
                     trailingContent = { Text(when (member.role) { 2 -> "群主"; 1 -> "管理员"; else -> if (member.banned) "已禁言" else "" }) },
                     modifier = Modifier.clickable { if (role > member.role) selected = member else onUser(member.id) })
             }

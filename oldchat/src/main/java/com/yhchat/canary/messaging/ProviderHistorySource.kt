@@ -6,7 +6,7 @@ import com.yhchat.canary.data.model.ChatMessage
 import com.yhchat.canary.data.repository.ChatMessagePageKey
 import kotlinx.coroutines.CancellationException
 
-internal class ProviderHistorySource(
+class ProviderHistorySource(
     private val provider: ChatProvider,
     private val chat: String,
     private val type: Int

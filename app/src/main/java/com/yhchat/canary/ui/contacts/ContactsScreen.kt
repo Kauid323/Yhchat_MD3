@@ -452,9 +452,11 @@ private fun ContactItem(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
-                    .then(if (account != null && contact.providerPeer != null) Modifier.clickable {
-                        com.yhchat.canary.ui.user.UserDetailActivity.startProvider(context, account, contact.providerPeer)
-                    } else Modifier),
+                    .then(contact.providerPeer?.let { peer ->
+                        if (account != null) Modifier.clickable {
+                            com.yhchat.canary.ui.user.UserDetailActivity.startProvider(context, account, peer)
+                        } else Modifier
+                    } ?: Modifier),
                 contentScale = ContentScale.Crop
             )
             

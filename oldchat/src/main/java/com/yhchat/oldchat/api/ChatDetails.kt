@@ -23,8 +23,9 @@ fun ResolveChatPeer(access: OldAccess, chat: Long, close: () -> Unit, openUser: 
             LaunchedEffect(access, chat) {
                 try {
                     val id = access.run { api, session ->
-                        api.dialogs(session).firstOrNull { it.id == chat && !it.group }?.peer?.takeIf { it > 0 }
-                            ?: api.friends(session).firstOrNull { it.chatId == chat }?.id
+                        session.friendSnapshot?.second?.firstOrNull { it.chatId == chat }?.id
+                            ?: api.dialogs(session).firstOrNull { it.id == chat && !it.group }?.peer?.takeIf { it > 0 }
+                            ?: api.dialogFriends(session).firstOrNull { it.chatId == chat }?.id
                             ?: api.history(session, chat).firstOrNull { it.senderId > 0 && it.senderId != session.userId }?.senderId
                             ?: error("没有找到该会话的用户")
                     }

@@ -216,13 +216,13 @@ internal class OldChatProvider(
         val friends = if (dialogs.any { !it.group }) api.dialogFriends(account) else emptyList()
         val byId = friends.associateBy { it.id }
         val byChat = friends.filter { it.chatId > 0 }.associateBy { it.chatId }
-        val avatars = api.avatars(account, dialogs.map { it.avatar })
+        val avatars = api.avatars(account, dialogs.map { it.avatar } + friends.map { it.avatar })
         dialogs.map { dialog ->
             val peer = if (dialog.group) null else byId[dialog.peer] ?: byChat[dialog.id]
             Conversation(chatId = "$user:${dialog.id}", chatType = if (dialog.group) 2 else 1,
                 name = dialog.title, chatContent = dialog.preview, timestampMs = dialog.activityMs,
                 timestamp = dialog.activityMs / 1000, unreadMessage = dialog.unread,
-                at = if (dialog.mentioned) 1 else 0, avatarUrl = avatars[dialog.avatar].orEmpty(),
+                at = if (dialog.mentioned) 1 else 0, avatarUrl = avatars[dialog.avatar].orEmpty().ifBlank { avatars[peer?.avatar.orEmpty()].orEmpty() },
                 displayTag = peer?.takeIf { it.title.isNotBlank() }?.let {
                     com.yhchat.canary.data.model.MessageTag(it.id, it.title, it.color)
                 },

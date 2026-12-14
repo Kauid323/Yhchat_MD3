@@ -129,7 +129,7 @@ class OldChatApi(internal val rpc: Rpc) {
             val user = row.optJSONObject("user") ?: row
             val id = user.optLong("user_id", user.optLong("uid")).takeIf { it > 0 } ?: return@mapNotNull null
             val name = row.text("remark").ifBlank { user.name() }.ifBlank { id.toString() }
-            Friend(id, name, user.avatarRef(), row.optLong("chat_id"), user.text("title"), user.text("title_color"))
+            Friend(id, name, user.avatarRef(), row.optLong("chat_id"), user.text("title").ifBlank { user.text("user_title") }, user.text("title_color"))
         }.distinctBy { it.id }
 
         .also { session.friendSnapshot = System.nanoTime() to it }
@@ -172,7 +172,7 @@ class OldChatApi(internal val rpc: Rpc) {
             if (seq <= 0 || item.optLong("chat_id", chatId) != chatId) return@mapNotNull null
             val sender = item.optLong("sender_id")
             val user = users[sender] ?: row.optJSONObject("sender") ?: item.optJSONObject("sender")
-            val name = user?.name().orEmpty().ifBlank { if (sender == session.userId) session.name else sender.toString() }
+            val name = members[sender]?.text("group_nick").orEmpty().ifBlank { user?.name().orEmpty() }.ifBlank { if (sender == session.userId) session.name else sender.toString() }
             val time = item.optLong("created_at")
             val deleted = item.optBoolean("deleted")
             val type = item.optInt("type", 1)
@@ -184,7 +184,7 @@ class OldChatApi(internal val rpc: Rpc) {
                 if (deleted) null else item.parseMedia(type, raw),
                 members[sender]?.text("group_title").orEmpty().ifBlank { user?.text("title").orEmpty() }
                     .ifBlank { item.text("sender_title") }.ifBlank { item.text("from_title") },
-                user?.text("title_color").orEmpty().ifBlank { item.text("title_color") })
+                user?.text("title_color").orEmpty().ifBlank { item.text("title_color") }.ifBlank { item.text("sender_title_color") })
         }.distinctBy { it.seq }.sortedByDescending { it.seq }
         session.links.retain(chatId, messages)
         return session.links.resolve(rpc, session, chatId, messages)
