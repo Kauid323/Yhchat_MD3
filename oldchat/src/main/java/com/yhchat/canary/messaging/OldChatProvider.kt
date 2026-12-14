@@ -3,6 +3,12 @@ package com.yhchat.canary.messaging
 import android.content.Context
 import android.os.Build
 import android.net.Uri
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
+import com.yhchat.oldchat.wire.OldChatTransport
 import com.yhchat.oldchat.api.Moment
 import com.yhchat.canary.data.model.ChatMessage
 import com.yhchat.canary.data.model.Conversation
