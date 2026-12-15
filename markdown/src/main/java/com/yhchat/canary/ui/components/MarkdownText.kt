@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import com.yhchat.canary.ui.components.htmltext.HtmlTextMessage
 import androidx.compose.animation.CapturedAnimatedVisibility
 import androidx.compose.runtime.computedStateOf
 import androidx.compose.ui.graphics.luminance
@@ -469,9 +470,9 @@ fun MarkdownContent(
                     )
                 }
 
-                is MarkdownSegment.HtmlTable -> {
+                is MarkdownSegment.Html -> {
                     if (enableHtmlRendering) {
-                        LocalMarkdownHost.current.HtmlContent(
+                        HtmlTextMessage(
                             html = segment.content,
                             modifier = Modifier.fillMaxWidth(),
                             color = textColor,
@@ -490,48 +491,12 @@ fun MarkdownContent(
                             useAdvancedRenderer = true
                         )
                     } else {
-                        val htmlFallbackContent: @Composable () -> Unit = {
-                            Text(
-                                text = segment.content,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = textColor,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                        htmlFallbackContent()
-                    }
-                }
-
-                is MarkdownSegment.HtmlBlock -> {
-                    if (enableHtmlRendering) {
-                        LocalMarkdownHost.current.HtmlContent(
-                            html = segment.content,
-                            modifier = Modifier.fillMaxWidth(),
-                            color = textColor,
+                        Text(
+                            text = segment.content,
                             style = MaterialTheme.typography.bodyMedium,
-                            onImageClick = { url ->
-                                onImageClick?.invoke(url) ?: run {
-                                    previewImageUrl = url
-                                }
-                            },
-                            onUriClick = { url ->
-                                try {
-                                    openLink(url)
-                                } catch (_: Exception) {
-                                }
-                            },
-                            useAdvancedRenderer = true
+                            color = textColor,
+                            modifier = Modifier.fillMaxWidth()
                         )
-                    } else {
-                        val htmlBlockFallbackContent: @Composable () -> Unit = {
-                            Text(
-                                text = segment.content,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = textColor,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                        htmlBlockFallbackContent()
                     }
                 }
                 
@@ -571,7 +536,7 @@ fun MarkdownContent(
                         summary = segment.summary,
                         contentMarkdown = segment.content,
                         textColor = textColor,
-                        backgroundColor = backgroundColor,
+                        enableHtmlRendering = enableHtmlRendering,
                         imageReferer = imageReferer,
                         onImageClick = onImageClick,
                         highlightKeyword = highlightKeyword
@@ -1369,8 +1334,7 @@ private sealed interface MarkdownSegment {
     data class Quote(val body: String) : MarkdownSegment
     data class Text(val content: String) : MarkdownSegment
     data class Image(val url: String, val alt: String?, val link: String? = null) : MarkdownSegment
-    data class HtmlTable(val content: String) : MarkdownSegment
-    data class HtmlBlock(val content: String) : MarkdownSegment
+    data class Html(val content: String) : MarkdownSegment
     data class CodeBlock(val code: String, val language: String?) : MarkdownSegment
     data class Details(val summary: String, val content: String) : MarkdownSegment
 }
@@ -1383,7 +1347,6 @@ private sealed interface MarkdownInlineSegment {
 
 private object MarkdownRendererCache {
     private const val SEGMENT_CACHE_SIZE = 256
-    private const val INLINE_SEGMENT_CACHE_SIZE = 512
     private const val NORMALIZED_MARKDOWN_CACHE_SIZE = 256
     private const val TASK_RUN_CACHE_SIZE = 512
     private const val DETAILS_STATE_CACHE_SIZE = 256
@@ -1394,7 +1357,6 @@ private object MarkdownRendererCache {
     private val mdxMarkdownCache = createLruCache<String, String>(64)
     private val normalizedMarkdownCache = createLruCache<String, String>(NORMALIZED_MARKDOWN_CACHE_SIZE)
     private val segmentCache = createLruCache<String, List<MarkdownSegment>>(SEGMENT_CACHE_SIZE)
-    private val inlineSegmentsCache = createLruCache<String, List<MarkdownSegment>>(INLINE_SEGMENT_CACHE_SIZE)
     private val taskRunsCache = createLruCache<String, List<TaskRun>>(TASK_RUN_CACHE_SIZE)
     private val detailsExpandedCache = createLruCache<String, Boolean>(DETAILS_STATE_CACHE_SIZE)
     private val latexSegmentsCache = createLruCache<String, List<MarkdownInlineSegment>>(LATEX_SEGMENT_CACHE_SIZE)
@@ -1461,14 +1423,6 @@ private object MarkdownRendererCache {
         }
     }
 
-    fun getInlineSegments(content: String): List<MarkdownSegment> = inlineSegmentsCache.cached(content) {
-        buildList {
-            extractMarkdownEmbeds(
-                content = content,
-                segments = this
-            )
-        }
-    }
 }
 
 private class PersistentReferenceLinkHandler : ReferenceLinkHandler {
@@ -1570,7 +1524,9 @@ private fun parseMarkdownSegments(markdown: String): List<MarkdownSegment> {
     while (i < lines.size) {
         val hint = parseMarkdownHint(lines, i)
         if (hint != null) {
-            segments += MarkdownSegment.Hint(hint)
+            segments += if (hint.kind == "details") {
+                MarkdownSegment.Details(hint.title, hint.content)
+            } else MarkdownSegment.Hint(hint)
             i = hint.nextLine
             continue
         }
@@ -1598,65 +1554,24 @@ private fun parseMarkdownSegments(markdown: String): List<MarkdownSegment> {
             
             val code = codeLines.joinToString("\n")
             segments += MarkdownSegment.CodeBlock(code, language)
-        }
-        else {
-            val detailsBlock = extractDetailsBlock(lines, i)
-            if (detailsBlock != null) {
-                detailsBlock.prefix
-                    ?.takeIf { it.isNotBlank() }
-                    ?.let { extractMarkdownEmbeds(it, segments) }
-                segments += MarkdownSegment.Details(
-                    summary = detailsBlock.summary,
-                    content = detailsBlock.content
-                )
-                detailsBlock.suffix
-                    ?.takeIf { it.isNotBlank() }
-                    ?.let { extractMarkdownEmbeds(it, segments) }
-                i = detailsBlock.nextIndex
-                continue
-            }
-
-            val htmlTableBlock = extractHtmlTableBlock(lines, i)
-            if (htmlTableBlock != null) {
-                htmlTableBlock.prefix
-                    ?.takeIf { it.isNotBlank() }
-                    ?.let { extractMarkdownEmbeds(it, segments) }
-                segments += MarkdownSegment.HtmlTable(htmlTableBlock.table)
-                htmlTableBlock.suffix
-                    ?.takeIf { it.isNotBlank() }
-                    ?.let { extractMarkdownEmbeds(it, segments) }
-                i = htmlTableBlock.nextIndex
-                continue
-            }
-
-            val htmlDivBlock = extractHtmlDivBlock(lines, i)
-            if (htmlDivBlock != null) {
-                htmlDivBlock.prefix
-                    ?.takeIf { it.isNotBlank() }
-                    ?.let { extractMarkdownEmbeds(it, segments) }
-                segments += MarkdownSegment.HtmlBlock(htmlDivBlock.html)
-                htmlDivBlock.suffix
-                    ?.takeIf { it.isNotBlank() }
-                    ?.let { extractMarkdownEmbeds(it, segments) }
-                i = htmlDivBlock.nextIndex
-                continue
-            }
-
-            val contentStart = i
+        } else {
+            val contentStart = i++
             while (i < lines.size &&
                    parseMarkdownHint(lines, i) == null &&
                    parseMarkdownTabs(lines, i) == null &&
-                   markdownFence(lines[i]) == null &&
-                   extractDetailsBlock(lines, i) == null &&
-                   extractHtmlTableBlock(lines, i) == null &&
-                   extractHtmlDivBlock(lines, i) == null) {
+                   markdownFence(lines[i]) == null) {
                 i++
             }
             
             val content = lines.subList(contentStart, i).joinToString("\n")
             if (content.isNotBlank()) {
-                // 在普通 Markdown 中提取图片和含图片或待办的引用
-                extractMarkdownEmbeds(content, segments)
+                var cursor = 0
+                for (range in embeddedHtmlRanges(content)) {
+                    if (cursor < range.first) extractMarkdownEmbeds(content.substring(cursor, range.first), segments)
+                    segments += MarkdownSegment.Html(content.substring(range))
+                    cursor = range.last + 1
+                }
+                if (cursor < content.length) extractMarkdownEmbeds(content.substring(cursor), segments)
             }
         }
     }
@@ -1673,7 +1588,7 @@ private fun MarkdownDetailsBlock(
     summary: String,
     contentMarkdown: String,
     textColor: Color,
-    backgroundColor: Color,
+    enableHtmlRendering: Boolean,
     imageReferer: String?,
     onImageClick: ((String) -> Unit)?,
     highlightKeyword: String
@@ -1734,6 +1649,7 @@ private fun MarkdownDetailsBlock(
             Box(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp, top = 2.dp)) {
                 MarkdownContent(
                     markdown = contentMarkdown,
+                    enableHtmlRendering = enableHtmlRendering,
                     // The outer document has already applied (or disabled) MDX conversion.
                     enableMdx = false,
                     enableVuePress = false,
@@ -1771,94 +1687,8 @@ private fun extractMarkdownEmbeds(content: String, segments: MutableList<Markdow
     if (tail.isNotBlank()) segments += MarkdownSegment.Text(processLineBreaks(tail))
 }
 
-private data class HtmlTableBlock(
-    val prefix: String?,
-    val table: String,
-    val suffix: String?,
-    val nextIndex: Int
-)
-
-private data class HtmlDivBlock(
-    val prefix: String?,
-    val html: String,
-    val suffix: String?,
-    val nextIndex: Int
-)
-
-private fun extractHtmlTableBlock(lines: List<String>, startIndex: Int): HtmlTableBlock? {
-    val startLine = lines.getOrNull(startIndex) ?: return null
-    val tableStartIndexInLine = startLine.indexOfHtmlTableStart()
-    if (tableStartIndexInLine == -1) return null
-
-    val prefix = startLine.substring(0, tableStartIndexInLine)
-    val tableBuilder = StringBuilder(startLine.substring(tableStartIndexInLine))
-    var index = startIndex
-
-    while (!tableBuilder.containsHtmlTableEnd() && index + 1 < lines.size) {
-        index++
-        tableBuilder.append('\n').append(lines[index])
-    }
-
-    if (!tableBuilder.containsHtmlTableEnd()) return null
-
-    val tableContent = tableBuilder.toString()
-    val tableEndMatch = htmlTableEndRegex.find(tableContent) ?: return null
-    val tableEnd = tableEndMatch.range.last + 1
-
-    return HtmlTableBlock(
-        prefix = prefix,
-        table = tableContent.substring(0, tableEnd),
-        suffix = tableContent.substring(tableEnd),
-        nextIndex = index + 1
-    )
-}
-
-private fun extractHtmlDivBlock(lines: List<String>, startIndex: Int): HtmlDivBlock? {
-    val startLine = lines.getOrNull(startIndex) ?: return null
-    val startMatch = htmlDivStartRegex.find(startLine) ?: return null
-    val startPos = startMatch.range.first
-
-    val prefix = startLine.substring(0, startPos)
-    val builder = StringBuilder(startLine.substring(startPos))
-    var index = startIndex
-    var depth = countRegexMatches(builder, htmlDivStartRegex) - countRegexMatches(builder, htmlDivEndRegex)
-
-    while (depth > 0 && index + 1 < lines.size) {
-        index++
-        builder.append('\n').append(lines[index])
-        depth = countRegexMatches(builder, htmlDivStartRegex) - countRegexMatches(builder, htmlDivEndRegex)
-    }
-
-    if (depth > 0) return null
-
-    val htmlContent = builder.toString()
-    val endMatch = htmlDivEndRegex.findAll(htmlContent).lastOrNull() ?: return null
-    val endPos = endMatch.range.last + 1
-
-    return HtmlDivBlock(
-        prefix = prefix,
-        html = htmlContent.substring(0, endPos),
-        suffix = htmlContent.substring(endPos),
-        nextIndex = index + 1
-    )
-}
-
-private fun countRegexMatches(text: CharSequence, regex: Regex): Int = regex.findAll(text).count()
-
-private val htmlTableStartRegex = Regex("<table\\b[^>]*>", setOf(RegexOption.IGNORE_CASE))
-private val htmlTableEndRegex = Regex("</table>", setOf(RegexOption.IGNORE_CASE))
-private val htmlDivStartRegex = Regex("<div\\b[^>]*>", setOf(RegexOption.IGNORE_CASE))
-private val htmlDivEndRegex = Regex("</div>", setOf(RegexOption.IGNORE_CASE))
 private val latexBlockRegex = Regex("(?s)(^|\\n)\\$\\$(.+?)\\$\\$(?=\\n|$)")
 private val latexInlineRegex = Regex("(?<!\\\\)\\$(.+?)(?<!\\\\)\\$")
-
-private fun String.indexOfHtmlTableStart(): Int {
-    return htmlTableStartRegex.find(this)?.range?.first ?: -1
-}
-
-private fun CharSequence.containsHtmlTableEnd(): Boolean {
-    return htmlTableEndRegex.containsMatchIn(this)
-}
 
 /**
  * 处理文本换行，支持宽容换行

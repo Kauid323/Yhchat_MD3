@@ -4,7 +4,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 
-/** Add only paint styling: text, link annotations, metrics and line wrapping stay unchanged. */
+/** Highlight HTML and Markdown without changing text, link annotations, metrics or line wrapping. */
 fun highlightRenderedText(text: AnnotatedString, query: String, background: Color): AnnotatedString {
     if (query.isBlank()) return text
     val builder = AnnotatedString.Builder(text)

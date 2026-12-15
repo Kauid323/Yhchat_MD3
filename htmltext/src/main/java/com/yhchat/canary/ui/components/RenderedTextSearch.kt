@@ -21,7 +21,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.TextLayoutResult
 
-/** A page-local index of laid out text. Hidden tabs, markup and link URLs are not results. */
+/** Shared page-local index for laid out HTML and Markdown text. Hidden tabs and markup are not results. */
 class RenderedTextSearchState(val query: String) {
     internal class Target {
         val requester = BringIntoViewRequester()

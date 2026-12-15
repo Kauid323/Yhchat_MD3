@@ -28,7 +28,7 @@ import androidx.compose.ui.unit.dp
 
 internal data class MarkdownHint(val kind: String, val title: String, val content: String, val nextLine: Int)
 internal fun parseMarkdownHint(lines: List<String>, start: Int): MarkdownHint? {
-    val match = Regex("^ {0,3}(:{3,})[ \\t]*native-hint-(tip|info|note|warning|danger|caution|important)(?:[ \\t]+(.*))?$")
+    val match = Regex("^ {0,3}(:{3,})[ \\t]*native-hint-(tip|info|note|warning|danger|caution|important|details)(?:[ \\t]+(.*))?$")
         .matchEntire(lines.getOrNull(start).orEmpty()) ?: return null
     var nesting = 0
     var fence: Pair<Char,Int>? = null

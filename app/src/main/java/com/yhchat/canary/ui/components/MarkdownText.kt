@@ -11,8 +11,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.TextStyle
-import com.yhchat.canary.ui.components.htmltext.HtmlTextMessage
 import com.yhchat.canary.utils.UnifiedLinkHandler
 
 /** App adapter for the independent Markdown renderer. */
@@ -53,27 +51,6 @@ fun MarkdownText(
 }
 
 private object AppMarkdownHost : MarkdownHost {
-    @Composable
-    override fun HtmlContent(
-        html: String,
-        modifier: Modifier,
-        color: Color,
-        style: TextStyle,
-        onImageClick: (String) -> Unit,
-        onUriClick: (String) -> Unit,
-        useAdvancedRenderer: Boolean
-    ) {
-        HtmlTextMessage(
-            html = html,
-            modifier = modifier,
-            color = color,
-            style = style,
-            onImageClick = onImageClick,
-            onUriClick = onUriClick,
-            useAdvancedRenderer = useAdvancedRenderer
-        )
-    }
-
     @Composable
     override fun ImagePreview(imageUrl: String, onDismiss: () -> Unit) {
         ImageViewer(imageUrl = imageUrl, onDismiss = onDismiss)

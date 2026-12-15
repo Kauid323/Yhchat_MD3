@@ -127,14 +127,7 @@ internal fun normalizeVuePressMarkdown(content: String): String {
                 if (kind in vueContainerTitles) {
                     val children = render(index + 1, closing, depth + 1)
                     output += ""
-                    if (kind == "details" && depth == 0) {
-                        output += "<details>"
-                        output += "<summary>${vueEscapeHtml(title)}</summary>"
-                        output += ""
-                        output += children
-                        output += ""
-                        output += "</details>"
-                    } else if (kind != "details") {
+                    if (kind != "details" || depth == 0) {
                         output += "${opening.groupValues[1]} native-hint-$kind${if (noTitle) "" else " $title"}"
                         output += children
                         output += opening.groupValues[1]
@@ -262,9 +255,6 @@ private fun vuePressFence(line: String): VuePressFence? {
     if (count < 3 || (marker == '`' && '`' in text.substring(count))) return null
     return VuePressFence(marker, count)
 }
-
-private fun vueEscapeHtml(value: String): String = value.replace("&", "&amp;")
-    .replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
 private fun vueEscapeMarkdown(value: String): String = buildString {
     value.forEach { char ->

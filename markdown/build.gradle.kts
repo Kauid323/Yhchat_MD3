@@ -28,6 +28,8 @@ kotlin {
 }
 
 dependencies {
+    implementation(project(":htmltext"))
+    testImplementation(libs.junit)
     coreLibraryDesugaring(libs.desugar.jdk.libs)
     implementation(libs.androidx.core.ktx)
     api(platform(libs.androidx.compose.bom))

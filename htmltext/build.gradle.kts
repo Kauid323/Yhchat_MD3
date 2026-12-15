@@ -23,8 +23,6 @@ kotlin { jvmToolchain(21) }
 
 dependencies {
     coreLibraryDesugaring(libs.desugar.jdk.libs)
-    // Share the rendered-text search state with Markdown content.
-    implementation(project(":markdown"))
     api(platform(libs.androidx.compose.bom))
     api(libs.androidx.compose.ui)
     api("androidx.compose.foundation:foundation")

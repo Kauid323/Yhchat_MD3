@@ -71,8 +71,7 @@ internal fun replaceEmojiShortcodes(content: String, emoji: Map<String, String>)
     }
     // Bare URLs must stay unchanged even when a flavour does not tokenize them as autolinks.
     emojiBareUrlPattern.findAll(content).forEach { excluded += it.range }
-    // HTML tags/attributes can occur inside Markdown paragraphs or malformed HTML blocks.
-    htmlTagRangesForEmoji(content).forEach { excluded += it }
+    excluded += embeddedHtmlRanges(content, root)
     val ranges = excluded.sortedBy { it.first }
     var rangeIndex = 0
     return buildString(content.length) {
@@ -92,36 +91,4 @@ internal fun replaceEmojiShortcodes(content: String, emoji: Map<String, String>)
         }
         append(content, copied, content.length)
     }
-}
-
-/** Quote-aware bounded tag scan; '>' within an attribute value must not end the tag. */
-private fun htmlTagRangesForEmoji(content: String): List<IntRange> {
-    val ranges = mutableListOf<IntRange>()
-    var index = 0
-    while (index < content.length) {
-        if (content[index] != '<' || content.getOrNull(index + 1)?.let {
-                it.isLetter() || it == '/' || it == '!' || it == '?'
-            } != true) {
-            index++
-            continue
-        }
-        val start = index
-        var cursor = index + 1
-        var quote: Char? = null
-        val limit = minOf(content.length, start + 16 * 1024)
-        while (cursor < limit) {
-            val char = content[cursor]
-            if (quote != null) {
-                if (char == quote) quote = null
-            } else if (char == '\'' || char == '"') {
-                quote = char
-            } else if (char == '>') {
-                ranges += start..cursor
-                break
-            }
-            cursor++
-        }
-        index = if (cursor < limit) cursor + 1 else start + 1
-    }
-    return ranges
 }
