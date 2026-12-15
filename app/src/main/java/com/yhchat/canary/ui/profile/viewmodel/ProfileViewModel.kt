@@ -18,8 +18,7 @@ import kotlinx.coroutines.launch
 @dagger.hilt.android.lifecycle.HiltViewModel
 class ProfileViewModel @javax.inject.Inject constructor(
     private val userRepository: UserRepository,
-    private val apiService: com.yhchat.canary.data.api.ApiService,
-    private val provider: com.yhchat.canary.messaging.ChatProvider
+    private val apiService: com.yhchat.canary.data.api.ApiService
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ProfileUiState())
@@ -47,53 +46,10 @@ class ProfileViewModel @javax.inject.Inject constructor(
     private val _saveUserDataState = MutableStateFlow(SaveUserDataState())
     val saveUserDataState: StateFlow<SaveUserDataState> = _saveUserDataState.asStateFlow()
 
-    // MainActivity keys this ViewModel by account, so edits stay bound to the opening login.
-    val providerAccount = provider.account.value
-    val accountAccess = providerAccount?.let { provider.access(it) }
-    private var profileLoad: kotlinx.coroutines.Job? = null
-
-    private fun loadProviderProfile(account: String) {
-        profileLoad?.cancel()
-        val initial = _uiState.value.userProfile == null
-        _uiState.value = _uiState.value.copy(isLoading = initial, isRefreshing = !initial, error = null)
-        profileLoad = viewModelScope.launch {
-            try {
-                val profile = provider.profile(account, account.substringAfter(':').toLong())
-                _userDataState.value = UserDataState(userData = UserData(
-                    id = profile.id, userId = account, lastLoginTime = 0, updateTime = 0, introduction = profile.bio))
-                _uiState.value = ProfileUiState(userProfile = UserProfile(
-                    userId = profile.code.ifBlank { profile.id.toString() }, nickname = profile.name,
-                    avatarUrl = profile.avatar, registerTime = 0, registerTimeText = "", onLineDay = 0,
-                    continuousOnLineDay = profile.streak, isVip = 0))
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(isLoading = false, isRefreshing = false,
-                    error = e.message ?: "加载旧聊个人资料失败")
-            }
-        }
-    }
-
-    private fun editProvider(account: String, name: String? = null, bio: String? = null,
-                             avatar: android.net.Uri? = null, done: (String?) -> Unit) {
-        viewModelScope.launch {
-            try {
-                provider.editProfile(account, name, bio, avatar)
-                done(null)
-                loadProviderProfile(account)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                done(e.message ?: "保存失败")
-            }
-        }
-    }
-
     /**
      * 加载用户个人资料
      */
     fun loadUserProfile(forceRefresh: Boolean = false) {
-        providerAccount?.let { return loadProviderProfile(it) }
         viewModelScope.launch {
             // 如果不是强制刷新，先尝试从缓存加载
             if (!forceRefresh) {
@@ -152,7 +108,6 @@ class ProfileViewModel @javax.inject.Inject constructor(
      * 下拉刷新用户资料及内测数据
      */
     fun refreshProfile() {
-        providerAccount?.let { return loadProviderProfile(it) }
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isRefreshing = true)
             try {
@@ -202,7 +157,6 @@ class ProfileViewModel @javax.inject.Inject constructor(
     }
 
     fun loadUserData() {
-        if (providerAccount != null) return // users.me already includes the bio.
         viewModelScope.launch {
             _userDataState.value = _userDataState.value.copy(isLoading = true, error = null)
             userRepository.getUserData().fold(
@@ -224,13 +178,6 @@ class ProfileViewModel @javax.inject.Inject constructor(
     }
 
     fun saveUserData(request: SaveUserDataRequest) {
-        providerAccount?.let { account ->
-            if (_saveUserDataState.value.isLoading) return
-            _saveUserDataState.value = SaveUserDataState(isLoading = true)
-            return editProvider(account, bio = request.introduction) { error ->
-                _saveUserDataState.value = SaveUserDataState(isSuccess = error == null, error = error)
-            }
-        }
         viewModelScope.launch {
             _saveUserDataState.value = _saveUserDataState.value.copy(isLoading = true, error = null, isSuccess = false)
             userRepository.saveUserData(request).fold(
@@ -257,7 +204,6 @@ class ProfileViewModel @javax.inject.Inject constructor(
      * 加载内测状态
      */
     fun loadBetaInfo() {
-        if (providerAccount != null) return
         viewModelScope.launch {
             _betaState.value = _betaState.value.copy(isLoading = true, error = null)
             
@@ -299,7 +245,6 @@ class ProfileViewModel @javax.inject.Inject constructor(
      * 修改邀请码
      */
     fun changeInviteCode(code: String) {
-        if (providerAccount != null) return
         viewModelScope.launch {
             _changeInviteCodeState.value = _changeInviteCodeState.value.copy(
                 isLoading = true, 
@@ -339,13 +284,6 @@ class ProfileViewModel @javax.inject.Inject constructor(
      * 修改用户名称
      */
     fun changeNickname(nickname: String) {
-        providerAccount?.let { account ->
-            if (_changeNicknameState.value.isLoading) return
-            _changeNicknameState.value = ChangeNicknameState(isLoading = true)
-            return editProvider(account, name = nickname) { error ->
-                _changeNicknameState.value = ChangeNicknameState(isSuccess = error == null, error = error)
-            }
-        }
         viewModelScope.launch {
             _changeNicknameState.value = _changeNicknameState.value.copy(
                 isLoading = true, 
@@ -385,13 +323,6 @@ class ProfileViewModel @javax.inject.Inject constructor(
      * 修改用户头像
      */
     fun changeAvatar(context: android.content.Context, imageUri: android.net.Uri) {
-        providerAccount?.let { account ->
-            if (_changeAvatarState.value.isLoading) return
-            _changeAvatarState.value = ChangeAvatarState(isLoading = true)
-            return editProvider(account, avatar = imageUri) { error ->
-                _changeAvatarState.value = ChangeAvatarState(isSuccess = error == null, error = error)
-            }
-        }
         viewModelScope.launch {
             _changeAvatarState.value = _changeAvatarState.value.copy(isLoading = true, error = null)
             

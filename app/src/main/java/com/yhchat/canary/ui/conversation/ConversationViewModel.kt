@@ -31,7 +31,6 @@ import javax.inject.Inject
 @HiltViewModel
 class ConversationViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val provider: com.yhchat.canary.messaging.ChatProvider,
     private val conversationRepository: ConversationRepository,
     private val cacheRepository: CacheRepository,
     private val webSocketManager: WebSocketManager,
@@ -93,82 +92,6 @@ class ConversationViewModel @Inject constructor(
     /**
      * 为指定账号初始化会话数据（切换账号时隔离重置；已有缓存时先展示缓存，同时联网静默刷新一次）
      */
-    fun usesProvider(user: String) = provider.owns(user)
-
-    fun logoutProvider() {
-        conversationLoadJob?.cancel()
-        _conversations.value = emptyList()
-        viewModelScope.launch { provider.logout() }
-    }
-
-    private val pendingDialogChanges = mutableSetOf<String>()
-
-    fun setConversationMuted(chat: String, muted: Boolean) = changeProviderDialog(chat) {
-        provider.setMuted(chat, muted)
-    }
-
-    fun markDialogRead(chat: String) = changeProviderDialog(chat) {
-        provider.markConversationRead(chat)
-    }
-
-    private fun changeProviderDialog(chat: String, change: suspend () -> Unit) {
-        val user = provider.account.value ?: return
-        if (user != currentActiveUserId || _conversations.value.none { it.chatId == chat }) return
-        if (!pendingDialogChanges.add(chat)) return
-        val generation = accountGeneration
-        viewModelScope.launch {
-            try {
-                change()
-                if (generation != accountGeneration || provider.account.value != user) return@launch
-                // Replace any poll started before the change with a fresh server snapshot.
-                conversationLoadJob?.cancel()
-                refreshProvider(user)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (e: Exception) {
-                if (generation == accountGeneration) _uiState.value = ConversationUiState(error = e.message ?: "会话操作失败")
-            } finally {
-                pendingDialogChanges.remove(chat)
-            }
-        }
-    }
-
-    suspend fun observeProvider(user: String) {
-        provider.updates(user).collect {
-            // If a push arrives during a pull, conflate pending pushes and pull again afterwards.
-            conversationLoadJob?.join()
-            refreshProvider(user)
-            conversationLoadJob?.join()
-        }
-    }
-
-    fun refreshProvider(user: String) {
-        if (provider.account.value != user) return
-        if (currentActiveUserId != user) {
-            accountGeneration++
-            cacheCollectionJob?.cancel()
-            conversationLoadJob?.cancel()
-            currentActiveUserId = user
-            currentToken = ""
-            _conversations.value = emptyList()
-            _stickyData.value = null
-            _stickyLoading.value = false
-        }
-        if (conversationLoadJob?.isActive == true) return
-        conversationLoadJob = viewModelScope.launch {
-            _uiState.value = ConversationUiState(isLoading = _conversations.value.isEmpty())
-            try {
-                val items = provider.conversations(user)
-                if (provider.account.value == user) _conversations.value = items
-                _uiState.value = ConversationUiState()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (e: Exception) {
-                _uiState.value = ConversationUiState(error = e.message ?: "会话加载失败")
-            }
-        }
-    }
-
     fun initForUser(userId: String, token: String) {
         if (currentActiveUserId == userId && currentToken == token) {
             refreshConversationsIfStale(token)
@@ -331,7 +254,7 @@ class ConversationViewModel @Inject constructor(
         // 同时监听会话更新事件（这个流专门用于会话列表更新）
         viewModelScope.launch {
             webSocketManager.getConversationUpdates().collect { update ->
-                if (currentActiveUserId == null || usesProvider(currentActiveUserId.orEmpty())) return@collect
+                if (currentActiveUserId == null) return@collect
                 when (update) {
                     is com.yhchat.canary.data.websocket.ConversationUpdate.NewMessage -> {
                         updateConversationWithNewMessage(update.message)
@@ -591,7 +514,6 @@ class ConversationViewModel @Inject constructor(
     }
     
     fun markConversationAsRead(chatId: String) {
-        if (usesProvider(chatId)) return // Provider marks only sequences loaded in ChatScreen.
         viewModelScope.launch {
             conversationRepository.dismissNotification(chatId)
                 .onSuccess {

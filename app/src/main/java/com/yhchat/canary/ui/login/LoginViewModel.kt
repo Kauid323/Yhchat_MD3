@@ -22,8 +22,7 @@ import javax.inject.Inject
  */
 @HiltViewModel
 class LoginViewModel @Inject constructor(
-    private val apiService: ApiService,
-    private val provider: com.yhchat.canary.messaging.ChatProvider
+    private val apiService: ApiService
 ) : ViewModel() {
 
     private val userRepository: UserRepository
@@ -56,23 +55,6 @@ class LoginViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(LoginUiState())
     val uiState: StateFlow<LoginUiState> = _uiState.asStateFlow()
     
-    val secondaryAccount = provider.account
-
-    fun loginWithOldChat(account: String, password: String) {
-        if (_uiState.value.isLoading) return
-        _uiState.value = LoginUiState(isLoading = true)
-        viewModelScope.launch {
-            try {
-                provider.login(account, password)
-                _uiState.value = LoginUiState()
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _uiState.value = LoginUiState(error = e.message ?: "旧聊登录失败")
-            }
-        }
-    }
-
     // 验证码数据
     private val _captchaData = MutableStateFlow<CaptchaData?>(null)
     val captchaData: StateFlow<CaptchaData?> = _captchaData.asStateFlow()

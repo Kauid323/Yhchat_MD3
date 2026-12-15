@@ -208,8 +208,7 @@ fun AudioMessageView(
     duration: Long,
     textColor: Color,
     senderName: String,
-    modifier: Modifier = Modifier,
-    rememberInPlaylist: Boolean = true
+    modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
@@ -225,7 +224,7 @@ fun AudioMessageView(
             .clickable {
                 val displayTitle = if (senderName.isNotBlank()) "$senderName 的语音" else "语音消息"
                 val durMs = if (duration > 600) duration else duration * 1000L
-                if (rememberInPlaylist) coroutineScope.launch {
+                coroutineScope.launch {
                     appendToAutoQueue(context, displayTitle, audioUrl, "CHAT", durMs)
                 }
                 AudioPlayerService.startPlayAudio(
@@ -280,30 +279,5 @@ fun AudioMessageView(
                 style = MaterialTheme.typography.bodySmall
             )
         }
-    }
-}
-
-internal fun openDownloadedAttachment(context: Context, path: String, name: String, stateKey: String) {
-    val uri = if (path.startsWith("content://")) android.net.Uri.parse(path) else {
-        val file = java.io.File(path)
-        if (!file.isFile) {
-            com.yhchat.canary.ui.components.DownloadManager.clearDownloadState(stateKey)
-            Toast.makeText(context, "文件已移除，请重新下载", Toast.LENGTH_SHORT).show()
-            return
-        }
-        runCatching {
-            androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        }.getOrNull()
-    }
-    val mime = android.webkit.MimeTypeMap.getSingleton()
-        .getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "*/*"
-    try {
-        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
-            setDataAndType(requireNotNull(uri), mime)
-            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(intent)
-    } catch (_: Exception) {
-        Toast.makeText(context, "无法打开，请在下载目录查看", Toast.LENGTH_SHORT).show()
     }
 }

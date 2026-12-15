@@ -5,17 +5,10 @@ import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.yhchat.canary.ui.base.BaseActivity
-import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 import dagger.hilt.android.AndroidEntryPoint
-import com.yhchat.canary.messaging.ChatProvider
-import com.yhchat.canary.ui.user.UserDetailActivity
-import com.yhchat.oldchat.api.OldGroupDetailsScreen
-import javax.inject.Inject
 
 @AndroidEntryPoint
 class GroupInfoActivity : BaseActivity() {
-
-    @Inject lateinit var provider: ChatProvider
 
     companion object {
         const val EXTRA_GROUP_ID = "groupId"
@@ -42,32 +35,8 @@ class GroupInfoActivity : BaseActivity() {
             return
         }
         val groupName = intent.getStringExtra(EXTRA_GROUP_NAME) ?: "群聊"
-        if (!provider.owns(groupId)) {
-            setContent { GroupInfoScreen(groupId, groupName, onBackClick = { finish() }) }
-            return
-        }
-
-        val account = groupId.substringBeforeLast(':')
-        val chat = groupId.substringAfterLast(':').toLongOrNull()
-        if (chat == null || account == "oldchat") {
-            finish()
-            return
-        }
-        val access = provider.access(groupId)
         setContent {
-            YhchatCanaryTheme {
-                OldGroupDetailsScreen(
-                    access = access,
-                    chat = chat,
-                    groupName = groupName,
-                    onClose = { finish() },
-                    onUser = { id -> if (id > 0) UserDetailActivity.startProvider(this, account, id) },
-                    onLeave = {
-                        setResult(RESULT_OK, Intent().putExtra(EXTRA_GROUP_ID, groupId))
-                        finish()
-                    }
-                )
-            }
+            GroupInfoScreen(groupId, groupName, onBackClick = { finish() })
         }
     }
 }

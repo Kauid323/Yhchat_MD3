@@ -164,7 +164,6 @@ fun ConversationScreen(
     modifier: Modifier = Modifier,
     navigationState: com.yhchat.canary.ui.components.ScrollAwareNavigationState? = null
 ) {
-    val useProvider = viewModel.usesProvider(userId)
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val conversations by viewModel.conversations.collectAsStateWithLifecycle()
     val stickyData by viewModel.stickyData.collectAsStateWithLifecycle()
@@ -269,19 +268,16 @@ fun ConversationScreen(
     val searchResult by searchViewModel.searchResult.collectAsStateWithLifecycle()
 
     // 本地会话过滤（按名称匹配）
-    val filteredConversations = remember(conversations, searchQuery, useProvider) {
+    val filteredConversations = remember(conversations, searchQuery) {
         if (searchQuery.isBlank()) conversations
-        else conversations.filter {
-            it.name.contains(searchQuery, ignoreCase = true) ||
-                (useProvider && it.chatContent.contains(searchQuery, ignoreCase = true))
-        }
+        else conversations.filter { it.name.contains(searchQuery, ignoreCase = true) }
     }
 
     // 搜索激活时拦截返回键
     BackHandler(enabled = isSearchActive) {
         if (searchQuery.isNotEmpty()) {
             searchQuery = ""
-            if (!useProvider) searchViewModel.clearSearch()
+            searchViewModel.clearSearch()
         } else {
             isSearchActive = false
             focusManager.clearFocus()
@@ -346,16 +342,16 @@ fun ConversationScreen(
     
     // 监听账号变化：当切换账号或初次进入时，初始化对应账号专属数据库与会话缓存
     LaunchedEffect(userId, token) {
-        if (!useProvider && userId.isNotEmpty() && token.isNotEmpty()) {
+        if (userId.isNotEmpty() && token.isNotEmpty()) {
             viewModel.initForUser(userId, token)
         }
     }
 
     // 回到前台时（从后台切回来 / 从聊天页返回）如果列表数据比较旧且有网，静默刷新一次
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, token, useProvider) {
+    DisposableEffect(lifecycleOwner, token) {
         val observer = LifecycleEventObserver { _, event ->
-            if (!useProvider && event == Lifecycle.Event.ON_RESUME) {
+            if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshConversationsIfStale(token)
             }
         }
@@ -373,12 +369,12 @@ fun ConversationScreen(
             LargeTopAppBar(
                 title = {
                     Text(
-                        text = if (useProvider) "消息 · 旧聊" else "消息",
+                        text = "消息",
                         fontWeight = FontWeight.SemiBold
                     )
                 },
                 navigationIcon = {
-                    if (layoutShowAvatar && !useProvider) {
+                    if (layoutShowAvatar) {
                         val avatarOuterSize = 32.dp
                         val avatarRingWidth = 2.dp
                         Box(
@@ -427,7 +423,7 @@ fun ConversationScreen(
                     ) {
                         if (layoutShowSearch) {
                             IconButton(
-                                onClick = { if (useProvider) isSearchActive = true else onSearchClick() },
+                                onClick = onSearchClick,
                                 modifier = Modifier.onGloballyPositioned { onSearchBoundsChanged(it.boundsInWindow()) }
                             ) {
                                 Icon(
@@ -437,24 +433,7 @@ fun ConversationScreen(
                                 )
                             }
                         }
-                        if (useProvider) {
-                            IconButton(onClick = {
-                                context.startActivity(Intent(context, com.yhchat.canary.ui.create.CreateActivity::class.java)
-                                    .putExtra("providerAccount", userId))
-                            }, enabled = !isSearchActive) {
-                                Icon(Icons.Default.Add, contentDescription = "创建旧聊群聊")
-                            }
-                            var confirm by remember { mutableStateOf(false) }
-                            androidx.compose.material3.TextButton(onClick = { confirm = true }) { Text("退出旧聊") }
-                            if (confirm) androidx.compose.material3.AlertDialog(
-                                onDismissRequest = { confirm = false }, title = { Text("退出旧聊登录？") },
-                                confirmButton = { androidx.compose.material3.TextButton(onClick = {
-                                    confirm = false
-                                    viewModel.logoutProvider()
-                                }) { Text("退出") } },
-                                dismissButton = { androidx.compose.material3.TextButton(onClick = { confirm = false }) { Text("取消") } }
-                            )
-                        } else if (layoutShowAddButton) {
+                        if (layoutShowAddButton) {
                             IconButton(
                                 onClick = { showAddMenuBottomSheet = true },
                                 enabled = !isSearchActive
@@ -487,30 +466,29 @@ fun ConversationScreen(
             query = searchQuery,
             onQueryChange = { newValue ->
                 searchQuery = newValue
-                if (!useProvider && newValue.isNotEmpty()) {
+                if (newValue.isNotEmpty()) {
                     searchViewModel.search(newValue)
                 } else {
-                    if (!useProvider) searchViewModel.clearSearch()
+                    searchViewModel.clearSearch()
                 }
             },
             onClose = {
                 if (searchQuery.isNotEmpty()) {
                     searchQuery = ""
-                    if (!useProvider) searchViewModel.clearSearch()
+                    searchViewModel.clearSearch()
                 }
                 isSearchActive = false
                 focusManager.clearFocus()
             },
             onClear = {
                 searchQuery = ""
-                if (!useProvider) searchViewModel.clearSearch()
+                searchViewModel.clearSearch()
             },
             onSearchAction = {
-                if (!useProvider && searchQuery.isNotEmpty()) searchViewModel.search(searchQuery)
+                if (searchQuery.isNotEmpty()) searchViewModel.search(searchQuery)
                 focusManager.clearFocus()
             },
             focusRequester = searchFocusRequester,
-            hint = if (useProvider) "搜索会话名称、最新消息" else "搜索会话、联系人...",
             enabled = isSearchActive
         )
 
@@ -572,7 +550,7 @@ fun ConversationScreen(
                             onLongClick = {
                                 selectedConversation = conversation
                                 coroutineScope.launch {
-                                    isSelectedConversationSticky = !useProvider && viewModel.isConversationSticky(conversation.chatId)
+                                    isSelectedConversationSticky = viewModel.isConversationSticky(conversation.chatId)
                                     showConversationMenu = true
                                 }
                             },
@@ -585,7 +563,7 @@ fun ConversationScreen(
                 }
 
                 // API搜索结果
-                if (!useProvider && searchUiState.isLoading) {
+                if (searchUiState.isLoading) {
                     item(key = "search_loading") {
                         Box(
                             modifier = Modifier.fillMaxWidth().padding(24.dp),
@@ -596,7 +574,7 @@ fun ConversationScreen(
                     }
                 }
 
-                if (!useProvider) searchResult?.let { result ->
+                searchResult?.let { result ->
                     result.list.forEachIndexed { catIndex, category ->
                         category.list?.let { items ->
                             if (items.isNotEmpty()) {
@@ -698,7 +676,7 @@ fun ConversationScreen(
                 }
 
                 // 无结果提示
-                if (searchQuery.isNotBlank() && filteredConversations.isEmpty() && (useProvider || (searchResult == null && !searchUiState.isLoading))) {
+                if (searchQuery.isNotBlank() && filteredConversations.isEmpty() && searchResult == null && !searchUiState.isLoading) {
                     item(key = "no_results") {
                         Box(
                             modifier = Modifier.fillMaxWidth().padding(32.dp),
@@ -720,10 +698,8 @@ fun ConversationScreen(
                 isRefreshing = refreshing,
                 onRefresh = {
                     refreshing = true
-                    if (useProvider) viewModel.refreshProvider(userId) else {
-                        viewModel.loadConversations(token, isForceOrPullRefresh = true)
-                        viewModel.loadStickyConversations()
-                    }
+                    viewModel.loadConversations(token, isForceOrPullRefresh = true)
+                    viewModel.loadStickyConversations()
                     coroutineScope.launch {
                         kotlinx.coroutines.delay(600)
                         refreshing = false
@@ -990,7 +966,7 @@ fun ConversationScreen(
                                     onLongClick = {
                                         selectedConversation = conversation
                                         coroutineScope.launch {
-                                            isSelectedConversationSticky = !useProvider && viewModel.isConversationSticky(conversation.chatId)
+                                            isSelectedConversationSticky = viewModel.isConversationSticky(conversation.chatId)
                                             showConversationMenu = true
                                         }
                                     },
@@ -1060,12 +1036,8 @@ fun ConversationScreen(
                 showConversationMenu = false
                 selectedConversation = null
             },
-            onToggleSticky = if (useProvider) null else ({ viewModel.toggleStickyConversation(menuConversation) }),
-            onDelete = if (useProvider) null else ({ viewModel.deleteConversation(menuConversation.chatId) }),
-            onToggleMute = if (useProvider) ({
-                viewModel.setConversationMuted(menuConversation.chatId, menuConversation.doNotDisturb != 1)
-            }) else null,
-            onMarkRead = if (useProvider) ({ viewModel.markDialogRead(menuConversation.chatId) }) else null
+            onToggleSticky = { viewModel.toggleStickyConversation(menuConversation) },
+            onDelete = { viewModel.deleteConversation(menuConversation.chatId) }
         )
     }
 
@@ -1158,7 +1130,6 @@ private fun ConversationSearchBar(
     onClear: () -> Unit,
     onSearchAction: () -> Unit,
     focusRequester: FocusRequester,
-    hint: String,
     enabled: Boolean
 ) {
     val progress = reveal.value.coerceIn(0f, 1f)
@@ -1200,7 +1171,7 @@ private fun ConversationSearchBar(
             ) {
                 if (query.isEmpty()) {
                     Text(
-                        text = hint,
+                        text = "搜索会话、联系人...",
                         style = MaterialTheme.typography.bodyMedium,
                         color = contentColor.copy(alpha = 0.6f),
                         maxLines = 1
@@ -1415,10 +1386,9 @@ fun ConversationItem(
     val previewLines by com.yhchat.canary.ui.components.rememberIntPreference(
         "display_settings", "conversation_preview_lines", 1
     )
-    val providerAvatar = conversation.chatId.startsWith("oldchat:")
-    val avatarUrl72 = remember(conversation.avatarUrl, providerAvatar) {
+    val avatarUrl72 = remember(conversation.avatarUrl) {
         val url = conversation.avatarUrl
-        if (providerAvatar || url.isNullOrBlank()) {
+        if (url.isNullOrBlank()) {
             url
         } else if (url.contains("?")) {
             url
@@ -1485,10 +1455,8 @@ fun ConversationItem(
                 // 头像 - 性能优化：remember ImageRequest避免重复构建
                 Box {
                     val context = LocalContext.current
-                    val avatarModel = remember(context, avatarUrl72, providerAvatar) {
-                        if (providerAvatar) {
-                            com.yhchat.canary.ui.components.ImageUtils.createAvatarImageRequest(context, avatarUrl72.orEmpty())
-                        } else if (avatarUrl72 != null) {
+                    val avatarModel = remember(avatarUrl72) {
+                        if (avatarUrl72 != null) {
                             ImageRequest.Builder(context)
                                 .data(avatarUrl72)
                                 .addHeader("Referer", "https://myapp.jwznb.com")
@@ -1540,10 +1508,6 @@ fun ConversationItem(
                                 overflow = TextOverflow.Ellipsis
                             )
                             
-                            conversation.displayTag?.let { tag ->
-                                Spacer(Modifier.width(4.dp))
-                                com.yhchat.oldchat.api.TitleLabel(tag.text, tag.color)
-                            }
                             // 认证标识
                             val certificationLevel = conversation.certificationLevel
                             if (certificationLevel != null && certificationLevel > 0) {

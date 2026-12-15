@@ -1,7 +1,6 @@
 package com.yhchat.canary.ui.chat
 
 import android.content.Context
-import com.yhchat.canary.messaging.attachmentPreview
 import android.content.Intent
 import android.graphics.Bitmap
 import android.widget.Toast
@@ -32,9 +31,6 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import com.yhchat.canary.ui.group.GroupInfoActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -49,7 +45,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
@@ -119,21 +114,6 @@ fun ChatScreen(
     chatAvatarUrl: String? = null
 ) {
     val context = LocalContext.current
-    val useProvider = viewModel.usesProvider(chatId)
-    val groupDetails = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == android.app.Activity.RESULT_OK &&
-            result.data?.getStringExtra(GroupInfoActivity.EXTRA_GROUP_ID) == chatId
-        ) onBackClick()
-    }
-    var resolvingPeer by rememberSaveable(chatId) { mutableStateOf(false) }
-    if (useProvider && chatType == 1 && resolvingPeer) {
-        com.yhchat.oldchat.api.ResolveChatPeer(
-            remember(chatId, viewModel) { viewModel.detailAccess(chatId) },
-            chatId.substringAfterLast(':').toLong(),
-            close = { resolvingPeer = false },
-            openUser = { com.yhchat.canary.ui.user.UserDetailActivity.startProvider(context, userId, it) }
-        )
-    }
     remember(context) { migrateChatBlurSettings(context) }
     val inputBackgroundBlurEnabled by rememberBooleanPreference(
         "layout_settings", "input_background_blur_enabled", false
@@ -334,8 +314,7 @@ fun ChatScreen(
     }
     var inputText by rememberSaveable(chatId) { mutableStateOf("") }
     val defaultSendMessageTypePref by rememberIntPreference("chat_settings", "default_send_message_type", 1)
-    val defaultSendMessageType = remember(defaultSendMessageTypePref, useProvider) {
-        if (useProvider) return@remember 1
+    val defaultSendMessageType = remember(defaultSendMessageTypePref) {
         if (defaultSendMessageTypePref == 1 || defaultSendMessageTypePref == 3 || defaultSendMessageTypePref == 8) {
             defaultSendMessageTypePref
         } else {
@@ -345,7 +324,6 @@ fun ChatScreen(
     var selectedMessageType by rememberSaveable(chatId) { mutableStateOf(defaultSendMessageType) } // 1-文本, 3-Markdown, 8-HTML
     var selectedInstruction by remember { mutableStateOf<com.yhchat.canary.data.model.Instruction?>(null) } // 选中的指令
     val listState = rememberLazyListState()
-    val latestRows by androidx.compose.runtime.rememberUpdatedState(reversedMessages)
     var lastAutoAppendWindowKey by remember(chatId, chatType) { mutableStateOf<String?>(null) }
 
     // @用户状态 (userId -> userName)
@@ -365,7 +343,7 @@ fun ChatScreen(
     val chatImageGallery by remember(messages) {
         derivedStateOf { buildChatImageGallery(messages) }
     }
-    val liveEnabled = !useProvider && BuildConfig.WITH_LIVE && chatType == 2
+    val liveEnabled = BuildConfig.WITH_LIVE && chatType == 2
     var showLiveRoomsSheet by rememberSaveable(chatId) { mutableStateOf(false) }
 
     // 滚动到底部按钮状态
@@ -446,20 +424,8 @@ fun ChatScreen(
     val isSendTextAllowEmptySetting = context.getSharedPreferences("send_text_settings", Context.MODE_PRIVATE).getBoolean("send_text_allow_empty", false)
 
     // 初始化聊天
-    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    LaunchedEffect(chatId, chatType, userId, owner) {
+    LaunchedEffect(chatId, chatType) {
         viewModel.initChat(chatId, chatType, userId)
-        if (useProvider) owner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
-            viewModel.observeProvider(chatId, chatType) {
-                listState.layoutInfo.visibleItemsInfo.mapNotNull { item ->
-                    latestRows.getOrNull(item.index)?.takeIf { it.chatId == chatId && it.msgDeleteTime == null }
-                }
-            }
-        }
-    }
-    if (useProvider) {
-        val current by viewModel.providerAccount.collectAsStateWithLifecycle()
-        LaunchedEffect(current, userId) { if (current != userId) onBackClick() }
     }
 
     // 读取布局设置：TTS按钮和TopAppBar显隐
@@ -506,7 +472,6 @@ fun ChatScreen(
 
     // 处理搜索跳转：当有搜索目标消息ID时，自动跳转到该消息
     LaunchedEffect(searchTargetMsgId, searchTargetMsgSeq) {
-        if (useProvider) return@LaunchedEffect
         if (!searchTargetMsgId.isNullOrEmpty()) {
             // 延迟一下确保聊天已初始化
             kotlinx.coroutines.delay(500)
@@ -569,15 +534,13 @@ fun ChatScreen(
                 quoteVideoUrl = quotedVideoUrl,
                 quoteVideoTime = quotedVideoTime
             )
-            // 仅文本支持引用的服务保留引用，供下一条文本使用。
-            if (!useProvider) {
-                quotedMessageId = null
-                quotedMessageText = null
-                quotedImageUrl = null
-                quotedImageName = null
-                quotedVideoUrl = null
-                quotedVideoTime = null
-            }
+            // 清除引用状态
+            quotedMessageId = null
+            quotedMessageText = null
+            quotedImageUrl = null
+            quotedImageName = null
+            quotedVideoUrl = null
+            quotedVideoTime = null
             // uploadAndSendImage 在 ViewModel 中异步执行；必须等待上传和发送
             // 都结束，才能让 Activity 推进下一张，否则会取消上一张上传。
             // 单张失败已有错误提示，仍继续处理其余已选图片。
@@ -599,15 +562,13 @@ fun ChatScreen(
                 quoteVideoUrl = quotedVideoUrl,
                 quoteVideoTime = quotedVideoTime
             )
-            // 仅文本支持引用的服务保留引用，供下一条文本使用。
-            if (!useProvider) {
-                quotedMessageId = null
-                quotedMessageText = null
-                quotedImageUrl = null
-                quotedImageName = null
-                quotedVideoUrl = null
-                quotedVideoTime = null
-            }
+            // 清除引用状态
+            quotedMessageId = null
+            quotedMessageText = null
+            quotedImageUrl = null
+            quotedImageName = null
+            quotedVideoUrl = null
+            quotedVideoTime = null
             // 通知已发送
             onFileSent()
         }
@@ -626,15 +587,13 @@ fun ChatScreen(
                 quoteVideoUrl = quotedVideoUrl,
                 quoteVideoTime = quotedVideoTime
             )
-            // 仅文本支持引用的服务保留引用，供下一条文本使用。
-            if (!useProvider) {
-                quotedMessageId = null
-                quotedMessageText = null
-                quotedImageUrl = null
-                quotedImageName = null
-                quotedVideoUrl = null
-                quotedVideoTime = null
-            }
+            // 清除引用状态
+            quotedMessageId = null
+            quotedMessageText = null
+            quotedImageUrl = null
+            quotedImageName = null
+            quotedVideoUrl = null
+            quotedVideoTime = null
             // 通知已发送
             onVideoSent()
         }
@@ -968,7 +927,6 @@ fun ChatScreen(
                             isSelected = selectedMessageIds.contains(message.msgId),
                             isStreaming = isStreaming,
                             enableContextMenu = enableChatContextMenu,
-                            basicActionsOnly = useProvider,
                             enableSwipeToQuote = enableSwipeToQuote,
                             swipeToQuoteDirection = swipeToQuoteDirection,
                             swipeMessageAction = swipeMessageAction,
@@ -1023,13 +981,7 @@ fun ChatScreen(
                                 currentImageIndex = gallery.indexOf(imageUrl).takeIf { it >= 0 } ?: 0
                                 showImageViewer = true
                             },
-                            onAvatarClick = avatar@ { senderId, name, senderChatType ->
-                                if (useProvider) {
-                                    senderId.removePrefix("oldchat:").toLongOrNull()?.let { peer ->
-                                        com.yhchat.canary.ui.user.UserDetailActivity.startProvider(context, userId, peer)
-                                    }
-                                    return@avatar
-                                }
+                            onAvatarClick = { senderId, name, senderChatType ->
                                 // 处理头像点击事件
                                 if (senderChatType == 3) { // 机器人
                                     val intent = Intent(context, BotDetailActivity::class.java).apply {
@@ -1048,8 +1000,7 @@ fun ChatScreen(
                                     onAvatarClick(senderId, name, senderChatType, currentUserPermission)
                                 }
                             },
-                            onAvatarLongClick = mention@ { userId, userName ->
-                                if (useProvider && (chatType != 2 || userId == viewModel.providerAccount.value)) return@mention
+                            onAvatarLongClick = { userId, userName ->
                                 // 长按头像@用户
 
                                 // 添加@用户到映射表
@@ -1077,7 +1028,7 @@ fun ChatScreen(
                                 if (messageToEdit != null) finishEditing()
                                 // 设置引用消息，格式：发送者名称 : 内容
                                 val senderName = message.sender.name
-                                val content = if (useProvider) message.attachmentPreview() else message.content.text.orEmpty()
+                                val content = message.content.text ?: ""
                                 val quotedText = "$senderName：$content"
                                 quotedMessageId = msgId
                                 quotedMessageText = quotedText
@@ -1170,11 +1121,7 @@ fun ChatScreen(
                                     )
                                 }
                             },
-                            onPlusOne = repeatText@ { msg ->
-                                if (useProvider) {
-                                    if (msg.contentType == 1) viewModel.sendMessage(msg.content.text.orEmpty())
-                                    return@repeatText
-                                }
+                            onPlusOne = { msg ->
                                 // +1 发送同样消息
 
                                 when (msg.contentType) {
@@ -1602,8 +1549,6 @@ fun ChatScreen(
 
         // 底部输入栏
             ChatInputBar(
-                basicActionsOnly = useProvider,
-                onVoiceAttachment = if (useProvider) ({ uri -> viewModel.sendVoiceAttachment(chatId, uri) }) else null,
                 innerBlurModifier = inputInnerBlurModifier,
                 text = inputText,
                 onTextChange = { if (!editSubmitting) inputText = it },
@@ -1634,16 +1579,9 @@ fun ChatScreen(
                         val messageText = inputText
 
                         // 解析@用户，提取用户ID列表
-                        val mentionedIdsList = if (useProvider) {
-                            mentionedUsers.filterValues { name ->
-                                messageText.contains("@$name ") || messageText.endsWith("@$name")
-                            }.keys.toList()
-                        } else {
-                            Regex("@([^\\s@]+)").findAll(messageText).mapNotNull { match ->
-                                mentionedUsers.entries.find { it.value == match.groupValues[1] }?.key
-                            }.toList()
-                        }
-                        val sentQuoteId = quotedMessageId
+                        val mentionedIdsList = Regex("@([^\\s@]+)").findAll(messageText).mapNotNull { match ->
+                            mentionedUsers.entries.find { it.value == match.groupValues[1] }?.key
+                        }.toList()
 
                         // 根据选择的消息类型发送消息，带上引用信息、指令ID和@用户列表
                         viewModel.sendMessage(
@@ -1657,8 +1595,7 @@ fun ChatScreen(
                             quoteVideoTime = quotedVideoTime,
                             commandId = selectedInstruction?.id,  // 传递指令ID
                             mentionedIds = if (mentionedIdsList.isNotEmpty()) mentionedIdsList else null,  // 传递@用户ID列表
-                            onSuccess = sent@ {
-                                if (useProvider && (inputText != messageText || quotedMessageId != sentQuoteId)) return@sent
+                            onSuccess = {
                                 inputText = ""
                                 // 清除@用户映射
                                 mentionedUsers = emptyMap()
@@ -1711,17 +1648,17 @@ fun ChatScreen(
                     )
                 },
                 onDraftChange = { draftText ->
-                    if (!useProvider && messageToEdit == null) viewModel.sendDraftInput(draftText)
+                    if (messageToEdit == null) viewModel.sendDraftInput(draftText)
                 },
                 onCameraClick = {
                     // 使用从ChatActivity传递的回调
                     onCameraClick()
                 },
                 selectedMessageType = selectedMessageType,
-                onMessageTypeChange = if (useProvider) null else ({ newType ->
+                onMessageTypeChange = { newType ->
                     // 只能选择一个类型，点击已选中的类型则取消（回到文本）
                     if (!editSubmitting) selectedMessageType = if (messageToEdit != null) newType else if (selectedMessageType == newType) 1 else newType
-                }),
+                },
                 quotedMessageText = if (messageToEdit == null) quotedMessageText else null,
                 onClearQuote = {
                     quotedMessageId = null
@@ -1824,8 +1761,8 @@ fun ChatScreen(
                         }
                     }
                 },
-                groupId = if (!useProvider && chatType == 2) chatId else null,  // 云湖群成员选择器
-                botId = if (!useProvider && chatType == 3) chatId else null,
+                groupId = if (chatType == 2) chatId else null,  // 只在群聊中传递groupId
+                botId = if (chatType == 3) chatId else null,  // 机器人私聊传递botId
                 selectedInstruction = selectedInstruction,  // 传递选中的指令
                 onClearInstruction = {
                     selectedInstruction = null
@@ -1882,13 +1819,7 @@ fun ChatScreen(
                         chatName = chatName,
                         avatarUrl = chatAvatarUrl,
                         uiState = uiState,
-                        enableDetails = !useProvider,
-                        onProviderDetails = if (useProvider) ({
-                            if (chatType == 2) {
-                                groupDetails.launch(GroupInfoActivity.createIntent(context, chatId, chatName))
-                            } else resolvingPeer = true
-                        }) else null,
-                        showTtsButton = !useProvider && showTtsButton,
+                        showTtsButton = showTtsButton,
                         showRefreshButton = showRefreshButton,
                         showLiveButton = liveEnabled && liveRoomsState.rooms.isNotEmpty(),
                         onBackClick = onBackClick,
@@ -2149,7 +2080,7 @@ fun ChatScreen(
 
     // 浮动TTS窗口
     TtsFloatingWindow(
-        visible = !useProvider && showFloatingTtsWindow,
+        visible = showFloatingTtsWindow,
         chatId = chatId,
         chatType = chatType,
         quotedMessageId = quotedMessageId,

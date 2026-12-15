@@ -28,7 +28,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.yhchat.canary.data.di.RepositoryFactory
@@ -172,26 +171,22 @@ class MainActivity : BaseActivity() {
         val mainViewModel: MainViewModel = viewModel()
         val loginViewModel: LoginViewModel = viewModel()
         val isInitialized by mainViewModel.isInitialized.collectAsStateWithLifecycle()
-        val cloudLoggedIn by mainViewModel.isLoggedIn.collectAsStateWithLifecycle()
-        val secondaryAccount by loginViewModel.secondaryAccount.collectAsStateWithLifecycle()
-        val isLoggedIn = cloudLoggedIn && secondaryAccount == null
+        val isLoggedIn by mainViewModel.isLoggedIn.collectAsStateWithLifecycle()
         val savedToken by mainViewModel.savedToken.collectAsStateWithLifecycle()
         val savedUserId by mainViewModel.userId.collectAsStateWithLifecycle()
         val tokenRepository by mainViewModel.tokenRepositoryState.collectAsStateWithLifecycle()
         val userRepository by mainViewModel.userRepositoryState.collectAsStateWithLifecycle()
 
         // 本地状态
-        var cloudToken by remember { mutableStateOf(savedToken ?: "") }
-        val token = if (secondaryAccount == null) cloudToken else ""
-        var cloudUserId by remember { mutableStateOf(savedUserId ?: "") }
-        val userId = secondaryAccount ?: cloudUserId
-        var currentScreen by rememberSaveable(secondaryAccount) { mutableStateOf("conversation") }
+        var token by remember { mutableStateOf(savedToken ?: "") }
+        var userId by remember { mutableStateOf(savedUserId ?: "") }
+        var currentScreen by rememberSaveable { mutableStateOf("conversation") }
         var currentChatId by rememberSaveable { mutableStateOf("") }
         var currentChatType by rememberSaveable { mutableStateOf(0) }
         var currentChatName by rememberSaveable { mutableStateOf("") }
         var currentChatAvatarUrl by rememberSaveable { mutableStateOf<String?>(null) }
         // 大屏分屏模式：当前选中的聊天（右侧面板）
-        var splitChatId by rememberSaveable(secondaryAccount) { mutableStateOf("") }
+        var splitChatId by rememberSaveable { mutableStateOf("") }
         var splitChatType by rememberSaveable { mutableStateOf(0) }
         var splitChatName by rememberSaveable { mutableStateOf("") }
         var splitChatAvatarUrl by rememberSaveable { mutableStateOf<String?>(null) }
@@ -207,13 +202,7 @@ class MainActivity : BaseActivity() {
         var communityPrevBoardName by rememberSaveable { mutableStateOf("") }
         
         // 保持ConversationScreen的ViewModel状态，避免重新创建
-        val conversationViewModel: ConversationViewModel = viewModel(key = secondaryAccount ?: "yunhu")
-        LaunchedEffect(conversationViewModel, secondaryAccount) {
-            val account = secondaryAccount ?: return@LaunchedEffect
-            this@MainActivity.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
-                conversationViewModel.observeProvider(account)
-            }
-        }
+        val conversationViewModel: ConversationViewModel = viewModel()
         val searchViewModel: SearchViewModel = viewModel()
 
         // 左右滑动切换主页面已废除：固定禁用 pager 的手势滑动
@@ -222,30 +211,20 @@ class MainActivity : BaseActivity() {
         val navigationRepository = remember { RepositoryFactory.getNavigationRepository(this@MainActivity) }
         val accountRepository = remember { RepositoryFactory.getAccountRepository(this@MainActivity) }
         val navigationConfig by navigationRepository.navigationConfig.collectAsStateWithLifecycle()
-        val visibleNavItems = if (secondaryAccount == null) {
-            navigationConfig.items.filter { it.isVisible }.sortedBy { it.order }
-        } else {
-            com.yhchat.canary.data.model.NavigationConfig.getDefault().items.mapNotNull {
-                when (it.id) {
-                    "conversation", "contacts", "profile" -> it
-                    "discover" -> it.copy(name = "朋友圈", title = "朋友圈")
-                    else -> null
-                }
-            }
-        }
+        val visibleNavItems = navigationConfig.items.filter { it.isVisible }.sortedBy { it.order }
 
         // 申请/邀请红点：WS 收到 invite_apply 推送时点亮，点击通讯录导航图标后清除
         val inviteApplyUnread by webSocketService.inviteApplyUnread.collectAsStateWithLifecycle()
-        val navBadgeItemIds = if (secondaryAccount == null && inviteApplyUnread) setOf("contacts") else emptySet()
+        val navBadgeItemIds = if (inviteApplyUnread) setOf("contacts") else emptySet()
         // 点击通讯录导航图标时自增，通知通讯录页重新请求「申请/邀请列表」
         var contactsReloadKey by rememberSaveable { mutableStateOf(0) }
 
         // 同步ViewModel状态到本地状态
         LaunchedEffect(savedToken) {
-            savedToken?.let { cloudToken = it }
+            savedToken?.let { token = it }
         }
         LaunchedEffect(savedUserId) {
-            savedUserId?.let { cloudUserId = it }
+            savedUserId?.let { userId = it }
         }
 
         LaunchedEffect(tokenRepository) {
@@ -301,20 +280,20 @@ class MainActivity : BaseActivity() {
         }
 
         when {
-            !isLoggedIn && secondaryAccount == null -> {
+            !isLoggedIn -> {
                 // 未登录，显示登录界面
                 LoginScreen(
                     viewModel = loginViewModel,
                     onLoginSuccess = { loginToken, loginUserId ->
-                        cloudToken = loginToken
-                        cloudUserId = loginUserId
+                        token = loginToken
+                        userId = loginUserId
                         mainViewModel.onLoginSuccess(loginToken, loginUserId)
                     }
                 )
             }
             else -> {
                 // 主界面
-                var currentPageItem by rememberSaveable(secondaryAccount) { mutableStateOf(currentScreen) }
+                var currentPageItem by rememberSaveable { mutableStateOf(currentScreen) }
                 var isPageFading by remember { mutableStateOf(false) }
                 val pagerAlpha by animateFloatAsState(
                     targetValue = if (isPageFading) 0f else 1f,
@@ -770,15 +749,12 @@ class MainActivity : BaseActivity() {
                                         }
                                         "contacts" -> {
                                             ContactsScreen(
-                                                    viewModel = viewModel(key = "contacts:$secondaryAccount"),
                                                 navigationState = navigationState,
                                                 reloadKey = contactsReloadKey
                                             )
                                         }
                                         "discover" -> {
-                                            if (secondaryAccount != null) {
-                                                com.yhchat.canary.ui.social.SocialScreen(userId, null)
-                                            } else DiscoverScreen(
+                                            DiscoverScreen(
                                                 navigationState = navigationState
                                             )
                                         }
@@ -889,15 +865,12 @@ class MainActivity : BaseActivity() {
                                             }
                                             "contacts" -> {
                                                 ContactsScreen(
-                                                    viewModel = viewModel(key = "contacts:$secondaryAccount"),
                                                     navigationState = navigationState,
                                                     reloadKey = contactsReloadKey
                                                 )
                                             }
                                             "discover" -> {
-                                                if (secondaryAccount != null) {
-                                                    com.yhchat.canary.ui.social.SocialScreen(userId, null)
-                                                } else DiscoverScreen(
+                                                DiscoverScreen(
                                                     navigationState = navigationState
                                                 )
                                             }
@@ -962,7 +935,7 @@ class MainActivity : BaseActivity() {
                         )
                     }
                 }
-                if (searchOverlayVisible && secondaryAccount == null) {
+                if (searchOverlayVisible) {
                     com.yhchat.canary.ui.search.ConversationSearchOverlay(
                         origin = searchButtonBounds,
                         conversations = searchConversations,

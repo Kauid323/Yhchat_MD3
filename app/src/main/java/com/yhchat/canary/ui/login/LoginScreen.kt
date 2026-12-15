@@ -106,24 +106,18 @@ fun LoginScreen(
     onLoginSuccess: (String, String) -> Unit,
     viewModel: LoginViewModel = viewModel()
 ) {
-    var oldChat by rememberSaveable { mutableStateOf(false) }
-    androidx.activity.compose.BackHandler(enabled = oldChat) {
-        oldChat = false
-        viewModel.clearError()
-    }
     val focusManager = LocalFocusManager.current
     val clipboardManager = LocalClipboardManager.current
     val uiState by viewModel.uiState.collectAsState()
     val captchaData by viewModel.captchaData.collectAsState()
     val slideCaptcha by viewModel.slideCaptcha.collectAsState()
     
-    var cloudTab by rememberSaveable { mutableIntStateOf(0) }
-    val selectedTab = if (oldChat) 1 else cloudTab
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var mobile by remember { mutableStateOf("") }
     var imageCaptcha by remember { mutableStateOf("") }
     var smsCaptcha by remember { mutableStateOf("") }
-    var email by remember(oldChat) { mutableStateOf("") }
-    var password by remember(oldChat) { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
     var tokenInput by remember { mutableStateOf("") }
 
     // 短信倒计时
@@ -150,8 +144,8 @@ fun LoginScreen(
     }
     
     // 自动获取图形验证码
-    LaunchedEffect(oldChat) {
-        if (!oldChat && captchaData == null) viewModel.getCaptcha()
+    LaunchedEffect(Unit) {
+        if (captchaData == null) viewModel.getCaptcha()
     }
 
     // 解析验证码图片 Bitmap
@@ -175,8 +169,7 @@ fun LoginScreen(
     }
     
     fun loginWithPassword() {
-        if (oldChat) viewModel.loginWithOldChat(email.trim(), password)
-        else viewModel.loginWithEmail(email.trim(), password.trim())
+        viewModel.loginWithEmail(email.trim(), password.trim())
     }
     val scrollState = rememberScrollState()
     
@@ -219,7 +212,7 @@ fun LoginScreen(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Text(
-                    text = if (oldChat) "旧聊登录" else "欢迎登录",
+                    text = "欢迎登录",
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground
@@ -228,7 +221,7 @@ fun LoginScreen(
                 Spacer(modifier = Modifier.height(4.dp))
 
                 Text(
-                    text = if (oldChat) "使用旧聊账号登录" else "选择适合你的方式登录云湖账号",
+                    text = "选择适合你的方式登录云湖账号",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -243,7 +236,7 @@ fun LoginScreen(
                 Triple("Token", Icons.Default.Key, 2)
             )
 
-            if (!oldChat) Surface(
+            Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                 modifier = Modifier
@@ -294,7 +287,7 @@ fun LoginScreen(
                                         .weight(1f)
                                         .clip(RoundedCornerShape(12.dp))
                                         .clickable {
-                                            cloudTab = index
+                                            selectedTab = index
                                             viewModel.clearError()
                                         }
                                 ) {
@@ -335,7 +328,7 @@ fun LoginScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 AnimatedContent(
-                    targetState = if (oldChat) 3 else selectedTab,
+                    targetState = selectedTab,
                     transitionSpec = {
                         if (targetState > initialState) {
                             (slideInHorizontally(animationSpec = tween(260, easing = FastOutSlowInEasing)) { width -> width } +
@@ -548,16 +541,13 @@ fun LoginScreen(
                                 }
                             }
 
-                            1, 3 -> androidx.compose.runtime.key(targetTab) {
+                            1 -> {
                                 PasswordLoginFields(
                                     account = email, password = password,
                                     onAccountChange = { email = it; viewModel.clearError() },
                                     onPasswordChange = { password = it; viewModel.clearError() },
-                                    canSubmit = targetTab == (if (oldChat) 3 else selectedTab) && isFormValid && !uiState.isLoading,
-                                    onSubmit = ::loginWithPassword,
-                                    accountLabel = if (oldChat) "旧聊账号" else "邮箱地址",
-                                    accountHint = if (oldChat) "请输入旧聊账号" else "请输入你的邮箱",
-                                    keyboardType = if (oldChat) KeyboardType.Text else KeyboardType.Email
+                                    canSubmit = targetTab == selectedTab && isFormValid && !uiState.isLoading,
+                                    onSubmit = ::loginWithPassword
                                 )
                             }
 
@@ -692,13 +682,6 @@ fun LoginScreen(
                 }
             }
 
-            androidx.compose.material3.OutlinedButton(
-                onClick = { focusManager.clearFocus(); viewModel.clearError(); oldChat = !oldChat },
-                enabled = !uiState.isLoading,
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(52.dp),
-                shape = RoundedCornerShape(14.dp)
-            ) { Text(if (oldChat) "返回云湖登录" else "旧聊登录") }
-
             Spacer(modifier = Modifier.weight(1f, fill = false))
             Spacer(modifier = Modifier.height(36.dp))
 
@@ -729,16 +712,13 @@ fun LoginScreen(
 }
 
 @Composable
-internal fun PasswordLoginFields(
+private fun PasswordLoginFields(
     account: String,
     password: String,
     onAccountChange: (String) -> Unit,
     onPasswordChange: (String) -> Unit,
     canSubmit: Boolean,
-    onSubmit: () -> Unit,
-    accountLabel: String = "邮箱地址",
-    accountHint: String = "请输入你的邮箱",
-    keyboardType: KeyboardType = KeyboardType.Email
+    onSubmit: () -> Unit
 ) {
     val focusManager = LocalFocusManager.current
     var passwordVisible by remember { mutableStateOf(false) }
@@ -748,8 +728,8 @@ internal fun PasswordLoginFields(
         onValueChange = {
             onAccountChange(it)
         },
-        label = { Text(accountLabel) },
-        placeholder = { Text(accountHint) },
+        label = { Text("邮箱地址") },
+        placeholder = { Text("请输入你的邮箱") },
         leadingIcon = {
             Icon(
                 imageVector = Icons.Default.Email,
@@ -765,7 +745,7 @@ internal fun PasswordLoginFields(
             }
         },
         keyboardOptions = KeyboardOptions(
-            keyboardType = keyboardType,
+            keyboardType = KeyboardType.Email,
             imeAction = ImeAction.Next
         ),
         keyboardActions = KeyboardActions(

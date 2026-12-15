@@ -102,7 +102,6 @@ data class ContactsUiState(
 @HiltViewModel
 class ContactsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val provider: com.yhchat.canary.messaging.ChatProvider,
     private val friendRepository: FriendRepository,
     private val tokenRepository: TokenRepository,
     private val botRepository: com.yhchat.canary.data.repository.BotRepository
@@ -118,22 +117,6 @@ class ContactsViewModel @Inject constructor(
     // 先用本地结果，等服务端返回非 0 再丢弃，避免 UI 闪回「待处理」
     private val localProcessedResults = mutableMapOf<Int, Int>()
     
-    val providerUser = provider.account.value
-
-    fun openContact(contact: Contact, open: (String) -> Unit) {
-        val user = providerUser ?: return open(contact.chatId)
-        viewModelScope.launch {
-            try {
-                val id = provider.resolveChat(user, contact)
-                if (provider.account.value == user) open(id)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(error = e.message ?: "无法打开会话")
-            }
-        }
-    }
-
     init {
         loadContacts()
     }
@@ -147,12 +130,6 @@ class ContactsViewModel @Inject constructor(
                 _uiState.value = _uiState.value.copy(isLoading = true, error = null)
                 
                 
-                if (providerUser != null) {
-                    val contacts = provider.contacts(providerUser)
-                    _uiState.value = _uiState.value.copy(isLoading = false,
-                        friends = contacts.filter { it.chatType == 1 }, groups = contacts.filter { it.chatType == 2 })
-                    return@launch
-                }
                 val result = friendRepository.getAddressBookList()
                 
                 result.fold(

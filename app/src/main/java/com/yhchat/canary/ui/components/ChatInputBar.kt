@@ -125,9 +125,7 @@ fun ChatInputBar(
     editSubmitting: Boolean = false,
     onCancelEdit: () -> Unit = {},
     editingOriginalText: String = "",
-    innerBlurModifier: Modifier = Modifier,
-    basicActionsOnly: Boolean = false,
-    onVoiceAttachment: ((android.net.Uri) -> Unit)? = null
+    innerBlurModifier: Modifier = Modifier
 ) {
     val ctx = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -206,10 +204,7 @@ fun ChatInputBar(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         uri?.let {
-            if (onVoiceAttachment != null) {
-                onVoiceAttachment(uri)
-                isVoiceMode = false
-            } else if (!basicActionsOnly && voiceViewModel != null && chatId != null) {
+            if (voiceViewModel != null && chatId != null) {
                 try {
                     ctx.contentResolver.takePersistableUriPermission(
                         uri,
@@ -350,7 +345,7 @@ fun ChatInputBar(
     val currentOnSendMessage by rememberUpdatedState(onSendMessage)
     val currentMtc by rememberUpdatedState(onMessageTypeChange)
     val currentSelectedMessageType by rememberUpdatedState(selectedMessageType)
-    val currentLongPressSendMarkdownEnabled by rememberUpdatedState(longPressSendMarkdownEnabled && !isEditing && !basicActionsOnly)
+    val currentLongPressSendMarkdownEnabled by rememberUpdatedState(longPressSendMarkdownEnabled && !isEditing)
     val currentLongPressSendMarkdownSeconds by rememberUpdatedState(longPressSendMarkdownSeconds)
 
     Column {
@@ -525,7 +520,7 @@ fun ChatInputBar(
                     }
                     
                     // 麦克风按钮
-                    if ((!basicActionsOnly || onVoiceAttachment != null) && showMicButton && !isEditing) {
+                    if (showMicButton && !isEditing) {
                         IconButton(
                             onClick = { 
                                 isVoiceMode = !isVoiceMode
@@ -773,7 +768,7 @@ fun ChatInputBar(
                     }
                     
                     // 指令按钮 - 群聊 或 机器人私聊
-                    if (!basicActionsOnly && !isEditing && showInstructionButton && onInstructionClick != null && (groupId != null || botId != null)) {
+                    if (!isEditing && showInstructionButton && onInstructionClick != null && (groupId != null || botId != null)) {
                         IconButton(
                             onClick = { 
                                 showInstructionPicker = !showInstructionPicker
@@ -798,7 +793,7 @@ fun ChatInputBar(
                     }
                     
                     // 表情按钮
-                    if (!basicActionsOnly && showExpressionButton && !isEditing) {
+                    if (showExpressionButton && !isEditing) {
                         IconButton(
                             onClick = { 
                                 showExpressionPicker = !showExpressionPicker
@@ -929,10 +924,10 @@ fun ChatInputBar(
                     }
                 } else null,
                 defaultMessageType = defaultSendMessageType,
-                onDefaultMessageTypeChange = if (basicActionsOnly) null else ({ newDefaultType ->
+                onDefaultMessageTypeChange = { newDefaultType ->
                     defaultSendMessageType = newDefaultType
                     chatPrefs.edit().putInt("default_send_message_type", newDefaultType).apply()
-                }),
+                },
                 selectedMessageType = selectedMessageType
             )
 
@@ -961,10 +956,7 @@ fun ChatInputBar(
                     showVoiceToTextDialog = false
                     val file = pendingVoiceFile
                     pendingVoiceFile = null
-                    if (file != null && onVoiceAttachment != null) {
-                        onVoiceAttachment(android.net.Uri.fromFile(file))
-                        isVoiceMode = false
-                    } else if (!basicActionsOnly && file != null && voiceViewModel != null && chatId != null) {
+                    if (file != null && voiceViewModel != null && chatId != null) {
                         voiceViewModel.uploadVoiceFile(
                             context = ctx,
                             file = file,
@@ -977,7 +969,7 @@ fun ChatInputBar(
                         )
                     }
                 },
-                onConvertToText = if (basicActionsOnly) null else ({
+                onConvertToText = {
                     // 转文字
                     isConvertingToText = true
                     voiceToTextProgress = "正在识别语音..."
@@ -1008,7 +1000,7 @@ fun ChatInputBar(
                             )
                         }
                     }
-                }),
+                },
                 onCancel = {
                     showVoiceToTextDialog = false
                     pendingVoiceFile?.delete()
@@ -1029,14 +1021,14 @@ private fun VoiceToTextChoiceDialog(
     isConverting: Boolean,
     progress: String,
     onDirectSend: () -> Unit,
-    onConvertToText: (() -> Unit)?,
+    onConvertToText: () -> Unit,
     onCancel: () -> Unit
 ) {
     AlertDialog(
         onDismissRequest = { if (!isConverting) onCancel() },
         title = {
             Text(
-                text = if (onConvertToText == null) "发送语音？" else if (isConverting) "语音转文字" else "是否转文字？",
+                text = if (isConverting) "语音转文字" else "是否转文字？",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
@@ -1057,7 +1049,7 @@ private fun VoiceToTextChoiceDialog(
                 }
             } else {
                 Text(
-                    text = if (onConvertToText == null) "录音完成，确认发送到当前会话？" else "录音完成，请选择发送方式",
+                    text = "录音完成，请选择发送方式",
                     style = MaterialTheme.typography.bodyMedium
                 )
             }
@@ -1068,7 +1060,7 @@ private fun VoiceToTextChoiceDialog(
                     TextButton(onClick = onDirectSend) {
                         Text("直接发送")
                     }
-                    if (onConvertToText != null) Button(onClick = onConvertToText) {
+                    Button(onClick = onConvertToText) {
                         Text("转文字")
                     }
                 }

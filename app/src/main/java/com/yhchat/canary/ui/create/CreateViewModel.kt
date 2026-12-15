@@ -15,7 +15,6 @@ import kotlinx.coroutines.launch
 
 @dagger.hilt.android.lifecycle.HiltViewModel
 class CreateViewModel @javax.inject.Inject constructor(
-    private val provider: com.yhchat.canary.messaging.ChatProvider,
     private val groupRepository: GroupRepository,
     private val botRepository: BotRepository,
     private val tokenRepository: com.yhchat.canary.data.repository.TokenRepository,
@@ -31,23 +30,6 @@ class CreateViewModel @javax.inject.Inject constructor(
 
     companion object {
         private const val TAG = "CreateViewModel"
-    }
-
-    fun createProviderGroup(account: String, name: String, discoverable: Boolean) {
-        if (_groupUiState.value.isLoading || _groupUiState.value.createdName != null) return
-        _groupUiState.value = CreateUiState(isLoading = true)
-        viewModelScope.launch {
-            try {
-                provider.restore()
-                check(provider.account.value == account) { "旧聊账号已切换，请重新进入" }
-                val id = provider.createGroup(account, name.trim(), discoverable)
-                _groupUiState.value = CreateUiState(createdName = name.trim(), createdId = id)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _groupUiState.value = CreateUiState(error = e.message ?: "创建群聊失败")
-            }
-        }
     }
 
     fun uploadGroupAvatar(context: Context, uri: Uri, onSuccess: (String) -> Unit) {
@@ -192,6 +174,4 @@ class CreateViewModel @javax.inject.Inject constructor(
 data class CreateUiState(
     val isLoading: Boolean = false,
     val error: String? = null,
-    val createdName: String? = null,
-    val createdId: String? = null
 )

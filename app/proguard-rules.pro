@@ -114,9 +114,6 @@
     native <methods>;
     public static int nativeCallback(long, long, int);
 }
-# LuaJ is embedded as a Lua 5.2 VM; this app does not use the optional JSR-223 API.
-# Its desktop service provider references javax.script, which Android does not ship.
--dontwarn javax.script.ScriptEngineFactory
 
 # ---------------------------------------------------------------------------
 # WebView JS 桥：方法名就是 JS 里调的名字，不能改

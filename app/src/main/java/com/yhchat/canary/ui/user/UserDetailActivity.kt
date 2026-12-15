@@ -141,14 +141,6 @@ class UserDetailActivity : BaseActivity() {
         private const val EXTRA_USER_NAME = "user_name"
         private const val EXTRA_GROUP_ID = "group_id"
         
-        fun startProvider(context: Context, account: String, target: Long) {
-            if (target <= 0) return
-            context.startActivity(Intent(context, UserDetailActivity::class.java).apply {
-                putExtra("providerAccount", account)
-                putExtra("providerPeer", target)
-            })
-        }
-
         fun start(context: Context, userId: String, userName: String = "", groupId: String? = null) {
             val intent = Intent(context, UserDetailActivity::class.java).apply {
                 putExtra(EXTRA_USER_ID, userId)
@@ -168,13 +160,7 @@ class UserDetailActivity : BaseActivity() {
         
         setContent {
             YhchatCanaryTheme {
-                val account = intent.getStringExtra("providerAccount")
-                if (account != null) {
-                    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                        com.yhchat.canary.ui.social.SocialScreen(account, intent.getLongExtra("providerPeer", 0L),
-                            onBack = { finish() })
-                    }
-                } else UserDetailScreen(
+                UserDetailScreen(
                     userId = userId,
                     userName = userName,
                     groupId = groupId,
@@ -1306,7 +1292,7 @@ private fun EmptyTabHint(text: String) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun UserHeroCard(
+private fun UserHeroCard(
     avatarUrl: String,
     name: String,
     idText: String,
@@ -1316,10 +1302,7 @@ internal fun UserHeroCard(
     primaryButtonText: String,
     onPrimaryAction: () -> Unit,
     onInfoClick: () -> Unit,
-    onAvatarClick: (String) -> Unit,
-    showPrimary: Boolean = true,
-    coverUrl: String = "",
-    identityExtra: (@Composable () -> Unit)? = null
+    onAvatarClick: (String) -> Unit
 ) {
     val context = LocalContext.current
     Column(
@@ -1336,9 +1319,6 @@ internal fun UserHeroCard(
                 modifier = Modifier.padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                if (coverUrl.isNotBlank()) AsyncImage(coverUrl, "个人封面",
-                    Modifier.fillMaxWidth().height(144.dp).clip(MaterialTheme.shapes.large).clickable { onAvatarClick(coverUrl) },
-                    contentScale = ContentScale.Crop)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1369,7 +1349,6 @@ internal fun UserHeroCard(
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                         if (isVip) VipBadge()
-                        identityExtra?.invoke()
                     }
                 }
                 // 昵称独占一行，长昵称和放大字体都不会挤掉 VIP 标识。
@@ -1426,7 +1405,7 @@ internal fun UserHeroCard(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (showPrimary) Button(
+            Button(
                 onClick = onPrimaryAction,
                 modifier = Modifier.heightIn(min = 56.dp),
                 shape = RoundedCornerShape(20.dp),

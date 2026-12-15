@@ -43,8 +43,7 @@ data class Conversation(
     val atData: AtData? = null,
     
     @SerializedName("certification_level")
-    val certificationLevel: Int? = null, // 认证，1是官方，2是地区
-    @Transient val displayTag: MessageTag? = null
+    val certificationLevel: Int? = null // 认证，1是官方，2是地区
 )
 
 /**
