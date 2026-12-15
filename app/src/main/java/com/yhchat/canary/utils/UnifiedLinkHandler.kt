@@ -22,7 +22,7 @@ import androidx.compose.material3.Text
 import com.yhchat.canary.ui.chat.ChatAddActivity
 import com.yhchat.canary.ui.community.BoardDetailActivity
 import com.yhchat.canary.ui.community.PostDetailActivity
-import com.yhchat.canary.ui.share.SendToChatContent
+import com.yhchat.canary.ui.share.LinkConfirmationActivity
 import com.yhchat.canary.ui.user.UserDetailActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -62,8 +62,7 @@ object UnifiedLinkHandler {
     fun handleLink(context: Context, url: String) {
         try {
             val normalizedUrl = normalizeYunhuLink(url)
-            if (normalizedUrl != url) {
-            }
+            if (handleConfirmationLink(context, normalizedUrl)) return
             
             when {
                 normalizedUrl.startsWith("yunhu://chat-add") -> {
@@ -75,18 +74,11 @@ object UnifiedLinkHandler {
                 normalizedUrl.startsWith("yunhu://alley-detail") -> {
                     handleAlleyDetailLink(context, normalizedUrl)
                 }
-                // ↓ 云湖第三方扩展协议（第 0 号草案）新增的三种 scheme
                 normalizedUrl.startsWith("yunhu://sticker-detail") -> {
                     handleStickerDetailLink(context, normalizedUrl)
                 }
                 normalizedUrl.startsWith("yunhu://expression-detail") -> {
                     handleExpressionDetailLink(context, normalizedUrl)
-                }
-                normalizedUrl.startsWith("yunhu://send-msg") -> {
-                    handleSendMsgLink(context, normalizedUrl)
-                }
-                normalizedUrl.startsWith("yunhu://ad") -> {
-                    handleYunhuAdLink(context, normalizedUrl)
                 }
                 normalizedUrl.startsWith("https://yhfx.jwznb.com/share") -> {
                     handleYhfxShareLink(context, normalizedUrl)
@@ -331,28 +323,30 @@ object UnifiedLinkHandler {
         }
     }
 
-    /**
-     * 处理 yunhu://send-msg 链接（第三方扩展协议 第 0 号草案）
-     *
-     * 参数（全部小写，除特别注明）：
-     *   chat_id      —— 目标会话，`,` 分隔；不填表示当前会话
-     *   chat_type    —— 1/user 2/group 3/bot；不填由客户端判断
-     *   content_type —— text / md / image / file / ...；默认 text
-     *   text         —— URL-Safe Base64
-     *   at / buttons / reply / cmd_id / image_key / file_key / video_key / audio_key / sticker_item_id
-     *
-     * 安全规范落地情况：
-     *   - 单次会话数 ≤ 10：超过直接拒绝
-     *   - 发送前必须让用户确认会话与内容：走 SendToChatActivity，
-     *     它本身就是「选择/确认会话 → 发送」的界面，天然满足这一条
-     *   - 至少等待 10s 才能确认：这条做不到 —— 本实现采用「用户主动点确认」的
-     *     等价路径，协议里写的是"至少等 10s 后可确认"，可选方案里也有
-     *     "每次发送都需要手动确认"，我们采纳的是后者。
-     */
-    private fun handleSendMsgLink(context: Context, url: String) {
-        val uri = Uri.parse(url)
+    /** 直接调用 ACTION_VIEW 的入口也必须先消费这两种链接，包括参数无效的情况。 */
+    fun handleConfirmationLink(context: Context, url: String): Boolean {
+        val uri = Uri.parse(url.trim())
+        if (!uri.scheme.equals("yunhu", ignoreCase = true)) return false
+        val host = uri.host?.lowercase()
+        if (host != "send-msg" && host != "ad") return false
+        if (!uri.encodedAuthority.equals(host, ignoreCase = true) ||
+            (!uri.encodedPath.isNullOrEmpty() && uri.encodedPath != "/")
+        ) {
+            android.widget.Toast.makeText(context, "无效的云湖链接", android.widget.Toast.LENGTH_SHORT).show()
+        } else if (host == "ad") {
+            val id = uri.getQueryParameters("id").singleOrNull()
+            if (id.isNullOrBlank() || id.length > 256 || id.any { it.isWhitespace() || it.isISOControl() }) {
+                android.widget.Toast.makeText(context, "无效的广告链接", android.widget.Toast.LENGTH_SHORT).show()
+            } else {
+                LinkConfirmationActivity.showAd(context, id)
+            }
+        } else {
+            handleSendMsgLink(context, uri)
+        }
+        return true
+    }
 
-        // 会话目标
+    private fun handleSendMsgLink(context: Context, uri: Uri) {
         val rawChatIds = uri.getQueryParameter("chat_id").orEmpty()
         val chatIds = rawChatIds.split(',')
             .map { it.trim() }
@@ -372,7 +366,7 @@ object UnifiedLinkHandler {
         val rawContentType = uri.getQueryParameter("content_type")?.trim()?.lowercase()
         val isMarkdown = rawContentType == "md" || rawContentType == "markdown" || rawContentType == "3"
 
-        val text = decodeUrlSafeBase64(uri.getQueryParameter("text"))
+        val text = decodeUrlSafeBase64(uri.getQueryParameters("text").singleOrNull())
 
         if (text.isNullOrBlank()) {
             // 图片/文件/视频/语音/表情这几类需要 key，本实现暂不支持从链接直接取远端文件，
@@ -398,29 +392,17 @@ object UnifiedLinkHandler {
             return
         }
 
-        // 发给谁：多会话时逐个走「发送至」界面不现实，这里统一交给 SendToChatActivity，
-        // 由用户在界面上确认目标。chat_id 有值时就把它作为预设提示显示在标题里。
-        val summary = if (chatIds.isEmpty()) {
-            "来自链接的消息"
-        } else {
-            "发送到 ${chatIds.size} 个会话"
+        // 只让可显示的会话 ID 进入提示区。链接不能预选收件人。
+        if (chatIds.any { !SEND_CHAT_ID.matches(it) } || text.length > 32_768) {
+            android.widget.Toast.makeText(context, "会话 ID 无效或消息过长", android.widget.Toast.LENGTH_SHORT).show()
+            return
         }
-        val content = if (isMarkdown) {
-            SendToChatContent.Text("```markdown\n$text\n```")
-        } else {
-            SendToChatContent.Text(text)
+        if (text.any { it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069' }) {
+            android.widget.Toast.makeText(context, "消息含隐藏的文字方向控制符，已阻止发送", android.widget.Toast.LENGTH_SHORT).show()
+            return
         }
-
-        try {
-            com.yhchat.canary.ui.share.SendToChatActivity.start(
-                context = context,
-                content = content,
-                title = summary
-            )
-        } catch (e: Exception) {
-            Log.e(TAG, "打开发送至界面失败", e)
-            android.widget.Toast.makeText(context, "无法发送消息", android.widget.Toast.LENGTH_SHORT).show()
-        }
+        val outgoing = if (isMarkdown) "```markdown\n$text\n```" else text
+        LinkConfirmationActivity.previewMessage(context, outgoing, chatIds)
     }
 
     /**
@@ -455,20 +437,7 @@ object UnifiedLinkHandler {
 
     /** send-msg 单次最多会话数，协议规定 ≤ 10 */
     private const val MAX_SEND_MSG_TARGETS = 10
-    /**
-     * 处理 yunhu://ad 链接
-     */
-    private fun handleYunhuAdLink(context: Context, url: String) {
-        try {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-        } catch (e: Exception) {
-            Log.w(TAG, "No activity found for yunhu ad link: $url", e)
-            android.widget.Toast.makeText(context, "暂不支持打开该广告链接", android.widget.Toast.LENGTH_SHORT).show()
-        }
-    }
+    private val SEND_CHAT_ID = Regex("[a-zA-Z0-9_-]{1,64}")
     
     /**
      * 处理网页文章链接 https://www.yhchat.com/c/p/文章id
@@ -512,7 +481,7 @@ object UnifiedLinkHandler {
     private fun handleExternalLink(context: Context, url: String) {
         try {
             
-            if (url.startsWith("yunhu://")) {
+            if (url.startsWith("yunhu://", ignoreCase = true)) {
                 Log.w(TAG, "Refusing to route custom yunhu link through WebView: $url")
                 android.widget.Toast.makeText(context, "暂不支持打开该应用内链接", android.widget.Toast.LENGTH_SHORT).show()
                 return
@@ -537,7 +506,7 @@ object UnifiedLinkHandler {
     private fun normalizeYunhuLink(url: String, depth: Int = 0): String {
         val trimmedUrl = url.trim()
         if (trimmedUrl.isEmpty() || depth > 2) return trimmedUrl
-        if (trimmedUrl.startsWith("yunhu://")) return trimmedUrl
+        if (trimmedUrl.startsWith("yunhu://", ignoreCase = true)) return trimmedUrl
 
         val uri = runCatching { Uri.parse(trimmedUrl) }.getOrNull() ?: return trimmedUrl
         val scheme = uri.scheme?.lowercase()
@@ -578,7 +547,7 @@ object UnifiedLinkHandler {
                 ?.takeIf {
                     it.startsWith("http://") ||
                         it.startsWith("https://") ||
-                        it.startsWith("yunhu://")
+                        it.startsWith("yunhu://", ignoreCase = true)
                 }
         }
     }
@@ -691,7 +660,7 @@ object UnifiedLinkHandler {
     }
 
     private fun isCanonicalHandleableLink(url: String): Boolean {
-        return url.startsWith("yunhu://") ||
+        return url.startsWith("yunhu://", ignoreCase = true) ||
             url.startsWith("https://yhfx.jwznb.com/share") ||
             url.contains("https://www.yhchat.com/c/p/") ||
             USER_HOMEPAGE_PATTERN.matcher(url).matches() ||

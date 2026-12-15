@@ -82,8 +82,8 @@ class MainActivity : BaseActivity() {
         runCatching {
             enableEdgeToEdge()
         }
-        // 处理 Deep Link
-        handleDeepLink()
+        // 重建页面时不重复弹出已经处理过的链接。
+        if (savedInstanceState == null) handleDeepLink()
         
         setContent {
             YhchatCanaryTheme {

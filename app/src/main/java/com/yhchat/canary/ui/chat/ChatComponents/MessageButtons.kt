@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.yhchat.canary.data.model.ChatMessage
 import com.yhchat.canary.ui.chat.ChatViewModel
+import com.yhchat.canary.utils.UnifiedLinkHandler
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -198,6 +199,7 @@ fun handleButtonClick(
             // 打开URL
             if (url.isNotBlank()) {
                 try {
+                    if (UnifiedLinkHandler.handleConfirmationLink(context, url)) return
                     val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
                     context.startActivity(intent)
                 } catch (e: Exception) {

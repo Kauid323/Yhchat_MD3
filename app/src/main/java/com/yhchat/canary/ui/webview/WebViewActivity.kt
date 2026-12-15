@@ -110,6 +110,7 @@ class WebViewActivity : BaseActivity() {
         }
 
         fun start(context: Context, url: String, title: String? = null, token: String? = null) {
+            if (UnifiedLinkHandler.handleConfirmationLink(context, url)) return
             val intent = Intent(context, WebViewActivity::class.java).apply {
                 putExtra(EXTRA_URL, url)
                 putExtra(EXTRA_TITLE, title)
@@ -177,6 +178,7 @@ class WebViewActivity : BaseActivity() {
 
         fun openInExternalBrowser(context: Context, url: String) {
             try {
+                if (UnifiedLinkHandler.handleConfirmationLink(context, url)) return
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     addCategory(Intent.CATEGORY_BROWSABLE)
@@ -485,6 +487,9 @@ fun WebViewScreen(
 
                             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                                 val url = request?.url?.toString() ?: return false
+                                if (request.isForMainFrame && request.hasGesture() &&
+                                    UnifiedLinkHandler.handleConfirmationLink(context, url)
+                                ) return true
 
                                 if (UnifiedLinkHandler.isHandleableLink(url) ||
                                     (!url.startsWith("http://") && !url.startsWith("https://"))

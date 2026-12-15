@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import com.yhchat.canary.ui.base.TransitionActivity
+import com.yhchat.canary.utils.UnifiedLinkHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -304,9 +305,11 @@ fun BannerCarousel(
                     .fillMaxSize()
                     .clickable {
                         // 点击跳转到targetUrl
-                        if (!banner.targetUrl.isNullOrEmpty()) {
+                        val url = banner.targetUrl
+                        if (!url.isNullOrEmpty()) {
                             try {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(banner.targetUrl))
+                                if (UnifiedLinkHandler.handleConfirmationLink(context, url)) return@clickable
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
                                 context.startActivity(intent)
                             } catch (e: Exception) {
                                 CrashHandler.showCaughtException(context, e)

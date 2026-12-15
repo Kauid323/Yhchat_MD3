@@ -176,13 +176,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- 云湖第三方扩展协议（第 0 号草案）里新增的三种 scheme。
-                 统一挂在 MainActivity 上，由 UnifiedLinkHandler 分派到各自页面：
-                   sticker-detail    -> 表情包详情
-                   expression-detail -> 收藏个人表情
-                   send-msg          -> 发送至（会先让用户确认会话）
-                 放在这里而不是各自 Activity 上，是因为 send-msg 需要先落回主界面，
-                 且这三种都需要登录态（主界面会处理未登录的情况）。 -->
+            <!-- 外部链接与应用内点击共用 UnifiedLinkHandler 的预览和确认流程。 -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -190,8 +184,14 @@
                 <data android:scheme="yunhu" android:host="sticker-detail" />
                 <data android:scheme="yunhu" android:host="expression-detail" />
                 <data android:scheme="yunhu" android:host="send-msg" />
+                <data android:scheme="yunhu" android:host="ad" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".ui.share.LinkConfirmationActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <activity
             android:name=".ui.community.BoardDetailActivity"

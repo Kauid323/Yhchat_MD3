@@ -15,6 +15,7 @@ import android.os.Vibrator
 import android.widget.Toast
 
 import com.yhchat.canary.ui.chat.ChatActivity
+import com.yhchat.canary.utils.UnifiedLinkHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -288,10 +289,12 @@ object PluginExecutor {
                     true
                 }
                 is PluginAction.OpenUrl -> {
-                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(interpolate(action.url, env, pluginId))).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    runCatching { context.startActivity(intent) }.isSuccess
+                    val url = interpolate(action.url, env, pluginId)
+                    runCatching {
+                        if (!UnifiedLinkHandler.handleConfirmationLink(context, url)) {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
+                    }.isSuccess
                 }
                 is PluginAction.Http -> {
                     doHttp(context, pluginId, action, env)

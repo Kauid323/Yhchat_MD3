@@ -62,15 +62,6 @@ private object AppMarkdownHost : MarkdownHost {
             Toast.makeText(context, "当前内容没有站点地址，无法打开相对页面：$url", Toast.LENGTH_SHORT).show()
             return
         }
-        if (uri.scheme.equals("yunhu", ignoreCase = true) && uri.host.equals("ad", ignoreCase = true)) {
-            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
-                addCategory(Intent.CATEGORY_BROWSABLE)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-            return
-        }
-
         if (UnifiedLinkHandler.isHandleableLink(url)) {
             UnifiedLinkHandler.handleLink(context, url)
             return
