@@ -73,6 +73,8 @@ import androidx.compose.material.icons.automirrored.filled.Comment
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.MoreVert
@@ -168,6 +170,8 @@ import com.yhchat.canary.ui.base.BaseActivity
 import com.yhchat.canary.ui.components.ImageUtils
 import com.yhchat.canary.ui.components.ImageViewer
 import com.yhchat.canary.ui.components.MarkdownText
+import com.yhchat.canary.ui.components.htmltext.AdvancedHtmlRenderer
+import com.yhchat.canary.ui.components.htmltext.HtmlParseLimits
 import com.yhchat.canary.ui.components.LocalRenderedTextSearch
 import com.yhchat.canary.ui.components.RenderedTextSearchState
 import com.yhchat.canary.ui.components.rememberRenderedTextSearchBinding
@@ -262,6 +266,7 @@ fun PostContentCard(
     onRewardClick: () -> Unit = {},
     onReportClick: () -> Unit = {},
     searchQuery: String = "",
+    renderAsHtml: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -373,14 +378,23 @@ fun PostContentCard(
         Spacer(modifier = Modifier.height(16.dp))
 
         // ===== 正文 =====
-        if (post.contentType == 2) {
+        val openImage: (String) -> Unit = { imageUrl ->
+            currentImageUrl = imageUrl
+            showImageViewer = true
+        }
+        if (renderAsHtml) {
+            AdvancedHtmlRenderer(
+                html = post.content,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                onImageClick = openImage,
+                onLinkClick = { url -> UnifiedLinkHandler.handleLink(context, url) },
+                parseLimits = HtmlParseLimits.TestPage
+            )
+        } else if (post.contentType == 2) {
             MarkdownText(
                 markdown = post.content,
                 textColor = MaterialTheme.colorScheme.onSurface,
-                onImageClick = { imageUrl ->
-                    currentImageUrl = imageUrl
-                    showImageViewer = true
-                },
+                onImageClick = openImage,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 enableHtmlRendering = true,
                 highlightKeyword = trimmedSearchQuery
@@ -2179,7 +2193,8 @@ fun PostDetailScreen(
     // 评论输入状态
     var isSearchExpanded by remember { mutableStateOf(false) }
     var searchText by remember { mutableStateOf("") }
-    val articleSearch = remember(postId, searchText.trim()) { RenderedTextSearchState(searchText.trim()) }
+    var renderAsHtml by rememberSaveable(postId) { mutableStateOf(false) }
+    val articleSearch = remember(postId, renderAsHtml, searchText.trim()) { RenderedTextSearchState(searchText.trim()) }
     var searchNavigationJob by remember { mutableStateOf<Job?>(null) }
     // 评论输入面板是否弹起。底部「评论」按钮和评论区的回复图标都走这个开关
     var showCommentComposer by remember { mutableStateOf(false) }
@@ -2432,6 +2447,20 @@ fun PostDetailScreen(
                 onMenuClick = { topMenuExpanded = true },
                 onMenuDismiss = { topMenuExpanded = false },
                 menuContent = {
+                    DropdownMenuItem(
+                        text = { Text("使用 HTML 渲染") },
+                        leadingIcon = { Icon(Icons.Default.Code, contentDescription = null) },
+                        trailingIcon = {
+                            if (renderAsHtml) Icon(Icons.Default.Check, contentDescription = "已开启")
+                        },
+                        enabled = postDetailState.post != null,
+                        onClick = {
+                            topMenuExpanded = false
+                            searchNavigationJob?.cancel()
+                            renderAsHtml = !renderAsHtml
+                            listState.requestScrollToItem(0)
+                        }
+                    )
                     DropdownMenuItem(
                         text = { Text("复制原文") },
                         leadingIcon = {
@@ -2686,7 +2715,8 @@ fun PostDetailScreen(
                                             title = "举报文章"
                                         )
                                     },
-                                    searchQuery = searchText
+                                    searchQuery = searchText,
+                                    renderAsHtml = renderAsHtml
                                 )
                                 }
                             }

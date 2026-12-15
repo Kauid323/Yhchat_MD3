@@ -24,7 +24,12 @@ class HtmlMessageStyleTest {
         assertEquals(Color(0xFF503233), badge.color)
         assertEquals(6.dp, badge.paddingLeft)
         assertEquals(15.dp, badge.borderRadius)
-        assertEquals(2.dp, parseHtmlBorder(badge.border, Color.Black).width)
+        // The parser expands border into individual sides before applying the cascade.
+        listOf(badge.borderTop, badge.borderRight, badge.borderBottom, badge.borderLeft).forEach { side ->
+            val border = parseHtmlBorder(side, Color.Black)
+            assertEquals(2.dp, border.width)
+            assertEquals(Color(0xFFFD9269), border.color)
+        }
     }
 
     @Test fun summaryPreservesInlineBadgeAndCustomLink() {
