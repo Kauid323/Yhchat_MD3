@@ -82,6 +82,7 @@ import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -136,7 +137,8 @@ private data class MarkdownPreparationKey(
     val source: String,
     val enableMdx: Boolean,
     val enableVuePress: Boolean,
-    val enableEmojiShortcodes: Boolean
+    val enableEmojiShortcodes: Boolean,
+    val normalizeFootnotes: Boolean
 )
 
 // Only pure data is shared: anchor targets/requesters belong to a composition instance.
@@ -186,7 +188,7 @@ private fun prepareMarkdown(
     MarkdownPreparationCache.get(key)?.let { return it }
     val emojiMap = if (key.enableEmojiShortcodes) loadEmojiShortcodes(context) else emptyMap()
     val emojiMarkdown = if (emojiMap.isEmpty()) key.source else replaceEmojiShortcodes(key.source, emojiMap)
-    val footnoteMarkdown = if (key.enableVuePress) normalizeMarkdownFootnotes(emojiMarkdown) else emojiMarkdown
+    val footnoteMarkdown = if (key.normalizeFootnotes) normalizeMarkdownFootnotes(emojiMarkdown) else emojiMarkdown
     val vuePressMarkdown = if (key.enableVuePress) normalizeVuePressMarkdown(footnoteMarkdown) else footnoteMarkdown
     val compatibleMarkdown = if (key.enableMdx) {
         MarkdownRendererCache.getMdxMarkdown(vuePressMarkdown)
@@ -194,7 +196,9 @@ private fun prepareMarkdown(
         vuePressMarkdown
     }
     val normalizedMarkdown = MarkdownRendererCache.getNormalizedMarkdown(compatibleMarkdown)
-    val segments = MarkdownRendererCache.getSegments(normalizedMarkdown)
+    val segments = MarkdownRendererCache.getSegments(normalizedMarkdown).ifEmpty {
+        if (key.source.isBlank()) emptyList() else listOf(MarkdownSegment.PlainText(key.source))
+    }
 
     // Warm all pure per-run parsers before those runs are composed on the UI thread.
     segments.filterIsInstance<MarkdownSegment.Text>().forEach { segment ->
@@ -213,7 +217,7 @@ private fun prepareMarkdown(
         when (segment) {
             is MarkdownSegment.Tabs -> if (depth < 3) {
                 for (tab in segment.group.tabs) {
-                    val childKey = MarkdownPreparationKey(tab.content, false, false, false)
+                    val childKey = MarkdownPreparationKey(tab.content, false, false, false, false)
                     if (MarkdownPreparationCache.get(childKey) != null) continue
                     if (budget.remainingBodies <= 0 || tab.content.length > budget.remainingCharacters) continue
                     budget.remainingBodies--
@@ -272,12 +276,15 @@ fun MarkdownContent(
     } else {
         rememberStreamingMarkdown(markdown)
     }
-    val preparationKey = remember(displayMarkdown, enableMdx, enableVuePress, enableEmojiShortcodes) {
+    val inheritedAnchors = LocalMarkdownAnchors.current
+    val normalizeFootnotes = inheritedAnchors == null
+    val preparationKey = remember(displayMarkdown, enableMdx, enableVuePress, enableEmojiShortcodes, normalizeFootnotes) {
         MarkdownPreparationKey(
             source = displayMarkdown,
             enableMdx = enableMdx,
             enableVuePress = enableVuePress,
-            enableEmojiShortcodes = enableEmojiShortcodes
+            enableEmojiShortcodes = enableEmojiShortcodes,
+            normalizeFootnotes = normalizeFootnotes
         )
     }
     val cachedPrepared = remember(preparationKey) { MarkdownPreparationCache.get(preparationKey) }
@@ -285,7 +292,6 @@ fun MarkdownContent(
     var visibleSegmentCount by remember(preparationKey) {
         mutableStateOf(cachedPrepared?.segments?.size ?: 0)
     }
-    val inheritedAnchors = LocalMarkdownAnchors.current
     var instanceAnchors by remember(preparationKey) { mutableStateOf<MarkdownAnchorRegistry?>(null) }
 
     LaunchedEffect(preparationKey, applicationContext) {
@@ -300,7 +306,7 @@ fun MarkdownContent(
                 PreparedMarkdown(
                     key = preparationKey,
                     normalizedMarkdown = preparationKey.source,
-                    segments = listOf(MarkdownSegment.Text(preparationKey.source))
+                    segments = listOf(MarkdownSegment.PlainText(preparationKey.source))
                 )
             }
         }
@@ -356,6 +362,15 @@ fun MarkdownContent(
     }
 
     CompositionLocalProvider(
+        LocalMarkdownCellContent provides { cell ->
+            MarkdownContent(
+                markdown = cell, modifier = Modifier.fillMaxWidth(), textColor = textColor,
+                imageReferer = imageReferer, onImageClick = onImageClick,
+                enableHtmlRendering = enableHtmlRendering, highlightKeyword = highlightKeyword,
+                enableTextSelection = false, persistRenderState = persistRenderState,
+                enableMdx = false, enableVuePress = false, enableEmojiShortcodes = false
+            )
+        },
         LocalMarkdownTabSelections provides tabSelections,
         LocalMarkdownAnchors provides anchors,
         LocalMarkdownBodyColor provides textColor,
@@ -376,6 +391,7 @@ fun MarkdownContent(
         }
         segments.forEach { segment ->
             when (segment) {
+                is MarkdownSegment.PlainText -> Text(segment.content, color = textColor)
                 is MarkdownSegment.Text -> {
                     if (segment.content.isNotBlank()) {
                         val taskRuns = MarkdownRendererCache.getTaskRuns(segment.content)
@@ -575,7 +591,9 @@ private fun MarkdownTextRun(
         }
     }
 
-    if (!latexEnabled) {
+    // Tables have already been isolated as complete blocks. Splitting an inline formula by
+    // line here would send the header and each row to different Markdown parsers.
+    if (!latexEnabled || content.startsWith('|') && content.lineSequence().drop(1).firstOrNull()?.let(::isPipeTableSeparator) == true) {
         val highlightedMarkdown = content
         maybeSelection {
             Box(modifier = Modifier.fillMaxWidth()) {
@@ -719,6 +737,12 @@ private fun MikepenzMarkdownText(
     } else {
         markdownExtendedSpans()
     }
+    val linkStyles = TextLinkStyles(
+        style = SpanStyle(
+            color = LocalMarkdownLinkColor.current.takeUnless { it == Color.Unspecified } ?: MaterialTheme.colorScheme.primary,
+            textDecoration = TextDecoration.Underline
+        )
+    )
     val typography = com.mikepenz.markdown.m3.markdownTypography(
         h1 = MaterialTheme.typography.headlineMedium.copy(
             color = baseColor,
@@ -774,12 +798,7 @@ private fun MikepenzMarkdownText(
             lineHeight = 20.sp
         ),
         inlineCode = bodyStyle.copy(fontFamily = FontFamily.Monospace),
-        textLink = TextLinkStyles(
-            style = SpanStyle(
-                color = LocalMarkdownLinkColor.current.takeUnless { it == Color.Unspecified } ?: MaterialTheme.colorScheme.primary,
-                textDecoration = TextDecoration.Underline
-            )
-        ),
+        textLink = linkStyles,
         table = bodyStyle
     )
     val referenceLinkHandler = remember { PersistentReferenceLinkHandler() }
@@ -806,7 +825,16 @@ private fun MikepenzMarkdownText(
             val prose = child.type == org.intellij.markdown.MarkdownTokenTypes.TEXT ||
                 child.type == org.intellij.markdown.MarkdownTokenTypes.WHITE_SPACE
             val hiddenHeadingAttribute = headingAttributes.any { child.startOffset >= it.first && child.endOffset <= it.last + 1 }
-            if (hiddenHeadingAttribute) true else if (strong || prose) {
+            val footnote = markdownFootnoteNumber(source, child)
+            if (hiddenHeadingAttribute) true else if (footnote != null) {
+                val start = length
+                val target = "#fn-$footnote"
+                append("[$footnote]")
+                addLink(LinkAnnotation.Clickable(target, styles = linkStyles,
+                    linkInteractionListener = { uriHandler.openUri(target) }), start, length)
+                addStyle(SpanStyle(baselineShift = BaselineShift.Superscript, fontSize = 0.75.em), start, length)
+                true
+            } else if (strong || prose) {
                 val start = length
                 if (strong) {
                     val rendered = buildAnnotatedString {
@@ -832,13 +860,15 @@ private fun MikepenzMarkdownText(
                     if (length > start) addStyle(markdownRangeStyle(it, highlightColor, revealSpoilers), start, length)
                 }
                 // Search rendered text, never link destinations or Markdown delimiters.
-                val visible = toAnnotatedString().text
-                var from = (start - searchQuery.length + 1).coerceAtLeast(0)
-                while (searchQuery.isNotBlank() && from < visible.length) {
-                    val found = visible.indexOf(searchQuery, from, ignoreCase = true)
-                    if (found < 0) break
-                    addStyle(SpanStyle(background = highlightColor), found, found + searchQuery.length)
-                    from = found + searchQuery.length
+                if (searchQuery.isNotBlank()) {
+                    val visible = toAnnotatedString().text
+                    var from = (start - searchQuery.length + 1).coerceAtLeast(0)
+                    while (from < visible.length) {
+                        val found = visible.indexOf(searchQuery, from, ignoreCase = true)
+                        if (found < 0) break
+                        addStyle(SpanStyle(background = highlightColor), found, found + searchQuery.length)
+                        from = found + searchQuery.length
+                    }
                 }
                 true
             } else false
@@ -849,34 +879,20 @@ private fun MikepenzMarkdownText(
         text = { MarkdownSearchComponent(it, defaults.text, it.typography.text) },
         paragraph = { MarkdownSearchComponent(it, defaults.paragraph, it.typography.paragraph) },
         heading1 = { model -> MarkdownAnchorHeading(model) { MarkdownSearchComponent(it, defaults.heading1, it.typography.h1, true, org.intellij.markdown.MarkdownTokenTypes.ATX_CONTENT) } },
-        heading2 = { model -> MarkdownAnchorHeading(model) { MarkdownSearchComponent(it, defaults.heading2, it.typography.h2, true, org.intellij.markdown.MarkdownTokenTypes.ATX_CONTENT) } },
-        heading3 = { model ->
-            MarkdownAnchorHeading(model) { headingModel ->
-                Column(Modifier.fillMaxWidth()) {
-                    MarkdownSearchComponent(
-                        headingModel, defaults.heading3, headingModel.typography.h3, true,
-                        org.intellij.markdown.MarkdownTokenTypes.ATX_CONTENT
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    androidx.compose.material3.HorizontalDivider(
-                        thickness = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-                    )
-                }
-            }
-        },
+        heading2 = { MarkdownSectionHeading(it, defaults.heading2, it.typography.h2) },
+        heading3 = { MarkdownSectionHeading(it, defaults.heading3, it.typography.h3) },
         heading4 = { model -> MarkdownAnchorHeading(model) { MarkdownSearchComponent(it, defaults.heading4, it.typography.h4, true, org.intellij.markdown.MarkdownTokenTypes.ATX_CONTENT) } },
         heading5 = { model -> MarkdownAnchorHeading(model) { MarkdownSearchComponent(it, defaults.heading5, it.typography.h5, true, org.intellij.markdown.MarkdownTokenTypes.ATX_CONTENT) } },
         heading6 = { model -> MarkdownAnchorHeading(model) { MarkdownSearchComponent(it, defaults.heading6, it.typography.h6, true, org.intellij.markdown.MarkdownTokenTypes.ATX_CONTENT) } },
         setextHeading1 = { model -> MarkdownAnchorHeading(model) { MarkdownSearchComponent(it, defaults.setextHeading1, it.typography.h1, true, org.intellij.markdown.MarkdownTokenTypes.SETEXT_CONTENT) } },
-        setextHeading2 = { model -> MarkdownAnchorHeading(model) { MarkdownSearchComponent(it, defaults.setextHeading2, it.typography.h2, true, org.intellij.markdown.MarkdownTokenTypes.SETEXT_CONTENT) } },
+        setextHeading2 = { MarkdownSectionHeading(it, defaults.setextHeading2, it.typography.h2) },
         table = { model ->
             com.mikepenz.markdown.compose.elements.MarkdownTable(
                 content = model.content,
                 node = model.node,
                 style = model.typography.table,
                 headerBlock = { content, header, width, style ->
-                    if (LocalRenderedTextSearch.current != null) MarkdownSearchTableRow(content, header, width, style, true)
+                    if (LocalRenderedTextSearch.current != null || hasRichTableCell(header)) MarkdownSearchTableRow(content, header, width, style, true)
                     else com.mikepenz.markdown.compose.elements.MarkdownTableHeader(
                         content = content, header = header, tableWidth = width, style = style,
                         maxLines = Int.MAX_VALUE,
@@ -884,7 +900,7 @@ private fun MikepenzMarkdownText(
                     )
                 },
                 rowBlock = { content, row, width, style ->
-                    if (LocalRenderedTextSearch.current != null) MarkdownSearchTableRow(content, row, width, style, false)
+                    if (LocalRenderedTextSearch.current != null || hasRichTableCell(row)) MarkdownSearchTableRow(content, row, width, style, false)
                     else com.mikepenz.markdown.compose.elements.MarkdownTableRow(
                         content = content, header = row, tableWidth = width, style = style,
                         maxLines = Int.MAX_VALUE,
@@ -1332,6 +1348,7 @@ private sealed interface MarkdownSegment {
     data class Hint(val hint: MarkdownHint) : MarkdownSegment
     data class Tabs(val group: MarkdownTabs) : MarkdownSegment
     data class Quote(val body: String) : MarkdownSegment
+    data class PlainText(val content: String) : MarkdownSegment
     data class Text(val content: String) : MarkdownSegment
     data class Image(val url: String, val alt: String?, val link: String? = null) : MarkdownSegment
     data class Html(val content: String) : MarkdownSegment
@@ -2025,7 +2042,7 @@ private fun isSingleTildeDelimiter(line: String, index: Int): Boolean {
     return true
 }
 
-private fun normalizeLoosePipeTables(markdown: String): String {
+internal fun normalizeLoosePipeTables(markdown: String): String {
     val lines = markdown.lines()
     if (lines.isEmpty()) return markdown
 
@@ -2045,7 +2062,10 @@ private fun normalizeLoosePipeTables(markdown: String): String {
         }
 
         if (!inFence && isLoosePipeTableStart(lines, i)) {
-            val block = mutableListOf<String>()
+            // Consume both mandatory rows even for `--- | ---` without an outer pipe.
+            // The body predicate can reject the header; the cursor must always advance.
+            val block = mutableListOf(lines[i], lines[i + 1])
+            i += 2
             while (i < lines.size && isLoosePipeTableLine(lines[i])) {
                 block += lines[i]
                 i++
@@ -2064,7 +2084,7 @@ private fun normalizeLoosePipeTables(markdown: String): String {
 private fun isLoosePipeTableStart(lines: List<String>, index: Int): Boolean {
     val header = lines.getOrNull(index) ?: return false
     val separator = lines.getOrNull(index + 1) ?: return false
-    return header.count { it == '|' } > 0 && isPipeTableSeparator(separator)
+    return '|' in header && '|' in separator && isPipeTableSeparator(separator)
 }
 
 private fun isLoosePipeTableLine(line: String): Boolean {
@@ -2083,12 +2103,27 @@ private fun isPipeTableSeparator(line: String): Boolean {
     }
 }
 
+/** Split only unescaped cell boundaries, preserving escaped pipes in image alt text and URLs. */
+private fun pipeTableCells(line: String): List<String> {
+    val value = line.trim()
+    var start = if (value.startsWith('|')) 1 else 0
+    var escaped = false
+    val cells = mutableListOf<String>()
+    for (index in start until value.length) {
+        if (!escaped && value[index] == '|') {
+            cells += value.substring(start, index).trim()
+            start = index + 1
+        }
+        escaped = !escaped && value[index] == '\\'
+    }
+    if (start < value.length || cells.isEmpty()) cells += value.substring(start).trim()
+    return cells
+}
+
 private fun normalizePipeTableBlock(block: List<String>): List<String> {
     if (block.size < 2) return block
 
-    val parsedRows = block.map { line ->
-        line.trim().trim('|').split('|').map { it.trim() }
-    }
+    val parsedRows = block.map(::pipeTableCells)
     val columnCount = parsedRows.maxOfOrNull { it.size }?.coerceAtLeast(1) ?: 1
 
     return parsedRows.mapIndexed { index, cells ->
@@ -2116,8 +2151,10 @@ private fun normalizePipeTableBlock(block: List<String>): List<String> {
 
 private val InlineMarkdownLinkRegex = Regex("""\[[^\]]+]\([^)]+\)""")
 
-private fun splitLinkHeavyMarkdownBlocks(content: String): List<String> {
-    if (!isLinkHeavyMarkdown(content)) return listOf(content)
+internal fun splitLinkHeavyMarkdownBlocks(content: String): List<String> {
+    val splitLinks = isLinkHeavyMarkdown(content)
+    val isolateTables = '$' in content && '|' in content
+    if (!splitLinks && !isolateTables) return listOf(content)
 
     val blocks = mutableListOf<String>()
     val current = mutableListOf<String>()
@@ -2130,16 +2167,27 @@ private fun splitLinkHeavyMarkdownBlocks(content: String): List<String> {
         }
     }
 
-    content.lines().forEach { line ->
+    val lines = content.lines()
+    var index = 0
+    while (index < lines.size) {
+        if (!inFence && isolateTables && isLoosePipeTableStart(lines, index)) {
+            flush()
+            val start = index
+            index += 2
+            while (index < lines.size && lines[index].startsWith('|')) index++
+            blocks += lines.subList(start, index).joinToString("\n")
+            continue
+        }
+        val line = lines[index++]
         val trimmed = line.trim()
         val startsFence = trimmed.startsWith("```")
 
-        if (!inFence && trimmed.isBlank()) {
+        if (splitLinks && !inFence && trimmed.isBlank()) {
             flush()
-            return@forEach
+            continue
         }
 
-        if (!inFence && trimmed.startsWith("#") && current.isNotEmpty()) {
+        if (splitLinks && !inFence && trimmed.startsWith("#") && current.isNotEmpty()) {
             flush()
         }
 
@@ -2149,7 +2197,7 @@ private fun splitLinkHeavyMarkdownBlocks(content: String): List<String> {
             inFence = !inFence
         }
 
-        if (!inFence && trimmed.startsWith("#")) {
+        if (splitLinks && !inFence && trimmed.startsWith("#")) {
             flush()
         }
     }

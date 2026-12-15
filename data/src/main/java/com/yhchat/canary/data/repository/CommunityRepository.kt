@@ -475,6 +475,9 @@ class CommunityRepository @Inject constructor(
             if (response.isSuccessful) {
                 val body = response.body()
                 if (body != null && body.code == 1) {
+                    // Gson 可能将缺失字段填成 null，即使 Kotlin 模型声明为非空。
+                    val post = checkNotNull(body.data?.post) { "未获取到文章详情，请重试" }
+                    checkNotNull(post.content) { "未获取到文章正文，请重试" }
                     Result.success(body)
                 } else {
                     Result.failure(Exception("API返回错误: ${body?.msg ?: "未知错误"}"))

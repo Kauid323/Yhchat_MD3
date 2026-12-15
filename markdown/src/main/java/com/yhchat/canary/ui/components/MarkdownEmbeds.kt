@@ -5,6 +5,7 @@ import org.intellij.markdown.MarkdownElementTypes as E
 import org.intellij.markdown.MarkdownTokenTypes as T
 import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
+import org.intellij.markdown.flavours.gfm.GFMTokenTypes
 import org.intellij.markdown.parser.CancellationToken
 import org.intellij.markdown.parser.MarkdownParser
 
@@ -18,7 +19,8 @@ internal fun embeddedHtmlRanges(source: String, root: ASTNode? = null): List<Int
     while (pending.isNotEmpty()) {
         val node = pending.removeLast()
         when (node.type) {
-            E.CODE_SPAN, E.CODE_FENCE, E.CODE_BLOCK, E.IMAGE, E.INLINE_LINK, E.LINK_DEFINITION,
+            // A cell is rendered separately. Extracting its HTML here would split the table.
+            GFMTokenTypes.CELL, E.CODE_SPAN, E.CODE_FENCE, E.CODE_BLOCK, E.IMAGE, E.INLINE_LINK, E.LINK_DEFINITION,
             E.FULL_REFERENCE_LINK, E.SHORT_REFERENCE_LINK, E.AUTOLINK, T.EMAIL_AUTOLINK ->
                 input.fill('x', node.startOffset, node.endOffset)
             else -> node.children.forEach(pending::addLast)

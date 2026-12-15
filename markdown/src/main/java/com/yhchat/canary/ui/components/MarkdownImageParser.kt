@@ -34,6 +34,8 @@ internal fun markdownEmbeds(content: String): List<MarkdownEmbed> {
         ?: if (node.type == MarkdownElementTypes.IMAGE) descendant(node, MarkdownElementTypes.LINK_DESTINATION) else null)
         ?.getUnescapedTextInNode(content)?.trim()?.removeSurrounding("<", ">")?.takeIf { it.isNotBlank() }
     fun visit(node: ASTNode) {
+        // Let the row renderer own images in cells, including linked images and their labels.
+        if (node.type == GFMTokenTypes.CELL) return
         if (node.type in setOf(MarkdownElementTypes.CODE_SPAN, MarkdownElementTypes.CODE_BLOCK, MarkdownElementTypes.CODE_FENCE)) return
         if (node.type == MarkdownElementTypes.BLOCK_QUOTE &&
             (descendant(node, GFMTokenTypes.CHECK_BOX) != null || descendant(node, MarkdownElementTypes.IMAGE) != null)
@@ -47,7 +49,7 @@ internal fun markdownEmbeds(content: String): List<MarkdownEmbed> {
         }
         if (node.type == MarkdownElementTypes.IMAGE) {
             val url = destination(node) ?: return
-            val alt = node.findChildOfType(MarkdownElementTypes.LINK_TEXT)?.getUnescapedTextInNode(content)
+            val alt = descendant(node, MarkdownElementTypes.LINK_TEXT)?.getUnescapedTextInNode(content)
                 ?.removeSurrounding("[", "]")?.takeIf { it.isNotBlank() }
             val parentLink = generateSequence(node.parent) { it.parent }
                 .firstOrNull { it.type == MarkdownElementTypes.INLINE_LINK }

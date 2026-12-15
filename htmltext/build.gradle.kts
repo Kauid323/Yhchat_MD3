@@ -22,6 +22,7 @@ android {
 kotlin { jvmToolchain(21) }
 
 dependencies {
+    testImplementation(libs.junit)
     coreLibraryDesugaring(libs.desugar.jdk.libs)
     api(platform(libs.androidx.compose.bom))
     api(libs.androidx.compose.ui)

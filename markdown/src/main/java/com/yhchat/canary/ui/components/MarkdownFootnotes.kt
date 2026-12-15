@@ -1,5 +1,7 @@
 package com.yhchat.canary.ui.components
 
+import org.intellij.markdown.MarkdownElementTypes as E
+import org.intellij.markdown.MarkdownTokenTypes as T
 import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
 import org.intellij.markdown.parser.CancellationToken
@@ -7,7 +9,14 @@ import org.intellij.markdown.parser.MarkdownParser
 
 private const val FOOTNOTE_INPUT_LIMIT = 256 * 1024
 private const val FOOTNOTE_COUNT_LIMIT = 256
-private val footnoteDefinition = Regex("^ {0,3}\\[\\^([^]\\s]+)]:[ \\t]*(.*)$")
+private val footnoteDefinition = Regex("^ {0,3}\\[\\^([^\\]\\s]+)](?:：|:)[ \\t]*(.*)$")
+private val footnoteMarker = Regex("""\[([1-9][0-9]{0,2})]\(#fn-\1\)""")
+
+/** Recognize only the exact links emitted by the normalizer, never ordinary numeric links. */
+internal fun markdownFootnoteNumber(source: String, node: ASTNode): String? {
+    if (node.type != E.INLINE_LINK || node.endOffset - node.startOffset !in 10..14) return null
+    return footnoteMarker.matchEntire(source.substring(node.startOffset, node.endOffset))?.groupValues?.get(1)
+}
 
 /** Static @mdit/plugin-footnote-compatible references, without interpreting JavaScript. */
 internal fun normalizeMarkdownFootnotes(source: String): String {
@@ -37,14 +46,22 @@ internal fun normalizeMarkdownFootnotes(source: String): String {
             val next = lines[lineIndex]
             if (footnoteDefinition.matches(next)) break
             if (next.startsWith("  ") || next.startsWith('\t')) {
-                content.add(if (next.startsWith('\t')) next.drop(1) else next.drop(2))
+                content.add(when {
+                    next.startsWith('\t') -> next.drop(1)
+                    next.startsWith("    ") -> next.drop(4)
+                    else -> next.drop(2)
+                })
             } else if (next.isBlank()) {
                 var ahead = lineIndex + 1
                 while (ahead < lines.size && lines[ahead].isBlank()) ahead++
                 val continuation = lines.getOrNull(ahead)
                 if (continuation == null || footnoteDefinition.matches(continuation) ||
                     !(continuation.startsWith("  ") || continuation.startsWith('\t'))) break
-                content.add("")
+                while (lineIndex < ahead) {
+                    content.add("")
+                    offset += lines[lineIndex++].length + 1
+                }
+                continue
             } else break
             offset += next.length + 1
             lineIndex++
@@ -105,8 +122,12 @@ internal fun normalizeMarkdownFootnotes(source: String): String {
         }
         result.append(input[index++])
     }
-    if (notes.isEmpty()) return result.toString()
-    result.append("\n\n---\n\n")
+    // Keep definitions visible even while an article is being edited or streamed without references.
+    definitions.forEach { (id, definition) ->
+        if (id !in numbers && notes.size < FOOTNOTE_COUNT_LIMIT) notes.add(Note(notes.size + 1, definition))
+    }
+    if (notes.isEmpty()) return source
+    if (result.isNotBlank()) result.append("\n\n---\n\n")
     notes.forEach { note ->
         result.append("###### 脚注 ").append(note.number).append(" {#fn-").append(note.number).append("}\n\n")
         result.append(note.content).append("\n\n")
@@ -121,15 +142,19 @@ private fun footnoteProtectedOffsets(source: String, protectLinks: Boolean): Boo
     pending.addLast(MarkdownParser(GFMFlavourDescriptor(), cancellationToken = CancellationToken.NonCancellable).buildMarkdownTreeFromString(source as CharSequence))
     while (pending.isNotEmpty()) {
         val node = pending.removeLast()
-        val type = node.type.toString().removePrefix("Markdown:")
-        val skip = type in setOf("CODE_SPAN", "CODE_BLOCK", "CODE_FENCE", "HTML_BLOCK", "HTML_TAG",
-            "INLINE_LINK", "FULL_REFERENCE_LINK", "SHORT_REFERENCE_LINK", "AUTOLINK", "AUTOLINK_EMAIL", "IMAGE") ||
-            (protectLinks && type == "LINK_DEFINITION")
-        // A footnote reference can be classified as a shortcut link by the GFM parser.
-        val isFootnote = type == "SHORT_REFERENCE_LINK" &&
-            (source.startsWith("[^", node.startOffset) || source.getOrNull(node.startOffset - 1) == '^')
-        if (skip && !isFootnote) {
-            for (index in node.startOffset.coerceAtLeast(0) until node.endOffset.coerceAtMost(source.length)) protectedOffsets[index] = true
+        val skip = when (node.type) {
+            E.CODE_SPAN, E.CODE_BLOCK, E.CODE_FENCE, E.HTML_BLOCK, T.HTML_TAG,
+            E.INLINE_LINK, E.AUTOLINK, T.EMAIL_AUTOLINK, E.IMAGE -> true
+            E.LINK_DEFINITION -> protectLinks
+            E.SHORT_REFERENCE_LINK -> !source.startsWith("[^", node.startOffset) &&
+                source.getOrNull(node.startOffset - 1) != '^'
+            // GFM may parse adjacent notes [^first][^second] as a single reference link.
+            E.FULL_REFERENCE_LINK -> !source.startsWith("[^", node.startOffset) ||
+                !source.substring(node.startOffset, node.endOffset).contains("][^")
+            else -> false
+        }
+        if (skip) {
+            protectedOffsets.fill(true, node.startOffset, node.endOffset)
         } else node.children.forEach(pending::addLast)
     }
     return protectedOffsets

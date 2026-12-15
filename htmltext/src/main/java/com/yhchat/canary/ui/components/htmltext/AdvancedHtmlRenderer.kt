@@ -78,6 +78,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -330,55 +333,6 @@ fun AdvancedHtmlRenderer(
 }
 
 /**
- * 把写死的深色文字在深色主题下换成可读的颜色。
- *
- * 机器人发的 HTML 几乎都是按白色背景设计的（`color:#333`、`#111`、`#888`）。
- * 直接照搬的话，深色主题下就是黑底黑字、完全看不见。这里按亮度判断：
- *   - 深色主题：太暗的颜色替换成默认前景色
- *   - 浅色主题：太亮的颜色（`#fff` 这类）替换成默认前景色
- *
- * 保留中间地带的颜色（比如 `#2563eb` 蓝、`#e74c3c` 红），它们两种主题下都够醒目，
- * 一并替换反而会丢掉作者想表达的强调。
- */
-private fun normalizeTextColorForTheme(
-    color: Color?,
-    defaultColor: Color,
-    isDarkTheme: Boolean
-): Color? {
-    if (color == null) return null
-    if (color.alpha < 0.2f) return defaultColor
-
-    val luminance = color.luminance()
-    return if (isDarkTheme) {
-        // 深色主题下，亮度低于 0.28 的文字基本看不清；抬到默认前景色
-        if (luminance < 0.28f) defaultColor else color
-    } else {
-        // 浅色主题下，亮度高于 0.90 的文字（近白）看不见
-        if (luminance > 0.90f) defaultColor else color
-    }
-}
-
-/**
- * 把写死的浅色背景在深色主题下压暗。
- *
- * 同上：`background:#f8f9fa` 是按白色页面设计的，深色主题下它是一块发光的白板，
- * 上面的浅灰文字（已被 [normalizeTextColorForTheme] 改成白字）反而糊在白底上。
- * 这里按亮度把它映射成深色主题里对应的容器色，保留「这是一个独立块」的视觉语义。
- */
-private fun normalizeBackgroundColorForTheme(
-    color: Color?,
-    isDarkTheme: Boolean,
-    surfaceContainer: Color
-): Color? {
-    if (color == null) return null
-    if (!isDarkTheme) return color
-
-    val luminance = color.luminance()
-    // 深色主题下亮度 > 0.6 的背景（近白、浅灰）直接换成主题的容器色
-    return if (luminance > 0.6f) surfaceContainer else color
-}
-
-/**
  * CSS 的 shrink-to-fit 上下文：横向 flex 项目、inline-block 的宽度由内容决定。
  * 这里面的块级子元素只能撑满这个收缩后的盒子，不能用 fillMaxWidth 撑到外层最大宽度，
  * 否则 `<li><a style="display:block">` 这类胶囊会被拉成一整行。
@@ -576,16 +530,6 @@ private fun RenderHtmlNode(
     onLinkClick: ((String) -> Unit)?,
     avoidFillMaxWidth: Boolean = false
 ) {
-    val defaultTextColor = MaterialTheme.colorScheme.onSurface
-    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val normalizedInheritedText = inheritedText.copy(
-        color = normalizeTextColorForTheme(
-            color = inheritedText.color,
-            defaultColor = defaultTextColor,
-            isDarkTheme = isDarkTheme
-        )
-    )
-
     if (node is HtmlNode.Element && node.isHiddenHtmlNode()) return
     if (node is HtmlNode.Element) {
         val eventHref = node.attrs["data-native-event-href"]?.takeIf { it.startsWith("native-html-js:") }
@@ -602,7 +546,7 @@ private fun RenderHtmlNode(
     }
     when (node) {
         is HtmlNode.Text -> {
-            val renderedText = normalizeHtmlText(node.text, normalizedInheritedText.whiteSpace)
+            val renderedText = normalizeHtmlText(node.text, inheritedText.whiteSpace)
             val searchBinding = rememberRenderedTextSearchBinding()
             val searchableText = highlightRenderedText(
                 androidx.compose.ui.text.AnnotatedString(renderedText),
@@ -611,47 +555,37 @@ private fun RenderHtmlNode(
             )
             Text(
                 text = searchableText,
-                style = normalizedInheritedText.toComposeTextStyle(),
+                style = inheritedText.toComposeTextStyle(),
                 modifier = searchBinding.modifier,
                 onTextLayout = searchBinding.onTextLayout
             )
         }
         is HtmlNode.Element -> {
-            // 背景色也做主题归一化，再交给各个子渲染器。
-            // 统一在这里改而不是每个子渲染器各改一遍：子渲染器有七八个，
-            // 漏掉任何一个都会在深色主题下露出一块白底。
-            val themeAdjustedNode = if (node.style.backgroundColor != null) {
-                node.copy(
-                    style = node.style.copy(
-                        backgroundColor = normalizeBackgroundColorForTheme(
-                            color = node.style.backgroundColor,
-                            isDarkTheme = isDarkTheme,
-                            surfaceContainer = MaterialTheme.colorScheme.surfaceContainerHigh
-                        )
-                    )
-                )
-            } else {
-                node
-            }
-
-            when (themeAdjustedNode.tag) {
-                "marquee" -> HtmlMarqueeNode(themeAdjustedNode, normalizedInheritedText)
-                "math" -> HtmlMathNode(themeAdjustedNode, normalizedInheritedText)
-                "input" -> if (themeAdjustedNode.isCheckbox()) HtmlCheckbox(themeAdjustedNode) else Unit
-                "hr" -> androidx.compose.material3.HorizontalDivider(Modifier.fillMaxWidth().padding(vertical = 8.dp))
-                "picture", "object", "embed", "canvas", "video", "audio", "iframe" -> HtmlMediaCompatNode(themeAdjustedNode, normalizedInheritedText, onImageClick, onLinkClick)
-                "img" -> HtmlImageNode(themeAdjustedNode, onImageClick)
-                "svg" -> HtmlSvgNode(themeAdjustedNode, normalizedInheritedText)
-                "details" -> HtmlDetailsNode(themeAdjustedNode, normalizedInheritedText, onImageClick, onLinkClick)
-                "blockquote" -> HtmlBlockquoteNode(themeAdjustedNode, normalizedInheritedText, onImageClick, onLinkClick)
-                // `ul { display:flex }` 这类导航胶囊要按 flex/grid 排版，不能当普通竖排列表。
-                "ul", "ol" -> if (themeAdjustedNode.style.display?.trim()?.lowercase() in setOf("flex", "grid", "inline-grid")) {
-                    HtmlGenericNode(themeAdjustedNode, normalizedInheritedText, onImageClick, onLinkClick, avoidFillMaxWidth)
-                } else {
-                    HtmlListNode(themeAdjustedNode, normalizedInheritedText, onImageClick, onLinkClick)
+            // 主题色只提供根节点的默认值，不能分别改写 CSS 指定的前景和背景。
+            when (node.tag) {
+                "marquee" -> HtmlMarqueeNode(node, inheritedText)
+                "math" -> HtmlMathNode(node, inheritedText)
+                "input" -> if (node.isCheckbox()) HtmlCheckbox(node) else Unit
+                "hr" -> {
+                    val rule = CssStyle(marginTop = 8.dp, marginBottom = 8.dp).mergeWith(node.style)
+                    val modifier = Modifier.htmlBoxModel(rule, node.cssDeclarations, nativeHtmlNodeModifier(node)).fillMaxWidth()
+                    if (rule.border != null || rule.borderTop != null || rule.borderBottom != null || rule.height != null) {
+                        Box(modifier)
+                    } else androidx.compose.material3.HorizontalDivider(modifier)
                 }
-                "table" -> HtmlTableNode(themeAdjustedNode, normalizedInheritedText, onImageClick, onLinkClick)
-                else -> HtmlGenericNode(themeAdjustedNode, normalizedInheritedText, onImageClick, onLinkClick, avoidFillMaxWidth)
+                "picture", "object", "embed", "canvas", "video", "audio", "iframe" -> HtmlMediaCompatNode(node, inheritedText, onImageClick, onLinkClick)
+                "img" -> HtmlImageNode(node, onImageClick)
+                "svg" -> HtmlSvgNode(node, inheritedText)
+                "details" -> HtmlDetailsNode(node, inheritedText, onImageClick, onLinkClick)
+                "blockquote" -> HtmlBlockquoteNode(node, inheritedText, onImageClick, onLinkClick)
+                // `ul { display:flex }` 这类导航胶囊要按 flex/grid 排版，不能当普通竖排列表。
+                "ul", "ol" -> if (node.style.display?.trim()?.lowercase() in setOf("flex", "grid", "inline-grid")) {
+                    HtmlGenericNode(node, inheritedText, onImageClick, onLinkClick, avoidFillMaxWidth)
+                } else {
+                    HtmlListNode(node, inheritedText, onImageClick, onLinkClick)
+                }
+                "table" -> HtmlTableNode(node, inheritedText, onImageClick, onLinkClick)
+                else -> HtmlGenericNode(node, inheritedText, onImageClick, onLinkClick, avoidFillMaxWidth)
             }
         }
     }
@@ -738,9 +672,10 @@ private fun HtmlGenericNode(
         return
     }
 
-    if (displayMode == "inline-block") {
+    if (displayMode == "inline-block" || (isInlineTag(node.tag) && hasBoxStyle(effectiveStyle) && !forceBlockLayout)) {
         Box(
             modifier = Modifier.htmlBoxModel(effectiveStyle, node.cssDeclarations, nativeHtmlNodeModifier(node))
+                .then(if (isLink && !href.isNullOrBlank()) Modifier.clickable { onLinkClick?.invoke(href) } else Modifier)
         ) {
             HtmlShrinkToFit(true) {
                 RenderInlineFlow(node.children, merged, onImageClick, onLinkClick)
@@ -789,7 +724,7 @@ private fun HtmlGenericNode(
 }
 
 private fun hasBoxStyle(style: CssStyle): Boolean {
-    return style.backgroundColor != null ||
+    return style.backgroundImage != null || style.backgroundGradient != null || style.borderRadiusIsCircle ||
         style.padding != null || style.paddingTop != null || style.paddingRight != null || style.paddingBottom != null || style.paddingLeft != null ||
         style.margin != null || style.marginTop != null || style.marginRight != null || style.marginBottom != null || style.marginLeft != null ||
         style.borderRadius != null || style.border != null || style.borderTop != null || style.borderRight != null || style.borderBottom != null || style.borderLeft != null
@@ -871,8 +806,36 @@ private fun shouldRenderAsBlockNode(node: HtmlNode.Element): Boolean {
 private data class InlineHtmlContent(
     val annotated: AnnotatedString,
     val style: TextStyle,
-    val svgAssets: Map<String, HtmlSvgAsset>
+    val svgAssets: Map<String, HtmlSvgAsset>,
+    val boxes: Map<String, InlineTextContent>
 )
+
+// SpanStyle 只能给字形铺底色。带圆角、边框和内边距的短标签需要在原行内预留完整盒子。
+private fun measureInlineBox(
+    node: HtmlNode.Element, text: String, textStyle: TextStyle, measurer: TextMeasurer,
+    density: Density, available: Dp
+): InlineTextContent? = with(density) {
+    val css = node.style
+    val border = css.border
+    fun edge(margin: Dp?, padding: Dp?, side: String?): Int =
+        (margin ?: css.margin ?: 0.dp).coerceAtLeast(0.dp).roundToPx() +
+            ((padding ?: css.padding ?: 0.dp).coerceAtLeast(0.dp) +
+                parseHtmlBorder(side ?: border, Color.Black).width).roundToPx()
+    val horizontal = edge(css.marginLeft, css.paddingLeft, css.borderLeft) +
+        edge(css.marginRight, css.paddingRight, css.borderRight)
+    val vertical = edge(css.marginTop, css.paddingTop, css.borderTop) +
+        edge(css.marginBottom, css.paddingBottom, css.borderBottom)
+    val max = available.roundToPx() - horizontal
+    if (max <= 0 || vertical !in 0..8192 || horizontal !in 0..8192) return null
+    val measured = measurer.measure(text, style = textStyle, constraints = Constraints(maxWidth = max))
+    val width = measured.size.width + horizontal
+    val height = measured.size.height + vertical
+    if (width <= 0 || height !in 1..16384) return null
+    InlineTextContent(Placeholder(width.toSp(), height.toSp(), PlaceholderVerticalAlign.Center)) { label ->
+        BasicText(label, style = textStyle, modifier = Modifier.fillMaxSize()
+            .htmlBoxModel(css, node.cssDeclarations, nativeHtmlNodeModifier(node)))
+    }
+}
 
 @Composable
 private fun HtmlInlineText(
@@ -906,16 +869,20 @@ private fun buildInlineAnnotated(
     containerWidth: Dp?,
     containerHeight: Dp?
 ): InlineHtmlContent {
-    val defaultColor = MaterialTheme.colorScheme.onSurface
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val base = inheritedText.copy(color = normalizeTextColorForTheme(inheritedText.color, defaultColor, isDark))
     val svgAssets = linkedMapOf<String, HtmlSvgAsset>()
+    val boxes = linkedMapOf<String, InlineTextContent>()
     val density = LocalDensity.current
+    val measurer = if (containerWidth != null) rememberTextMeasurer() else null
     val annotated = buildHtmlInlineText(
-        nodes, base, MaterialTheme.colorScheme.primary, defaultColor, isDark,
+        nodes, inheritedText, MaterialTheme.colorScheme.primary,
         svgAssets, { with(density) { it.toDp() } }, containerWidth, containerHeight
-    )
-    return InlineHtmlContent(annotated, base.toComposeTextStyle(), svgAssets)
+    ) { node, text, textStyle ->
+        if (measurer == null || containerWidth == null || boxes.size >= 128) return@buildHtmlInlineText null
+        val box = measureInlineBox(node, text, textStyle, measurer, density, containerWidth)
+            ?: return@buildHtmlInlineText null
+        "html-box-${boxes.size}".also { boxes[it] = box }
+    }
+    return InlineHtmlContent(annotated, inheritedText.toComposeTextStyle(), svgAssets, boxes)
 }
 
 @Composable
@@ -950,7 +917,7 @@ private fun HtmlClickableText(content: InlineHtmlContent, onLinkClick: ((String)
     BasicText(
         text = highlightRenderedText(annotated, LocalRenderedTextSearch.current?.query.orEmpty(), MaterialTheme.colorScheme.tertiaryContainer),
         style = content.style,
-        inlineContent = inlineContent,
+        inlineContent = if (content.boxes.isEmpty()) inlineContent else inlineContent + content.boxes,
         modifier = searchBinding.modifier.then(layoutModifier),
         onTextLayout = {
             searchBinding.onTextLayout(it)
@@ -961,11 +928,11 @@ private fun HtmlClickableText(content: InlineHtmlContent, onLinkClick: ((String)
 
 internal fun buildHtmlInlineText(
     nodes: List<HtmlNode>, inheritedText: CssStyle, linkColor: Color,
-    defaultColor: Color, isDark: Boolean,
     inlineSvgAssets: MutableMap<String, HtmlSvgAsset> = linkedMapOf(),
     fontSizeToDp: (TextUnit) -> Dp = { it.value.dp },
     containerWidth: Dp? = null,
-    containerHeight: Dp? = null
+    containerHeight: Dp? = null,
+    inlineBox: ((HtmlNode.Element, String, TextStyle) -> String?)? = null
 ): AnnotatedString = buildAnnotatedString {
     fun appendNode(node: HtmlNode, parent: CssStyle) {
         when (node) {
@@ -994,7 +961,6 @@ internal fun buildHtmlInlineText(
                     val link = buildLinkSpanStyle(node.style, parent, linkColor)
                     resolved = resolved.copy(color = link.color, textDecoration = link.textDecoration)
                 }
-                resolved = resolved.copy(color = normalizeTextColorForTheme(resolved.color, defaultColor, isDark))
                 if (node.tag == "svg") {
                     val asset = buildHtmlSvgAsset(
                         node, resolved.color, fontSizeToDp(resolved.fontSize ?: 14.sp),
@@ -1019,7 +985,14 @@ internal fun buildHtmlInlineText(
                 if (href != null) pushStringAnnotation("URL", href)
                 val token = node.attrs[NATIVE_LAYOUT_ATTRIBUTE]
                 if (token != null) pushStringAnnotation(NATIVE_LAYOUT_ANNOTATION, token)
-                withStyle(span) {
+                val label = (node.children.singleOrNull() as? HtmlNode.Text)?.text
+                    ?.takeIf { it.length in 1..512 && hasBoxStyle(node.style) && node.tag in setOf("span", "a", "strong", "b", "mark", "code") }
+                    ?.let { normalizeHtmlText(it, resolved.whiteSpace) }
+                    ?.takeIf { it.isNotBlank() && '\n' !in it }
+                val box = label?.let { inlineBox?.invoke(node, it, resolved.toComposeTextStyle()) }
+                if (box != null && label != null) {
+                    appendInlineContent(box, label)
+                } else withStyle(span) {
                     if (node.tag == "q") append('「')
                     if (node.tag == "bdi") append('\u2068')
                     if (node.tag == "bdo") append(if (node.attrs["dir"].equals("rtl", true)) '\u202e' else '\u202d')
@@ -1186,7 +1159,7 @@ private fun HtmlDetailsNode(
     onImageClick: ((String) -> Unit)?,
     onLinkClick: ((String) -> Unit)?
 ) {
-    var expanded by remember { mutableStateOf(node.attrs.containsKey("open")) }
+    var expanded by remember(node) { mutableStateOf(node.attrs.containsKey("open")) }
     val summary = node.children.firstOrNull { it is HtmlNode.Element && it.tag == "summary" }
     val content = node.children.filterNot { it == summary }
     val openStateStyle = remember(node.attrs[DETAILS_OPEN_STYLE_ATTR]) {
@@ -1203,8 +1176,9 @@ private fun HtmlDetailsNode(
     // 三角箭头跟随 summary 自身的 CSS color。
     // 以前写死 MaterialTheme.colorScheme.primary，于是
     // `<summary style="color:#2563eb">` 的蓝色文字旁边配了个紫色箭头，很突兀。
+    val detailsText = detailsStyle.mergeText(inheritedText)
     val summaryColor = (summary as? HtmlNode.Element)?.style?.color
-        ?: MaterialTheme.colorScheme.primary
+        ?: detailsStyle.color ?: MaterialTheme.colorScheme.primary
 
     val fillWidth = htmlFillWidth()
     Column(modifier = fillWidth.htmlBoxModel(detailsStyle, node.cssDeclarations, nativeHtmlNodeModifier(node))) {
@@ -1222,9 +1196,9 @@ private fun HtmlDetailsNode(
             Box(modifier = Modifier.weight(1f)) {
                 DisableSelection {
                     if (summary != null) {
-                        RenderHtmlNode(summary, inheritedText, onImageClick, onLinkClick)
+                        RenderHtmlNode(summary, detailsText, onImageClick, onLinkClick)
                     } else {
-                        Text("详情", style = inheritedText.toComposeTextStyle())
+                        Text("详情", style = detailsText.toComposeTextStyle())
                     }
                 }
             }
@@ -1235,7 +1209,7 @@ private fun HtmlDetailsNode(
                     // 缩进跟箭头宽度对齐，看起来才是「展开的内容」而不是并列
                     .padding(start = 22.dp, top = 2.dp)
             ) {
-                RenderInlineFlow(content, inheritedText, onImageClick, onLinkClick)
+                RenderInlineFlow(content, detailsText, onImageClick, onLinkClick)
             }
         }
     }
@@ -1363,7 +1337,7 @@ private fun HtmlTableNode(
     val hState = rememberScrollState()
     val screenWidth = LocalConfiguration.current.screenWidthDp.dp
 
-    Column(modifier = Modifier.fillMaxWidth().htmlBoxModel(table.style, node.cssDeclarations, nativeHtmlNodeModifier(node))) {
+    Column(modifier = Modifier.htmlBoxModel(table.style, node.cssDeclarations, nativeHtmlNodeModifier(node)).fillMaxWidth()) {
         captions.forEach { caption ->
             RenderHtmlNode(caption, node.style.mergeText(inheritedText), onImageClick, onLinkClick)
         }
@@ -1422,4 +1396,3 @@ private fun HtmlTableNode(
         }
     }
 }
-

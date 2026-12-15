@@ -11,12 +11,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.layout.layout
 import kotlin.math.roundToInt
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.runtime.remember
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -26,6 +33,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.rememberAsyncImagePainter
+import coil.request.ImageRequest
 
 internal fun CssStyle.mergeText(parent: CssStyle): CssStyle = CssStyle(
     color = color ?: parent.color,
@@ -104,7 +113,10 @@ internal fun CssStyle.mergeWith(override: CssStyle): CssStyle = CssStyle(
     borderSpacing = override.borderSpacing ?: borderSpacing,
     listStyleType = override.listStyleType ?: listStyleType,
     transition = override.transition ?: transition,
-    outline = override.outline ?: outline
+    outline = override.outline ?: outline,
+    backgroundImage = override.backgroundImage ?: backgroundImage,
+    backgroundImageSize = override.backgroundImageSize ?: backgroundImageSize,
+    maxWidthPercent = override.maxWidthPercent ?: maxWidthPercent
 )
 
 internal fun CssStyle.toComposeTextStyle(fallback: TextStyle = TextStyle.Default): TextStyle {
@@ -151,19 +163,19 @@ internal fun Modifier.htmlBoxModel(style: CssStyle, declarations: Map<String, St
 
     var modifier = this
     val widthPercent = style.widthPercent
-    if (style.width == null && widthPercent != null && widthPercent.isFinite()) {
+    val maxWidthPercent = style.maxWidthPercent?.takeIf { it.isFinite() }
+    if ((style.width == null && widthPercent != null && widthPercent.isFinite()) || maxWidthPercent != null) {
         modifier = modifier.layout { measurable, constraints ->
-            val fraction = widthPercent.coerceAtLeast(0f)
-            val width = if (constraints.hasBoundedWidth) {
+            val adjusted = if (constraints.hasBoundedWidth) {
                 val cssMin = (style.minWidth ?: 0.dp).coerceAtLeast(0.dp).roundToPx().coerceAtMost(constraints.maxWidth)
-                val cssMax = style.maxWidth?.takeIf { it < Dp.Infinity }?.coerceAtLeast(0.dp)?.roundToPx()
-                    ?.coerceIn(cssMin, constraints.maxWidth) ?: constraints.maxWidth
-                (constraints.maxWidth.toDouble() * fraction).coerceIn(cssMin.toDouble(), cssMax.toDouble()).roundToInt()
-            } else null
-            val adjusted = if (width != null) constraints.copy(
-                minWidth = width.coerceAtLeast(constraints.minWidth),
-                maxWidth = width.coerceAtLeast(constraints.minWidth)
-            ) else constraints
+                val absMax = style.maxWidth?.takeIf { it < Dp.Infinity }?.roundToPx() ?: constraints.maxWidth
+                val pctMax = maxWidthPercent?.let { (constraints.maxWidth * it).roundToInt() } ?: constraints.maxWidth
+                val cssMax = minOf(absMax, pctMax, constraints.maxWidth).coerceAtLeast(cssMin)
+                val width = widthPercent?.takeIf { style.width == null && it.isFinite() }
+                    ?.let { (constraints.maxWidth * it).roundToInt().coerceIn(cssMin, cssMax) }
+                val max = (width ?: cssMax).coerceAtLeast(constraints.minWidth)
+                constraints.copy(minWidth = width?.coerceAtLeast(constraints.minWidth) ?: constraints.minWidth, maxWidth = max)
+            } else constraints
             val placeable = measurable.measure(adjusted)
             layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
         }
@@ -202,6 +214,7 @@ internal fun Modifier.htmlBoxModel(style: CssStyle, declarations: Map<String, St
     style.backgroundGradient?.takeIf { it.size >= 2 }?.let { colors ->
         modifier = modifier.background(androidx.compose.ui.graphics.Brush.linearGradient(colors))
     }
+    style.backgroundImage?.let { modifier = modifier.htmlBackgroundImage(it, style.backgroundImageSize) }
 
     val borderColor = style.color ?: Color(0xFFE0E0E0)
     val topBorder = parseHtmlBorder(style.borderTop ?: style.border, borderColor)
@@ -246,6 +259,35 @@ internal fun Modifier.htmlBoxModel(style: CssStyle, declarations: Map<String, St
         start = paddingStart + leftBorder.width,
         end = paddingEnd + rightBorder.width
     )
+}
+
+private fun Modifier.htmlBackgroundImage(src: String, sizeMode: String?): Modifier = composed {
+    val context = LocalContext.current
+    val base = LocalHtmlMediaBaseUrl.current
+    val url = remember(src, base) { resolveHtmlHttpUrl(src, base) } ?: return@composed Modifier
+    val request = remember(context, url) {
+        val factory = context.applicationContext as? HtmlImageRequestFactory
+        factory?.createHtmlImageRequest(context, url) ?: ImageRequest.Builder(context).data(url).build()
+    }
+    val painter = rememberAsyncImagePainter(request)
+    drawWithContent {
+        val intrinsic = painter.intrinsicSize
+        if (intrinsic.isSpecified && intrinsic.width.isFinite() && intrinsic.height.isFinite() &&
+            intrinsic.width > 0f && intrinsic.height > 0f && size.width > 0f && size.height > 0f
+        ) {
+            val scale = when (sizeMode) {
+                "cover" -> ContentScale.Crop
+                "contain" -> ContentScale.Fit
+                else -> ContentScale.None
+            }.computeScaleFactor(intrinsic, size)
+            val drawn = androidx.compose.ui.geometry.Size(intrinsic.width * scale.scaleX, intrinsic.height * scale.scaleY)
+            clipRect {
+                // The supported single-layer background uses CSS's default top-left position.
+                with(painter) { draw(drawn) }
+            }
+        }
+        drawContent()
+    }
 }
 
 /**

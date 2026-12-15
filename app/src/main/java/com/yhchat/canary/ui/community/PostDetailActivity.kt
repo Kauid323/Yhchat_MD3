@@ -110,6 +110,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -216,15 +217,12 @@ class PostDetailActivity : BaseActivity() {
         // 首先尝试处理深度链接
         var postId = intent.getIntExtra("post_id", 0)
         var postTitle = intent.getStringExtra("post_title") ?: "文章详情"
-        var token = intent.getStringExtra("token") ?: ""
-        
         // 处理深度链接
         if (postId == 0 && intent.data != null) {
             val deepLinkPostId = UnifiedLinkHandler.extractPostIdFromLink(intent.data.toString())
             if (deepLinkPostId != null) {
                 postId = deepLinkPostId
                 postTitle = "文章详情"
-                // 可能需要从其他地方获取token，这里先留空
             }
         }
         
@@ -2285,8 +2283,8 @@ fun PostDetailScreen(
     var topMenuExpanded by remember { mutableStateOf(false) }
     
     // Token状态
-    var currentToken by remember { mutableStateOf("") }
-    var isTokenLoaded by remember { mutableStateOf(false) }
+    var currentToken by remember(postId) { mutableStateOf("") }
+    var retryCount by remember(postId) { mutableIntStateOf(0) }
     var reportTarget by remember { mutableStateOf<CommunityReportTarget?>(null) }
     var pendingDeleteComment by remember { mutableStateOf<CommunityComment?>(null) }
     
@@ -2338,17 +2336,17 @@ fun PostDetailScreen(
     }
 
     // 加载数据
-    LaunchedEffect(postId) {
+    LaunchedEffect(postId, retryCount) {
         if (postId > 0) {
-            viewModel.loadPostDetailWithToken(postId)
-            // 获取token
-            currentToken = viewModel.getTokenAsync()
-            isTokenLoaded = true
+            currentToken = viewModel.loadPostDetailWithToken(postId)
         }
     }
     
-    LaunchedEffect(postDetailState.error) {
-        postDetailState.error?.let {
+    val actionError = postDetailState.error.takeIf { postDetailState.post != null }
+    LaunchedEffect(actionError) {
+        // 已有正文时，刷新/操作失败只提示，不让提示卡挤动正文；初次加载失败则保留在页面。
+        if (actionError != null) {
+            Toast.makeText(context, actionError, Toast.LENGTH_SHORT).show()
             viewModel.clearError()
         }
     }
@@ -2425,7 +2423,7 @@ fun PostDetailScreen(
                         val intent = Intent(context, BoardDetailActivity::class.java).apply {
                             putExtra("board_id", board.id)
                             putExtra("board_name", board.name)
-                            putExtra("token", if (isTokenLoaded) currentToken else "")
+                            putExtra("token", currentToken)
                         }
                         context.startActivity(intent)
                     }
@@ -2462,7 +2460,7 @@ fun PostDetailScreen(
                                 postDetailState.post?.let { post ->
                                     val intent = Intent(context, CreatePostActivity::class.java).apply {
                                         putExtra("post_id", post.id)
-                                        putExtra("token", if (isTokenLoaded) currentToken else "")
+                                        putExtra("token", currentToken)
                                         putExtra("original_title", post.title)
                                         putExtra("original_content", post.content)
                                         putExtra("content_type", post.contentType)
@@ -2639,33 +2637,28 @@ fun PostDetailScreen(
                 )
         ) {
             
-            // 错误提示
-            postDetailState.error?.let { error ->
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    shape = RoundedCornerShape(24.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer
-                    )
-                ) {
-                    Text(
-                        text = error,
-                        modifier = Modifier.padding(16.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onErrorContainer
-                    )
-                }
-            }
-            
-            // 加载状态
-            if (postDetailState.isLoading && postDetailState.post == null) {
+            if (postDetailState.post == null) {
+                val error = if (postId <= 0) "无效的文章 ID" else postDetailState.error
                 Box(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize()
+                        .padding(top = statusBarTop + DetailBarRowHeight)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 24.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator()
+                    if (error == null) {
+                        CircularProgressIndicator()
+                    } else {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(error, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (postId > 0) {
+                                Button(onClick = { retryCount++ }) { Text("重试") }
+                            }
+                        }
+                    }
                 }
             } else {
                 postDetailState.post?.let { post ->
@@ -2676,7 +2669,7 @@ fun PostDetailScreen(
                                 PostContentCard(
                                     post = post,
                                     board = postDetailState.board,
-                                    token = if (isTokenLoaded) currentToken else "",
+                                    token = currentToken,
                                     onLikeClick = {
                                         viewModel.likePostWithToken(postId)
                                     },
@@ -3198,7 +3191,7 @@ fun PostDetailScreen(
                         TextButton(
                             onClick = {
                                 showDeleteDialog = false
-                                viewModel.deletePost(if (isTokenLoaded) currentToken else "", postId) {
+                                viewModel.deletePost(currentToken, postId) {
                                     // 删除成功，关闭页面
                                     (context as? android.app.Activity)?.finish()
                                 }

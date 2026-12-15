@@ -16,6 +16,7 @@ import com.yhchat.canary.data.repository.UserRepository
 import com.yhchat.canary.proto.user.address_book_list
 import com.yhchat.canary.utils.ImageUploadUtil
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -99,30 +100,28 @@ class PostDetailViewModel @Inject constructor(
         }
     }
 
-    /**
-     * 使用TokenRepository获取token并加载文章详情
-     */
-    fun loadPostDetailWithToken(postId: Int, isRefresh: Boolean = false) {
-        viewModelScope.launch {
-            try {
-                val token = tokenRepository.getTokenSync()
-                if (token != null && postId > 0) {
-                    loadPostDetail(token, postId, isRefresh)
-                } else {
-                    _postDetailState.value = _postDetailState.value.copy(
-                        isLoading = false,
-                        isRefreshing = false,
-                        error = if (token == null) "未登录" else "无效的文章ID"
-                    )
-                }
-            } catch (e: Exception) {
-                _postDetailState.value = _postDetailState.value.copy(
-                    isLoading = false,
-                    isRefreshing = false,
-                    error = "获取登录信息失败: ${e.message}"
-                )
-            }
+    /** 详情和后续编辑等操作共用这次读取的凭据。 */
+    suspend fun loadPostDetailWithToken(postId: Int, isRefresh: Boolean = false): String {
+        if (_postDetailState.value.post == null) {
+            _postDetailState.update { it.copy(isLoading = true, error = null) }
         }
+        val token = try {
+            tokenRepository.getTokenSync()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            _postDetailState.update {
+                it.copy(isLoading = false, isRefreshing = false, error = "获取登录信息失败，请重试")
+            }
+            return ""
+        }
+        if (token.isNullOrBlank() || postId <= 0) {
+            val error = if (postId <= 0) "无效的文章 ID" else "请先登录后再查看文章"
+            _postDetailState.update { it.copy(isLoading = false, isRefreshing = false, error = error) }
+            return ""
+        }
+        loadPostDetail(token, postId, isRefresh)
+        return token
     }
 
     /**
@@ -140,46 +139,29 @@ class PostDetailViewModel @Inject constructor(
             communityRepository.getPostDetail(token, postId)
                 .onSuccess { response ->
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                    // 获取用户信息以确认当前用户ID
-                    userRepository.getUserProfile().fold(
-                        onSuccess = { userProfile ->
-                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                            _postDetailState.value = PostDetailState(
-                                post = response.data.post,
-                                board = response.data.board,
-                                isAdmin = response.data.isAdmin,
-                                currentUserId = userProfile.userId,
-                                isLoading = false,
-                                isRefreshing = false,
-                                error = null
-                            )
-                        },
-                        onFailure = {
-                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                            // 如果获取用户信息失败，回退到本地存储的ID
-                            _postDetailState.value = PostDetailState(
-                                post = response.data.post,
-                                board = response.data.board,
-                                isAdmin = response.data.isAdmin,
-                                currentUserId = tokenRepository.getUserIdSync(),
-                                isLoading = false,
-                                isRefreshing = false,
-                                error = null
-                            )
-                        }
+                    // 编辑权限所需的个人资料不阻塞正文显示。
+                    _postDetailState.value = PostDetailState(
+                        post = response.data.post,
+                        board = response.data.board,
+                        isAdmin = response.data.isAdmin,
+                        currentUserId = _postDetailState.value.currentUserId
                     )
                     
                     // 同时加载评论列表(仅在初次加载或非刷新时)
                     if (!isRefresh || _commentListState.value.comments.isEmpty()) {
                         loadCommentListWithToken(postId)
                     }
+                    val profile = userRepository.getUserProfile().getOrNull()
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    val userId = profile?.userId ?: runCatching { tokenRepository.getUserIdSync() }.getOrNull()
+                    _postDetailState.update { it.copy(currentUserId = userId) }
                 }
                 .onFailure { error ->
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     _postDetailState.value = _postDetailState.value.copy(
                         isLoading = false,
                         isRefreshing = false,
-                        error = error.message
+                        error = error.message?.takeIf { it.isNotBlank() } ?: "无法加载文章，请重试"
                     )
                 }
         }
@@ -719,7 +701,7 @@ class PostDetailViewModel @Inject constructor(
      * 使用TokenRepository刷新文章详情
      */
     fun refreshPostDetailWithToken(postId: Int) {
-        loadPostDetailWithToken(postId, isRefresh = true)
+        viewModelScope.launch { loadPostDetailWithToken(postId, isRefresh = true) }
     }
 
     /**
@@ -751,9 +733,7 @@ class PostDetailViewModel @Inject constructor(
      * 清除错误信息
      */
     fun clearError() {
-        _postDetailState.value = _postDetailState.value.copy(error = null)
-        _commentListState.value = _commentListState.value.copy(error = null)
-        _followingBoardListState.value = _followingBoardListState.value.copy(error = null)
+        _postDetailState.update { it.copy(error = null) }
     }
 
     fun loadFollowingBoardsWithToken() {
@@ -920,13 +900,6 @@ class PostDetailViewModel @Inject constructor(
                 )
             }
         }
-    }
-    
-    /**
-     * 异步获取当前token
-     */
-    suspend fun getTokenAsync(): String {
-        return tokenRepository.getTokenSync() ?: ""
     }
     
     /**

@@ -90,7 +90,10 @@ data class CssStyle(
      * 而 `color:inherit;text-decoration:none` 是作者明确要求"看起来像普通文字"。
      * 两者都解析成 `color == null` 的话，这个意图就丢了。
      */
-    val colorInherit: Boolean = false
+    val colorInherit: Boolean = false,
+    val backgroundImage: String? = null,
+    val backgroundImageSize: String? = null,
+    val maxWidthPercent: Float? = null
 )
 
 /**
@@ -132,6 +135,7 @@ object CssParser {
         val listStyleType = properties["list-style-type"]
             ?: properties["list-style"]?.let { parseListStyleType(it) }
         val backgroundShorthand = properties["background"]
+        val imageValue = properties["background-image"] ?: backgroundShorthand
         val resolvedBackgroundColor = properties["background-color"]?.let { parseColor(it, darkTheme) }
             ?: backgroundShorthand?.let { parseBackgroundColor(it, darkTheme) }
         val radiusRaw = properties["border-radius"]
@@ -203,8 +207,29 @@ object CssParser {
             borderSpacing = properties["border-spacing"]?.let { parseSingleDimension(it, lengths) },
             listStyleType = listStyleType,
             transition = properties["transition"],
-            outline = properties["outline"]
+            outline = properties["outline"],
+            backgroundImage = imageValue?.let(::parseBackgroundImage),
+            backgroundImageSize = properties["background-size"]?.lowercase()
+                ?: backgroundShorthand?.let { splitCssTopLevel(it, '/').getOrNull(1) }
+                    ?.let(::splitCssLengthTokens)?.firstOrNull()?.lowercase(),
+            maxWidthPercent = properties["max-width"]?.let(::parsePercent)
         )
+    }
+
+    private fun parseBackgroundImage(value: String): String? {
+        // Only a single URL layer. Quoted URLs may contain whitespace, parentheses and commas.
+        val layer = splitCssTopLevel(value, ',').singleOrNull() ?: return null
+        val token = splitCssLengthTokens(splitCssTopLevel(layer, '/').first()).firstOrNull {
+            it.startsWith("url(", ignoreCase = true) && it.endsWith(')')
+        } ?: return null
+        val argument = token.substring(4, token.lastIndex).trim()
+        val unquoted = when {
+            argument.length >= 2 && argument.first() in "\"'" && argument.last() == argument.first() ->
+                argument.substring(1, argument.lastIndex)
+            argument.none { it.isWhitespace() || it in "()\"'" } -> argument
+            else -> return null
+        }
+        return decodeCssUrlEscapes(unquoted).takeIf { it.isNotBlank() && it.length <= 8192 }
     }
 
     /** Horizontal writing mode, LTR. Expand before priority resolution so aliases share a cascade. */
@@ -252,22 +277,10 @@ object CssParser {
 
     private fun parseBackgroundColor(value: String, darkTheme: Boolean): Color? {
         parseColor(value, darkTheme)?.let { return it }
-        val normalized = value.trim().lowercase()
-        if (normalized.isEmpty()) return null
-        if (normalized.contains("gradient(")) return null
-        if (normalized.contains("url(")) return null
-
-        val token = normalized
-            .split(Regex("\\s+"))
-            .firstOrNull { part ->
-                part.startsWith("#") ||
-                    part.startsWith("rgb(") ||
-                    part.startsWith("rgba(") ||
-                    part.matches(Regex("^[a-z]+$"))
-            }
-            ?: return null
-
-        return parseColor(token, darkTheme)
+        val lastLayer = splitCssTopLevel(value, ',').last()
+        return splitCssTopLevel(lastLayer, '/').asReversed().firstNotNullOfOrNull { part ->
+            splitCssLengthTokens(part).asReversed().firstNotNullOfOrNull { parseColor(it, darkTheme) }
+        }
     }
 
     private fun parseBoxValues(value: String?, lengths: CssLengthContext): BoxValues {

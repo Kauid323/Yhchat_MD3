@@ -106,6 +106,9 @@ jobs:
           COMMIT_HASH=$(git rev-parse --short HEAD)
           echo "hash=$COMMIT_HASH" >> $GITHUB_OUTPUT
 
+      - name: Check Markdown and HTML rendering
+        run: ./gradlew :markdown:testDebugUnitTest :htmltext:testDebugUnitTest
+
       - name: Build ${{ matrix.flavor }} debug APK
         run: ./gradlew ${{ matrix.gradle_task }} -PciVersionNameSuffix=${{ steps.commit.outputs.hash }}
 
