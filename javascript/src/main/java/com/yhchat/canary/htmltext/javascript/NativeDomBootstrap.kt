@@ -289,7 +289,13 @@ internal val NATIVE_DOM_BOOTSTRAP = """
     if (id === null || id === undefined) return null;
     id = String(id);
     if (cache[id]) return cache[id];
-    var node = Object.create(nodePrototype);
+    // Select by native node identity, not mutable JS properties or the query/create path.
+    // In particular Next.js checks currentScript instanceof HTMLScriptElement.
+    var prototype=nodePrototype;
+    if (rawCall('get',[id,'nodeType']) === 1) {
+      prototype=rawCall('get',[id,'tagName']) === 'SCRIPT' ? HTMLScriptElement.prototype : HTMLElement.prototype;
+    }
+    var node = Object.create(prototype);
     Object.defineProperty(node, '__nodeId', {value:id});
     cache[id] = node;
     ['nodeType','nodeName','tagName','outerHTML','readyState','URL','baseURI','isConnected'].forEach(function(name) {
@@ -315,7 +321,34 @@ internal val NATIVE_DOM_BOOTSTRAP = """
     eventMethods(node, id);
     return node;
   }
-  var nodePrototype = Object.create(null);
+  // Blink's html_script_element.idl inherits HTMLElement; its constructor is illegal.
+  // Keep real prototype inheritance so ordinary elements, documents and text nodes do
+  // not pass a script-element check. DOM creation remains through document methods.
+  function Node() { throw new TypeError('Illegal constructor'); }
+  function Element() { throw new TypeError('Illegal constructor'); }
+  function HTMLElement() { throw new TypeError('Illegal constructor'); }
+  function HTMLScriptElement() { throw new TypeError('Illegal constructor'); }
+  function interfacePrototype(constructor, parent, name) {
+    var prototype=Object.create(parent);
+    Object.defineProperty(prototype,'constructor',{value:constructor,writable:true,configurable:true});
+    Object.defineProperty(prototype,Symbol.toStringTag,{value:name,configurable:true});
+    constructor.prototype=prototype;
+    return prototype;
+  }
+  var nodePrototype = interfacePrototype(Node,Object.prototype,'Node');
+  interfacePrototype(Element,nodePrototype,'Element');
+  interfacePrototype(HTMLElement,Element.prototype,'HTMLElement');
+  interfacePrototype(HTMLScriptElement,HTMLElement.prototype,'HTMLScriptElement');
+  Object.setPrototypeOf(Element,Node);
+  Object.setPrototypeOf(HTMLElement,Element);
+  Object.setPrototypeOf(HTMLScriptElement,HTMLElement);
+  // supports() is a capability query. Unlike Chromium, this runtime only executes
+  // classic scripts: module/importmap/speculationrules must not be advertised.
+  Object.defineProperty(HTMLScriptElement,'supports',{value:function supports(type) {
+    if (!arguments.length) throw new TypeError('HTMLScriptElement.supports requires a type');
+    if (typeof type === 'symbol') throw new TypeError('Cannot convert a Symbol to a string');
+    return String(type) === 'classic';
+  },writable:true,configurable:true});
   nodePrototype.getAttribute = function(name) { return call('attribute', [keyOf(this),String(name),'get']); };
   nodePrototype.setAttribute = function(name,value) { call('attribute', [keyOf(this),String(name),'set',String(value)]); };
   nodePrototype.removeAttribute = function(name) { call('attribute', [keyOf(this),String(name),'remove']); };
@@ -452,6 +485,9 @@ internal val NATIVE_DOM_BOOTSTRAP = """
   if (typeof globalThis === 'undefined') Object.defineProperty(window,'globalThis',{value:window});
   if (typeof window.queueMicrotask !== 'function') Object.defineProperty(window,'queueMicrotask',{value:enqueueMicrotask});
   Object.defineProperty(window,'MutationObserver',{value:MutationObserver});
+  [Node,Element,HTMLElement,HTMLScriptElement].forEach(function(constructor) {
+    Object.defineProperty(window,constructor.name,{value:constructor,writable:true,configurable:true});
+  });
   Object.defineProperty(window,'document',{value:document});
   define(window,'innerWidth',function() { return viewportWidth; });
   define(window,'innerHeight',function() { return viewportHeight; });
