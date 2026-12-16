@@ -60,7 +60,9 @@ public class ClassNode extends AstNode {
     // private List<ClassField> instanceMethods;
     // private List<ClassField> privateInstanceFields;
     // private List<ClassField> privateInstanceMethods;
-    // private List<ClassField> staticFields;
+    // Keep source order across named, computed and private fields and static blocks.
+    // A block has neither a name nor a computed key.
+    private final List<ClassField> staticElements = new ArrayList<>();
     // private List<ClassField> staticMethods;
     // private List<ClassField> privateStaticFields;
     // private List<ClassField> privateStaticMethods;
@@ -309,7 +311,17 @@ public class ClassNode extends AstNode {
                 : computedFieldInitializers;
     }
 
+    public List<ClassField> getStaticElements() {
+        return Collections.unmodifiableList(staticElements);
+    }
+
+    public void addStaticBlock(FunctionNode block) {
+        block.setParent(this);
+        staticElements.add(new ClassField(null, null, block, null));
+    }
+
     public void addStaticField(String name, AstNode initializer) {
+        staticElements.add(new ClassField(name, null, initializer, null));
         if (staticFieldNames == null) {
             staticFieldNames = new ArrayList<>();
             staticFieldInitializers = new ArrayList<>();
@@ -334,6 +346,7 @@ public class ClassNode extends AstNode {
     }
 
     public void addStaticComputedField(AstNode keyExpr, AstNode initializer) {
+        staticElements.add(new ClassField(null, keyExpr, initializer, null));
         if (staticComputedFieldKeys == null) {
             staticComputedFieldKeys = new ArrayList<>();
             staticComputedFieldInitializers = new ArrayList<>();
@@ -398,10 +411,16 @@ public class ClassNode extends AstNode {
     }
 
     public void addStaticPrivateField(String name, AstNode initializer) {
-        addStaticPrivateMember(name, initializer, ElementKind.METHOD);
+        staticElements.add(new ClassField(name, null, initializer, null));
+        registerStaticPrivateMember(name, initializer, ElementKind.METHOD);
     }
 
     public void addStaticPrivateMember(String name, AstNode initializer, ElementKind kind) {
+        staticElements.add(new ClassField(name, null, initializer, kind));
+        registerStaticPrivateMember(name, initializer, kind);
+    }
+
+    private void registerStaticPrivateMember(String name, AstNode initializer, ElementKind kind) {
         if (staticPrivateFieldNames == null) {
             staticPrivateFieldNames = new ArrayList<>();
             staticPrivateFieldInitializers = new ArrayList<>();
@@ -552,6 +571,25 @@ public class ClassNode extends AstNode {
                 sb.append(";\n");
             }
         }
+        for (var e : staticElements) {
+            sb.append(makeIndent(depth + 1)).append("static ");
+            if (e.kind != null) {
+                String source = e.initializer.toSource(0);
+                sb.append(e.name).append(source.substring(source.indexOf('('))).append('\n');
+                continue;
+            }
+            AstNode body = ((FunctionNode) e.initializer).getBody();
+            if (e.name == null && e.computedName == null) {
+                sb.append(body.toSource(depth + 1).trim()).append('\n');
+                continue;
+            }
+            if (e.name != null) sb.append(e.name);
+            else sb.append('[').append(e.computedName.toSource(0)).append(']');
+            if (body.getFirstChild() instanceof ReturnStatement result) {
+                sb.append(" = ").append(result.getReturnValue().toSource(0));
+            }
+            sb.append(";\n");
+        }
         if (constructor != null) {
             sb.append(makeIndent(depth + 1));
             sb.append("constructor");
@@ -640,6 +678,10 @@ public class ClassNode extends AstNode {
             }
             if (constructor != null) {
                 constructor.visit(v);
+            }
+            for (var e : staticElements) {
+                if (e.computedName != null) e.computedName.visit(v);
+                e.initializer.visit(v);
             }
             if (methods != null) {
                 for (int i = 0; i < methods.size(); i++) {

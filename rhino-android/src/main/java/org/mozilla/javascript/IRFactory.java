@@ -700,9 +700,7 @@ public final class IRFactory {
         boolean hasSuperClass = classNode.getSuperClass() != null;
         boolean hasMethods = classNode.getMethodCount() > 0;
         boolean hasStaticMethods = classNode.getStaticMethodCount() > 0;
-        boolean hasStaticFields = classNode.getStaticFieldCount() > 0;
-        boolean hasStaticComputedFields = classNode.getStaticComputedFieldCount() > 0;
-        boolean hasStaticPrivateFields = classNode.getStaticPrivateFieldCount() > 0;
+        var staticElements = classNode.getStaticElements();
         boolean hasPrivateFields = classNode.getPrivateFieldCount() > 0;
         boolean hasComputedFields = classNode.getComputedFieldCount() > 0;
         Name className = classNode.getClassName();
@@ -780,9 +778,7 @@ public final class IRFactory {
         if (hasSuperClass
                 || hasMethods
                 || hasStaticMethods
-                || hasStaticFields
-                || hasStaticComputedFields
-                || hasStaticPrivateFields
+                || !staticElements.isEmpty()
                 || hasComputedFields) {
             // Use Token.CLASS node for classes with extends, methods, or static fields.
             // For base classes without superclass, use Token.NULL as sentinel.
@@ -827,91 +823,48 @@ public final class IRFactory {
                         toKindInts(classNode.getStaticMethodKinds()));
             }
 
-            // Add static named field value expressions as children
-            if (hasStaticFields) {
-                java.util.List<AstNode> sfInits = classNode.getStaticFieldInitializers();
-                for (AstNode init : sfInits) {
-                    if (init != null) {
-                        classSetup.addChildToBack(transform(init));
-                    } else {
-                        classSetup.addChildToBack(new Node(Token.VOID, Node.newNumber(0)));
-                    }
-                }
-                classSetup.putProp(
-                        Node.CLASS_STATIC_FIELDS_PROP,
-                        classNode.getStaticFieldNames().toArray(new String[0]));
-            }
-
-            // Add static computed field key+value expressions as children (alternating).
-            // Static private fields are emitted here too, with a LOAD_LITERAL pushing the
-            // shared SymbolKey as the key. The runtime detects the private-name SymbolKey
-            // and sets the PRIVATE attribute on the slot it creates.
-            int computedFieldPairs = 0;
-            if (hasStaticComputedFields) {
-                java.util.List<AstNode> scKeys = classNode.getStaticComputedFieldKeys();
-                java.util.List<AstNode> scInits = classNode.getStaticComputedFieldInitializers();
-                for (int i = 0; i < scKeys.size(); i++) {
-                    classSetup.addChildToBack(transform(scKeys.get(i)));
-                    AstNode init = scInits.get(i);
-                    if (init != null) {
-                        classSetup.addChildToBack(transform(init));
-                    } else {
-                        classSetup.addChildToBack(new Node(Token.VOID, Node.newNumber(0)));
-                    }
-                }
-                computedFieldPairs += classNode.getStaticComputedFieldCount();
-            }
-            if (hasStaticPrivateFields) {
-                java.util.List<String> spNames = classNode.getStaticPrivateFieldNames();
-                java.util.List<AstNode> spInits = classNode.getStaticPrivateFieldInitializers();
-                // Make private names visible while transforming initializers, since
-                // an initializer may read from other private names declared on the class.
-                if (pushedPrivateScope) {
-                    privateSymbolScopes.push(privateSymbols);
-                }
+            // Resolve keys before running any initializer. Instance keys keep their original
+            // indices so a static block can immediately construct instances of its own class.
+            if (hasComputedFields || !staticElements.isEmpty()) {
+                if (pushedPrivateScope) privateSymbolScopes.push(privateSymbols);
                 try {
-                    for (int i = 0; i < spNames.size(); i++) {
-                        SymbolKey key = classNode.getOrCreatePrivateSymbol(spNames.get(i));
-                        Node keyLoad = new Node(Token.LOAD_LITERAL);
-                        keyLoad.putIntProp(
-                                Node.LITERAL_INDEX_PROP, parser.currentScriptOrFn.addLiteral(key));
-                        classSetup.addChildToBack(keyLoad);
-                        AstNode init = spInits.get(i);
-                        if (init != null) {
-                            classSetup.addChildToBack(transform(init));
-                        } else {
-                            classSetup.addChildToBack(new Node(Token.VOID, Node.newNumber(0)));
-                        }
-                    }
-                } finally {
-                    if (pushedPrivateScope) {
-                        privateSymbolScopes.pop();
-                    }
-                }
-                computedFieldPairs += classNode.getStaticPrivateFieldCount();
-            }
-            if (computedFieldPairs > 0) {
-                classSetup.putIntProp(Node.CLASS_STATIC_COMPUTED_FIELDS_COUNT, computedFieldPairs);
-            }
-
-            // Instance computed field keys must be evaluated at class declaration time and then
-            // stored on the constructor so each instance can look them up by index when the
-            // injected field initializers run.
-            if (hasComputedFields) {
-                java.util.List<AstNode> cKeys = classNode.getComputedFieldKeys();
-                if (pushedPrivateScope) {
-                    privateSymbolScopes.push(privateSymbols);
-                }
-                try {
-                    for (AstNode keyExpr : cKeys) {
+                    int keyCount = 0;
+                    for (AstNode keyExpr : classNode.getComputedFieldKeys()) {
                         classSetup.addChildToBack(transform(keyExpr));
+                        keyCount++;
+                    }
+                    // Install private methods before running any static block or field.
+                    var ordered = new java.util.ArrayList<ClassNode.ClassField>();
+                    for (var e : staticElements) if (e.kind != null) ordered.add(e);
+                    int methodCount = ordered.size();
+                    for (var e : staticElements) if (e.kind == null) ordered.add(e);
+                    int[] keys = new int[ordered.size()];
+                    for (int i = 0; i < ordered.size(); i++) {
+                        var e = ordered.get(i);
+                        if (e.computedName != null) {
+                            classSetup.addChildToBack(transform(e.computedName));
+                        } else if (e.name == null) {
+                            keys[i] = Node.STATIC_BLOCK;
+                            continue;
+                        } else if (e.name.startsWith("#")) {
+                            Node key = new Node(Token.LOAD_LITERAL);
+                            key.putIntProp(Node.LITERAL_INDEX_PROP,
+                                    parser.currentScriptOrFn.addLiteral(privateSymbols.get(e.name)));
+                            classSetup.addChildToBack(key);
+                        } else {
+                            classSetup.addChildToBack(Node.newString(e.name));
+                        }
+                        keys[i] = keyCount++;
+                    }
+                    classSetup.putIntProp(Node.CLASS_COMPUTED_FIELD_KEYS_COUNT, keyCount);
+                    classSetup.putProp(Node.CLASS_STATIC_ELEMENTS_PROP, keys);
+                    classSetup.putIntProp(Node.CLASS_STATIC_PRIVATE_METHOD_COUNT, methodCount);
+                    for (var e : ordered) {
+                        classSetup.addChildToBack(transformFunction((FunctionNode) e.initializer));
                     }
                 } finally {
-                    if (pushedPrivateScope) {
-                        privateSymbolScopes.pop();
-                    }
+                    if (pushedPrivateScope) privateSymbolScopes.pop();
                 }
-                classSetup.putIntProp(Node.CLASS_COMPUTED_FIELD_KEYS_COUNT, cKeys.size());
             }
 
             if (isStatement && className != null) {

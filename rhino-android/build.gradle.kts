@@ -5,6 +5,18 @@ plugins {
     id("dev.krustythecompiler") version "2.4.21-build.2589"
 }
 
+dependencies {
+    testImplementation(libs.junit)
+}
+
+tasks.test {
+    useJUnit()
+    testLogging {
+        events("passed", "failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
+}
+
 // Match upstream's Java 17 bytecode; CI runs JDK 21. Android performs D8/core-library desugaring.
 java {
     sourceCompatibility = JavaVersion.VERSION_17

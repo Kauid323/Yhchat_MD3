@@ -5781,9 +5781,30 @@ public class ScriptRuntime {
         defineComputedAccessorOn(constructor, key, methodFn, true);
     }
 
-    public static void defineStaticClassField(BaseFunction constructor, String name, Object value) {
-        constructor.defineOwnProperty(
-                Context.getCurrentContext(), name, new DescriptorInfo(value, 0, true));
+    /** Called by both backends after methods have been installed and keys evaluated. */
+    public static void initStaticElement(
+            BaseFunction constructor, JSFunction initializer, int keyIndex, boolean privateMethod) {
+        Context cx = Context.getCurrentContext();
+        VarScope scope = initializer.getParentScope();
+        // The outer binding is not assigned until class evaluation completes. A named class
+        // expression also needs its own binding, visible to closures created by the block.
+        String name = constructor.getFunctionName();
+        if (name != null && !name.isEmpty()) {
+            DeclarationScope classScope = new DeclarationScope(scope);
+            classScope.putConst(name, classScope, constructor);
+            initializer.setParentScope(classScope);
+            scope = classScope;
+        }
+        Object value = privateMethod ? initializer : initializer.call(cx, scope, constructor, emptyArgs);
+        if (keyIndex == Node.STATIC_BLOCK) return;
+        Object[] keys = (Object[]) constructor.getAssociatedValue(CLASS_COMPUTED_KEYS_ASSOC);
+        Object key = keys[keyIndex];
+        if (key instanceof SymbolKey symbol && symbol.getName() != null
+                && symbol.getName().startsWith("#")) {
+            defineStaticClassComputedField(constructor, key, value);
+        } else {
+            constructor.defineOwnProperty(cx, key, new DescriptorInfo(value, 0, true));
+        }
     }
 
     /** Associated-value key used to stash pre-evaluated instance computed field keys. */

@@ -1216,56 +1216,7 @@ class BodyCodegen {
                         releaseWordLocal(constructorLocal);
                     }
 
-                    // Define static named fields on the constructor
-                    String[] staticFieldNames =
-                            (String[]) node.getProp(Node.CLASS_STATIC_FIELDS_PROP);
-                    if (staticFieldNames != null && staticFieldNames.length > 0) {
-                        for (int i = 0; i < staticFieldNames.length; i++) {
-                            // Stack: constructor
-                            cfw.add(ByteCode.DUP);
-                            generateExpression(nextMethodNode, node);
-                            cfw.add(ByteCode.SWAP);
-                            cfw.add(ByteCode.CHECKCAST, "org/mozilla/javascript/BaseFunction");
-                            cfw.add(ByteCode.SWAP);
-                            cfw.addPush(staticFieldNames[i]);
-                            cfw.add(ByteCode.SWAP);
-                            cfw.addInvoke(
-                                    ByteCode.INVOKESTATIC,
-                                    "org/mozilla/javascript/ScriptRuntime",
-                                    "defineStaticClassField",
-                                    "(Lorg/mozilla/javascript/BaseFunction;"
-                                            + "Ljava/lang/String;"
-                                            + "Ljava/lang/Object;)V");
-                            nextMethodNode = nextMethodNode.getNext();
-                        }
-                    }
-
-                    // Define static computed fields on the constructor
-                    int staticComputedFieldCount =
-                            node.getIntProp(Node.CLASS_STATIC_COMPUTED_FIELDS_COUNT, 0);
-                    for (int i = 0; i < staticComputedFieldCount; i++) {
-                        // Stack: constructor
-                        cfw.add(ByteCode.DUP);
-                        generateExpression(nextMethodNode, node); // key
-                        nextMethodNode = nextMethodNode.getNext();
-                        cfw.add(ByteCode.SWAP);
-                        generateExpression(nextMethodNode, node); // value
-                        cfw.add(ByteCode.SWAP);
-                        cfw.add(ByteCode.CHECKCAST, "org/mozilla/javascript/BaseFunction");
-                        cfw.add(ByteCode.DUP_X2);
-                        cfw.add(ByteCode.POP);
-                        cfw.addInvoke(
-                                ByteCode.INVOKESTATIC,
-                                "org/mozilla/javascript/ScriptRuntime",
-                                "defineStaticClassComputedField",
-                                "(Lorg/mozilla/javascript/BaseFunction;"
-                                        + "Ljava/lang/Object;"
-                                        + "Ljava/lang/Object;)V");
-                        nextMethodNode = nextMethodNode.getNext();
-                    }
-
-                    // Evaluate instance computed field keys at class declaration time and
-                    // stash them on the constructor.
+                    // Evaluate keys before any initializer can observe the class.
                     int computedFieldKeysCount =
                             node.getIntProp(Node.CLASS_COMPUTED_FIELD_KEYS_COUNT, 0);
                     if (computedFieldKeysCount > 0) {
@@ -1302,10 +1253,30 @@ class BodyCodegen {
                         cfw.addInvoke(
                                 ByteCode.INVOKESTATIC,
                                 "org/mozilla/javascript/ScriptRuntime",
-                                "storeClassComputedFieldKeys",
-                                "(Lorg/mozilla/javascript/BaseFunction;" + "[Ljava/lang/Object;)V");
+                                    "storeClassComputedFieldKeys",
+                                    "(Lorg/mozilla/javascript/BaseFunction;" + "[Ljava/lang/Object;)V");
                     }
 
+                    int[] keys = (int[]) node.getProp(Node.CLASS_STATIC_ELEMENTS_PROP);
+                    if (keys != null && keys.length > 0) {
+                        int methods = node.getIntProp(Node.CLASS_STATIC_PRIVATE_METHOD_COUNT, 0);
+                        cfw.add(ByteCode.DUP);
+                        cfw.addAStore(savedHomeObjectLocal);
+                        for (int i = 0; i < keys.length; i++) {
+                            cfw.add(ByteCode.DUP);
+                            cfw.add(ByteCode.CHECKCAST, "org/mozilla/javascript/BaseFunction");
+                            int index = nextMethodNode.getExistingIntProp(Node.FUNCTION_PROP);
+                            visitFunction(OptFunctionNode.get(scriptOrFn, index),
+                                    FunctionNode.FUNCTION_EXPRESSION);
+                            cfw.add(ByteCode.CHECKCAST, "org/mozilla/javascript/JSFunction");
+                            cfw.addPush(keys[i]);
+                            cfw.addPush(i < methods ? 1 : 0);
+                            cfw.addInvoke(ByteCode.INVOKESTATIC, "org/mozilla/javascript/ScriptRuntime",
+                                    "initStaticElement", "(Lorg/mozilla/javascript/BaseFunction;"
+                                            + "Lorg/mozilla/javascript/JSFunction;IZ)V");
+                            nextMethodNode = nextMethodNode.getNext();
+                        }
+                    }
                     releaseWordLocal(savedHomeObjectLocal);
                     savedHomeObjectLocal = prevHomeLocal;
                 }

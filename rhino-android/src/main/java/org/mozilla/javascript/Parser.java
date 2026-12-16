@@ -140,6 +140,7 @@ public class Parser {
     protected int nestingOfFunctionParams;
     // Unlike the nesting count, this identifies whose parameter defaults are being parsed.
     private FunctionNode currentParameterFunction;
+    private FunctionNode staticInitializer;
     private LabeledStatement currentLabel;
     private boolean inDestructuringAssignment;
     protected boolean inUseStrictDirective;
@@ -1135,6 +1136,54 @@ public class Parser {
         return fnNode;
     }
 
+    // A static block has its own var/lexical scope and method-like super binding. The
+    // synthetic function is invoked only during class definition, never installed as a method.
+    private FunctionNode staticInitializer(boolean block) throws IOException {
+        int pos = ts.tokenBeg;
+        FunctionNode fn = new FunctionNode(pos);
+        fn.setFunctionType(FunctionNode.FUNCTION_EXPRESSION);
+        fn.setMethodDefinition(true);
+        fn.setInStrictMode(true);
+        fn.setSourceName(sourceURI);
+        fn.setLineColumnNumber(ts.getTokenStartLineno(), ts.getTokenColumn());
+        PerFunctionVariables vars = new PerFunctionVariables(fn);
+        FunctionNode previous = staticInitializer;
+        boolean wasMethod = insideMethod;
+        boolean wasConstructor = insideClassConstructor;
+        staticInitializer = fn;
+        insideMethod = true;
+        insideClassConstructor = false;
+        try {
+            if (block) {
+                fn.setBody(parseFunctionBody(FunctionNode.FUNCTION_EXPRESSION, fn));
+            } else {
+                Block body = new Block(pos);
+                body.setLineColumnNumber(fn.getLineno(), fn.getColumn());
+                if (matchToken(Token.ASSIGN, true)) {
+                    nestingOfFunction++;
+                    AstNode value;
+                    try {
+                        value = assignExpr();
+                    } finally {
+                        nestingOfFunction--;
+                    }
+                    ReturnStatement result = new ReturnStatement(pos, getNodeEnd(value) - pos, value);
+                    result.setLineColumnNumber(fn.getLineno(), fn.getColumn());
+                    body.addStatement(result);
+                    body.setLength(result.getLength());
+                }
+                fn.setBody(body);
+            }
+            fn.setEndLineno(lineNumber());
+            return fn;
+        } finally {
+            staticInitializer = previous;
+            insideMethod = wasMethod;
+            insideClassConstructor = wasConstructor;
+            vars.restore();
+        }
+    }
+
     private ClassNode parseClass(boolean isStatement) throws IOException {
         int pos = ts.tokenBeg;
         int lineno = lineNumber();
@@ -1179,7 +1228,11 @@ public class Parser {
             boolean isStatic = false;
             if (peekToken() == Token.RESERVED && "static".equals(ts.getString())) {
                 consumeToken();
-                int nextTt = peekToken();
+                int nextTt = peekUntilNonComment(peekToken());
+                if (nextTt == Token.LC) {
+                    classNode.addStaticBlock(staticInitializer(true));
+                    continue;
+                }
                 if (nextTt == Token.LP) {
                     // 'static' used as an instance method name: static() {}
                     FunctionNode method = function(FunctionNode.FUNCTION_EXPRESSION, true);
@@ -1427,7 +1480,9 @@ public class Parser {
                     reportError("msg.unexpected.token");
                 }
                 AstNode initializer = null;
-                if (peekToken() == Token.ASSIGN) {
+                if (isStatic) {
+                    initializer = staticInitializer(false);
+                } else if (peekToken() == Token.ASSIGN) {
                     consumeToken();
                     initializer = assignExpr();
                 }
@@ -2803,7 +2858,7 @@ public class Parser {
     }
 
     private AstNode returnOrYield(int tt, boolean exprContext) throws IOException {
-        if (!insideFunctionBody()) {
+        if (!insideFunctionBody() || currentScriptOrFn == staticInitializer) {
             reportError(tt == Token.RETURN ? "msg.bad.return" : "msg.bad.yield");
         }
         boolean es6Yield = tt == Token.YIELD && insideES6GeneratorBody();
@@ -2902,13 +2957,16 @@ public class Parser {
     }
 
     private AstNode awaitExpression() throws IOException {
-        if (!insideAsyncFunction()) {
+        if (currentScriptOrFn == currentParameterFunction || ts.getCursor() - ts.tokenBeg != 5) {
             reportError("msg.bad.await");
         }
         consumeToken(); // consume the "await" NAME token
         int pos = ts.tokenBeg;
         int lineno = lineNumber(), column = columnNumber();
-        AstNode value = assignExpr();
+        AstNode value = unaryExpr();
+        if (peekToken() == Token.EXP) {
+            reportError("msg.no.unary.expr.on.left.exp", "await");
+        }
         AwaitExpression node = new AwaitExpression(pos, getNodeEnd(value) - pos, value);
         node.setLineColumnNumber(lineno, column);
         return node;
@@ -3467,10 +3525,6 @@ public class Parser {
         if (tt == Token.YIELD) {
             return returnOrYield(tt, true);
         }
-        if (tt == Token.NAME && "await".equals(ts.getString()) && insideAsyncFunction()) {
-            return awaitExpression();
-        }
-
         // Intentionally not calling lineNumber/columnNumber here!
         // We have not consumed any token yet, so the position would be invalid
         int startLine = ts.getTokenStartLineno(), startColumn = ts.getTokenColumn();
@@ -3832,6 +3886,9 @@ public class Parser {
         if (tt == Token.COMMENT) {
             consumeToken();
             tt = peekUntilNonComment(tt);
+        }
+        if (tt == Token.NAME && "await".equals(ts.getString()) && insideAsyncFunction()) {
+            return awaitExpression();
         }
         int line, column;
 
@@ -4696,7 +4753,11 @@ public class Parser {
         // Not a label.  Unfortunately peeking the next token to check for
         // a colon has biffed ts.tokenBeg, ts.tokenEnd.  We store the name's
         // bounds in instance vars and createNameNode uses them.
-        if ("await".equals(nameString) && insideAsyncFunction()) {
+        if (currentScriptOrFn == staticInitializer && "arguments".equals(nameString)) {
+            reportError("msg.unexpected.token");
+        }
+        if ("await".equals(nameString)
+                && (insideAsyncFunction() || currentScriptOrFn == staticInitializer)) {
             reportError("msg.reserved.id", "await");
         }
         saveNameTokenData(namePos, nameString, nameLineno, nameColumn);

@@ -75,8 +75,8 @@ public class Node implements Iterable<Node> {
             LITERAL_INDEX_PROP = 35, // int index into the shared literals table
             CLASS_METHODS_PROP = 36, // String[] of method names for class definitions
             CLASS_STATIC_METHODS_PROP = 37, // String[] of static method names
-            CLASS_STATIC_FIELDS_PROP = 38, // String[] of static field names
-            CLASS_STATIC_COMPUTED_FIELDS_COUNT = 39, // int count of static computed fields
+            CLASS_STATIC_ELEMENTS_PROP = 38, // int[] of precomputed key indices or STATIC_BLOCK
+            CLASS_STATIC_PRIVATE_METHOD_COUNT = 39,
             PRIVATE_FIELD_INIT_PROP = 40, // marks a synthesized init of a class private field
             CLASS_COMPUTED_FIELD_KEYS_COUNT = 41, // int count of instance computed field keys
             SUPER_CONSTRUCTOR_SPREAD_CALL = 42, // super() whose single argument is a spread
@@ -86,6 +86,8 @@ public class Node implements Iterable<Node> {
             CONST_LOOP_NAMES_PROP = 46, // const bindings initialized by a per-iteration scope
             LAST_PROP = CONST_LOOP_NAMES_PROP,
             FIRST_PROP = FUNCTION_PROP;
+
+    public static final int STATIC_BLOCK = -1;
 
     // values of ISNUMBER_PROP to specify
     // which of the children are Number types
@@ -485,6 +487,10 @@ public class Node implements Iterable<Node> {
                 return "class_method_kinds_prop";
             case CLASS_STATIC_METHOD_KINDS_PROP:
                 return "class_static_method_kinds_prop";
+            case CLASS_STATIC_ELEMENTS_PROP:
+                return "class_static_elements_prop";
+            case CLASS_STATIC_PRIVATE_METHOD_COUNT:
+                return "class_static_private_method_count";
             case FIELD_KIND_PROP:
                 return "field_kind_prop";
 

@@ -779,33 +779,7 @@ class CodeGenerator<T extends ScriptOrFn<T>> extends Icode {
                         }
                     }
 
-                    // Define static named fields on the constructor
-                    String[] staticFieldNames =
-                            (String[]) node.getProp(Node.CLASS_STATIC_FIELDS_PROP);
-                    if (staticFieldNames != null) {
-                        for (int i = 0; i < staticFieldNames.length; i++) {
-                            visitExpression(nextMethodNode, 0);
-                            addStringPrefix(staticFieldNames[i]);
-                            addIcode(Icode_DEFINE_STATIC_CLASS_FIELD);
-                            stackChange(-1);
-                            nextMethodNode = nextMethodNode.getNext();
-                        }
-                    }
-
-                    // Define static computed fields on the constructor
-                    int staticComputedFieldCount =
-                            node.getIntProp(Node.CLASS_STATIC_COMPUTED_FIELDS_COUNT, 0);
-                    for (int i = 0; i < staticComputedFieldCount; i++) {
-                        visitExpression(nextMethodNode, 0); // key
-                        nextMethodNode = nextMethodNode.getNext();
-                        visitExpression(nextMethodNode, 0); // value
-                        addIcode(Icode_DEFINE_STATIC_CLASS_COMPUTED_FIELD);
-                        stackChange(-2);
-                        nextMethodNode = nextMethodNode.getNext();
-                    }
-
-                    // Evaluate instance computed field keys at class declaration time and
-                    // stash them on the constructor for later use by field initializers.
+                    // Evaluate keys before any initializer can observe the class.
                     int computedFieldKeysCount =
                             node.getIntProp(Node.CLASS_COMPUTED_FIELD_KEYS_COUNT, 0);
                     if (computedFieldKeysCount > 0) {
@@ -815,6 +789,16 @@ class CodeGenerator<T extends ScriptOrFn<T>> extends Icode {
                         }
                         addIndexOp(Icode_STORE_CLASS_COMPUTED_KEYS, computedFieldKeysCount);
                         stackChange(-computedFieldKeysCount);
+                    }
+                    int[] keys = (int[]) node.getProp(Node.CLASS_STATIC_ELEMENTS_PROP);
+                    if (keys != null) {
+                        int methods = node.getIntProp(Node.CLASS_STATIC_PRIVATE_METHOD_COUNT, 0);
+                        for (int i = 0; i < keys.length; i++) {
+                            addIndexOp(i < methods ? Icode_INSTALL_PRIVATE_METHOD : Icode_INIT_STATIC,
+                                    nextMethodNode.getExistingIntProp(Node.FUNCTION_PROP));
+                            addInt(keys[i]);
+                            nextMethodNode = nextMethodNode.getNext();
+                        }
                     }
                 }
                 break;

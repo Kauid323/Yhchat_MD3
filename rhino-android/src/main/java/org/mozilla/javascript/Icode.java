@@ -205,14 +205,14 @@ abstract class Icode {
             // Define a static setter on a class constructor
             Icode_DEFINE_STATIC_CLASS_SETTER = Icode_DEFINE_STATIC_CLASS_GETTER - 1,
 
-            // Define a static named field on a class constructor (value on stack)
-            Icode_DEFINE_STATIC_CLASS_FIELD = Icode_DEFINE_STATIC_CLASS_SETTER - 1,
+            // Peek constructor, indexReg = initializer function, operand = key index or block.
+            Icode_INIT_STATIC = Icode_DEFINE_STATIC_CLASS_SETTER - 1,
 
-            // Define a static computed field on a class constructor (key and value on stack)
-            Icode_DEFINE_STATIC_CLASS_COMPUTED_FIELD = Icode_DEFINE_STATIC_CLASS_FIELD - 1,
+            // Same operands, but install the function without calling it.
+            Icode_INSTALL_PRIVATE_METHOD = Icode_INIT_STATIC - 1,
 
             // Define a class private field: stack has target, symbol key, value -> ...
-            Icode_DEFINE_PRIVATE_FIELD = Icode_DEFINE_STATIC_CLASS_COMPUTED_FIELD - 1,
+            Icode_DEFINE_PRIVATE_FIELD = Icode_INSTALL_PRIVATE_METHOD - 1,
 
             // Define a class private getter: stack has target, symbol key, fn -> ... fn
             Icode_DEFINE_PRIVATE_GETTER = Icode_DEFINE_PRIVATE_FIELD - 1,
@@ -478,10 +478,10 @@ abstract class Icode {
                 return "DEFINE_STATIC_CLASS_GETTER";
             case Icode_DEFINE_STATIC_CLASS_SETTER:
                 return "DEFINE_STATIC_CLASS_SETTER";
-            case Icode_DEFINE_STATIC_CLASS_FIELD:
-                return "DEFINE_STATIC_CLASS_FIELD";
-            case Icode_DEFINE_STATIC_CLASS_COMPUTED_FIELD:
-                return "DEFINE_STATIC_CLASS_COMPUTED_FIELD";
+            case Icode_INIT_STATIC:
+                return "INIT_STATIC";
+            case Icode_INSTALL_PRIVATE_METHOD:
+                return "INSTALL_PRIVATE_METHOD";
             case Icode_DEFINE_PRIVATE_FIELD:
                 return "DEFINE_PRIVATE_FIELD";
             case Icode_DEFINE_PRIVATE_GETTER:

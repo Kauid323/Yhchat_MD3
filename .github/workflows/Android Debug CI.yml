@@ -106,6 +106,9 @@ jobs:
           COMMIT_HASH=$(git rev-parse --short HEAD)
           echo "hash=$COMMIT_HASH" >> $GITHUB_OUTPUT
 
+      - name: Check Rhino JavaScript compatibility
+        run: ./gradlew :rhino-android:test
+
       - name: Check Markdown and HTML rendering
         run: ./gradlew :markdown:testDebugUnitTest :htmltext:testDebugUnitTest
 

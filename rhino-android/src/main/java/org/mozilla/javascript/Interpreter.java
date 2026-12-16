@@ -915,6 +915,8 @@ public final class Interpreter extends Icode implements Evaluator {
                 // short number
                 return 1 + 2;
 
+            case Icode_INIT_STATIC:
+            case Icode_INSTALL_PRIVATE_METHOD:
             case Icode_INTNUMBER:
                 // int number
                 return 1 + 4;
@@ -1565,9 +1567,8 @@ public final class Interpreter extends Icode implements Evaluator {
         instructionObjs[base + Icode_DEFINE_STATIC_CLASS_METHOD] = new DoDefineStaticClassMethod();
         instructionObjs[base + Icode_DEFINE_STATIC_CLASS_GETTER] = new DoDefineStaticClassGetter();
         instructionObjs[base + Icode_DEFINE_STATIC_CLASS_SETTER] = new DoDefineStaticClassSetter();
-        instructionObjs[base + Icode_DEFINE_STATIC_CLASS_FIELD] = new DoDefineStaticClassField();
-        instructionObjs[base + Icode_DEFINE_STATIC_CLASS_COMPUTED_FIELD] =
-                new DoDefineStaticClassComputedField();
+        instructionObjs[base + Icode_INIT_STATIC] = new DoInitStatic();
+        instructionObjs[base + Icode_INSTALL_PRIVATE_METHOD] = new DoInitStatic();
         instructionObjs[base + Icode_DEFINE_CLASS_COMPUTED_METHOD] =
                 new DoDefineClassComputedMethod();
         instructionObjs[base + Icode_DEFINE_CLASS_COMPUTED_GETTER] =
@@ -4732,32 +4733,21 @@ public final class Interpreter extends Icode implements Evaluator {
         }
     }
 
-    private static class DoDefineStaticClassField extends InstructionClass {
+    private static class DoInitStatic extends InstructionClass {
         @Override
         NewState execute(Context cx, CallFrame frame, InterpreterState state, int op) {
-            // Stack: ... constructor value -> ... constructor
-            Object value = frame.stack[state.stackTop];
-            if (value == DOUBLE_MARK) value = ScriptRuntime.wrapNumber(frame.sDbl[state.stackTop]);
-            --state.stackTop;
             BaseFunction constructor = (BaseFunction) frame.stack[state.stackTop];
-            ScriptRuntime.defineStaticClassField(constructor, state.stringReg, value);
+            int key = getInt(frame.idata.itsICode, frame.pc);
+            frame.pc += 4;
+            JSFunction fn = createMethod(cx, frame, state.indexReg, constructor);
+            ScriptRuntime.initStaticElement(constructor, fn, key, op == Icode_INSTALL_PRIVATE_METHOD);
             return null;
         }
-    }
 
-    private static class DoDefineStaticClassComputedField extends InstructionClass {
         @Override
-        NewState execute(Context cx, CallFrame frame, InterpreterState state, int op) {
-            // Stack: ... constructor key value -> ... constructor
-            Object value = frame.stack[state.stackTop];
-            if (value == DOUBLE_MARK) value = ScriptRuntime.wrapNumber(frame.sDbl[state.stackTop]);
-            --state.stackTop;
-            Object key = frame.stack[state.stackTop];
-            if (key == DOUBLE_MARK) key = ScriptRuntime.wrapNumber(frame.sDbl[state.stackTop]);
-            --state.stackTop;
-            BaseFunction constructor = (BaseFunction) frame.stack[state.stackTop];
-            ScriptRuntime.defineStaticClassComputedField(constructor, key, value);
-            return null;
+        void dumpICode(int op, String tname, ICodeDumpContext ctx) {
+            ctx.out.println(tname + " #" + ctx.indexReg + " key=" + ctx.getInt(ctx.pc));
+            ctx.pc += 4;
         }
     }
 
