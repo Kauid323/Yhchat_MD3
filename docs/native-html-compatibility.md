@@ -53,6 +53,14 @@ without HTML-escaping multiplication and omits script bodies.
 Sessions retain their Context between serialized script calls, exit it before suspension,
 and process Promise/observer jobs after direct event callbacks before snapshotting.
 Unhandled rejections are isolated per Context and reported without remote error bodies.
+Interpreter failures now capture the original executing function/script's UTF-16 source
+range and a bounded head/tail excerpt. Native Error origins survive catch/rethrow, stack
+replacement and conversion to Promise rejection reasons. Reading this extra metadata does
+not call page getters or replace the standard stack output; ranges identify functions,
+not exact failing columns. Excerpts are local source diagnostics, not redacted text.
+The document-v2 `undefined.__esModule` failure remains unresolved: the original module
+88573 fixture and Turbopack import pass Node reference checks, while the new Rhino
+regression cases and diagnostic path have not been executed locally or on a device.
 
 Fetch supports HTTP(S) GET/HEAD URL strings with asynchronous headers and body completion,
 `ok/status/url/headers`, and single-consumption `text()`/`json()`. HTTP error responses resolve;
@@ -132,8 +140,11 @@ ordinary JavaScript `JSON.parse/stringify` remains available. Release rules igno
 only the five missing JavaBeans types reported by R8; they do not add JavaBeans
 support or disable shrinking. Recheck this boundary before exposing host objects.
 
-The explicit page budget is 1 MiB, 12,000 nodes, depth 128, up to 64 external
-stylesheets of 2 MiB each (16 MiB total). Chat message budgets remain separate.
+Explicit page testing has no application-imposed HTML byte/character limit:
+downloads, pasted source, parsing, script initialization, DOM text reads/writes
+and rendered snapshots preserve the full document. Structural budgets remain
+12,000 nodes and depth 128, with up to 64 external stylesheets of 2 MiB each
+(16 MiB total). Chat message budgets remain separate.
 CSS loading starts independently of JavaScript, resolves links against the final
 page URL / first active base element, and rebases CSS resources against the final
 stylesheet response URL. Leading @import rules in external and inline styles load

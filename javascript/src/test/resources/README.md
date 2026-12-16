@@ -29,3 +29,17 @@ The native runtime exposes the script element inheritance and illegal constructo
 behavior, but `HTMLScriptElement.supports` only returns true for `classic`, the
 script type this runtime executes. Chromium's other supported types are not
 implemented here.
+
+The `next-find-source-map-url.js` fixture is the exact 389-byte module 88573 factory
+from https://www.yhchat.com/document-v2/_next/static/chunks/25bn534bgy_ow.js.
+It has no added wrapper, formatting, or trailing newline. Factory SHA-256:
+5b4d8ec1310076d28e5090b50ef3dcd1b957af91e97143e5f0c668e2ecc62805
+
+The complete chunk is 170,885 bytes, SHA-256:
+52aa9bb97232c07d9edfcfe22617f58cb93475837f0facc2cbf54e803baee403
+
+It exercises the real `typeof r.default` / `r.default.__esModule` short-circuit
+guard with named exports and no default export, both directly and through the
+original Turbopack runtime. Dependency 54273 is stubbed as an empty namespace.
+These focused offline cases do not establish that the full page or the reported
+Rhino failure has been reproduced or fixed.

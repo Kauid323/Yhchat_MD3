@@ -113,6 +113,27 @@ public abstract class RhinoException extends RuntimeException {
     }
 
     /**
+     * Original text of the innermost interpreted function or script when this exception was
+     * created, bounded to its beginning and end. Null if unavailable. This identifies the
+     * executing function, not the exact failing expression or column. No JavaScript is executed.
+     */
+    public final String getInterpreterSourceExcerpt() {
+        return interpreterSourceExcerpt;
+    }
+
+    /**
+     * Original engine-captured source of a native Error object, including a Promise
+     * rejection reason. Returns null for other values; never reads a JavaScript property.
+     */
+    public static String getErrorSourceExcerpt(Object value) {
+        return value instanceof NativeError
+                ? ((NativeError) value).getOriginalSourceExcerpt()
+                : null;
+    }
+
+    String interpreterSourceExcerpt;
+
+    /**
      * Initialize the text of the source line containing the error.
      *
      * @param lineSource the text of the source line responsible for the error. It should not be

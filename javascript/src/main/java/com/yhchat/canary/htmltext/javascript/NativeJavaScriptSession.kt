@@ -64,8 +64,7 @@ data class JavaScriptRenderResult(
  * arbitrary native built-in operations.
  */
 class NativeJavaScriptSession(html: String, private val baseUrl: String? = null) : AutoCloseable {
-    private val source = html.take(MAX_HTML_CHARS)
-    private val sourceTruncated = html.length > MAX_HTML_CHARS
+    private val source = html
     private val mutex = Mutex()
     private val closed = AtomicBoolean(false)
     private val messages = mutableListOf<String>()
@@ -138,22 +137,13 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
             val initializationStartedAt = System.nanoTime()
             initialized = true
             loading("正在解析页面脚本")
-            if (sourceTruncated) {
-                note("HTML 超过 1 MiB，保留截断静态内容并停止脚本")
-                val fallback = Jsoup.parse(source, safeHttpUrl(baseUrl, null).orEmpty())
-                pruneStaticDocument(fallback)
-                lastHtml = fallback.outerHtml().take(HtmlParseLimits.TestPage.maxInputLength)
-                updateSnapshot(NativeDomBridge(fallback, {}, ::note))
-                loading("已保留静态页面，脚本已停止")
-                return@withLock result()
-            }
             val parsed = try {
                 parseNativeHtmlDocument(source, HtmlParseLimits.TestPage, baseUrl, trackSourcePositions = true)
             } catch (_: IllegalArgumentException) {
                 note("HTML 超过节点或深度限额，保留受限静态内容并停止脚本")
                 val fallback = Jsoup.parse(source, safeHttpUrl(baseUrl, null).orEmpty())
                 pruneStaticDocument(fallback)
-                lastHtml = fallback.outerHtml().take(HtmlParseLimits.TestPage.maxInputLength)
+                lastHtml = fallback.outerHtml()
                 updateSnapshot(NativeDomBridge(fallback, {}, ::note))
                 loading("已保留静态页面，脚本已停止")
                 return@withLock result()
@@ -598,6 +588,11 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
                     else omittedMessages++
                 }
                 rejections.forEach { reason ->
+                    // Read engine-owned metadata before the JS reporter. This survives
+                    // catch/rethrow and stack replacement without invoking a page getter.
+                    org.mozilla.javascript.RhinoException.getErrorSourceExcerpt(reason)?.let { excerpt ->
+                        note("Promise 拒绝的原始执行函数/脚本（原始头尾片段，不代表错误列）：\n$excerpt")
+                    }
                     // Inspect only while the execution budget is still live. Never run a page
                     // getter after timeout merely to format an error.
                     if (budget?.canInspect() == true && runtime != null) {
@@ -748,7 +743,6 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
     private class ExecutionLimit : Error()
 
     private companion object {
-        const val MAX_HTML_CHARS = 1024 * 1024
         const val MAX_SCRIPT_BYTES = 8 * 1024 * 1024
         val CLASSIC_SCRIPT_TYPES = setOf("", "text/javascript", "application/javascript", "text/ecmascript", "application/ecmascript")
         val JAVA_GLOBALS = listOf("Packages", "java", "javax", "org", "com", "edu", "net", "JavaAdapter", "JavaImporter", "getClass", "importClass", "importPackage")

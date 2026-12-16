@@ -209,6 +209,28 @@ public final class JSDescriptor<T extends ScriptOrFn<T>> implements Serializable
         return rawSource.substring(rawSourceStart, rawSourceEnd);
     }
 
+    /** Bounded original text for local diagnostics; never decompile or execute script hooks. */
+    String getRawSourceExcerpt() {
+        if (rawSource == null
+                || rawSourceStart < 0
+                || rawSourceEnd < rawSourceStart
+                || rawSourceEnd > rawSource.length()) {
+            return null;
+        }
+        int length = rawSourceEnd - rawSourceStart;
+        int edge = 384;
+        String source = sourceFile == null ? "<unknown>" : sourceFile;
+        if (source.length() > 512) source = source.substring(0, 512) + "…";
+        String location = source + " [UTF-16 " + rawSourceStart + ".." + rawSourceEnd + ")\n";
+        if (length <= edge * 2) {
+            return location + rawSource.substring(rawSourceStart, rawSourceEnd);
+        }
+        return location
+                + rawSource.substring(rawSourceStart, rawSourceStart + edge)
+                + "\n… [middle omitted; " + length + " UTF-16 units total] …\n"
+                + rawSource.substring(rawSourceEnd - edge, rawSourceEnd);
+    }
+
     public String getName() {
         return name;
     }

@@ -32,6 +32,8 @@ final class NativeError extends ScriptableObject {
     private static final String STACK_HIDE_KEY = "_stackHide";
 
     private RhinoException stackProvider;
+    private String originalSourceExcerpt;
+    private boolean sourceOriginCaptured;
     private Object stack;
 
     private static final ClassDescriptor DESCRIPTOR;
@@ -200,6 +202,12 @@ final class NativeError extends ScriptableObject {
     }
 
     public void setStackProvider(RhinoException re) {
+        // Keep the creation origin even if JS catches/rethrows the Error or replaces
+        // its stack property. Store only bounded text, not another interpreter frame chain.
+        if (!sourceOriginCaptured) {
+            originalSourceExcerpt = re.getInterpreterSourceExcerpt();
+            sourceOriginCaptured = true;
+        }
         // We go some extra miles to make sure the stack property is only
         // generated on demand, is cached after the first access, and is
         // overwritable like an ordinary property. Hence this setup with
@@ -208,6 +216,23 @@ final class NativeError extends ScriptableObject {
             defineProperty(STACK_TAG, this::getStackDelegated, this::setStackDelegated, DONTENUM);
         }
         stackProvider = re;
+    }
+
+    void setStackProviderFromException(RhinoException re) {
+        setSourceOriginFromException(re);
+        setStackProvider(re);
+    }
+
+    void setSourceOriginFromException(RhinoException re) {
+        // Wrapping an engine exception first constructs a JS Error in the catch/Promise
+        // handler. Its constructor's default provider describes that handler, not the fault.
+        originalSourceExcerpt = re.getInterpreterSourceExcerpt();
+        sourceOriginCaptured = true;
+    }
+
+    /** Java-side local diagnostics; does not read Error.stack or any page-defined getter. */
+    public String getOriginalSourceExcerpt() {
+        return originalSourceExcerpt;
     }
 
     public Object getStackDelegated() {

@@ -51,7 +51,6 @@ internal class NativeDomBridge(
     private val nonce = UUID.randomUUID().toString()
     private var nextId = 1
     private var createdNodes = countNodes(document)
-    private var writtenChars = 0L
     private var snapshotDirty = true
     private var cachedSnapshot: String? = null
 
@@ -130,7 +129,6 @@ internal class NativeDomBridge(
 
     fun command(operation: String, encoded: String): String {
         checkpoint()
-        require(encoded.length <= MAX_WRITE_CHARS) { "DOM arguments exceed limit" }
         val args = JsonParser.parseString(encoded).asJsonArray
         fun str(index: Int): String = args.getOrNull(index)?.let {
             if (it.isJsonNull) "" else it.asString
@@ -183,7 +181,6 @@ internal class NativeDomBridge(
                 val target = node(0)
                 val property = str(1)
                 val text = str(2)
-                reserveWrite(text)
                 when (property) {
                     "textContent", "innerText" -> when (target) {
                         is Document -> Unit
@@ -235,7 +232,6 @@ internal class NativeDomBridge(
             "text" -> {
                 reserveNodes(1)
                 val text = str(0)
-                reserveWrite(text)
                 id(TextNode(text))
             }
             "attribute" -> element(0).let { el ->
@@ -246,7 +242,6 @@ internal class NativeDomBridge(
                     "remove" -> { el.removeAttr(name); null }
                     "set" -> {
                         require(name.matches(Regex("[a-zA-Z_:][a-zA-Z0-9_:.-]*"))) { "Invalid attribute" }
-                        reserveWrite(str(3))
                         el.attr(name, str(3))
                         null
                     }
@@ -302,7 +297,7 @@ internal class NativeDomBridge(
                 val action = str(1)
                 if (action == "all") el.attr("style")
                 else if (action == "replace") {
-                    reserveWrite(str(2)); el.attr("style", str(2)); null
+                    el.attr("style", str(2)); null
                 } else {
                     val property = str(2).lowercase()
                     require(property.matches(Regex("--?[a-z][a-z0-9-]*|[a-z][a-z0-9-]*"))) { "Invalid CSS property" }
@@ -314,7 +309,6 @@ internal class NativeDomBridge(
                     val previous = declarations[property].orEmpty()
                     if (action == "get") previous
                     else {
-                        reserveWrite(str(3))
                         if (action == "remove" || str(3).isEmpty()) declarations.remove(property)
                         else declarations[property] = str(3)
                         el.attr("style", declarations.entries.joinToString(";") { "${it.key}:${it.value}" })
@@ -332,7 +326,6 @@ internal class NativeDomBridge(
             }
             "write" -> {
                 val text = str(0)
-                reserveWrite(text)
                 val fragment = Parser.htmlParser().parseFragmentInput(text, document.body(), document.baseUri())
                 reserveNodes(fragment.sumOf(::countNodes))
                 validateFragmentDepth(document.body(), fragment)
@@ -369,9 +362,7 @@ internal class NativeDomBridge(
             }
         }
         checkpoint()
-        val result = gson.toJson(value)
-        require(result.length <= MAX_SNAPSHOT_CHARS) { "DOM result exceeds limit" }
-        return result
+        return gson.toJson(value)
     }
 
     private fun get(node: Node, property: String): Any? {
@@ -433,7 +424,6 @@ internal class NativeDomBridge(
                 is Comment -> Unit
                 else -> node.childNodes().asReversed().forEach(stack::add)
             }
-            require(result.length <= MAX_SNAPSHOT_CHARS) { "DOM text exceeds limit" }
         }
         return result.toString()
     }
@@ -474,13 +464,6 @@ internal class NativeDomBridge(
         id
     }
 
-    private fun reserveWrite(text: String) {
-        writtenChars += text.length
-        if (text.length > MAX_WRITE_CHARS || writtenChars > 2L * MAX_SNAPSHOT_CHARS) {
-            throw IllegalStateException("DOM write limit")
-        }
-    }
-
     private fun reserveNodes(count: Int) {
         createdNodes += count
         require(createdNodes <= MAX_NODES) { "DOM node creation limit" }
@@ -507,32 +490,6 @@ internal class NativeDomBridge(
         if (countNodes(document) > MAX_NODES) {
             diagnostic("DOM 节点超过执行限额，已停止生成快照")
             throw IllegalStateException("DOM node limit")
-        }
-        // Bound serialization before asking jsoup to allocate the full output string.
-        var size = 0L
-        val stack = java.util.ArrayDeque<Node>()
-        stack.add(document)
-        while (stack.isNotEmpty()) {
-            val node = stack.removeLast()
-            size += when (node) {
-                is TextNode -> node.wholeText.length.toLong() * 6
-                is DataNode -> node.wholeData.length.toLong() * 6
-                is Comment -> node.data.length.toLong() * 6
-                else -> 32L
-            }
-            if (node is Element) {
-                node.attributes().forEach { size += it.key.length + it.value.length.toLong() * 6 }
-                // The snapshot writes STYLE as raw text and empties SCRIPT. Counting either
-                // as escaped text rejects legitimate large SSR stylesheets (e.g. the post page).
-                if (node.normalName() == "style") size += textContent(node).orEmpty().length
-            }
-            if (size > MAX_SNAPSHOT_CHARS) {
-                diagnostic("DOM 输出超过 1 MiB 限额")
-                throw IllegalStateException("DOM output limit")
-            }
-            if (node !is Element || node.normalName() !in setOf("style", "script")) {
-                node.childNodes().forEach(stack::add)
-            }
         }
         val clone = document.clone()
         val originals = document.getAllElements()
@@ -573,11 +530,7 @@ internal class NativeDomBridge(
         // Keep inert script elements in place for sibling/nth-child CSS matching.
         clone.select("script").forEach { it.empty() }
         val html = clone.outerHtml()
-        if (html.length > MAX_SNAPSHOT_CHARS) {
-            diagnostic("DOM 输出超过 1 MiB 限额")
-            throw IllegalStateException("DOM output limit")
-        }
-        // Publish atomically only after serialization and every bound check succeeds.
+        // Publish atomically only after serialization succeeds.
         events.clear()
         events.putAll(nextEvents)
         layoutTokens.clear()
@@ -593,8 +546,6 @@ internal class NativeDomBridge(
 
     private companion object {
         val MAX_NODES = HtmlParseLimits.TestPage.maxNodeCount
-        const val MAX_WRITE_CHARS = 128 * 1024
-        const val MAX_SNAPSHOT_CHARS = 1024 * 1024
         val ATTRIBUTE_PROPERTIES = setOf("id", "href", "src", "name", "type", "title", "alt", "role")
     }
 }

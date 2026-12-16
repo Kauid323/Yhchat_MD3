@@ -2,6 +2,8 @@ package com.yhchat.canary.htmltext.javascript
 
 import org.jsoup.Jsoup
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mozilla.javascript.BaseFunction
 import org.mozilla.javascript.Context
@@ -119,5 +121,48 @@ class BrowserScriptElementTest {
             """.trimIndent()))
         dom.currentScript = null
         assertEquals("E783", evaluate("try{prefixExports.getAssetPrefix();}catch(e){e.__NEXT_ERROR_CODE;}"))
+    }
+
+    @Test fun actualNamedExportFactorySkipsMissingDefaultInterop() = browser { cx, scope, _ ->
+        val factory = requireNotNull(javaClass.getResource("/next-find-source-map-url.js")).readText()
+        cx.evaluateString(scope, "var namedFactory=$factory;", "next-find-source-map-url.js", 1, null)
+        assertEquals("true|true", Context.toString(cx.evaluateString(scope, """
+            [false,true].map(function(nullPrototype){
+              var exports=nullPrototype?Object.create(null):{},module={exports:exports},dependencies=[];
+              namedFactory({i:function(id){dependencies.push(id);return {}; }},module,exports);
+              return dependencies.join(',')==='54273' && module.exports===exports && exports.__esModule===true &&
+                !Object.prototype.hasOwnProperty.call(exports,'default') && exports.findSourceMapURL===undefined;
+            }).join('|')
+            """.trimIndent(), "named-export-test", 1, null)))
+    }
+
+    @Test fun actualNamedExportFactoryLoadsThroughOriginalTurbopackRuntime() = browser { cx, scope, _ ->
+        val factory = requireNotNull(javaClass.getResource("/next-find-source-map-url.js")).readText()
+        val runtime = requireNotNull(javaClass.getResource("/turbopack-2w07lee3uhdkt.js")).readText()
+        cx.evaluateString(scope, runtime, "turbopack-2w07lee3uhdkt.js", 1, null)
+        cx.evaluateString(scope, """
+            var namedFactory=$factory, namedResult;
+            TURBOPACK.push(['named-module.js',54273,function(ctx){ctx.s({});},88573,namedFactory,
+              999999,function(ctx){
+                var exports=ctx.r(88573);
+                namedResult=[exports.__esModule===true,
+                  !Object.prototype.hasOwnProperty.call(exports,'default'),exports.findSourceMapURL===undefined].join('|');
+              }]);
+            TURBOPACK.push(['named-entry.js',{otherChunks:[],runtimeModuleIds:[999999]}]);
+            """.trimIndent(), "named-entry.js", 1, null)
+        cx.processMicrotasks()
+        assertEquals("true|true|true", Context.toString(cx.evaluateString(scope, "namedResult", "result", 1, null)))
+    }
+
+    @Test fun runtimeDiagnosticIdentifiesFunctionInsideMinifiedLine() = browser { cx, scope, _ ->
+        val failure = assertThrows(org.mozilla.javascript.JavaScriptException::class.java) {
+            cx.evaluateString(scope,
+                "var before=()=>{var OTHER_FACTORY=1;};var failing=()=>{var FAILING_FACTORY=2;undefined.__esModule;};try{failing();}catch(error){throw error;}",
+                "minified.js", 1, null)
+        }
+        val description = describeJavaScriptFailure("failure", failure)
+        assertTrue(description.contains("异常创建时的执行函数/脚本"))
+        assertTrue(description.contains("原始 Error 来源函数/脚本"))
+        assertTrue(description.contains("FAILING_FACTORY"))
     }
 }

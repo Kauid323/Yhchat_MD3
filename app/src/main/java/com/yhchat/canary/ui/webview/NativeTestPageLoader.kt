@@ -34,7 +34,6 @@ internal data class LoadedNativePage(val html: String, val baseUrl: String?, val
 
 private data class PageLoadEvent(val text: String, val diagnostic: Boolean = false)
 private data class PageResponse(val code: Int, val url: String, val location: String?, val html: String?)
-private const val MAX_PAGE_BYTES = 1_048_576
 
 // Separate from the authenticated app client. A suspended UI caller owns each Call,
 // including DNS/connect waits: cancellation returns immediately and cancels transport.
@@ -150,8 +149,6 @@ private suspend fun downloadPageResponse(
                     var html: String? = null
                     if (response.isSuccessful) {
                         val body = response.body ?: error("页面响应正文为空")
-                        val length = body.contentLength()
-                        require(length <= MAX_PAGE_BYTES) { "页面超过 1 MiB 测试上限" }
                         stage("正在读取 HTML 正文")
                         val sink = ByteArrayOutputStream()
                         body.byteStream().use { stream ->
@@ -161,7 +158,6 @@ private suspend fun downloadPageResponse(
                                 if (!continuation.isActive) return
                                 val count = stream.read(buffer)
                                 if (count < 0) break
-                                require(sink.size() + count <= MAX_PAGE_BYTES) { "页面超过 1 MiB 测试上限" }
                                 sink.write(buffer, 0, count)
                                 if (sink.size() >= nextProgress) {
                                     report("正在读取 HTML：${sink.size() / 1024} KiB", false)

@@ -595,7 +595,12 @@ public class NativePromise extends ScriptableObject {
                     break;
             }
         }
-        return ScriptRuntime.newNativeError(cx, scope, constructor, new Object[] {re.getMessage()});
+        Scriptable error =
+                ScriptRuntime.newNativeError(cx, scope, constructor, new Object[] {re.getMessage()});
+        if (error instanceof NativeError) {
+            ((NativeError) error).setSourceOriginFromException(re);
+        }
+        return error;
     }
 
     // Async function support: create a Promise that drives an ES6Generator

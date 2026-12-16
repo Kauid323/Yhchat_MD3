@@ -55,6 +55,18 @@ internal fun describeJavaScriptFailure(
             val source = sources[name]
             if (source != null) appendLine(source.excerpt(line, column))
             else if (cause.lineSource() != null) appendLine(JavaScriptSource(name.orEmpty(), cause.lineSource(), line).excerpt(line, column))
+            val executionSource = cause.interpreterSourceExcerpt
+            executionSource?.let { excerpt ->
+                appendLine("异常创建时的执行函数/脚本（原始头尾片段，不代表错误列）：")
+                appendLine(excerpt)
+            }
+            val originalSource = (cause as? org.mozilla.javascript.JavaScriptException)?.let {
+                RhinoException.getErrorSourceExcerpt(it.value)
+            }
+            if (originalSource != null && originalSource != executionSource) {
+                appendLine("原始 Error 来源函数/脚本（在 catch/rethrow 前捕获，不代表错误列）：")
+                appendLine(originalSource)
+            }
             val frames = try {
                 cause.getScriptStack(16, null)
             } catch (stackFailure: RuntimeException) {

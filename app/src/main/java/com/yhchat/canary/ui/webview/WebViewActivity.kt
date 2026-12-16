@@ -153,8 +153,7 @@ class WebViewActivity : BaseActivity() {
         }
 
         private fun startHtmlRendererTest(context: Context, source: String, isUrl: Boolean) {
-            val sourceBytes = source.toByteArray(Charsets.UTF_8)
-            require(source.isNotBlank() && sourceBytes.size <= 1_048_576) { "输入不能为空，且不能超过 1 MiB" }
+            require(source.isNotBlank()) { "输入不能为空" }
             val testIntent = Intent(context, WebViewActivity::class.java).apply {
                 putExtra(EXTRA_NATIVE_HTML_TEST, true)
                 putExtra(EXTRA_NATIVE_HTML_TEST_IS_URL, isUrl)
@@ -210,7 +209,7 @@ class WebViewActivity : BaseActivity() {
                 val file = java.io.File(cacheDir, htmlTestFile)
                 nativeTestSourceFile = file
                 runCatching {
-                    file.takeIf { it.isFile && it.length() <= 1_048_576L }?.readText()
+                    file.takeIf { it.isFile }?.readText()
                 }.getOrNull().orEmpty()
             } else {
                 url

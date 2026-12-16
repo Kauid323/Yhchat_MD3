@@ -23,7 +23,7 @@ data class ParsedHtmlDocument(
 
 /** Separate opt-in page budgets from untrusted, frequently repeated chat messages. */
 data class HtmlParseLimits(
-    val maxInputLength: Int,
+    val maxInputLength: Int?, // null means no application-imposed document size limit.
     val maxNodeCount: Int,
     val maxNestingDepth: Int,
     val maxStylesheetCount: Int = 3,
@@ -31,15 +31,16 @@ data class HtmlParseLimits(
     val maxTotalStylesheetBytes: Int = 512 * 1024
 ) {
     init {
-        require(maxInputLength > 0 && maxNodeCount > 0 && maxNestingDepth > 0)
+        require(maxInputLength == null || maxInputLength > 0)
+        require(maxNodeCount > 0 && maxNestingDepth > 0)
         require(maxStylesheetCount >= 0 && maxStylesheetBytes >= 0 && maxTotalStylesheetBytes >= 0)
     }
 
     companion object {
         val Message = HtmlParseLimits(MAX_HTML_INPUT_LENGTH, MAX_HTML_NODE_COUNT, MAX_HTML_NESTING_DEPTH)
-        // The explicitly requested test page is larger, but remains bounded to one 1 MiB document.
+        // Explicit page rendering accepts the full document without a size cutoff.
         val TestPage = HtmlParseLimits(
-            maxInputLength = 1024 * 1024,
+            maxInputLength = null,
             maxNodeCount = 12_000,
             maxNestingDepth = 128,
             maxStylesheetCount = 64,
@@ -55,7 +56,7 @@ fun parseNativeHtmlDocument(
     baseUrl: String? = null,
     trackSourcePositions: Boolean = false
 ): ParsedHtmlDocument {
-    require(html.length <= limits.maxInputLength) { "HTML input limit exceeded" }
+    require(limits.maxInputLength == null || html.length <= limits.maxInputLength) { "HTML input limit exceeded" }
     val normalized = html.replace("\r\n", "\n").replace('\r', '\n')
     val fallbackBase = baseUrl?.let { resolveHtmlHttpUrl(it, null) }
     // Parse strings only: this does not fetch URLs or execute scripts.

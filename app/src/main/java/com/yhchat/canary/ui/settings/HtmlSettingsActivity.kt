@@ -446,12 +446,8 @@ internal fun HtmlRendererTestSettingItem(modifier: Modifier = Modifier) {
                     OutlinedTextField(
                         value = if (inputIsUrl) urlInput else htmlInput,
                         onValueChange = {
-                            if (it.length <= HtmlRendererTestMaxInputLength) {
-                                if (inputIsUrl) urlInput = it else htmlInput = it
-                                error = null
-                            } else {
-                                error = "输入最多支持 128,000 个字符"
-                            }
+                            if (inputIsUrl) urlInput = it else htmlInput = it
+                            error = null
                         },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text(if (inputIsUrl) "网址" else "HTML 文本") },
@@ -459,7 +455,7 @@ internal fun HtmlRendererTestSettingItem(modifier: Modifier = Modifier) {
                         minLines = if (inputIsUrl) 1 else 3,
                         maxLines = if (inputIsUrl) 1 else 8,
                         isError = error != null,
-                        supportingText = { Text(error ?: if (inputIsUrl) "包含完整路径，例如 https://yhchat.com/c/p/10778" else "支持最多 128,000 个字符") }
+                        supportingText = { Text(error ?: if (inputIsUrl) "包含完整路径，例如 https://yhchat.com/c/p/10778" else "粘贴完整 HTML 文本，不限制大小") }
                     )
                     if (inputIsUrl) TextButton(onClick = {
                         urlInput = HtmlRendererTestExampleUrl
@@ -472,7 +468,6 @@ internal fun HtmlRendererTestSettingItem(modifier: Modifier = Modifier) {
                     val value = if (inputIsUrl) urlInput.trim() else htmlInput
                     when {
                         value.isBlank() -> error = if (inputIsUrl) "请输入网址" else "请输入 HTML 文本"
-                        value.length > HtmlRendererTestMaxInputLength -> error = "输入最多支持 128,000 个字符"
                         else -> {
                             try {
                                 if (inputIsUrl) {
@@ -497,7 +492,6 @@ internal fun HtmlRendererTestSettingItem(modifier: Modifier = Modifier) {
     }
 }
 
-private const val HtmlRendererTestMaxInputLength = 128_000
 private const val HtmlRendererTestExampleUrl = "https://wiki.biligame.com/zspms/%E9%A6%96%E9%A1%B5"
 
 /**

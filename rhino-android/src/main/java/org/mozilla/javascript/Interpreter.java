@@ -1030,6 +1030,15 @@ public final class Interpreter extends Icode implements Evaluator {
         } else {
             ex.interpreterStackInfo = cx.lastInterpreterFrame;
             ex.interpreterLineData = ((CallFrame) cx.lastInterpreterFrame).pcSourceLineStart;
+            // Capture before catch/rethrow or later async work can change the live frame.
+            // A missing source must never replace the exception being diagnosed.
+            try {
+                ex.interpreterSourceExcerpt =
+                        ((CallFrame) cx.lastInterpreterFrame)
+                                .fnOrScript.getDescriptor().getRawSourceExcerpt();
+            } catch (RuntimeException ignored) {
+                // Best-effort diagnostics only.
+            }
         }
     }
 

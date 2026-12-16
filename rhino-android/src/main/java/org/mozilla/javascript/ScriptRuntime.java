@@ -5388,7 +5388,7 @@ public class ScriptRuntime {
             Scriptable errorObject = newNativeError(cx, scope, type, args);
             // set exception in Error objects to enable non-ECMA "stack" property
             if (errorObject instanceof NativeError) {
-                ((NativeError) errorObject).setStackProvider(re);
+                ((NativeError) errorObject).setStackProviderFromException(re);
             }
 
             if (javaException != null && isVisible(cx, javaException)) {
@@ -5487,7 +5487,7 @@ public class ScriptRuntime {
         ScriptableObject.putProperty(errorObject, "name", errorName);
         // set exception in Error objects to enable non-ECMA "stack" property
         if (errorObject instanceof NativeError) {
-            ((NativeError) errorObject).setStackProvider(re);
+            ((NativeError) errorObject).setStackProviderFromException(re);
         }
 
         if (javaException != null && isVisible(cx, javaException)) {

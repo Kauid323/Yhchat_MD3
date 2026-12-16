@@ -113,7 +113,7 @@ private fun prepareHtmlRenderSource(
     parseLimits: HtmlParseLimits,
     baseUrl: String?
 ): HtmlRenderSource {
-    if (html.length > parseLimits.maxInputLength) {
+    if (parseLimits.maxInputLength != null && html.length > parseLimits.maxInputLength) {
         return HtmlRenderSource.PlainText(buildPlainTextFallback(html, parseLimits))
     }
     val root = runCatching {
@@ -129,7 +129,7 @@ private fun prepareHtmlRenderSource(
  * 构造降级用的纯文本，最多处理一段有限的原始内容，避免对大字符串做正则替换。
  */
 private fun buildPlainTextFallback(html: String, parseLimits: HtmlParseLimits): String {
-    val rawLimit = parseLimits.maxInputLength
+    val rawLimit = parseLimits.maxInputLength ?: html.length
     val raw = truncateAtSafeBoundary(html, rawLimit)
     val text = runCatching { htmlToPlainText(raw, rawLimit) }.getOrDefault("")
     val truncated = html.length > rawLimit || text.length > HTML_PLAIN_TEXT_LIMIT
