@@ -482,7 +482,7 @@ internal val NATIVE_DOM_BOOTSTRAP = """
     console[level]=function() { diagnostic('console','console.'+level,arguments); };
   });
   Object.defineProperty(window,'console',{value:console});
-  Object.defineProperty(window,'location',{value:Object.freeze({href:document.URL})});
+  Object.defineProperty(window,'location',{value:Object.freeze({href:document.URL}),configurable:true});
   Object.defineProperty(window,'navigator',{value:Object.freeze({userAgent:'Yhchat Native HTML (Rhino interpreter)',language:'zh-CN'})});
   Object.defineProperty(window,'alert',{value:function(){diagnostic('unsupported','window.alert',arguments);}});
   return {

@@ -233,6 +233,7 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
                     scriptSources["native-dom"] = JavaScriptSource("native-dom", NATIVE_DOM_BOOTSTRAP)
                     runtime = cx.evaluateString(global, NATIVE_DOM_BOOTSTRAP, "native-dom", 1, null) as Scriptable
                     global.delete("__nativeDom")
+                    installUrlRuntime(cx, global)
                     installAsyncRuntime(cx, global)
                     if (viewportWidth > 0 && viewportHeight > 0) {
                         invokeRuntime(cx, "viewport", viewportWidth, viewportHeight, 0.0, 0.0)
@@ -505,6 +506,22 @@ class NativeJavaScriptSession(html: String, private val baseUrl: String? = null)
                 }
             }
         }
+    }
+
+    private fun installUrlRuntime(cx: Context, global: TopLevel) {
+        val host = object : BaseFunction(global) {
+            override fun call(cx: Context, scope: VarScope, thisObj: Any?, args: Array<out Any>): Any {
+                checkBudget()
+                val encoded = (args.getOrNull(0) as? CharSequence)?.toString()
+                    ?: throw IllegalArgumentException("Invalid URL arguments")
+                return NativeUrl.command(encoded)
+            }
+        }.apply { parentScope = global; prototype = ScriptableObject.getFunctionPrototype(global) }
+        global.defineProperty("__nativeUrl", host, ScriptableObject.DONTENUM)
+        scriptSources["native-url"] = JavaScriptSource("native-url", URL_BOOTSTRAP)
+        try {
+            cx.evaluateString(global, URL_BOOTSTRAP, "native-url", 1, null)
+        } finally { global.delete("__nativeUrl") }
     }
 
     private fun invokeAsync(cx: Context, name: String, vararg arguments: Any): Any? {

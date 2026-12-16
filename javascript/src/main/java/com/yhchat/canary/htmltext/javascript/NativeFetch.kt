@@ -289,7 +289,8 @@ internal val NATIVE_FETCH_BOOTSTRAP = """
   function fetch(input, init) {
     return new P(function(resolve,rejectFetch) {
       try {
-        if (typeof input!=='string') throw new TypeErr('Fetch currently requires a URL string');
+        if (typeof URL==='function' && input instanceof URL) input=String(input);
+        if (typeof input!=='string') throw new TypeErr('Fetch requires a URL string or URL object');
         init=init===undefined ? {} : init;
         if (!init || typeof init!=='object') throw new TypeErr('Invalid fetch options');
         var supported=['method','mode','credentials','redirect'];

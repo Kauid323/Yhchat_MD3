@@ -109,6 +109,9 @@ jobs:
       - name: Check Rhino JavaScript compatibility
         run: ./gradlew :rhino-android:test
 
+      - name: Check browser URL and Turbopack compatibility
+        run: ./gradlew :javascript:testDebugUnitTest
+
       - name: Check Markdown and HTML rendering
         run: ./gradlew :markdown:testDebugUnitTest :htmltext:testDebugUnitTest
 

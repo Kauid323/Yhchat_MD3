@@ -18,6 +18,13 @@ android {
 
 kotlin { jvmToolchain(21) }
 
+tasks.withType<Test>().configureEach {
+    testLogging {
+        events("passed", "failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
+}
+
 dependencies {
     coreLibraryDesugaring(libs.desugar.jdk.libs)
     implementation(project(":htmltext"))
@@ -25,5 +32,6 @@ dependencies {
     implementation(libs.gson)
     implementation(libs.okhttp)
     implementation(libs.jsoup)
+    testImplementation(libs.junit)
     api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
 }
