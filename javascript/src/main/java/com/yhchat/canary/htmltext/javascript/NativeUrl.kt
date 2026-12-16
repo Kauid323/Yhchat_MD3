@@ -15,7 +15,8 @@ internal object NativeUrl {
         require(encoded.length <= 1_048_576) { "URL exceeds limit" }
         val args = JsonParser.parseString(encoded).asJsonArray
         val input = args[0].asString.trim { it <= ' ' }.replace("\t", "").replace("\r", "").replace("\n", "")
-        val base = args.getOrNull(1)?.takeUnless { it.isJsonNull }?.asString?.let { resolve(it, null) }
+        val base = (if (args.size() > 1) args[1] else null)
+            ?.takeUnless { it.isJsonNull }?.asString?.let { resolve(it, null) }
         var href = resolve(input, base)
         if (args.size() > 2) href = update(href, args[2].asString, args[3].asString)
         gson.toJson(parts(href))
