@@ -1,0 +1,28 @@
+/* Extracted unchanged rules, grouped with their original layer/media headers.
+ * Source: https://www.yhchat.com/document-v2/_next/static/chunks/2plzab0udtib_.css
+ * Original CSS SHA-256: 7805d0a11d65b8b6ce02aa4533448e043ab1800bcaebb5e93a500878d420b0a0
+ * The surrounding group blocks are repeated to keep this regression focused. */
+@layer utilities{.contents{display:contents}}
+@layer utilities{.flex{display:flex}}
+@layer utilities{.grid{display:grid}}
+@layer utilities{.hidden{display:none}}
+@layer utilities{.inline-flex{display:inline-flex}}
+@layer utilities{.w-full{width:100%}}
+@layer utilities{.flex-1{flex:1}}
+@layer utilities{.flex-col{flex-direction:column}}
+@layer utilities{.items-center{align-items:center}}
+@layer utilities{.\[grid-area\:header\]{grid-area:header}}
+@layer utilities{.\[grid-area\:main\]{grid-area:main}}
+@layer utilities{.\[grid-area\:sidebar\]{grid-area:sidebar}}
+@layer utilities{.\[grid-area\:toc-popover\]{grid-area:toc-popover}}
+@layer utilities{.\[grid-area\:toc\]{grid-area:toc}}
+@layer utilities{@media not all and (min-width:80rem){.max-xl\:hidden{display:none}}}
+@layer utilities{@media not all and (min-width:48rem){.max-md\:flex{display:flex}}}
+@layer utilities{@media not all and (min-width:48rem){.max-md\:hidden{display:none}}}
+@layer utilities{@media (min-width:48rem){.md\:hidden{display:none}}}
+@layer utilities{@media (min-width:80rem){.xl\:hidden{display:none}}}
+@layer utilities{:is(#nd-docs-layout:has(.layout\:\[--fd-header-height\:--spacing\(14\)\]),#nd-notebook-layout:has(.layout\:\[--fd-header-height\:--spacing\(14\)\]),#nd-home-layout:has(.layout\:\[--fd-header-height\:--spacing\(14\)\]),#nd-flux-layout:has(.layout\:\[--fd-header-height\:--spacing\(14\)\]),#fd-glass-layout:has(.layout\:\[--fd-header-height\:--spacing\(14\)\])){--fd-header-height:calc(var(--spacing) * 14)}}
+@layer utilities{@media not all and (min-width:48rem){:is(#nd-docs-layout:has(.max-md\:layout\:\[--fd-header-height\:--spacing\(14\)\]),#nd-notebook-layout:has(.max-md\:layout\:\[--fd-header-height\:--spacing\(14\)\]),#nd-home-layout:has(.max-md\:layout\:\[--fd-header-height\:--spacing\(14\)\]),#nd-flux-layout:has(.max-md\:layout\:\[--fd-header-height\:--spacing\(14\)\]),#fd-glass-layout:has(.max-md\:layout\:\[--fd-header-height\:--spacing\(14\)\])){--fd-header-height:calc(var(--spacing) * 14)}}}
+@layer utilities{@media (min-width:48rem){:is(#nd-docs-layout:has(.md\:layout\:\[--fd-sidebar-width\:268px\]),#nd-notebook-layout:has(.md\:layout\:\[--fd-sidebar-width\:268px\]),#nd-home-layout:has(.md\:layout\:\[--fd-sidebar-width\:268px\]),#nd-flux-layout:has(.md\:layout\:\[--fd-sidebar-width\:268px\]),#fd-glass-layout:has(.md\:layout\:\[--fd-sidebar-width\:268px\])){--fd-sidebar-width:268px}}}
+@layer utilities{@media (min-width:64rem){:is(#nd-docs-layout:has(.lg\:layout\:\[--fd-header-height\:--spacing\(24\)\]),#nd-notebook-layout:has(.lg\:layout\:\[--fd-header-height\:--spacing\(24\)\]),#nd-home-layout:has(.lg\:layout\:\[--fd-header-height\:--spacing\(24\)\]),#nd-flux-layout:has(.lg\:layout\:\[--fd-header-height\:--spacing\(24\)\]),#fd-glass-layout:has(.lg\:layout\:\[--fd-header-height\:--spacing\(24\)\])){--fd-header-height:calc(var(--spacing) * 24)}}}
+@layer utilities{@media (min-width:80rem){:is(#nd-docs-layout:has(.xl\:layout\:\[--fd-toc-width\:268px\]),#nd-notebook-layout:has(.xl\:layout\:\[--fd-toc-width\:268px\]),#nd-home-layout:has(.xl\:layout\:\[--fd-toc-width\:268px\]),#nd-flux-layout:has(.xl\:layout\:\[--fd-toc-width\:268px\]),#fd-glass-layout:has(.xl\:layout\:\[--fd-toc-width\:268px\])){--fd-toc-width:268px}}}

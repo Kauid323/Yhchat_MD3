@@ -212,10 +212,8 @@ internal val NATIVE_DOM_BOOTSTRAP = TEXT_ENCODER_BOOTSTRAP + "\n" + """
   function add(id, type, fn, options) {
     if (typeof fn !== 'function' && !(fn && typeof fn.handleEvent === 'function')) return;
     type = String(type);
-    if (type !== 'click' && type !== 'DOMContentLoaded' && type !== 'load' && type !== 'scroll') {
-      diagnostic('unsupported',eventApi(id,'addEventListener'),[type,fn,options]);
-      return;
-    }
+    // EventTarget accepts arbitrary event names. Native input still emits only
+    // implemented events; other names can be delivered explicitly by dispatchEvent.
     if (!listeners[id]) listeners[id] = Object.create(null);
     var items = listeners[id][type] || (listeners[id][type] = []), capture = captureOption(options);
     if (!items.some(function(item) { return item.fn === fn && item.capture === capture; }) && items.length < 32) {
@@ -239,6 +237,7 @@ internal val NATIVE_DOM_BOOTSTRAP = TEXT_ENCODER_BOOTSTRAP + "\n" + """
   function eventMethods(target, id) {
     target.addEventListener = function(type, fn, options) { add(id, type, fn, options); };
     target.removeEventListener = function(type, fn, options) { remove(id, type, fn, options); };
+    target.dispatchEvent = function(event) { return dispatch(id,event); };
     propertyHandler(target, id, 'click'); propertyHandler(target, id, 'load'); propertyHandler(target, id, 'scroll');
   }
   function makeStyle(id) {
@@ -423,13 +422,104 @@ internal val NATIVE_DOM_BOOTSTRAP = TEXT_ENCODER_BOOTSTRAP + "\n" + """
   document.createTextNode = function(text) { return wrap(call('text',[String(text)])); };
   document.write = function(text) { call('write',[String(text)]); };
   document.writeln = function(text) { document.write(String(text) + '\n'); };
+  var eventStates=new WeakMap(), eventGet=Function.prototype.call.bind(WeakMap.prototype.get),
+      eventSet=Function.prototype.call.bind(WeakMap.prototype.set);
+  function eventState(event) {
+    var state=eventGet(eventStates,event);
+    if(!state) throw new TypeError('Expected Event');
+    return state;
+  }
+  function eventString(value) {
+    if(typeof value==='symbol') throw new TypeError('Cannot convert a Symbol to a string');
+    return String(value);
+  }
+  function initializeEvent(event,type,options) {
+    options=options==null ? {} : Object(options);
+    eventSet(eventStates,event,{type:eventString(type),bubbles:!!options.bubbles,cancelable:!!options.cancelable,
+      composed:!!options.composed,defaultPrevented:false,target:null,currentTarget:null,eventPhase:0,
+      stopped:false,immediate:false,passive:false,dispatching:false,path:[],timeStamp:Date.now()});
+    Object.defineProperty(event,'isTrusted',{enumerable:true,get:function(){return false;}});
+  }
+  function Event(type) {
+    if(!new.target) throw new TypeError("Event requires 'new'");
+    if(!arguments.length) throw new TypeError('Event requires a type');
+    initializeEvent(this,type,arguments[1]);
+  }
+  ['type','target','currentTarget','eventPhase','bubbles','cancelable','composed','defaultPrevented','timeStamp'].forEach(function(name) {
+    define(Event.prototype,name,function(){return eventState(this)[name];});
+  });
+  define(Event.prototype,'srcElement',function(){return eventState(this).target;});
+  define(Event.prototype,'cancelBubble',function(){return eventState(this).stopped;},function(value){if(value)eventState(this).stopped=true;});
+  define(Event.prototype,'returnValue',function(){return !eventState(this).defaultPrevented;},function(value){if(!value)this.preventDefault();});
+  Event.prototype.preventDefault=function(){var state=eventState(this);if(state.cancelable&&!state.passive)state.defaultPrevented=true;};
+  Event.prototype.stopPropagation=function(){eventState(this).stopped=true;};
+  Event.prototype.stopImmediatePropagation=function(){var state=eventState(this);state.stopped=state.immediate=true;};
+  Event.prototype.composedPath=function(){return eventState(this).path.slice();};
+  [['NONE',0],['CAPTURING_PHASE',1],['AT_TARGET',2],['BUBBLING_PHASE',3]].forEach(function(item){
+    Object.defineProperty(Event,item[0],{value:item[1],enumerable:true});
+    Object.defineProperty(Event.prototype,item[0],{value:item[1],enumerable:true});
+  });
+  function CustomEvent(type) {
+    if(!new.target) throw new TypeError("CustomEvent requires 'new'");
+    if(!arguments.length) throw new TypeError('CustomEvent requires a type');
+    var options=arguments[1];initializeEvent(this,type,options);
+    eventState(this).detail=options==null||options.detail===undefined ? null : options.detail;
+  }
+  CustomEvent.prototype=Object.create(Event.prototype,{constructor:{value:CustomEvent,writable:true,configurable:true}});
+  Object.setPrototypeOf(CustomEvent,Event);
+  define(CustomEvent.prototype,'detail',function(){return eventState(this).detail;});
+  function eventLong(value,bits,signed) {
+    var number=Number(value);
+    if(!isFinite(number)||number===0)return 0;
+    number=number<0 ? Math.ceil(number) : Math.floor(number);
+    var modulus=Math.pow(2,bits);number=((number%modulus)+modulus)%modulus;
+    return signed&&number>=modulus/2 ? number-modulus : number;
+  }
+  function initializeUIEvent(event,type,options) {
+    initializeEvent(event,type,options);options=options==null ? {} : Object(options);
+    var state=eventState(event),view=options.view;
+    if(view!=null&&view!==window)throw new TypeError('Expected Window');
+    state.view=view==null ? null : view;state.detail=eventLong(options.detail,32,true);
+  }
+  function UIEvent(type) {
+    if(!new.target)throw new TypeError("UIEvent requires 'new'");
+    if(!arguments.length)throw new TypeError('UIEvent requires a type');
+    initializeUIEvent(this,type,arguments[1]);
+  }
+  UIEvent.prototype=Object.create(Event.prototype,{constructor:{value:UIEvent,writable:true,configurable:true}});
+  Object.setPrototypeOf(UIEvent,Event);
+  ['view','detail'].forEach(function(name){define(UIEvent.prototype,name,function(){return eventState(this)[name];});});
+  function MouseEvent(type) {
+    if(!new.target)throw new TypeError("MouseEvent requires 'new'");
+    if(!arguments.length)throw new TypeError('MouseEvent requires a type');
+    var options=arguments[1];initializeUIEvent(this,type,options);options=options==null ? {} : Object(options);
+    var state=eventState(this);
+    ['screenX','screenY','clientX','clientY','button'].forEach(function(name){state[name]=eventLong(options[name],name==='button'?16:32,true);});
+    state.buttons=eventLong(options.buttons,16,false);
+    ['ctrlKey','shiftKey','altKey','metaKey'].forEach(function(name){state[name]=!!options[name];});
+    var related=options.relatedTarget;
+    if(related!=null&&related!==window&&!(typeof related==='object'&&own(related,'__nodeId')))throw new TypeError('Expected EventTarget');
+    state.relatedTarget=related==null ? null : related;
+  }
+  MouseEvent.prototype=Object.create(UIEvent.prototype,{constructor:{value:MouseEvent,writable:true,configurable:true}});
+  Object.setPrototypeOf(MouseEvent,UIEvent);
+  ['screenX','screenY','clientX','clientY','button','buttons','ctrlKey','shiftKey','altKey','metaKey','relatedTarget'].forEach(function(name){
+    define(MouseEvent.prototype,name,function(){return eventState(this)[name];});
+  });
+  define(MouseEvent.prototype,'x',function(){return eventState(this).clientX;});
+  define(MouseEvent.prototype,'y',function(){return eventState(this).clientY;});
+  MouseEvent.prototype.getModifierState=function(key){
+    var state=eventState(this),property={Alt:'altKey',Control:'ctrlKey',Meta:'metaKey',Shift:'shiftKey'}[eventString(key)];
+    return property ? state[property] : false;
+  };
+  [Event,CustomEvent,UIEvent,MouseEvent].forEach(function(constructor){
+    Object.defineProperty(constructor.prototype,Symbol.toStringTag,{value:constructor.name,configurable:true});
+    Object.defineProperty(constructor,'prototype',{writable:false});
+  });
   function makeEvent(type,target) {
-    return {
-      type:type,target:target,currentTarget:null,eventPhase:0,bubbles:type === 'click',cancelable:type === 'click',defaultPrevented:false,
-      preventDefault:function() { if(this.cancelable && !this.__passive) this.defaultPrevented=true; },
-      stopPropagation:function() { this.__stopped=true; },
-      stopImmediatePropagation:function() { this.__stopped=true; this.__immediate=true; }
-    };
+    var event=type==='click' ? new MouseEvent(type,{bubbles:true,cancelable:true,composed:true,view:window,detail:1}) : new Event(type);
+    eventState(event).target=target;
+    return event;
   }
   function protectedCallback(callback,target,event,api) {
     try { return callback.call(target,event); }
@@ -437,17 +527,18 @@ internal val NATIVE_DOM_BOOTSTRAP = TEXT_ENCODER_BOOTSTRAP + "\n" + """
   }
   function fire(id,type,event,capture,phase) {
     var target = id === 'window' ? window : wrap(id);
-    event.currentTarget=target; event.eventPhase=phase;
+    var state=eventState(event);
+    state.currentTarget=target; state.eventPhase=phase;
     var queue=listeners[id] && listeners[id][type];
     if (queue) queue.slice().forEach(function(item) {
-      if(event.__immediate || item.capture !== capture || queue.indexOf(item)<0) return;
+      if(state.immediate || item.capture !== capture || queue.indexOf(item)<0) return;
       if(item.once) remove(id,type,item.fn,{capture:item.capture});
-      event.__passive=item.passive;
+      state.passive=item.passive;
       if(typeof item.fn === 'function') protectedCallback(item.fn,target,event,eventApi(id,'addEventListener') + '(' + type + ')');
       else protectedCallback(item.fn.handleEvent,item.fn,event,eventApi(id,'handleEvent') + '(' + type + ')');
-      event.__passive=false;
+      state.passive=false;
     });
-    if(!capture && !event.__immediate) {
+    if(!capture && !state.immediate) {
       var fn=handlers[id] && handlers[id][type];
       if(!fn && target && target.getAttribute) {
         var code=target.getAttribute('on'+type);
@@ -459,23 +550,40 @@ internal val NATIVE_DOM_BOOTSTRAP = TEXT_ENCODER_BOOTSTRAP + "\n" + """
       if(fn && protectedCallback(fn,target,event,eventApi(id,'on'+type)) === false) event.preventDefault();
     }
   }
+  function dispatch(id,event) {
+    var state=eventState(event);
+    if(state.dispatching) {
+      var invalid=new Error('Event is already dispatching');invalid.name='InvalidStateError';throw invalid;
+    }
+    var target=id==='window' ? window : wrap(id),current=target,path=[],depth=0;
+    state.target=target;state.dispatching=true;
+    if(id==='window') path.push('window');
+    else {
+      while(current&&depth++<128){path.push(keyOf(current));current=current.parentNode;}
+      // Detached subtrees do not propagate to document or window.
+      if(path[path.length-1]==='0')path.push('window');
+    }
+    state.path=path.map(function(key){return key==='window' ? window : wrap(key);});
+    try {
+      if(state.stopped)return !state.defaultPrevented;
+      for(var i=path.length-1;i>0;i--){
+        fire(path[i],state.type,event,true,1);if(state.stopped)return !state.defaultPrevented;
+      }
+      fire(id,state.type,event,true,2);
+      if(!state.immediate)fire(id,state.type,event,false,2);
+      if(state.bubbles&&!state.stopped)for(var j=1;j<path.length;j++){
+        fire(path[j],state.type,event,false,3);if(state.stopped)break;
+      }
+      return !state.defaultPrevented;
+    } finally {
+      state.currentTarget=null;state.eventPhase=0;state.path=[];
+      state.stopped=state.immediate=state.passive=state.dispatching=false;
+    }
+  }
   function click(id) {
-    var target=wrap(id), current=target, event=makeEvent('click',target), path=[],depth=0;
-    if(target.disabled) return true;
-    while(current && depth++ < 128) { path.push(keyOf(current)); current=current.parentNode; }
-    path.push('window');
-    for(var i=path.length-1;i>0;i--) {
-      fire(path[i],'click',event,true,1);
-      if(event.__stopped) { event.currentTarget=null; event.eventPhase=0; return event.defaultPrevented; }
-    }
-    fire(id,'click',event,true,2);
-    if(!event.__immediate) fire(id,'click',event,false,2);
-    if(!event.__stopped) for(var j=1;j<path.length;j++) {
-      fire(path[j],'click',event,false,3);
-      if(event.__stopped) break;
-    }
-    event.currentTarget=null; event.eventPhase=0;
-    return event.defaultPrevented;
+    var target=wrap(id);
+    if(target.disabled)return true;
+    return !dispatch(id,makeEvent('click',target));
   }
   var window = this;
   // In strict IIFEs `this` is undefined, so obtain only the JavaScript global, never a host object.
@@ -485,7 +593,7 @@ internal val NATIVE_DOM_BOOTSTRAP = TEXT_ENCODER_BOOTSTRAP + "\n" + """
   if (typeof globalThis === 'undefined') Object.defineProperty(window,'globalThis',{value:window});
   if (typeof window.queueMicrotask !== 'function') Object.defineProperty(window,'queueMicrotask',{value:enqueueMicrotask});
   Object.defineProperty(window,'MutationObserver',{value:MutationObserver});
-  [Node,Element,HTMLElement,HTMLScriptElement].forEach(function(constructor) {
+  [Node,Element,HTMLElement,HTMLScriptElement,Event,CustomEvent,UIEvent,MouseEvent].forEach(function(constructor) {
     Object.defineProperty(window,constructor.name,{value:constructor,writable:true,configurable:true});
   });
   Object.defineProperty(window,'document',{value:document});
@@ -530,29 +638,23 @@ internal val NATIVE_DOM_BOOTSTRAP = TEXT_ENCODER_BOOTSTRAP + "\n" + """
       viewportWidth=width; viewportHeight=height; viewportX=x; viewportY=y;
       if (!scrolled) return;
       // CSSOM View queues a noncancelable document scroll event, which bubbles to Window.
-      var event=makeEvent('scroll',document); event.bubbles=true;
-      fire('window','scroll',event,true,1);
-      if (!event.__stopped) { fire('0','scroll',event,true,2); if (!event.__immediate) fire('0','scroll',event,false,2); }
-      if (!event.__stopped) fire('window','scroll',event,false,3);
-      event.currentTarget=null; event.eventPhase=0;
+      dispatch('0',new Event('scroll',{bubbles:true}));
     },
     rejection:function(reason) { diagnostic('promise-rejection','Promise rejection',[reason],reason); },
     ready:function(type) {
-      var event=makeEvent(type,document);
       if (type === 'DOMContentLoaded') {
-        fire('window',type,event,true,1);
-        if(!event.__stopped) { fire('0',type,event,true,2); if(!event.__immediate) fire('0',type,event,false,2); }
-        if(!event.__stopped) fire('window',type,event,false,3);
+        dispatch('0',new Event(type,{bubbles:true}));
       } else {
-        fire('window',type,event,true,2);
-        if(!event.__immediate) fire('window',type,event,false,2);
+        var event=new Event(type);eventState(event).target=document;
+        // Window load uses the document as its legacy target.
+        var state=eventState(event);state.path=[window];state.dispatching=true;
+        try {fire('window',type,event,true,2);if(!state.immediate)fire('window',type,event,false,2);}
+        finally {state.currentTarget=null;state.eventPhase=0;state.path=[];state.dispatching=false;}
         // A body's onload property aliases window.onload in browsers; support authored body onload.
         if(document.body && document.body.getAttribute('onload')) {
-          var bodyEvent=makeEvent(type,document.body);
-          fire(keyOf(document.body),type,bodyEvent,false,2);
+          dispatch(keyOf(document.body),new Event(type));
         }
       }
-      event.currentTarget=null; event.eventPhase=0;
     }
   };
 })(__nativeDom)

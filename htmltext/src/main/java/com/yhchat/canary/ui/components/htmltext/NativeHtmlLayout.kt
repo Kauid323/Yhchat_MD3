@@ -7,6 +7,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -18,6 +19,7 @@ import kotlinx.coroutines.channels.Channel
 internal const val NATIVE_LAYOUT_ATTRIBUTE = "data-native-html-node"
 internal const val NATIVE_LAYOUT_ANNOTATION = "NativeHtmlLayout"
 internal val LocalNativeHtmlLayout = staticCompositionLocalOf<NativeHtmlLayout?> { null }
+internal val LocalHtmlNativeEventCallback = staticCompositionLocalOf<((String) -> Unit)?> { null }
 
 /** Main-thread measurements; coordinates remain relative to the document, not the scrolled window. */
 internal class NativeHtmlLayout {
@@ -108,7 +110,11 @@ internal fun nativeHtmlLayoutModifier(layout: NativeHtmlLayout, owner: Any): Mod
 
 @Composable
 internal fun nativeHtmlNodeModifier(node: HtmlNode.Element): Modifier {
-    val layout = LocalNativeHtmlLayout.current ?: return Modifier
-    val token = node.attrs[NATIVE_LAYOUT_ATTRIBUTE] ?: return Modifier
-    return nativeHtmlLayoutModifier(layout, token)
+    val layout = LocalNativeHtmlLayout.current
+    val token = node.attrs[NATIVE_LAYOUT_ATTRIBUTE]
+    val callback = LocalHtmlNativeEventCallback.current
+    val event = node.attrs["data-native-event-href"]?.takeIf { it.startsWith("native-html-js:") }
+    val bounds = if (layout != null && token != null) nativeHtmlLayoutModifier(layout, token) else Modifier
+    val positioned = htmlRelativePositionModifier(node).then(bounds).then(htmlOverflowModifier(node))
+    return if (event != null && callback != null) positioned.clickable(enabled = "disabled" !in node.attrs) { callback(event) } else positioned
 }

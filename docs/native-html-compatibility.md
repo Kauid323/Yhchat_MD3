@@ -74,9 +74,9 @@ UTF-8, with Encoding Standard/Blink surrogate replacement and encodeInto behavio
 read counts UTF-16 units and a scalar is consumed only when all its bytes fit.
 Intrinsic typed-array getters validate Uint8Array destinations without trusting
 page-defined tags or lengths. Original module 16929 initialization and focused
-UTF-8/Web IDL tests are included. Cloud validation of this addition and complete
-document-v2 device hydration remain pending; Web Crypto and TextDecoder remain
-unimplemented.
+UTF-8/Web IDL tests are included and passed in the `840a19a` cloud Debug build.
+Complete document-v2 device hydration remains unverified; Web Crypto and TextDecoder
+remain unimplemented.
 
 Fetch supports HTTP(S) GET/HEAD URL strings with asynchronous headers and body completion,
 `ok/status/url/headers`, and single-consumption `text()`/`json()`. HTTP error responses resolve;
@@ -107,7 +107,7 @@ Unmeasured geometry and `offsetTop` (offset-parent layout) fail explicitly. The 
 anchor handler that reads `offsetTop` after cancelling the default click remains unsupported;
 this update does not claim that every homepage interaction works. Horizontal scripted
 scrolling, full inline box geometry, CSS positioning and browser layout conformance remain
-limited. Grid/media-specific boxes, individual table rows/cells, empty inline nodes and br/wbr
+limited. Individual table rows/cells, empty inline nodes and br/wbr
 are not yet measured by this bridge and report missing geometry instead of invented boxes.
 Pinch zoom is a visual transformation of the layout viewport. Modules, XHR,
 setInterval, persistent storage and full site-library compatibility are not implemented.
@@ -115,6 +115,51 @@ The fetched Nuxt post uses classic deferred bundles; successful hydration and it
 browser-API requirements have not been verified in Rhino. Tailwind pages that
 rely solely on parser mutation notifications for initial compilation remain limited; the
 verified homepage supplies a configuration assignment that triggers compilation.
+
+### Responsive native layout, interaction and motion
+
+The document-v2 regression uses actual rules extracted from its published Tailwind
+stylesheet, including their layer/media wrappers and a recorded source hash. The
+native CSS reader now understands rem/em breakpoints, width ranges and negated
+media queries. Escaped class identifiers remain inert during selector tokenization;
+compound `:is()` / `:not()` and descendant/direct-child compound `:has()` support the
+page's ancestor layout variables. Unsupported complex relative selectors stay
+unmatched. `display:contents` children participate in grid placement, and
+`inline-flex` uses the native flex renderer.
+
+Flex now distributes basis/grow/scaled-shrink sizes with min/max freezing, wrapping,
+order, row/column gaps and alignment. Grid supports quoted named areas in
+`grid-template`, spans and row-major auto placement; oversized minmax tracks can
+shrink to the available viewport. Layout uses Compose measurements. Where nested
+SubcomposeLayout cannot answer intrinsic queries, flex uses a content estimate;
+baseline alignment, automatic margins and full intrinsic grid sizing remain limited.
+Direct absolute children overlay their current container instead of taking a flow
+slot. Relative offsets and overflow clipping are supported. Viewport-fixed/sticky
+positioning and containing-block traversal through static ancestors remain incomplete.
+
+Delegated click snapshots now preserve ordinary element targets, including div/span.
+Native hit targets attach to measured element boxes without an extra sizing wrapper;
+inline text resolves overlapping ancestor/descendant ranges to the deepest target.
+The script facade supplies Event/CustomEvent/UIEvent/MouseEvent and dispatchEvent
+with capture/target/bubble, once/passive, cancellation and reentry checks. Actual
+native event sources remain click/load/scroll/DOMContentLoaded; this does not add
+keyboard/input/pointer sources or SVG path hit testing.
+
+CSS keyframes and transitions for opacity and 2D transforms run on the Compose frame
+clock. Delay, negative delay, timing functions, iteration/direction/fill and paused
+state are supported, with node-local custom properties and platform animation scale.
+No active effect means no motion frame loop. Current scope is one animation layer;
+animation DOM events, other animated properties and full transition reversal rules
+remain unsupported. Canvas transforms affect painting but do not yet transform DOM
+geometry or pointer hit testing. Passing cloud tests/builds is not proof of visual
+parity or complete React hydration on the device.
+
+Behavior references: [CSS Flexbox flexible lengths](https://drafts.csswg.org/css-flexbox-1/#resolve-flexible-lengths),
+[Blink FlexLayoutAlgorithm](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/layout/flex/flex_layout_algorithm.cc),
+[CSS Grid areas](https://drafts.csswg.org/css-grid-2/#grid-template-areas-property),
+[Blink absolute positioning](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/layout/absolute_utils.cc),
+[CSS Animations](https://drafts.csswg.org/css-animations-1/) and
+[CSS transform interpolation](https://drafts.csswg.org/css-transforms-1/#interpolation-of-transforms).
 
 External Node harnesses verified the complete unmodified Tailwind 3.4.16 bundle (407,279
 bytes), config/dynamic-class/authored-style compilation, observer ordering and cleanup,

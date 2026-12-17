@@ -323,7 +323,8 @@ object CssParser {
         if (normalized.isEmpty()) return null
         return when (normalized) {
             "none" -> 0f to 0f
-            "auto", "initial" -> 1f to 1f
+            "auto" -> 1f to 1f
+            "initial" -> 0f to 1f
             else -> {
                 val tokens = normalized.split(Regex("\\s+")).filter { it.isNotBlank() }
                 val grow = tokens.getOrNull(0)?.toFloatOrNull()

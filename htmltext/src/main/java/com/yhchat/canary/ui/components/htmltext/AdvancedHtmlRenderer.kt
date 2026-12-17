@@ -315,7 +315,9 @@ fun AdvancedHtmlRenderer(
             )
             CompositionLocalProvider(
                 LocalHtmlMediaBaseUrl provides (baseUrl ?: LocalHtmlMediaBaseUrl.current),
-                LocalNativeHtmlLayout provides nativeLayout
+                LocalNativeHtmlLayout provides nativeLayout,
+                LocalHtmlNativeEventCallback provides onLinkClick,
+                LocalHtmlCssKeyframes provides source.root.keyframes
             ) {
                 SelectionContainer(modifier) {
                     Column(if (nativeLayout == null) Modifier else Modifier.onGloballyPositioned { nativeLayout.root = it }) {
@@ -357,83 +359,19 @@ private fun HtmlFlexNode(
     onImageClick: ((String) -> Unit)?,
     onLinkClick: ((String) -> Unit)?
 ) {
-    val direction = node.style.flexDirection?.lowercase().orEmpty()
-    val isRow = direction !in setOf("column", "column-reverse")
-    val gap = (node.style.gap ?: 0.dp).coerceAtLeast(0.dp)
-    val children = remember(node, inheritedText.whiteSpace) {
-        htmlFlexItems(node.children, inheritedText.whiteSpace).let {
-            if (direction.endsWith("-reverse")) it.reversed() else it
-        }
-    }
-    val horizontalArrangement = when (node.style.justifyContent?.lowercase()) {
-        "center" -> Arrangement.spacedBy(gap, Alignment.CenterHorizontally)
-        "end", "flex-end", "right" -> Arrangement.spacedBy(gap, Alignment.End)
-        "space-between" -> Arrangement.SpaceBetween
-        "space-around" -> Arrangement.SpaceAround
-        "space-evenly" -> Arrangement.SpaceEvenly
-        else -> Arrangement.spacedBy(gap)
-    }
-    val verticalAlignment = when (node.style.alignItems?.lowercase()) {
-        "center" -> Alignment.CenterVertically
-        "end", "flex-end" -> Alignment.Bottom
-        else -> Alignment.Top
-    }
-    val fillWidth = htmlFillWidth()
-    // 纵向 flex 默认 align-items:stretch，项目撑满；指定 start/center/end 时按内容宽度。
-    val columnItemsShrink = node.style.alignItems?.lowercase() in setOf("start", "flex-start", "center", "end", "flex-end")
+    val boxModifier = Modifier.htmlBoxModel(node.style, node.cssDeclarations, nativeHtmlNodeModifier(node))
+        .then(if (node.style.width == null && node.style.widthPercent == null && node.style.display != "inline-flex") htmlFillWidth() else Modifier)
     @Composable
-    fun renderChild(child: HtmlNode, shrink: Boolean = isRow || columnItemsShrink) {
+    fun renderChild(child: HtmlNode, shrink: Boolean) {
         HtmlShrinkToFit(shrink) {
             RenderHtmlNode(child, inheritedText, onImageClick, onLinkClick, avoidFillMaxWidth = shrink)
         }
     }
-    if (isRow && node.style.flexWrap?.equals("wrap", ignoreCase = true) == true) {
-        FlowRow(
-            modifier = Modifier.htmlBoxModel(node.style, node.cssDeclarations, nativeHtmlNodeModifier(node))
-                .then(if (node.style.width == null && node.style.widthPercent == null) fillWidth else Modifier),
-            horizontalArrangement = horizontalArrangement,
-            verticalArrangement = Arrangement.spacedBy(gap)
-        ) {
-            children.forEach { child -> Box { renderChild(child) } }
-        }
-    } else if (isRow) {
-        Row(
-            modifier = Modifier.htmlBoxModel(node.style, node.cssDeclarations, nativeHtmlNodeModifier(node))
-                .then(if (node.style.width == null && node.style.widthPercent == null) fillWidth else Modifier),
-            horizontalArrangement = horizontalArrangement,
-            verticalAlignment = verticalAlignment
-        ) {
-            children.forEach { child ->
-                val childStyle = (child as? HtmlNode.Element)?.style
-                val grow = childStyle?.flexGrow ?: childStyle?.flex ?: 0f
-                val grows = grow.isFinite() && grow > 0f
-                Box(Modifier.then(if (grows) Modifier.weight(grow) else Modifier)) {
-                    // flex-grow 项目宽度由 weight 决定，里面的块级元素应撑满它。
-                    renderChild(child, shrink = !grows)
-                }
-            }
-        }
-    } else {
-        Column(
-            modifier = Modifier.htmlBoxModel(node.style, node.cssDeclarations, nativeHtmlNodeModifier(node))
-                .then(if (node.style.width == null && node.style.widthPercent == null) fillWidth else Modifier),
-            verticalArrangement = when (node.style.justifyContent?.lowercase()) {
-                "center" -> Arrangement.spacedBy(gap, Alignment.CenterVertically)
-                "end", "flex-end" -> Arrangement.spacedBy(gap, Alignment.Bottom)
-                "space-between" -> Arrangement.SpaceBetween
-                "space-around" -> Arrangement.SpaceAround
-                "space-evenly" -> Arrangement.SpaceEvenly
-                else -> Arrangement.spacedBy(gap)
-            },
-            horizontalAlignment = when (node.style.alignItems?.lowercase()) {
-                "center" -> Alignment.CenterHorizontally
-                "end", "flex-end" -> Alignment.End
-                else -> Alignment.Start
-            }
-        ) {
-            children.forEach { child -> renderChild(child) }
-        }
-    }
+    if (node.children.any(::htmlIsOutOfFlow)) {
+        HtmlPositionedContent(node, boxModifier,
+            renderNormal = { children -> HtmlFlexLayout(node.copy(children = children.toMutableList())) { child, shrink -> renderChild(child, shrink) } },
+            renderChild = { renderChild(it, true) })
+    } else HtmlFlexLayout(node, boxModifier) { child, shrink -> renderChild(child, shrink) }
 }
 
 /** CSS flex anonymous items: adjacent text is one item; formatting-only whitespace is not an item. */
@@ -531,19 +469,6 @@ private fun RenderHtmlNode(
     avoidFillMaxWidth: Boolean = false
 ) {
     if (node is HtmlNode.Element && node.isHiddenHtmlNode()) return
-    if (node is HtmlNode.Element) {
-        val eventHref = node.attrs["data-native-event-href"]?.takeIf { it.startsWith("native-html-js:") }
-        if (eventHref != null) {
-            Box(Modifier.clickable(enabled = "disabled" !in node.attrs) { onLinkClick?.invoke(eventHref) }) {
-                RenderHtmlNode(
-                    node.copy(attrs = node.attrs - "data-native-event-href" - "href"),
-                    inheritedText, onImageClick = { onLinkClick?.invoke(eventHref) },
-                    onLinkClick = onLinkClick, avoidFillMaxWidth = avoidFillMaxWidth
-                )
-            }
-            return
-        }
-    }
     when (node) {
         is HtmlNode.Text -> {
             val renderedText = normalizeHtmlText(node.text, inheritedText.whiteSpace)
@@ -579,7 +504,7 @@ private fun RenderHtmlNode(
                 "details" -> HtmlDetailsNode(node, inheritedText, onImageClick, onLinkClick)
                 "blockquote" -> HtmlBlockquoteNode(node, inheritedText, onImageClick, onLinkClick)
                 // `ul { display:flex }` 这类导航胶囊要按 flex/grid 排版，不能当普通竖排列表。
-                "ul", "ol" -> if (node.style.display?.trim()?.lowercase() in setOf("flex", "grid", "inline-grid")) {
+                "ul", "ol" -> if (node.style.display?.trim()?.lowercase() in setOf("flex", "inline-flex", "grid", "inline-grid")) {
                     HtmlGenericNode(node, inheritedText, onImageClick, onLinkClick, avoidFillMaxWidth)
                 } else {
                     HtmlListNode(node, inheritedText, onImageClick, onLinkClick)
@@ -654,9 +579,14 @@ private fun HtmlGenericNode(
     
     // 妫€鏌ユ槸鍚︽槸閾炬帴鏍囩锛堢敤浜庡鐞嗗潡绾ч摼鎺ョ殑鍙偣鍑绘€э級
     val isLink = node.tag == "a"
-    val href = node.attrs["href"]
+    val href = node.attrs["href"].takeIf { node.attrs["data-native-event-href"] == null }
 
     val displayMode = node.style.display?.trim()?.lowercase()
+
+    if (displayMode == "contents") {
+        RenderInlineFlow(node.children, merged, onImageClick, onLinkClick)
+        return
+    }
 
     if (displayMode == "grid" || displayMode == "inline-grid") {
         HtmlGridNode(node.copy(style = effectiveStyle)) { child ->
@@ -667,8 +597,8 @@ private fun HtmlGenericNode(
         }
         return
     }
-    if (displayMode == "flex") {
-        HtmlFlexNode(node, merged, onImageClick, onLinkClick)
+    if (displayMode == "flex" || displayMode == "inline-flex") {
+        HtmlFlexNode(node.copy(style = effectiveStyle), merged, onImageClick, onLinkClick)
         return
     }
 
@@ -698,12 +628,15 @@ private fun HtmlGenericNode(
             Modifier
         }
 
-        Column(
-            modifier = Modifier
+        val boxModifier = Modifier
                 .then(clickableModifier)
                 .htmlBoxModel(effectiveStyle, node.cssDeclarations, nativeHtmlNodeModifier(node))
                 .then(if (avoidFillMaxWidth || effectiveStyle.width != null || effectiveStyle.widthPercent != null) Modifier else fillWidth)
-        ) {
+        if (node.children.any(::htmlIsOutOfFlow)) {
+            HtmlPositionedContent(node, boxModifier,
+                renderNormal = { children -> Column { RenderInlineFlow(children, merged, onImageClick, onLinkClick, node.firstLetterDeclarations) } },
+                renderChild = { child -> HtmlShrinkToFit(true) { RenderHtmlNode(child, merged, onImageClick, onLinkClick, avoidFillMaxWidth = true) } })
+        } else Column(boxModifier) {
             RenderInlineFlow(node.children, merged, onImageClick, onLinkClick, node.firstLetterDeclarations)
         }
     } else {
@@ -718,7 +651,7 @@ private fun HtmlGenericNode(
             nodes = node.children.ifEmpty { mutableListOf(HtmlNode.Text("")) },
             inheritedText = merged,
             onLinkClick = onLinkClick,
-            href = href?.takeIf { isLink && it.isNotBlank() }
+            href = node.attrs["data-native-event-href"] ?: href?.takeIf { isLink && it.isNotBlank() }
         )
     }
 }
@@ -768,7 +701,9 @@ private fun RenderInlineFlow(
 }
 
 private fun hasHtmlVisualEffects(node: HtmlNode.Element): Boolean =
-    listOf("transform", "filter", "clip-path").any { node.cssDeclarations[it]?.let { value -> value != "none" } == true }
+    listOf("transform", "filter", "clip-path", "opacity", "animation", "animation-name", "transition", "transition-property").any {
+        node.cssDeclarations[it]?.let { value -> value != "none" } == true
+    }
 
 private fun shouldRenderInline(node: HtmlNode.Element): Boolean {
     if (hasHtmlVisualEffects(node) || hasHtmlTypographyVertical(node.cssDeclarations) ||
@@ -776,7 +711,7 @@ private fun shouldRenderInline(node: HtmlNode.Element): Boolean {
     if (node.isCheckbox() || node.tag in setOf("details", "math", "marquee", "img", "picture", "object", "embed", "canvas", "video", "audio", "iframe")) return false
     if (node.style.display != null) {
         when (node.style.display.lowercase()) {
-            "block", "flex", "grid", "inline-grid", "table", "table-row", "table-cell", "list-item" -> return false
+            "block", "flex", "inline-flex", "grid", "inline-grid", "contents", "table", "table-row", "table-cell", "list-item" -> return false
         }
     }
     if (node.tag == "svg") return true
@@ -794,7 +729,7 @@ private fun shouldRenderInline(node: HtmlNode.Element): Boolean {
 private fun shouldRenderAsBlockNode(node: HtmlNode.Element): Boolean {
     if (node.style.display != null) {
         when (node.style.display.lowercase()) {
-            "block", "flex", "grid", "inline-grid", "table", "table-row", "table-cell", "list-item" -> return true
+            "block", "flex", "inline-flex", "grid", "inline-grid", "table", "table-row", "table-cell", "list-item" -> return true
             "inline-block" -> return false
         }
     }
@@ -903,7 +838,7 @@ private fun HtmlClickableText(content: InlineHtmlContent, onLinkClick: ((String)
     }
     val annotated = remember(content.annotated, onLinkClick) {
         if (onLinkClick == null) content.annotated else AnnotatedString.Builder(content.annotated).apply {
-            content.annotated.getStringAnnotations("URL", 0, content.annotated.length).forEach { link ->
+            htmlClickRanges(content.annotated).forEach { link ->
                 if (link.start < link.end) {
                     addLink(LinkAnnotation.Clickable(link.item, linkInteractionListener = { onLinkClick(link.item) }), link.start, link.end)
                 }
@@ -969,9 +904,11 @@ internal fun buildHtmlInlineText(
                     val id = "html-svg-${inlineSvgAssets.size}"
                     inlineSvgAssets[id] = asset
                     val token = node.attrs[NATIVE_LAYOUT_ATTRIBUTE]
+                    if (href != null) pushStringAnnotation("URL", href)
                     if (token != null) pushStringAnnotation(NATIVE_LAYOUT_ANNOTATION, token)
                     appendInlineContent(id)
                     if (token != null) pop()
+                    if (href != null) pop()
                     return
                 }
                 val span = resolved.toComposeTextStyle().toSpanStyle().copy(
@@ -1114,7 +1051,7 @@ internal fun HtmlImageNode(
                     maxWidth.takeIf { it > 0.dp && it < Dp.Infinity },
                     maxHeight.takeIf { it > 0.dp && it < Dp.Infinity },
                     measuredBorder = nativeHtmlNodeModifier(node).then(
-                        if (onImageClick != null) Modifier.clickable { onImageClick(src) } else Modifier
+                        if (onImageClick != null && node.attrs["data-native-event-href"] == null) Modifier.clickable { onImageClick(src) } else Modifier
                     )
                 )
                 .then(if (ratio != null) Modifier.aspectRatio(ratio) else Modifier)

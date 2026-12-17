@@ -516,7 +516,10 @@ internal class NativeDomBridge(
             val inheritedHandler = delegated || original.parents().any {
                 ids[it] in clickable || it.hasAttr("onclick")
             }
-            val needsDispatch = hasHandler || (inheritedHandler && original.normalName() in setOf("a", "button", "input"))
+            // Delegated listeners (including React roots) must receive the hit element,
+            // not merely the nearest anchor/button. A span or SVG inside a control is
+            // a distinct event.target even when its click handler lives on an ancestor.
+            val needsDispatch = hasHandler || inheritedHandler
             if (needsDispatch && original !is Document && original.normalName() !in setOf("html", "head", "script", "style")) {
                 val eventId = "$nonce-${id(original)}"
                 nextEvents[eventId] = id(original)

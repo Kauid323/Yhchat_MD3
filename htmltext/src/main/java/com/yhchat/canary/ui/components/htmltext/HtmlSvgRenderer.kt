@@ -257,7 +257,7 @@ internal fun HtmlSvgNode(node: HtmlNode.Element, inheritedText: CssStyle) {
                 // The fitted viewport is final. A larger CSS min-size must not grow
                 // it past the parent constraint again inside htmlBoxModel.
                 minWidth = null, minHeight = null
-            ))
+            ), node.cssDeclarations, nativeHtmlNodeModifier(node))
         )
     }
 }

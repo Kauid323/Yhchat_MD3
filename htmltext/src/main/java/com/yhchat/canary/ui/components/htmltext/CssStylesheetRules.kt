@@ -56,8 +56,9 @@ internal fun readCssStylesheets(
             }
             if (cursor >= until) return
             val header = css.substring(start, cursor).trim()
-            val atName = header.takeWhile { !it.isWhitespace() }.lowercase()
-            val argument = header.dropWhile { !it.isWhitespace() }.trim()
+            val atKeyword = Regex("^@[-_a-zA-Z]+").find(header)?.value.orEmpty()
+            val atName = atKeyword.lowercase()
+            val argument = header.drop(atKeyword.length).trim()
             if (css[cursor] == ';') {
                 if (atName == "@layer") splitCssTopLevel(argument, ',').forEach { layer(parent, it.trim()) }
                 cursor++
@@ -86,11 +87,14 @@ internal fun readCssStylesheets(
                 atName == "@media" -> if (cssMediaMatches(argument, darkTheme, viewportWidthDp)) {
                     walk(css, bodyStart, bodyEnd, parent, depth + 1, scope)
                 }
+                atName == "@supports" -> if (cssSupportsMatches(argument)) {
+                    walk(css, bodyStart, bodyEnd, parent, depth + 1, scope)
+                }
                 atName == "@scope" -> if (scope == null && argument.startsWith('(') && argument.endsWith(')')) {
                     val root = argument.substring(1, argument.lastIndex).trim()
                     if (root.isNotEmpty()) walk(css, bodyStart, bodyEnd, parent, depth + 1, root)
                 }
-                header.startsWith('@') -> Unit // @supports/container/keyframes/import/etc are not evaluated.
+                header.startsWith('@') -> Unit // Container/keyframes/import/etc are not evaluated here.
                 header.isNotEmpty() -> result.add(CssStylesheetRule(header, css.substring(bodyStart, bodyEnd), parent, scope))
             }
         }
@@ -113,33 +117,152 @@ internal fun compareCssLayers(left: List<Int>, right: List<Int>, important: Bool
     return 0
 }
 
-/** A deliberately conservative screen/color-scheme/width media-query subset. */
+/** Split condition operators only outside parenthesized terms and strings. */
+private fun cssConditionTerms(value: String, operator: String): List<String> {
+    val result = mutableListOf<String>()
+    var depth = 0
+    var quote: Char? = null
+    var start = 0
+    var cursor = 0
+    while (cursor < value.length) {
+        val char = value[cursor]
+        if (char == '\\') { cursor += 2; continue }
+        if (quote != null) { if (char == quote) quote = null }
+        else if (char == '\'' || char == '"') quote = char
+        else if (char == '(') depth++
+        else if (char == ')') depth--
+        else if (depth == 0 && value.regionMatches(cursor, operator, 0, operator.length, true) &&
+            (cursor == 0 || value[cursor - 1].isWhitespace()) &&
+            (cursor + operator.length == value.length || value[cursor + operator.length].isWhitespace())) {
+            result += value.substring(start, cursor).trim()
+            cursor += operator.length
+            start = cursor
+            continue
+        }
+        cursor++
+    }
+    result += value.substring(start).trim()
+    return result
+}
+
+private fun cssConditionInner(value: String): String? {
+    if (!value.startsWith('(') || !value.endsWith(')')) return null
+    var depth = 0
+    var quote: Char? = null
+    var cursor = 0
+    while (cursor < value.length) {
+        val char = value[cursor]
+        if (char == '\\') { cursor += 2; continue }
+        if (quote != null) { if (char == quote) quote = null }
+        else if (char == '\'' || char == '"') quote = char
+        else if (char == '(') depth++ else if (char == ')') {
+            depth--
+            if (depth == 0 && cursor != value.lastIndex) return null
+            if (depth < 0) return null
+        }
+        cursor++
+    }
+    return if (depth == 0 && quote == null) value.substring(1, value.lastIndex).trim() else null
+}
+
+/** null keeps unknown conditions unknown even inside `not`, rather than claiming support. */
+private fun cssCondition(value: String, depth: Int = 0, atom: (String) -> Boolean?): Boolean? {
+    if (depth > 16 || value.length > 4096) return null
+    val text = value.trim()
+    if (text.isEmpty()) return null
+    val or = cssConditionTerms(text, "or")
+    if (or.size > 1) {
+        val results = or.map { cssCondition(it, depth + 1, atom) }
+        return when { true in results -> true; null in results -> null; else -> false }
+    }
+    val and = cssConditionTerms(text, "and")
+    if (and.size > 1) {
+        val results = and.map { cssCondition(it, depth + 1, atom) }
+        return when { false in results -> false; null in results -> null; else -> true }
+    }
+    if (text.startsWith("not ", true)) return cssCondition(text.substring(4), depth + 1, atom)?.not()
+    val inner = cssConditionInner(text)
+    return atom(inner ?: text) ?: inner?.let { cssCondition(it, depth + 1, atom) }
+}
+
+/** Media font-relative units use the initial 16px font, not an author's root font size. */
+private fun cssMediaLength(raw: String): Float? {
+    val value = Regex("([+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+))(px|rem|em)?", RegexOption.IGNORE_CASE).matchEntire(raw.trim()) ?: return null
+    val number = value.groupValues[1].toFloatOrNull()?.takeIf { it.isFinite() && it >= 0f } ?: return null
+    return when (value.groupValues[2].lowercase()) {
+        "px" -> number
+        "em", "rem" -> number * 16f
+        "" -> number.takeIf { it == 0f }
+        else -> null
+    }
+}
+
+/** Screen/color-scheme/width queries, including Tailwind's rem breakpoints and negated types. */
 internal fun cssMediaMatches(query: String, dark: Boolean, widthDp: Float?): Boolean =
     splitCssTopLevel(query, ',').any { raw ->
-        val branch = raw.trim().lowercase().replace(Regex("\\s*:\\s*"), ":")
-            .replace(Regex("\\(\\s+"), "(").replace(Regex("\\s+\\)"), ")")
-        // Unknown queries, including unsupported negations, must not enable hidden styles.
-        val terms = branch.removePrefix("only ").split(Regex("\\s+and\\s+"))
-        terms.isNotEmpty() && terms.all { term ->
-            when (val value = term.trim()) {
-                "all", "screen" -> true
-                "(prefers-color-scheme: dark)", "(prefers-color-scheme:dark)" -> dark
-                "(prefers-color-scheme: light)", "(prefers-color-scheme:light)" -> !dark
+        var branch = raw.trim().lowercase().removePrefix("only ")
+        // A media-type modifier negates the entire query: `not all and (...)`.
+        val negate = Regex("^not\\s+[a-z][a-z-]*(?:\\s|$)").containsMatchIn(branch)
+        if (negate) branch = branch.removePrefix("not ").trimStart()
+        val result = cssCondition(branch) { feature ->
+            val value = feature.trim().lowercase()
+            when {
+                value == "all" || value == "screen" -> true
+                value == "print" || value == "speech" -> false
+                Regex("prefers-color-scheme\\s*:\\s*dark").matches(value) -> dark
+                Regex("prefers-color-scheme\\s*:\\s*light").matches(value) -> !dark
                 else -> {
-                    val feature = Regex("\\(\\s*(min-width|max-width|width)\\s*:\\s*(\\d+(?:\\.\\d+)?)px\\s*\\)").matchEntire(value)
                     val width = widthDp?.takeIf { it.isFinite() && it >= 0f }
-                    if (feature == null || width == null) false else {
-                        val boundary = feature.groupValues[2].toFloatOrNull()
-                        boundary != null && when (feature.groupValues[1]) {
-                            "min-width" -> width >= boundary
-                            "max-width" -> width <= boundary
-                            else -> width == boundary
+                    if (width == null) null else {
+                        val legacy = Regex("(min-width|max-width|width)\\s*:\\s*(.+)").matchEntire(value)
+                        if (legacy != null) cssMediaLength(legacy.groupValues[2])?.let { boundary ->
+                            when (legacy.groupValues[1]) { "min-width" -> width >= boundary; "max-width" -> width <= boundary; else -> width == boundary }
+                        } else {
+                            val range = Regex("(.+?)\\s*(<=|>=|<|>|=)\\s*(.+)").matchEntire(value)
+                            fun compare(left: Float, op: String, right: Float): Boolean = when (op) {
+                                "<" -> left < right; "<=" -> left <= right; ">" -> left > right; ">=" -> left >= right; else -> left == right
+                            }
+                            if (range == null) null else {
+                                val left = range.groupValues[1].trim()
+                                val op = range.groupValues[2]
+                                val right = range.groupValues[3].trim()
+                                when {
+                                    left == "width" -> cssMediaLength(right)?.let { compare(width, op, it) }
+                                    right == "width" -> cssMediaLength(left)?.let { compare(it, op, width) }
+                                    else -> {
+                                        val upper = Regex("width\\s*(<=|>=|<|>|=)\\s*(.+)").matchEntire(right)
+                                        if (upper == null) null else cssMediaLength(left)?.let { lower ->
+                                            cssMediaLength(upper.groupValues[2])?.let { high ->
+                                                compare(lower, op, width) && compare(width, upper.groupValues[1], high)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+        (if (negate) result?.not() else result) == true
     }
+
+/** Advertise only the declaration subset actually consumed by this native renderer. */
+internal fun cssSupportsMatches(query: String): Boolean = cssCondition(query) { raw ->
+    val declaration = Regex("([a-z-]+)\\s*:\\s*(.+)", RegexOption.IGNORE_CASE).matchEntire(raw.trim())
+        ?: return@cssCondition if (raw.trim().startsWith("selector(", true)) false else null
+    val property = declaration.groupValues[1].lowercase()
+    val value = declaration.groupValues[2].trim().lowercase()
+    when (property) {
+        "display" -> value in setOf("none", "block", "inline", "inline-block", "flex", "inline-flex", "grid", "inline-grid", "contents")
+        "flex-direction" -> value in setOf("row", "row-reverse", "column", "column-reverse")
+        "flex-wrap" -> value in setOf("nowrap", "wrap")
+        "width", "height", "min-width", "max-width", "min-height", "max-height", "gap", "row-gap", "column-gap" ->
+            cssMediaLength(value) != null || value.matches(Regex("(?:\\d+(?:\\.\\d*)?|\\.\\d+)%"))
+        "color", "background-color" -> CssParser.parseColor(value) != null
+        else -> false
+    }
+} == true
 
 /** !important is meaningful only outside strings and balanced groups. */
 internal fun cssDeclarationImportant(value: String): Boolean {

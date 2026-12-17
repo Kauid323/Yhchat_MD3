@@ -1,6 +1,7 @@
 package com.yhchat.canary.ui.components.htmltext
 
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RenderEffect as AndroidRenderEffect
@@ -13,23 +14,27 @@ import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.tan
 
 /** Applies to the painted box, excluding outer margins, without changing layout. */
-internal fun Modifier.htmlVisualEffects(declarations: Map<String, String>): Modifier {
-    val transforms = parseEffectList(declarations["transform"], ::parseTransform)
+internal fun Modifier.htmlVisualEffects(declarations: Map<String, String>, animatedTransform: HtmlCssTransform? = null): Modifier {
+    val transform = animatedTransform ?: parseHtmlCssTransform(declarations["transform"])
+    val hasTransform = transform !is HtmlCssTransform.Operations || transform.values.isNotEmpty()
     val filters = parseEffectList(declarations["filter"], ::parseFilter)
     val clip = parseEffectList(declarations["clip-path"], ::parseClip).singleOrNull()
-    if (transforms.isEmpty() && filters.isEmpty() && clip == null) return this
+    if (!hasTransform && filters.isEmpty() && clip == null) return this
 
     val nativeFilters = Build.VERSION.SDK_INT >= 31
-    val paintedBox = if (transforms.isEmpty() && clip == null && nativeFilters) this else drawWithCache {
+    val paintedBox = if (!hasTransform && clip == null && nativeFilters) this else drawWithCache {
         val width = size.width
         val height = size.height
         val pixelDensity = density
         val clipPath = clip?.path(width, height, pixelDensity)
+        val matrix = transform.matrix(width, height, pixelDensity)
+        val nativeMatrix = Matrix().apply {
+            setValues(floatArrayOf(matrix.a, matrix.c, matrix.tx, matrix.b, matrix.d, matrix.ty, 0f, 0f, 1f))
+        }
+        val origin = htmlCssTransformOrigin(declarations["transform-origin"], width, height, pixelDensity)
         val legacyPaints = if (nativeFilters) emptyList() else filters.asReversed().mapNotNull { filter ->
             filter.colorFilter()?.let { color -> Paint().apply { colorFilter = color } }
         }
@@ -37,16 +42,11 @@ internal fun Modifier.htmlVisualEffects(declarations: Map<String, String>): Modi
             val canvas = drawContext.canvas.nativeCanvas
             val save = canvas.save()
             try {
-                if (transforms.isNotEmpty()) {
-                    // Canvas concatenates in CSS order around the border-box center.
-                    canvas.translate(width / 2f, height / 2f)
-                    for (transform in transforms) when (transform) {
-                        is VisualTransform.Rotate -> canvas.rotate(transform.degrees)
-                        is VisualTransform.Scale -> canvas.scale(transform.x, transform.y)
-                        is VisualTransform.SkewX -> canvas.skew(transform.factor, 0f)
-                        is VisualTransform.TranslateY -> canvas.translate(0f, transform.offset.pixels(height, pixelDensity))
-                    }
-                    canvas.translate(-width / 2f, -height / 2f)
+                if (hasTransform) {
+                    // CSS concatenates in declaration order around transform-origin.
+                    canvas.translate(origin.first, origin.second)
+                    canvas.concat(nativeMatrix)
+                    canvas.translate(-origin.first, -origin.second)
                 }
                 clipPath?.let { canvas.clipPath(it) }
                 // Restoring the nested layers applies color filters left to right.
@@ -85,43 +85,6 @@ private fun visualRenderEffect(filters: List<VisualFilter>, density: Float): Ren
         }
     }
     return effect?.asComposeRenderEffect()
-}
-
-private sealed interface VisualTransform {
-    data class Rotate(val degrees: Float) : VisualTransform
-    data class Scale(val x: Float, val y: Float) : VisualTransform
-    data class SkewX(val factor: Float) : VisualTransform
-    data class TranslateY(val offset: VisualLength) : VisualTransform
-}
-
-private fun parseTransform(name: String, value: String): VisualTransform? = when (name) {
-    "rotate" -> parseAngle(value)?.let { VisualTransform.Rotate(it) }
-    "scale" -> parseScale(value)
-    "skewx" -> parseAngle(value)?.let {
-        VisualTransform.SkewX(tan(it.toDouble() * PI / 180.0).toFloat().coerceIn(-1024f, 1024f))
-    }
-    "translatey" -> parseVisualLength(value)?.let { VisualTransform.TranslateY(it) }
-    else -> null
-}
-
-private fun parseScale(value: String): VisualTransform.Scale? {
-    val args = splitCssTopLevel(value, ',')
-    if (args.size !in 1..2) return null
-    val x = parseRatio(args[0])?.takeIf { abs(it) <= 100f } ?: return null
-    val y = if (args.size == 1) x else parseRatio(args[1])?.takeIf { abs(it) <= 100f } ?: return null
-    return VisualTransform.Scale(x, y)
-}
-
-private fun parseAngle(value: String): Float? {
-    val text = value.trim()
-    val degrees = when {
-        text.endsWith("deg") -> parseVisualNumber(text.dropLast(3))
-        text.endsWith("grad") -> parseVisualNumber(text.dropLast(4))?.times(0.9f)
-        text.endsWith("rad") -> parseVisualNumber(text.dropLast(3))?.times(180f / PI.toFloat())
-        text.endsWith("turn") -> parseVisualNumber(text.dropLast(4))?.times(360f)
-        else -> parseVisualNumber(text)?.takeIf { it == 0f }
-    }
-    return degrees?.takeIf { it.isFinite() }?.rem(360f)
 }
 
 private sealed interface VisualFilter {

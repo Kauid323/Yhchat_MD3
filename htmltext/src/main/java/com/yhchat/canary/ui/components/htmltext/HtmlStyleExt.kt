@@ -187,7 +187,7 @@ internal fun Modifier.htmlBoxModel(style: CssStyle, declarations: Map<String, St
         end = marginEnd
     )
 
-    modifier = modifier.htmlVisualEffects(declarations).then(measuredBorder)
+    modifier = modifier.htmlCssMotion(declarations).then(measuredBorder)
     val shadowElevation = style.boxShadow?.let(::parseShadowElevation)
     if (shadowElevation != null && shadowElevation > 0.dp) {
         modifier = modifier.shadow(
