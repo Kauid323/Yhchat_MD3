@@ -66,7 +66,17 @@ the following parenthesized guard became an unintended call of that async functi
 Async declarations are now recognized before expression suffixes; ordinary uses of
 the `async` identifier and async arrows retain expression parsing. Regressions cover
 the original factory, following expression statements, hoisting and lookahead boundaries.
-Cloud validation of this correction and full document-v2 device hydration remain pending.
+Cloud Rhino tests and the Debug build passed for this correction; the next device
+log progressed to module 16929 and reported a missing TextEncoder.
+
+The runtime now installs TextEncoder before page scripts. Its encoding is always
+UTF-8, with Encoding Standard/Blink surrogate replacement and encodeInto behavior:
+read counts UTF-16 units and a scalar is consumed only when all its bytes fit.
+Intrinsic typed-array getters validate Uint8Array destinations without trusting
+page-defined tags or lengths. Original module 16929 initialization and focused
+UTF-8/Web IDL tests are included. Cloud validation of this addition and complete
+document-v2 device hydration remain pending; Web Crypto and TextDecoder remain
+unimplemented.
 
 Fetch supports HTTP(S) GET/HEAD URL strings with asynchronous headers and body completion,
 `ok/status/url/headers`, and single-consumption `text()`/`json()`. HTTP error responses resolve;

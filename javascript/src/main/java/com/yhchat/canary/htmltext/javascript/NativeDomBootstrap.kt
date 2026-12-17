@@ -1,7 +1,7 @@
 package com.yhchat.canary.htmltext.javascript
 
 /** Small browser facade. DOM data crosses as JSON; compileHandler returns a Rhino function. */
-internal val NATIVE_DOM_BOOTSTRAP = """
+internal val NATIVE_DOM_BOOTSTRAP = TEXT_ENCODER_BOOTSTRAP + "\n" + """
 (function (host) {
   'use strict';
   var cache = Object.create(null), listeners = Object.create(null), handlers = Object.create(null);

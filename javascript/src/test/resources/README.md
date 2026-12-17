@@ -43,3 +43,22 @@ guard with named exports and no default export, both directly and through the
 original Turbopack runtime. Dependency 54273 is stubbed as an empty namespace.
 These focused offline cases do not establish that the full page or the reported
 Rhino failure has been reproduced or fixed.
+
+The `next-cache-busting.js` fixture is the exact 878-byte module 16929 factory
+from the same `25bn534bgy_ow.js` chunk, UTF-16 range [155619, 156497).
+Factory SHA-256: 6f6948e7f48a9f5ffda598b66933988de804fa7fcb83bdbe74893b2633367c1c
+It has no added wrapper or newline. Device diagnostics reached its top-level
+`new TextEncoder` after the async declaration parser correction. Tests execute
+factory initialization, its empty async result and a legacy cache-key branch,
+with only dependency 931185's hexHash stubbed. SHA-256 Web Crypto and btoa are
+not implemented or exercised by these branches.
+
+TextEncoder semantics follow the Encoding Standard and Chromium/Blink:
+https://encoding.spec.whatwg.org/#interface-textencoder
+https://chromium.googlesource.com/chromium/src/+/main/third_party/blink/renderer/modules/encoding/text_encoder.cc
+https://chromium.googlesource.com/chromium/src/+/main/third_party/blink/renderer/modules/encoding/text_encoder.idl
+https://github.com/web-platform-tests/wpt/blob/master/encoding/encodeInto.any.js
+
+Focused Rhino cases cover UTF-8 boundaries, lone-surrogate replacement,
+UTF-16 read counts, complete-scalar capacity checks, view offsets, typed-array
+brands (including foreign realms and detached buffers), and Web IDL coercion.
