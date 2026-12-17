@@ -132,6 +132,9 @@ public class Parser {
     private int currentFlaggedToken = Token.EOF;
     private int currentToken;
     private int syntaxErrorCount;
+    // A statement-start async name already consumed while checking for a declaration.
+    // It is taken by memberExpr before any nested expression can be parsed.
+    private AstNode pendingAsyncStatementName;
 
     private List<Comment> scannedComments;
     private Comment currentJsDocComment;
@@ -3054,18 +3057,40 @@ public class Parser {
 
         // set check for label and call down to primaryExpr
         currentFlaggedToken |= TI_CHECK_LABEL;
-        AstNode expr = expr(false);
-
-        if (expr instanceof FunctionNode) {
-            FunctionNode fn = (FunctionNode) expr;
-            if (fn.isAsync()
-                    && fn.getFunctionType() == FunctionNode.FUNCTION_EXPRESSION
-                    && fn.getFunctionName() != null
-                    && fn.getFunctionName().length() > 0) {
-                fn.setFunctionType(FunctionNode.FUNCTION_EXPRESSION_STATEMENT);
-                defineSymbol(Token.FUNCTION, fn.getFunctionName().getIdentifier());
+        if ("async".equals(ts.getString()) && ts.getCursor() - pos == 5) {
+            int flags = currentFlaggedToken;
+            consumeToken();
+            int nameLine = lineNumber(), nameColumn = columnNumber();
+            peekUntilNonComment(peekToken());
+            if (peekTokenOrEOL() == Token.FUNCTION) {
+                // Recognize the declaration before parsing expression suffixes. In
+                // particular, `async function f(){}(condition)` is two statements.
+                consumeToken();
+                int type;
+                if (currentScope == currentScriptOrFn) {
+                    type = FunctionNode.FUNCTION_STATEMENT;
+                } else if (inUseStrictDirective
+                        && compilerEnv.getLanguageVersion() >= Context.VERSION_ES6) {
+                    type = FunctionNode.FUNCTION_BLOCK_SCOPED;
+                } else {
+                    type = FunctionNode.FUNCTION_EXPRESSION_STATEMENT;
+                }
+                boolean compileFunction =
+                        calledByCompileFunction && currentScriptOrFn instanceof AstRoot;
+                if (compileFunction) type = FunctionNode.FUNCTION_EXPRESSION;
+                FunctionNode fn = function(type, false, true);
+                if (!compileFunction && fn.getFunctionName() == null) {
+                    reportError("msg.syntax");
+                }
                 return fn;
             }
+            pendingAsyncStatementName = name(flags, Token.NAME, "async", pos, nameLine, nameColumn);
+        }
+        AstNode expr;
+        try {
+            expr = expr(false);
+        } finally {
+            pendingAsyncStatementName = null;
         }
 
         if (expr.getType() != Token.LABEL) {
@@ -3521,18 +3546,21 @@ public class Parser {
     }
 
     private AstNode assignExpr() throws IOException {
-        int tt = peekToken();
+        AstNode pending = pendingAsyncStatementName;
+        int tt = pending == null ? peekToken() : Token.NAME;
         if (tt == Token.YIELD) {
             return returnOrYield(tt, true);
         }
         // Intentionally not calling lineNumber/columnNumber here!
         // We have not consumed any token yet, so the position would be invalid
-        int startLine = ts.getTokenStartLineno(), startColumn = ts.getTokenColumn();
-        int startPos = ts.tokenBeg;
+        int startLine = pending == null ? ts.getTokenStartLineno() : pending.getLineno();
+        int startColumn = pending == null ? ts.getTokenColumn() : pending.getColumn();
+        int startPos = pending == null ? ts.tokenBeg : pending.getPosition();
         boolean startsWithAsync =
-                tt == Token.NAME
-                        && "async".equals(ts.getString())
-                        && ts.getCursor() - startPos == 5;
+                pending != null
+                        || (tt == Token.NAME
+                                && "async".equals(ts.getString())
+                                && ts.getCursor() - startPos == 5);
 
         AstNode pn = condExpr();
         // AsyncArrowBindingIdentifier is only allowed at the start of an assignment
@@ -3882,12 +3910,15 @@ public class Parser {
 
     private AstNode unaryExpr() throws IOException {
         AstNode node;
-        int tt = peekToken();
+        int tt = pendingAsyncStatementName == null ? peekToken() : Token.NAME;
         if (tt == Token.COMMENT) {
             consumeToken();
             tt = peekUntilNonComment(tt);
         }
-        if (tt == Token.NAME && "await".equals(ts.getString()) && insideAsyncFunction()) {
+        if (pendingAsyncStatementName == null
+                && tt == Token.NAME
+                && "await".equals(ts.getString())
+                && insideAsyncFunction()) {
             return awaitExpression();
         }
         int line, column;
@@ -4055,6 +4086,11 @@ public class Parser {
      * @param allowCallSyntax passed down to {@link #memberExprTail}
      */
     private AstNode memberExpr(boolean allowCallSyntax) throws IOException {
+        if (pendingAsyncStatementName != null) {
+            AstNode name = pendingAsyncStatementName;
+            pendingAsyncStatementName = null;
+            return memberExprTail(allowCallSyntax, name);
+        }
         int tt = peekToken();
         AstNode pn;
 

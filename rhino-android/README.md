@@ -124,6 +124,19 @@ It is an unmerged upstream snapshot, not the released Rhino 1.9.2 artifact.
     inspected 2026-12-11. This does not update the other existing Java-backed
     Unicode properties, add all ECMAScript properties, or implement `/v` mode.
 
+12. `Parser`: recognize statement-start async function declarations before parsing
+    call/member/binary expression suffixes. Previously `async function f(){}(guard)`
+    was parsed as an async function expression called with `guard`, so its truthy
+    Promise result bypassed a following short-circuit guard. Device diagnostics
+    identified Next.js document-v2 factory 302428 (`callServer`); the exact fixture
+    reproduces the error in cloud Rhino before this correction. The fixture is
+    UTF-16 range [740,1335) of `25bn534bgy_ow.js`, SHA-256
+    `5aad429f95449d92cd317c74ee6d287783a09bcd9e4d994cdeeb874f9d24da62`.
+    A one-shot parsed name preserves ordinary `async` expressions when lookahead
+    does not find a same-line function keyword. Original-factory and grammar-boundary
+    regressions execute in GitHub Actions; no local compiler is used. Full page
+    hydration still requires device validation.
+
 Static Java/Kotlin syntax checks and external Node/V8 reference cases cover the
 loop grammar, closure capture, TDZ, immutable writes, destructuring and generator
 return/finally ordering. These do not execute Rhino. Existing gaps include iterator

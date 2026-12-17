@@ -59,6 +59,43 @@ public class ModernScriptTest {
     }
 
     @Test
+    public void asyncDeclarationsEndBeforeFollowingExpressionStatements() {
+        for (String suffix : new String[] {"(false)&&missing.value;", "[1].push(2);",
+                "`text`;", "+1;", "-1;", "/x/.test('x');"}) {
+            assertEquals(suffix, "0,function", run(
+                    "var calls=0;async function f(){calls++}" + suffix,
+                    "[calls,typeof f].join(',')"));
+        }
+        assertEquals("function,0", run("""
+                var result=(function(){
+                  'use strict';
+                  var calls=0,kind=typeof f;
+                  async /* comment */ function f(){calls++}(false)&&missing.value;
+                  return [kind,calls].join(',');
+                })();
+                """, "result"));
+    }
+
+    @Test
+    public void asyncLookaheadPreservesNamesArrowsExpressionsAndLineBreaks() {
+        assertEquals("5,4,2,8,6,7", run("""
+                var async=3, values=[], f;
+                async + 2;
+                values.push(async + 2);
+                async++;
+                values.push(async);
+                async: { values.push(2); break async; }
+                async x => x + 1;
+                async (x) => x + 1;
+                (async function named(){return 6})().then(x=>values.push(x));
+                f=async x=>x+1; f(6).then(x=>values.push(x));
+                async /* multiline
+                */ function ordinary(){return 8}(values.push(ordinary()));
+                """, "values.join(',')"));
+        assertThrows(EvaluatorException.class, () -> run("async function(){}", "0"));
+    }
+
+    @Test
     public void nextRouterContextIsAssignedOnceAtDefinition() {
         assertEquals("true,1", run("""
                 var d = {AppRouterContext:{}}, count = 0;

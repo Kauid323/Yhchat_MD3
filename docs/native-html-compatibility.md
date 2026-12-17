@@ -58,9 +58,15 @@ range and a bounded head/tail excerpt. Native Error origins survive catch/rethro
 replacement and conversion to Promise rejection reasons. Reading this extra metadata does
 not call page getters or replace the standard stack output; ranges identify functions,
 not exact failing columns. Excerpts are local source diagnostics, not redacted text.
-The document-v2 `undefined.__esModule` failure remains unresolved: the original module
-88573 fixture and Turbopack import pass Node reference checks, while the new Rhino
-regression cases and diagnostic path have not been executed locally or on a device.
+Device source diagnostics identified document-v2 module 302428 (`callServer`) as the
+origin of `undefined.__esModule`. Its exact 595-byte factory reproduces the failure
+in cloud Rhino tests, while module 88573 and the same code under Node pass. The parser
+was recognizing an async function declaration only after parsing a full expression:
+the following parenthesized guard became an unintended call of that async function.
+Async declarations are now recognized before expression suffixes; ordinary uses of
+the `async` identifier and async arrows retain expression parsing. Regressions cover
+the original factory, following expression statements, hoisting and lookahead boundaries.
+Cloud validation of this correction and full document-v2 device hydration remain pending.
 
 Fetch supports HTTP(S) GET/HEAD URL strings with asynchronous headers and body completion,
 `ok/status/url/headers`, and single-consumption `text()`/`json()`. HTTP error responses resolve;
