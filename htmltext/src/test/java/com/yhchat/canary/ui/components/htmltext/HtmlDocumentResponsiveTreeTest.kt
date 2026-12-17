@@ -7,8 +7,8 @@ import org.junit.Test
 class HtmlDocumentResponsiveTreeTest {
     private fun tree(width: Float): HtmlNode.Element {
         val css = requireNotNull(javaClass.getResource("/document-v2-responsive.css")).readText()
-        return parseHtmlTree("""<style>#nd-docs-layout{--fd-header-height:0px;--fd-sidebar-width:0px;--fd-toc-width:0px}$css</style>
-            <div id="nd-docs-layout" class="grid" style="--spacing:.25rem">
+        return parseHtmlTree("""<style>@layer utilities{.layout-defaults{--fd-header-height:0px;--fd-sidebar-width:0px;--fd-toc-width:0px}}$css</style>
+            <div id="nd-docs-layout" class="grid layout-defaults" style="--spacing:.25rem">
               <header id="header" class="[grid-area:header] md:hidden max-md:layout:[--fd-header-height:--spacing(14)]" style="height:var(--fd-header-height)">Header</header>
               <aside id="sidebar" class="[grid-area:sidebar] max-md:hidden md:layout:[--fd-sidebar-width:268px]" style="width:var(--fd-sidebar-width)">Sidebar</aside>
               <main class="contents"><article id="article" class="[grid-area:main] inline-flex">Content</article></main>
