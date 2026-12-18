@@ -5,7 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import com.yhchat.canary.htmltext.javascript.JavaScriptScrollRequest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.foundation.rememberScrollState
@@ -14,7 +13,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
-import com.yhchat.canary.htmltext.javascript.describeJavaScriptFailure
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -47,7 +45,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.LocalDensity
 import kotlinx.coroutines.flow.conflate
-import com.yhchat.canary.htmltext.javascript.JavaScriptRenderResult
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -72,7 +69,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.yhchat.canary.htmltext.javascript.NativeJavaScriptSession
 import com.yhchat.canary.ui.components.htmltext.AdvancedHtmlRenderer
 import com.yhchat.canary.ui.components.htmltext.HtmlParseLimits
 import kotlinx.coroutines.CancellationException
@@ -137,11 +133,11 @@ internal fun HtmlRendererTestScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var diagnostics by remember { mutableStateOf<List<String>>(emptyList()) }
     var stylesheetDiagnostics by remember { mutableStateOf<List<String>>(emptyList()) }
-    var jsSession by remember { mutableStateOf<NativeJavaScriptSession?>(null) }
+    var jsSession by remember { mutableStateOf<NativePageScriptSession?>(null) }
     var scrollAction by remember {
-        mutableStateOf<Triple<NativeJavaScriptSession, Long, JavaScriptScrollRequest>?>(null)
+        mutableStateOf<Triple<NativePageScriptSession, Long, NativePageScrollRequest>?>(null)
     }
-    fun applyResult(session: NativeJavaScriptSession, result: JavaScriptRenderResult) {
+    fun applyResult(session: NativePageScriptSession, result: NativePageScriptResult) {
         if (jsSession !== session || result.revision <= acceptedRevision) return
         acceptedRevision = result.revision
         if (result.html.isNotBlank()) renderedHtml = result.html
@@ -289,7 +285,7 @@ internal fun HtmlRendererTestScreen(
         stylesheetDiagnostics = emptyList()
         navigationDiagnostics = listOf(if (inputIsUrl) "请求地址：$input" else "输入类型：HTML 文本")
         pageTitle = "HTML渲染器测试"
-        var initializingSession: NativeJavaScriptSession? = null
+        var initializingSession: NativePageScriptSession? = null
         var initializationFinished = false
         try {
             val loaded = if (inputIsUrl) {
@@ -315,7 +311,11 @@ internal fun HtmlRendererTestScreen(
             pageTitle = loaded.title ?: withContext(Dispatchers.Default) {
                 Jsoup.parse(loaded.html).title().takeIf { it.isNotBlank() }
             } ?: "HTML渲染器测试"
-            val nextSession = NativeJavaScriptSession(loaded.html, loaded.baseUrl)
+            val nextSession = createNativePageScriptSession(loaded.html, loaded.baseUrl)
+            if (nextSession == null) {
+                diagnostics = listOf("当前构建未包含 JavaScript 引擎，使用原生 HTML / CSS 渲染")
+                return@LaunchedEffect
+            }
             initializingSession = nextSession
             // Subscribe while initialize is suspended on downloads or running scripts, so
             // completed snapshots and stage changes reach the UI before the load event.
@@ -333,10 +333,10 @@ internal fun HtmlRendererTestScreen(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: LinkageError) {
-            diagnostics = listOf(describeJavaScriptFailure("JavaScript 运行时加载失败，已保留静态 HTML", failure)) + diagnostics
+            diagnostics = listOf(describeNativePageScriptFailure("JavaScript 运行时加载失败，已保留静态 HTML", failure)) + diagnostics
         } catch (failure: Exception) {
             if (rawSource.isNotBlank()) {
-                diagnostics = listOf(describeJavaScriptFailure("JavaScript 初始化失败，已保留静态 HTML", failure)) + diagnostics
+                diagnostics = listOf(describeNativePageScriptFailure("JavaScript 初始化失败，已保留静态 HTML", failure)) + diagnostics
             } else {
                 error = failure.message ?: "页面加载失败"
             }
@@ -354,7 +354,7 @@ internal fun HtmlRendererTestScreen(
     if (showLogs) {
         AlertDialog(
             onDismissRequest = { showLogs = false },
-            title = { Text("JS / CSS 日志") },
+            title = { Text("页面 / CSS 日志") },
             text = {
                 Column {
                     SelectionContainer {
@@ -386,7 +386,7 @@ internal fun HtmlRendererTestScreen(
                         Column {
                             Text(pageTitle, fontWeight = FontWeight.SemiBold, maxLines = 1)
                             Text(
-                                text = baseUrl ?: "原生 HTML / CSS / JavaScript 预览",
+                                text = baseUrl ?: nativePagePreviewLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1
@@ -506,7 +506,7 @@ internal fun HtmlRendererTestScreen(
                                                 throw cancelled
                                             } catch (failure: Exception) {
                                                 if (jsSession === session) diagnostics = listOf(
-                                                    describeJavaScriptFailure("点击脚本执行失败", failure)
+                                                    describeNativePageScriptFailure("点击脚本执行失败", failure)
                                                 ) + diagnostics
                                             }
                                         }

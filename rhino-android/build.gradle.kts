@@ -5,6 +5,9 @@ plugins {
     id("dev.krustythecompiler") version "2.4.21-build.2589"
 }
 
+val enableNativeJavaScript = providers.gradleProperty("enableNativeJavaScript")
+    .orNull.toBoolean()
+
 dependencies {
     testImplementation(libs.junit)
 }
@@ -38,5 +41,14 @@ tasks.jar {
     manifest {
         attributes("Implementation-Title" to "Mozilla Rhino",
             "Implementation-Version" to "e549e6c7-android")
+    }
+}
+
+// Rhino is only built when the optional native JavaScript runtime is requested.
+if (!enableNativeJavaScript) {
+    afterEvaluate {
+        tasks.configureEach {
+            enabled = false
+        }
     }
 }

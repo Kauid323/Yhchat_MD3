@@ -7,6 +7,9 @@ plugins {
     alias(libs.plugins.hilt)
 }
 
+val enableNativeJavaScript = providers.gradleProperty("enableNativeJavaScript")
+    .orNull.toBoolean()
+
 android {
     namespace = "com.yhchat.canary"
     compileSdk = 37
@@ -112,6 +115,10 @@ android {
         buildConfig = true
     }
 
+    sourceSets.getByName("main").java.srcDir(
+        if (enableNativeJavaScript) "src/nativeJavaScript/kotlin" else "src/staticHtml/kotlin"
+    )
+
     packaging {
         resources {
             excludes += "/composeResources/**"
@@ -148,7 +155,9 @@ dependencies {
     implementation(project(":service"))
     implementation(project(":markdown"))
     implementation(project(":htmltext"))
-    implementation(project(":javascript"))
+    if (enableNativeJavaScript) {
+        implementation(project(":javascript"))
+    }
     coreLibraryDesugaring(libs.desugar.jdk.libs)
     add("playerImplementation", project(":player"))
     add("liveImplementation", project(":live"))

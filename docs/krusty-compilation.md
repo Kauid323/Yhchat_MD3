@@ -32,8 +32,10 @@ the plugin. This introduces a GitHub release download dependency on a cold cache
 Unsupported compilation requests are logged and left to kotlinc by upstream's
 plugin; a successful APK build alone does not prove Krusty actually compiled it.
 
-Remote CI should show the Krusty replacements for `:rhino-android:compileKotlin`
-and `:data:compileDebugKotlin` / `:data:compileReleaseKotlin`; inspect their
+Remote CI should show the Krusty replacements for
+`:data:compileDebugKotlin` / `:data:compileReleaseKotlin`. With the optional
+`-PenableNativeJavaScript=true` build it also includes `:rhino-android:compileKotlin`;
+default builds keep Rhino and JavaScript module tasks disabled. Inspect their
 support-check messages and the corresponding module's
 `build/krusty/<compileTask>/handoff.txt` when diagnosing fallback.
 To compare output with kotlinc, run `./gradlew krustyVerify`

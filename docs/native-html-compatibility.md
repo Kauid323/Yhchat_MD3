@@ -2,6 +2,17 @@
 
 ## Gradle modules
 
+- Default builds do not compile or test `:javascript` or `:rhino-android`, and the app
+  dependency graph excludes both. Existing Gradle task names remain available as
+  disabled tasks so CI and local commands can use the same entry points.
+  HTML parsing, external CSS loading, responsive layout, images, ordinary HTTP(S)
+  links and CSS motion continue through the unconditional `:htmltext` module.
+  Pages requiring JavaScript-generated content or script event handlers need an opt-in build.
+- Enable the interpreter explicitly with `-PenableNativeJavaScript=true`, for example
+  `./gradlew :app:assembleStandardDebug -PenableNativeJavaScript=true`.
+  Use the same flag for `:javascript:testDebugUnitTest` and `:rhino-android:test`.
+  The app selects a script adapter source directory only for opt-in builds; default
+  builds use a null session factory and never initialize or download page scripts.
 - `:htmltext` owns HTML parsing, CSS, layout and Compose rendering. It uses the
   rendered-text search state from `:markdown`. An application can implement
   `HtmlImageRequestFactory` to customize Coil requests using the rendering context.

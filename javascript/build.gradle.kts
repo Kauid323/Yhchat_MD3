@@ -2,6 +2,9 @@ plugins {
     alias(libs.plugins.android.library)
 }
 
+val enableNativeJavaScript = providers.gradleProperty("enableNativeJavaScript")
+    .orNull.toBoolean()
+
 android {
     namespace = "com.yhchat.canary.htmltext.javascript"
     compileSdk = 37
@@ -34,4 +37,13 @@ dependencies {
     implementation(libs.jsoup)
     testImplementation(libs.junit)
     api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
+}
+
+// Keep the project addressable for existing CI task names without compiling it by default.
+if (!enableNativeJavaScript) {
+    afterEvaluate {
+        tasks.configureEach {
+            enabled = false
+        }
+    }
 }
