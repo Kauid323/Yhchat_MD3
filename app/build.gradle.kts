@@ -115,7 +115,7 @@ android {
         buildConfig = true
     }
 
-    sourceSets.getByName("main").java.srcDir(
+    sourceSets.getByName("main").kotlin.srcDir(
         if (enableNativeJavaScript) "src/nativeJavaScript/kotlin" else "src/staticHtml/kotlin"
     )
 
