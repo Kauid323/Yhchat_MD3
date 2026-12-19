@@ -37,6 +37,8 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
 .status { color: #CBD5E1; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .status.speaking { color: #7DD3FC; }
 .expand { position: absolute; top: 8px; right: 8px; z-index: 4; padding: 5px 8px; border-radius: 9px; background: rgba(15,23,42,.72); border: 1px solid rgba(255,255,255,.18); color: #fff; font-size: 10px; line-height: 1.2; }
+.record { position: absolute; top: 8px; left: 8px; z-index: 4; padding: 5px 8px; border-radius: 9px; background: rgba(15,23,42,.72); border: 1px solid rgba(255,255,255,.18); color: #fff; font-size: 10px; line-height: 1.2; }
+.record.recording { background: rgba(220,38,38,.9); border-color: rgba(254,202,202,.65); color: #fff; }
 #app.paused .tile::after { content: "已暂停"; position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; background: rgba(0,0,0,.5); font-size: 14px; }
 #app.fullscreen #stage { position: fixed; inset: 0; z-index: 20; padding: 0; background: #000; }
 #app.fullscreen #grid { display: block; padding: 0; overflow: hidden; }
@@ -81,7 +83,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
 .quality-fields label { display: grid; gap: 5px; min-width: 0; color: #94A3B8; font-size: 11px; }
 .quality-fields select { width: 100%; min-width: 0; padding: 8px 6px; border-radius: 9px; border: 1px solid rgba(148,163,184,.25); background: #162133; color: #F8FAFC; font-size: 12px; }
 .hint { margin: 9px 0 0; color: #94A3B8; font-size: 11px; line-height: 1.5; }
-#app.pip .top, #app.pip #controls, #app.pip .info { display: none; }
+#app.pip .top, #app.pip #controls, #app.pip .info, #app.pip .record, #app.pip .expand { display: none; }
 #app.pip #stage { padding: 0; }
 #app.pip #grid { padding: 0; gap: 2px; grid-auto-rows: 100%; }
 </style>
@@ -261,7 +263,8 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       videoTrack: null, audioTrack: null, canvas: null, context: null,
       videoObject: null, audioNode: null, audioAbort: null, videoAbort: null,
       remoteStop: false, width: 0, height: 0
-    }
+    },
+    recordings: new Map()
   };
   var tiles = new Map();
   var profiles = new Map();
@@ -972,6 +975,375 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
   window.livePipMode = function (enabled) {
     app.classList.toggle('pip', !!enabled);
   };
+
+  function findParticipantByKey(key) {
+    if (!state.room) return null;
+    var local = state.room.localParticipant;
+    if (local && ((local.identity || local.sid || 'participant-0') === key)) return local;
+    var result = null;
+    state.room.remoteParticipants.forEach(function (participant) {
+      if ((participant.identity || participant.sid) === key) result = participant;
+    });
+    return result;
+  }
+  function videoPublications(participant) {
+    var publications = participant && participant.trackPublications
+      ? Array.from(participant.trackPublications.values()) : [];
+    return publications.filter(function (publication) {
+      return publication.kind === LK.Track.Kind.Video && publication.track &&
+        publication.track.mediaStreamTrack && !publication.isMuted &&
+        publication.track.mediaStreamTrack.readyState !== 'ended';
+    });
+  }
+  function audioTracksForRecording(participant) {
+    var publications = participant && participant.trackPublications
+      ? Array.from(participant.trackPublications.values()) : [];
+    return publications.filter(function (publication) {
+      return publication.kind === LK.Track.Kind.Audio && publication.track &&
+        publication.track.mediaStreamTrack && !publication.isMuted &&
+        publication.track.mediaStreamTrack.readyState === 'live';
+    }).map(function (publication) { return publication.track.mediaStreamTrack; });
+  }
+  function recordingVideoPublication(participant, isLocal) {
+    var list = videoPublications(participant);
+    var camera = list.find(function (p) { return p.source === LK.Track.Source.Camera; }) || null;
+    var screen = list.find(function (p) { return p.source === LK.Track.Source.ScreenShare; }) || null;
+    // When sharing the screen, "record myself" prefers the camera if it is also on.
+    if (isLocal) return camera || screen || list[0] || null;
+    return screen || camera || list[0] || null;
+  }
+  function recordingMimeType() {
+    if (!window.MediaRecorder) return '';
+    if (typeof MediaRecorder.isTypeSupported !== 'function') return '';
+    var candidates = [
+      'video/webm;codecs=vp8,opus',
+      'video/webm;codecs=vp9,opus',
+      'video/webm'
+    ];
+    for (var i = 0; i < candidates.length; i += 1) {
+      try { if (MediaRecorder.isTypeSupported(candidates[i])) return candidates[i]; } catch (_) {}
+    }
+    return '';
+  }
+  function blobToBase64(blob) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () {
+        var data = String(reader.result || '');
+        var comma = data.indexOf(',');
+        resolve(comma >= 0 ? data.slice(comma + 1) : '');
+      };
+      reader.onerror = function () { reject(new Error('无法读取录制数据')); };
+      reader.readAsDataURL(blob);
+    });
+  }
+  function waitForRecordingMetadata(video) {
+    return new Promise(function (resolve) {
+      if (video.readyState >= 1) return resolve();
+      var finished = false;
+      function done() {
+        if (finished) return;
+        finished = true;
+        resolve();
+      }
+      video.addEventListener('loadedmetadata', done, { once: true });
+      video.addEventListener('error', done, { once: true });
+      setTimeout(done, 1200);
+    });
+  }
+  function findRecordingBySessionId(sessionId) {
+    var found = null;
+    state.recordings.forEach(function (session) {
+      if (session.id === sessionId) found = session;
+    });
+    return found;
+  }
+  function cleanupRecordingResources(session) {
+    session.running = false;
+    if (session.raf && window.cancelAnimationFrame) {
+      try { window.cancelAnimationFrame(session.raf); } catch (_) {}
+    }
+    session.raf = null;
+    if (session.video) {
+      try { session.video.pause(); session.video.srcObject = null; session.video.remove(); } catch (_) {}
+    }
+    (session.generatedTracks || []).forEach(function (track) {
+      try { track.stop(); } catch (_) {}
+    });
+    (session.sources || []).forEach(function (source) {
+      try { source.disconnect(); } catch (_) {}
+    });
+    if (session.destination) {
+      try { session.destination.stream.getTracks().forEach(function (track) { track.stop(); }); } catch (_) {}
+    }
+    if (session.audioContext) {
+      try { session.audioContext.close(); } catch (_) {}
+    }
+    session.video = null;
+    session.canvas = null;
+    session.context = null;
+    session.generatedTracks = [];
+    session.sources = [];
+    session.destination = null;
+    session.audioContext = null;
+    session.recorder = null;
+  }
+  function handleRecordingFailure(session, error) {
+    if (!session || session.finished) return;
+    showToast('录制中断：' + friendlyError(error));
+    stopRecordingSession(session);
+  }
+  function finishRecordingSession(session) {
+    if (!session || session.finished) return;
+    session.finished = true;
+    session.running = false;
+    var writeChain = session.writeChain || Promise.resolve();
+    writeChain.then(function () {
+      if (!session.nativeStarted) return;
+      try {
+        var bridge = window.AndroidLive;
+        if (bridge && typeof bridge.recordingStop === 'function') {
+          bridge.recordingStop(session.id);
+        }
+      } catch (_) {}
+    }).catch(function () {});
+    cleanupRecordingResources(session);
+    if (state.recordings.get(session.key) === session) {
+      state.recordings.delete(session.key);
+    }
+    refresh();
+  }
+  function stopRecordingSession(session) {
+    if (!session || session.finished) return;
+    session.stopping = true;
+    session.running = false;
+    var recorder = session.recorder;
+    if (recorder && recorder.state !== 'inactive') {
+      try {
+        recorder.stop();
+        return;
+      } catch (_) {}
+    }
+    if (!session.recorder) {
+      // Still preparing (or failed before MediaRecorder started).
+      if (!session.preparing) finishRecordingSession(session);
+      return;
+    }
+    finishRecordingSession(session);
+  }
+  function stopRecordingForKey(key) {
+    var session = state.recordings.get(key);
+    if (session) stopRecordingSession(session);
+    refresh();
+  }
+  function stopAllRecordings() {
+    Array.from(state.recordings.values()).forEach(function (session) {
+      stopRecordingSession(session);
+    });
+  }
+  async function startRecordingForKey(key) {
+    if (state.recordings.has(key)) return;
+    var participant = findParticipantByKey(key);
+    if (!participant) {
+      showToast('找不到要录制的画面');
+      return;
+    }
+    var isLocal = participant === state.room.localParticipant;
+    var videoPublication = recordingVideoPublication(participant, isLocal);
+    var videoTrack = videoPublication && videoPublication.track &&
+      videoPublication.track.mediaStreamTrack;
+    if (!videoTrack) {
+      showToast('当前没有可录制的视频画面');
+      return;
+    }
+    var bridge = window.AndroidLive;
+    if (!window.MediaRecorder || !bridge ||
+      typeof bridge.recordingStart !== 'function' ||
+      typeof bridge.recordingChunk !== 'function' ||
+      typeof bridge.recordingStop !== 'function') {
+      showToast('当前客户端不支持原生视频录制');
+      return;
+    }
+    var profile = participantProfile(participant, isLocal);
+    var session = {
+      id: 'rec' + Date.now().toString(36) + Math.floor(Math.random() * 10000000).toString(36),
+      key: key, label: (profile.name || '成员') + (isLocal ? ' 自己' : ''),
+      writeChain: Promise.resolve(), running: false, stopping: false, finished: false,
+      preparing: true, status: 'starting', nativeStarted: false, sources: [], generatedTracks: []
+    };
+    state.recordings.set(key, session);
+    refresh();
+    try {
+      var audioTracks = audioTracksForRecording(participant);
+      var AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (audioTracks.length && AudioContextClass) {
+        session.audioContext = new AudioContextClass({ sampleRate: 48000 });
+        var resume = session.audioContext.resume();
+        if (resume && resume.catch) resume.catch(function () {});
+        session.destination = session.audioContext.createMediaStreamDestination();
+        audioTracks.forEach(function (track) {
+          try {
+            var source = session.audioContext.createMediaStreamSource(new MediaStream([track]));
+            source.connect(session.destination);
+            session.sources.push(source);
+          } catch (_) {}
+        });
+      }
+      var video = document.createElement('video');
+      video.muted = true;
+      video.playsInline = true;
+      video.setAttribute('playsinline', '');
+      video.style.display = 'none';
+      video.srcObject = new MediaStream([videoTrack]);
+      document.body.appendChild(video);
+      session.video = video;
+      try { await video.play(); } catch (_) {}
+      await waitForRecordingMetadata(video);
+      if (session.stopping) throw new Error('cancelled');
+      var settings = typeof videoTrack.getSettings === 'function' ? videoTrack.getSettings() : {};
+      var sourceWidth = video.videoWidth || settings.width ||
+        (isLocal && videoPublication.source === LK.Track.Source.ScreenShare
+          ? state.screen.width : 1280) || 1280;
+      var sourceHeight = video.videoHeight || settings.height ||
+        (isLocal && videoPublication.source === LK.Track.Source.ScreenShare
+          ? state.screen.height : 720) || 720;
+      var scale = Math.min(1, 1920 / Math.max(sourceWidth, sourceHeight));
+      var canvasWidth = Math.max(2, Math.round(sourceWidth * scale));
+      var canvasHeight = Math.max(2, Math.round(sourceHeight * scale));
+      canvasWidth -= canvasWidth % 2;
+      canvasHeight -= canvasHeight % 2;
+      var canvas = document.createElement('canvas');
+      canvas.width = canvasWidth;
+      canvas.height = canvasHeight;
+      var context = canvas.getContext('2d');
+      if (!context) throw new Error('无法创建录制画布');
+      session.canvas = canvas;
+      session.context = context;
+      session.running = true;
+      function drawRecordingFrame() {
+        if (!session.running) return;
+        try {
+          if (video.readyState >= 2 && video.videoWidth > 0) {
+            context.fillStyle = '#000';
+            context.fillRect(0, 0, canvas.width, canvas.height);
+            var ratio = Math.min(canvas.width / video.videoWidth, canvas.height / video.videoHeight);
+            var drawWidth = Math.round(video.videoWidth * ratio);
+            var drawHeight = Math.round(video.videoHeight * ratio);
+            context.drawImage(
+              video,
+              Math.round((canvas.width - drawWidth) / 2),
+              Math.round((canvas.height - drawHeight) / 2),
+              drawWidth, drawHeight
+            );
+          }
+        } catch (_) {}
+        session.raf = window.requestAnimationFrame(drawRecordingFrame);
+      }
+      drawRecordingFrame();
+      var canvasStream = canvas.captureStream(30);
+      var captureTrack = canvasStream.getVideoTracks()[0];
+      if (!captureTrack) throw new Error('无法创建录制视频轨道');
+      var outputTracks = [captureTrack];
+      session.generatedTracks.push(captureTrack);
+      if (session.destination) {
+        var destinationTrack = session.destination.stream.getAudioTracks()[0];
+        if (destinationTrack) {
+          outputTracks.push(destinationTrack);
+          session.generatedTracks.push(destinationTrack);
+        }
+      }
+      var combined = new MediaStream(outputTracks);
+      var mimeType = recordingMimeType();
+      var recorder;
+      try {
+        recorder = mimeType ? new MediaRecorder(combined, { mimeType: mimeType }) : new MediaRecorder(combined);
+      } catch (error) {
+        if (!mimeType) throw error;
+        recorder = new MediaRecorder(combined);
+      }
+      session.recorder = recorder;
+      recorder.ondataavailable = function (event) {
+        if (!event.data || !event.data.size) return;
+        var blob = event.data;
+        session.writeChain = session.writeChain.then(function () {
+          return blobToBase64(blob);
+        }).then(function (base64) {
+          if (!base64) return;
+          try {
+            var currentBridge = window.AndroidLive;
+            if (currentBridge && typeof currentBridge.recordingChunk === 'function') {
+              currentBridge.recordingChunk(session.id, base64);
+            }
+          } catch (error) {
+            handleRecordingFailure(session, error);
+          }
+        }).catch(function (error) {
+          handleRecordingFailure(session, error);
+        });
+      };
+      recorder.onerror = function (event) {
+        handleRecordingFailure(session, event && event.error ? event.error : new Error('录制器错误'));
+      };
+      recorder.onstop = function () {
+        finishRecordingSession(session);
+      };
+      videoTrack.addEventListener('ended', function () {
+        if (!session.finished && state.recordings.get(key) === session) {
+          showToast('录制画面已结束，正在保存');
+          stopRecordingSession(session);
+        }
+      }, { once: true });
+      if (session.stopping) throw new Error('cancelled');
+      session.preparing = false;
+      session.nativeStarted = true;
+      bridge.recordingStart(session.id, session.label);
+      recorder.start(1000);
+      session.status = 'recording';
+      session.running = true;
+      showToast('开始录制：' + session.label + '（含可用的房间音频）');
+      refresh();
+    } catch (error) {
+      if (session.nativeStarted) {
+        try {
+          if (window.AndroidLive && typeof window.AndroidLive.recordingStop === 'function') {
+            window.AndroidLive.recordingStop(session.id);
+          }
+        } catch (_) {}
+      }
+      session.finished = true;
+      cleanupRecordingResources(session);
+      if (state.recordings.get(key) === session) state.recordings.delete(key);
+      refresh();
+      if (!session.stopping) showToast('无法开始录制：' + friendlyError(error));
+    }
+  }
+  function toggleRecordingForKey(key) {
+    var session = state.recordings.get(key);
+    if (session) {
+      if (session.status === 'starting' || session.preparing) {
+        session.stopping = true;
+        showToast('正在结束准备中的录制');
+        return;
+      }
+      stopRecordingSession(session);
+      return;
+    }
+    void startRecordingForKey(key);
+  }
+  window.liveRecordingEvent = function (raw) {
+    var event = raw;
+    if (typeof raw === 'string') {
+      try { event = JSON.parse(raw); } catch (_) { event = null; }
+    }
+    if (!event || typeof event !== 'object') return;
+    if (event.state === 'error') {
+      if (event.message) showToast(event.message);
+      var failed = findRecordingBySessionId(event.id);
+      if (failed && !failed.finished) stopRecordingSession(failed);
+    } else if (event.state === 'saved' && event.message) {
+      showToast(event.message);
+    }
+  };
   function showToast(message) {
     els.toast.textContent = message;
     els.toast.classList.add('show');
@@ -1142,10 +1514,17 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     expand.type = 'button';
     expand.className = 'expand';
     expand.textContent = '全屏';
+    var record = document.createElement('button');
+    record.type = 'button';
+    record.className = 'record';
+    record.textContent = '录制';
+    record.setAttribute('aria-label', '录制这个画面');
+    record.style.display = 'none';
     root.appendChild(video);
     root.appendChild(placeholder);
     root.appendChild(info);
     root.appendChild(expand);
+    root.appendChild(record);
     var audio = document.createElement('audio');
     audio.style.display = 'none';
     audio.preload = 'auto';
@@ -1161,14 +1540,19 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       if (state.fullscreenId === key) exitFullscreen();
       else enterFullscreen(key);
     });
+    record.addEventListener('click', function (event) {
+      event.stopPropagation();
+      toggleRecordingForKey(key);
+    });
     return {
       key: key, root: root, video: video, placeholder: placeholder, name: name,
       initial: initial, avatar: avatar, avatarUrl: '', avatarReady: false,
-      status: status, expand: expand, audio: audio, videoTrack: null, audioTracks: [],
+      status: status, expand: expand, record: record, audio: audio, videoTrack: null, audioTracks: [],
       videoQualityPub: null
     };
   }
   function cleanupTile(tile) {
+    stopRecordingForKey(tile.key);
     try { tile.video.pause(); tile.audio.pause(); } catch (_) {}
     tile.video.srcObject = null;
     tile.audio.srcObject = null;
@@ -1227,6 +1611,15 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     }
     tile.root.classList.toggle('sharing', !!videoPublication &&
       videoPublication.source === LK.Track.Source.ScreenShare);
+    var recording = state.recordings.get(tile.key);
+    tile.record.style.display = (recording || videoList.length > 0) ? 'block' : 'none';
+    tile.record.disabled = !!(recording && recording.status === 'starting');
+    tile.record.classList.toggle('recording', !!recording &&
+      recording.status === 'recording' && !recording.stopping);
+    tile.record.textContent = recording
+      ? (recording.status === 'starting' ? '准备中' : '停止')
+      : (isLocal ? '录自己' : '录制');
+    tile.record.setAttribute('aria-label', recording ? '停止录制' : '录制这个画面');
     if (videoTrack !== tile.videoTrack) {
       if (tile.videoTrack && typeof tile.videoTrack.detach === 'function') {
         try { tile.videoTrack.detach(tile.video); } catch (_) {}
@@ -1420,6 +1813,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       bridgeCall('stopScreenShare');
       void cleanupScreenShare();
     }
+    stopAllRecordings();
     stopAllMedia();
     renderMeta();
     syncControls();
@@ -1508,6 +1902,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       bridgeCall('stopScreenShare');
       void cleanupScreenShare();
     }
+    stopAllRecordings();
     stopAllMedia();
     els.loading.classList.remove('show');
     var room = state.room;
@@ -1571,6 +1966,11 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     if (state.screen.audioContext && state.screen.audioContext.state === 'suspended') {
       state.screen.audioContext.resume().catch(function () {});
     }
+    state.recordings.forEach(function (session) {
+      if (session.audioContext && session.audioContext.state === 'suspended') {
+        session.audioContext.resume().catch(function () {});
+      }
+    });
     if (!state.room || !state.connected || state.closing || state.failed || state.paused) return;
     tiles.forEach(function (tile) {
       if (tile.video.paused) playMedia(tile.video);

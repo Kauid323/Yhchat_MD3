@@ -124,6 +124,20 @@ class LiveRoomActivity : ComponentActivity() {
         .followSslRedirects(false)
         .build()
 
+    private val recordingStore by lazy {
+        LiveRecordingStore(applicationContext) { payload ->
+            runOnUiThread {
+                if (!destroyed && !leaving) {
+                    val quoted = Gson().toJson(payload)
+                    roomWebView?.evaluateJavascript(
+                        "if (window.liveRecordingEvent) window.liveRecordingEvent($quoted);",
+                        null
+                    )
+                }
+            }
+        }
+    }
+
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
@@ -357,7 +371,7 @@ class LiveRoomActivity : ComponentActivity() {
      * avatars fetched from the user profile endpoint.
      */
     private fun interceptImage(original: WebResourceRequest): WebResourceResponse? {
-        var url = original.url.toHttpUrlOrNull() ?: return null
+        var url = original.url.toString().toHttpUrlOrNull() ?: return null
         return runCatching {
             var redirects = 0
             while (redirects <= MAX_AVATAR_REDIRECTS) {
@@ -692,6 +706,21 @@ class LiveRoomActivity : ComponentActivity() {
                 nativeQualityState = LiveQualityPanelState.parse(stateJson)
             }
         }
+
+        @JavascriptInterface
+        fun recordingStart(sessionId: String, label: String) {
+            recordingStore.start(sessionId, label)
+        }
+
+        @JavascriptInterface
+        fun recordingChunk(sessionId: String, base64: String) {
+            recordingStore.append(sessionId, base64)
+        }
+
+        @JavascriptInterface
+        fun recordingStop(sessionId: String) {
+            recordingStore.stop(sessionId)
+        }
     }
 
     override fun onPictureInPictureModeChanged(
@@ -714,6 +743,7 @@ class LiveRoomActivity : ComponentActivity() {
 
     override fun onDestroy() {
         destroyed = true
+        recordingStore.shutdownAndFinalizeAll()
         LiveScreenCaptureBus.listener = null
         LiveScreenCaptureService.stop(this)
         LiveScreenCaptureBus.closePipes()
