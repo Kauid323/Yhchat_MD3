@@ -366,17 +366,25 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     var videoPublication = videoList.find(function (publication) {
       return publication.source === LK.Track.Source.ScreenShare;
     }) || videoList[0] || null;
-    var videoTrack = videoPublication && videoPublication.track ? videoPublication.track.mediaStreamTrack : null;
+    var videoTrack = videoPublication ? videoPublication.track : null;
     tile.root.classList.toggle('sharing', !!videoPublication &&
       videoPublication.source === LK.Track.Source.ScreenShare);
     if (videoTrack !== tile.videoTrack) {
+      if (tile.videoTrack && typeof tile.videoTrack.detach === 'function') {
+        try { tile.videoTrack.detach(tile.video); } catch (_) {}
+      }
       tile.video.pause();
       tile.video.srcObject = null;
       if (videoTrack) {
-        tile.video.srcObject = new MediaStream([videoTrack]);
+        if (typeof videoTrack.attach === 'function') {
+          videoTrack.attach(tile.video);
+        } else {
+          tile.video.srcObject = new MediaStream([videoTrack.mediaStreamTrack]);
+        }
         tile.video.style.display = 'block';
         tile.placeholder.style.display = 'none';
-        playMedia(tile.video);
+        if (state.paused) tile.video.pause();
+        else playMedia(tile.video);
       } else {
         tile.video.style.display = 'none';
         tile.placeholder.style.display = 'grid';
@@ -656,7 +664,10 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     updateAudioPrompt();
   });
   document.addEventListener('pointerdown', function () {
-    if (!state.room || !state.connected || state.closing || state.failed) return;
+    if (!state.room || !state.connected || state.closing || state.failed || state.paused) return;
+    tiles.forEach(function (tile) {
+      if (tile.video.paused) playMedia(tile.video);
+    });
     if (state.audioBlocked || state.room.canPlaybackAudio === false) {
       state.room.startAudio().then(function () {
         state.audioBlocked = false;
