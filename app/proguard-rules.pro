@@ -123,11 +123,13 @@
 }
 
 # ---------------------------------------------------------------------------
-# AndroidX security-crypto is referenced directly by SecureTokenStorage. It does
-# not need an application-wide package keep. Retain Tink's conservative reflection
-# boundary, but allow code optimization without changing names or removing members.
+# AndroidX security-crypto is referenced directly by SecureTokenStorage. Its AAR
+# consumer rules state that the library is safe to shrink, and Tink ships its own
+# rule for the shaded Protobuf fields read by reflection.
 # ---------------------------------------------------------------------------
--keep,allowoptimization class com.google.crypto.tink.** { *; }
+-keepclassmembers,allowoptimization class * extends com.google.crypto.tink.shaded.protobuf.GeneratedMessageLite {
+    <fields>;
+}
 -dontwarn androidx.security.crypto.**
 -dontwarn com.google.crypto.tink.**
 

@@ -12,13 +12,14 @@
 - 删除 `androidx.security.crypto.** { *; }` 整包 keep：项目只有 `SecureTokenStorage` 直接调用 `MasterKey.Builder` 和 `EncryptedSharedPreferences.create`，普通可达性分析可以保留这些调用。AndroidX 源码通过直接注册/调用使用 Tink，未使用 AndroidX crypto 类名反射。
 - Tink、Hilt 组件和 Protobuf Lite 的既有保留边界不缩减成员，只增加 `allowoptimization`，允许优化已保留的方法实现，仍禁止删除/改名。这样避免在未运行 release 回归时同时改变密码数据、DI 或 Protobuf 反射契约。
 - `LiveRoomActivity` 从所有成员保留改为保留类和公开无参构造；`LiveRoomLauncher` 只按类名加载并交给 Android 启动，未按字符串访问其任意私有成员。Android 生命周期由 framework 与 manifest 可达关系保留。
+- 删除 `com.google.crypto.tink.** { *; }` 整包 keep。`security-crypto` 的 consumer rules 明确标记可收缩，Tink 自带 `META-INF/proguard/protobuf.pro`；这里显式只保留 Tink shaded `GeneratedMessageLite` 反射字段，让未使用的 Tink 密钥类型和协议实现参与 R8 可达性裁剪。
 - 不添加 CodeHigh、Diagram、KoalaPlot、Markdown 或 Compose 全包 keep。相关库正常由可达代码和自身 consumer rules 参与裁剪。
 
 ## 保留与限制
 
 继续保留 Gson SerializedName/TypeToken、Retrofit 注解签名、Room 数据库类名、Parcelable CREATOR、JS bridge、Kotlin metadata、Compose resources 等现有契约。没有根据“所有 DTO 都有 SerializedName”的不实假设删除 Gson 保留；本地缓存和手工 Gson 对象仍需独立 schema 审计。
 
-本次没有盲目删除整个 Tink、Protobuf 或 Compose resources 保留规则，也没有开启 repackageclasses、删除日志或剥掉错误处理。R8 能裁剪不可达代码与 Android resources，不能随意裁剪仍被动态读取的 assets、字典和语法数据。引入新的高亮语言 grammar 或图表库仍可能增加包体，不能把所有增长归因于 R8 未开启。
+本次只收窄了有库自身声明支持的 Tink 整包规则，仍保留 App Protobuf、Compose resources 等明确反射契约；没有开启 repackageclasses、删除日志或剥掉错误处理。R8 能裁剪不可达代码与 Android resources，不能随意裁剪仍被动态读取的 assets、字典和语法数据。引入新的高亮语言 grammar 或图表库仍可能增加包体，不能把所有增长归因于 R8 未开启。
 
 ## 在已有 CI release 构建中验证
 
@@ -33,4 +34,3 @@
 - https://developer.android.com/topic/performance/app-optimization/enable-app-optimization
 - https://github.com/protocolbuffers/protobuf/blob/main/java/lite.md
 - https://github.com/androidx/androidx/blob/androidx-main/security/security-crypto/src/main/java/androidx/security/crypto/EncryptedSharedPreferences.java
-
