@@ -81,6 +81,9 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
 .quality-fields label { display: grid; gap: 5px; min-width: 0; color: #94A3B8; font-size: 11px; }
 .quality-fields select { width: 100%; min-width: 0; padding: 8px 6px; border-radius: 9px; border: 1px solid rgba(148,163,184,.25); background: #162133; color: #F8FAFC; font-size: 12px; }
 .hint { margin: 9px 0 0; color: #94A3B8; font-size: 11px; line-height: 1.5; }
+#app.pip .top, #app.pip #controls, #app.pip .info { display: none; }
+#app.pip #stage { padding: 0; }
+#app.pip #grid { padding: 0; gap: 2px; grid-auto-rows: 100%; }
 </style>
 </head>
 <body>
@@ -179,10 +182,12 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     camHeight: $('camHeight'), camFps: $('camFps'), camMbps: $('camMbps')
   };
   var CAMERA_PROFILE_KEY = 'yh.live.camera-profile';
+  var SCREEN_PROFILE_KEY = 'yh.live.screen-profile';
   var QUALITY_HEIGHTS = [720, 1080, 1440, 2160, 2880, 4320, 0];
   var QUALITY_FPS = [15, 24, 30, 60, 90, 120, 144, 165, 240, 0];
   var QUALITY_MBPS = [0, 2, 4, 6, 8, 12, 16, 24, 35, 50];
-  var DEFAULT_CAMERA_PROFILE = { height: 1080, fps: 30, mbps: 0 };
+  var DEFAULT_CAMERA_PROFILE = { width: 1920, height: 1080, fps: 30, mbps: 0 };
+  var DEFAULT_SCREEN_PROFILE = { width: 1280, height: 720, fps: 30, mbps: 4, audioMode: 'none' };
 
   function validProfileValue(value, allowed, fallback) {
     var number = Number(value);
@@ -190,11 +195,24 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
   }
   function normalizeCameraProfile(value) {
     var source = value && typeof value === 'object' ? value : {};
+    var height = source.height === 0 ? 0 : clampInteger(source.height, 240, 4320, DEFAULT_CAMERA_PROFILE.height);
+    if (height > 0) height -= height % 2;
+    var width = clampInteger(
+      source.width !== undefined ? source.width : (height ? Math.round(height * 16 / 9) : 3840),
+      160, 7680, DEFAULT_CAMERA_PROFILE.width
+    );
+    width -= width % 2;
     return {
-      height: validProfileValue(source.height, QUALITY_HEIGHTS, DEFAULT_CAMERA_PROFILE.height),
-      fps: validProfileValue(source.fps, QUALITY_FPS, DEFAULT_CAMERA_PROFILE.fps),
-      mbps: validProfileValue(source.mbps, QUALITY_MBPS, DEFAULT_CAMERA_PROFILE.mbps)
+      width: width,
+      height: height,
+      fps: source.fps === 0 ? 0 : clampInteger(source.fps, 1, 120, DEFAULT_CAMERA_PROFILE.fps),
+      mbps: clampInteger(source.mbps, 0, 100, DEFAULT_CAMERA_PROFILE.mbps)
     };
+  }
+  function clampInteger(value, min, max, fallback) {
+    var number = Number(value);
+    if (!Number.isFinite(number)) return fallback;
+    return Math.max(min, Math.min(max, Math.round(number)));
   }
   function readCameraProfile() {
     try {
@@ -206,14 +224,44 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
   function saveCameraProfile(profile) {
     try { localStorage.setItem(CAMERA_PROFILE_KEY, JSON.stringify(profile)); } catch (_) {}
   }
+  function normalizeScreenProfile(value) {
+    var source = value && typeof value === 'object' ? value : {};
+    var audioMode = textValue(source.audioMode);
+    if (audioMode !== 'system' && audioMode !== 'mic' && audioMode !== 'mix') audioMode = 'none';
+    var width = clampInteger(source.width, 320, 7680, DEFAULT_SCREEN_PROFILE.width);
+    var height = clampInteger(source.height, 240, 4320, DEFAULT_SCREEN_PROFILE.height);
+    return {
+      width: width - width % 2,
+      height: height - height % 2,
+      fps: clampInteger(source.fps, 1, 120, DEFAULT_SCREEN_PROFILE.fps),
+      mbps: clampInteger(source.mbps, 0, 100, DEFAULT_SCREEN_PROFILE.mbps),
+      audioMode: audioMode
+    };
+  }
+  function readScreenProfile() {
+    try {
+      return normalizeScreenProfile(JSON.parse(localStorage.getItem(SCREEN_PROFILE_KEY) || 'null'));
+    } catch (_) {
+      return normalizeScreenProfile(null);
+    }
+  }
+  function saveScreenProfile(profile) {
+    try { localStorage.setItem(SCREEN_PROFILE_KEY, JSON.stringify(profile)); } catch (_) {}
+  }
   function sameCameraProfile(a, b) {
-    return a.height === b.height && a.fps === b.fps && a.mbps === b.mbps;
+    return a.width === b.width && a.height === b.height && a.fps === b.fps && a.mbps === b.mbps;
   }
   var state = {
     room: null, started: false, connected: false, connecting: false, closing: false,
     failed: false, reconnecting: false, micBusy: false, camBusy: false,
     micOn: false, camOn: false, paused: false, joinedAt: null, fullscreenId: null,
-    audioBlocked: false, config: {}, cameraProfile: readCameraProfile(), qualityOpen: false
+    audioBlocked: false, config: {}, cameraProfile: readCameraProfile(), qualityOpen: false,
+    screenProfile: readScreenProfile(), screen: {
+      active: false, starting: false, stopping: false, audioContext: null, videoDecoder: null,
+      videoTrack: null, audioTrack: null, canvas: null, context: null,
+      videoObject: null, audioNode: null, audioAbort: null, videoAbort: null,
+      remoteStop: false, width: 0, height: 0
+    }
   };
   var tiles = new Map();
   var profiles = new Map();
@@ -341,7 +389,8 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
   function cameraCaptureOptions(profile) {
     var options = {};
     var height = profile.height || 2160;
-    options.width = { ideal: Math.round(height * 16 / 9) };
+    var width = profile.width || Math.round(height * 16 / 9);
+    options.width = { ideal: width };
     options.height = { ideal: height };
     if (profile.fps) options.frameRate = { ideal: profile.fps };
     return options;
@@ -350,9 +399,11 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     var options = { videoCodec: 'vp8' };
     var encoding = {};
     if (profile.mbps || profile.fps) {
+      var width = profile.width || 1920;
+      var height = profile.height || 1080;
       var automaticMbps = Math.max(
         1.5,
-        (profile.height || 1080) * (profile.height || 1080) * 16 / 9 * 3 *
+        width * height * 3 *
           (profile.fps || 30) / (1920 * 1080 * 30)
       );
       encoding.maxBitrate = Math.round((profile.mbps || automaticMbps) * 1000000);
@@ -382,6 +433,14 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       cameraCaptureOptions(profile),
       cameraPublishOptions(profile)
     );
+  }
+  async function stopCameraTrack(local) {
+    var publication = localCameraPublication(local);
+    if (publication && publication.track && typeof local.unpublishTrack === 'function') {
+      await local.unpublishTrack(publication.track, true);
+    } else if (local.isCameraEnabled) {
+      await local.setCameraEnabled(false);
+    }
   }
   async function setCameraProfile(value) {
     var next = normalizeCameraProfile(value);
@@ -420,14 +479,498 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     }
     var allowed = key === 'height' ? QUALITY_HEIGHTS : key === 'fps' ? QUALITY_FPS : QUALITY_MBPS;
     var next = {
+      width: state.cameraProfile.width,
       height: state.cameraProfile.height,
       fps: state.cameraProfile.fps,
       mbps: state.cameraProfile.mbps
     };
     next[key] = validProfileValue(rawValue, allowed, state.cameraProfile[key]);
+    if (key === 'height') {
+      next.width = next.height ? Math.round(next.height * 16 / 9) : 3840;
+    }
     syncQualityControls();
     void setCameraProfile(next);
   }
+
+  var SCREEN_VIDEO_STREAM_URL = '/assets/live/screen-video';
+  var SCREEN_AUDIO_STREAM_URL = '/assets/live/screen-audio';
+  var screenWorkletCode = [
+    "class YhPcmPlayer extends AudioWorkletProcessor {",
+    "  constructor() {",
+    "    super();",
+    "    this.queue = [];",
+    "    this.offset = 0;",
+    "    this.port.onmessage = (event) => {",
+    "      const data = event.data;",
+    "      if (!data || !data.left || !data.right) return;",
+    "      this.queue.push(data);",
+    "      if (this.queue.length > 200) this.queue.splice(0, this.queue.length - 200);",
+    "    };",
+    "  }",
+    "  process(inputs, outputs) {",
+    "    const out = outputs[0];",
+    "    if (!out || !out.length) return true;",
+    "    const left = out[0];",
+    "    const right = out[1] || out[0];",
+    "    for (let n = 0; n < left.length; n += 1) {",
+    "      while (this.queue.length && this.offset >= this.queue[0].left.length) {",
+    "        this.queue.shift();",
+    "        this.offset = 0;",
+    "      }",
+    "      if (!this.queue.length) {",
+    "        left[n] = 0;",
+    "        if (right !== left) right[n] = 0;",
+    "      } else {",
+    "        const packet = this.queue[0];",
+    "        left[n] = packet.left[this.offset] || 0;",
+    "        if (right !== left) right[n] = packet.right[this.offset] || 0;",
+    "        this.offset += 1;",
+    "      }",
+    "    }",
+    "    return true;",
+    "  }",
+    "}",
+    "registerProcessor('yh-pcm-player', YhPcmPlayer);"
+  ].join('\n');
+
+  function screenAutomaticMbps(profile) {
+    var pixels = profile.width * profile.height;
+    return Math.max(3, Math.min(35, Math.ceil(
+      6 * pixels / (1920 * 1080) * Math.max(1, profile.fps / 30)
+    )));
+  }
+  function qualitySnapshot() {
+    return {
+      camera: state.cameraProfile,
+      screen: state.screenProfile,
+      screenSharing: !!(state.screen.active || state.screen.starting)
+    };
+  }
+  function notifyNativeQualityState() {
+    try {
+      var bridge = window.AndroidLive;
+      if (bridge && typeof bridge.onQualityStateChanged === 'function') {
+        bridge.onQualityStateChanged(JSON.stringify(qualitySnapshot()));
+      }
+    } catch (_) {}
+  }
+  window.liveGetQualityState = function () {
+    return JSON.stringify(qualitySnapshot());
+  };
+  window.liveApplySettings = function (raw) {
+    var payload = raw;
+    if (typeof raw === 'string') {
+      try { payload = JSON.parse(raw); } catch (_) { payload = null; }
+    }
+    if (!payload || typeof payload !== 'object') return;
+    if (payload.camera) void setCameraProfile(payload.camera);
+    if (payload.screen) {
+      state.screenProfile = normalizeScreenProfile(payload.screen);
+      saveScreenProfile(state.screenProfile);
+      if (state.screen.active || state.screen.starting) {
+        showToast('屏幕共享画质将在下次开始共享时生效');
+      }
+    }
+    var action = textValue(payload.action);
+    if (action === 'start-screen') void startScreenShare();
+    else if (action === 'stop-screen') void stopScreenShare();
+    syncControls();
+    notifyNativeQualityState();
+  };
+
+  function findStartCode(bytes, from) {
+    for (var i = Math.max(0, from); i + 2 < bytes.length; i += 1) {
+      if (bytes[i] === 0 && bytes[i + 1] === 0) {
+        if (bytes[i + 2] === 1) return { index: i, length: 3 };
+        if (i + 3 < bytes.length && bytes[i + 2] === 0 && bytes[i + 3] === 1) {
+          return { index: i, length: 4 };
+        }
+      }
+    }
+    return null;
+  }
+  function inspectAnnexB(bytes) {
+    var hasSps = false;
+    var hasIdr = false;
+    var sps = null;
+    var start = findStartCode(bytes, 0);
+    while (start) {
+      var nalStart = start.index + start.length;
+      if (nalStart < bytes.length) {
+        var type = bytes[nalStart] & 31;
+        if (type === 7) {
+          hasSps = true;
+          if (!sps && nalStart + 3 < bytes.length) {
+            sps = [bytes[nalStart + 1], bytes[nalStart + 2], bytes[nalStart + 3]];
+          }
+        } else if (type === 5) {
+          hasIdr = true;
+        }
+      }
+      start = findStartCode(bytes, nalStart + 1);
+    }
+    return { hasSps: hasSps, hasIdr: hasIdr, sps: sps };
+  }
+  function avcCodecString(sps) {
+    if (!sps || sps.length < 3) return 'avc1.42E01E';
+    return 'avc1.' + sps.map(function (value) {
+      return ('0' + value.toString(16)).slice(-2).toUpperCase();
+    }).join('');
+  }
+  function abortError() {
+    try { return new DOMException('aborted', 'AbortError'); }
+    catch (_) { return new Error('aborted'); }
+  }
+  async function pumpFramedStream(response, onPacket, signal) {
+    if (!response.ok || !response.body || !response.body.getReader) {
+      throw new Error('无法打开本机采集数据流（' + response.status + '）');
+    }
+    var reader = response.body.getReader();
+    var pending = new Uint8Array(0);
+    try {
+      while (true) {
+        if (signal.aborted) throw abortError();
+        var chunk = await reader.read();
+        if (chunk.done) break;
+        if (!chunk.value || !chunk.value.length) continue;
+        var merged = new Uint8Array(pending.length + chunk.value.length);
+        merged.set(pending, 0);
+        merged.set(chunk.value, pending.length);
+        pending = merged;
+        while (pending.length >= 4) {
+          var length = ((pending[0] << 24) >>> 0) + (pending[1] << 16) + (pending[2] << 8) + pending[3];
+          if (length <= 0 || length > 16 * 1024 * 1024) {
+            throw new Error('采集数据包格式错误');
+          }
+          if (pending.length < 4 + length) break;
+          var packet = pending.slice(4, 4 + length);
+          pending = pending.slice(4 + length);
+          onPacket(packet);
+        }
+      }
+    } finally {
+      try { reader.releaseLock(); } catch (_) {}
+    }
+  }
+  function handleScreenShareInterrupted(error) {
+    if (error && error.name === 'AbortError') return;
+    if (state.screen.failed || state.closing) return;
+    state.screen.failed = true;
+    showToast('屏幕共享中断：' + friendlyError(error));
+    bridgeCall('stopScreenShare');
+    void cleanupScreenShare();
+    state.screen.starting = false;
+    state.screen.active = false;
+    refresh();
+  }
+
+  function configureScreenVideoDecoder(bytes) {
+    var decoder = state.screen.videoDecoder;
+    if (decoder) return;
+    if (!window.VideoDecoder) throw new Error('当前系统 WebView 不支持视频解码组件');
+    var inspected = inspectAnnexB(bytes);
+    var codec = avcCodecString(inspected.sps);
+    decoder = new VideoDecoder({
+      output: function (frame) {
+        try {
+          if (state.screen.active || state.screen.starting) {
+            var context = state.screen.context;
+            var canvas = state.screen.canvas;
+            if (context && canvas) context.drawImage(frame, 0, 0, canvas.width, canvas.height);
+          }
+        } finally {
+          frame.close();
+        }
+      },
+      error: function (error) {
+        handleScreenShareInterrupted(new Error('视频解码失败：' + (error && error.message ? error.message : error)));
+      }
+    });
+    var configured = false;
+    try {
+      decoder.configure({
+        codec: codec,
+        optimizeForLatency: true,
+        avc: { format: 'annexb' }
+      });
+      configured = true;
+    } catch (_) {}
+    if (!configured) {
+      decoder.configure({ codec: codec, optimizeForLatency: true });
+    }
+    state.screen.videoDecoder = decoder;
+  }
+  async function startScreenVideoIngest() {
+    var abort = new AbortController();
+    state.screen.videoAbort = abort;
+    var response = await fetch(SCREEN_VIDEO_STREAM_URL, {
+      cache: 'no-store',
+      signal: abort.signal
+    });
+    var pump = pumpFramedStream(response, function (packet) {
+      if (!state.screen.active && !state.screen.starting) return;
+      var decoder = state.screen.videoDecoder;
+      if (!decoder) configureScreenVideoDecoder(packet);
+      decoder = state.screen.videoDecoder;
+      if (!decoder || decoder.state !== 'configured') return;
+      var inspected = inspectAnnexB(packet);
+      var key = inspected.hasSps || inspected.hasIdr;
+      if (!key && decoder.decodeQueueSize > 12) return;
+      try {
+        decoder.decode(new EncodedVideoChunk({
+          type: key ? 'key' : 'delta',
+          timestamp: Math.round(performance.now() * 1000),
+          data: packet
+        }));
+      } catch (error) {
+        handleScreenShareInterrupted(new Error('视频解码失败：' + (error && error.message ? error.message : error)));
+      }
+    }, abort.signal);
+    pump.catch(handleScreenShareInterrupted);
+  }
+
+  async function startScreenAudioIngest() {
+    var AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass || !window.AudioWorkletNode) throw new Error('当前系统 WebView 不支持音频混音组件');
+    var context = state.screen.audioContext;
+    if (!context) context = new AudioContextClass({ sampleRate: 48000 });
+    state.screen.audioContext = context;
+    var resume = context.resume();
+    if (resume && resume.catch) resume.catch(function () {});
+    if (!context.audioWorklet) throw new Error('当前系统 WebView 不支持音频混音组件');
+    var moduleUrl = URL.createObjectURL(new Blob([screenWorkletCode], { type: 'application/javascript' }));
+    try {
+      await context.audioWorklet.addModule(moduleUrl);
+    } finally {
+      URL.revokeObjectURL(moduleUrl);
+    }
+    var node = new AudioWorkletNode(context, 'yh-pcm-player', {
+      numberOfInputs: 0,
+      numberOfOutputs: 1,
+      outputChannelCount: [2]
+    });
+    var destination = context.createMediaStreamDestination();
+    node.connect(destination);
+    state.screen.audioNode = node;
+    var abort = new AbortController();
+    state.screen.audioAbort = abort;
+    var response = await fetch(SCREEN_AUDIO_STREAM_URL, {
+      cache: 'no-store',
+      signal: abort.signal
+    });
+    var pump = pumpFramedStream(response, function (packet) {
+      var frames = Math.floor(packet.byteLength / 4);
+      if (frames <= 0) return;
+      var view = new DataView(packet.buffer, packet.byteOffset, packet.byteLength);
+      var left = new Float32Array(frames);
+      var right = new Float32Array(frames);
+      for (var index = 0; index < frames; index += 1) {
+        left[index] = view.getInt16(index * 4, true) / 32768;
+        right[index] = view.getInt16(index * 4 + 2, true) / 32768;
+      }
+      node.port.postMessage({ left: left, right: right }, [left.buffer, right.buffer]);
+    }, abort.signal);
+    pump.catch(handleScreenShareInterrupted);
+    return destination.stream.getAudioTracks()[0];
+  }
+
+  async function beginNativeScreenShare(event) {
+    var profile = normalizeScreenProfile({
+      width: event.width || state.screenProfile.width,
+      height: event.height || state.screenProfile.height,
+      fps: event.fps || state.screenProfile.fps,
+      mbps: state.screenProfile.mbps,
+      audioMode: event.audioMode || state.screenProfile.audioMode
+    });
+    state.screenProfile = profile;
+    saveScreenProfile(profile);
+    state.screen.failed = false;
+    state.screen.remoteStop = false;
+    state.screen.starting = true;
+    syncControls();
+    try {
+      if (!state.room || !state.connected || !state.room.localParticipant) {
+        throw new Error('房间未连接');
+      }
+      var canvas = document.createElement('canvas');
+      canvas.width = profile.width;
+      canvas.height = profile.height;
+      var context = canvas.getContext('2d');
+      if (!context) throw new Error('无法创建共享画面画布');
+      state.screen.canvas = canvas;
+      state.screen.context = context;
+      state.screen.width = profile.width;
+      state.screen.height = profile.height;
+      var capture = canvas.captureStream(profile.fps);
+      var sourceTrack = capture.getVideoTracks()[0];
+      if (!sourceTrack) throw new Error('无法创建共享视频轨道');
+      var local = state.room.localParticipant;
+      await local.publishTrack(new LK.LocalVideoTrack(sourceTrack, {}), {
+        name: 'yh-screen-share',
+        source: LK.Track.Source.ScreenShare,
+        videoCodec: 'vp8',
+        videoEncoding: {
+          maxBitrate: (profile.mbps || screenAutomaticMbps(profile)) * 1000000,
+          maxFramerate: profile.fps
+        }
+      });
+      state.screen.videoTrack = sourceTrack;
+      var audioTrack = null;
+      if (profile.audioMode !== 'none') {
+        if (local.isMicrophoneEnabled) {
+          try { await local.setMicrophoneEnabled(false); } catch (_) {}
+        }
+        audioTrack = await startScreenAudioIngest();
+        state.screen.audioTrack = audioTrack;
+        await local.publishTrack(new LK.LocalAudioTrack(audioTrack, {}), {
+          name: 'yh-screen-audio',
+          source: LK.Track.Source.ScreenShareAudio
+        });
+      }
+      state.screen.audioMode = profile.audioMode;
+      await startScreenVideoIngest();
+      state.screen.active = true;
+      state.screen.starting = false;
+      showToast(profile.audioMode === 'none'
+        ? '正在共享屏幕'
+        : '正在共享屏幕与音频，房间麦克风已停用');
+    } catch (error) {
+      state.screen.starting = false;
+      state.screen.active = false;
+      state.screen.failed = true;
+      showToast('无法开始屏幕共享：' + friendlyError(error));
+      bridgeCall('stopScreenShare');
+      await cleanupScreenShare();
+    } finally {
+      refresh();
+      notifyNativeQualityState();
+    }
+  }
+
+  function startScreenShare() {
+    if (!state.room || !state.connected || state.closing || state.failed) return;
+    if (state.screen.active || state.screen.starting || state.screen.stopping) return;
+    var bridge = window.AndroidLive;
+    if (!bridge || typeof bridge.requestScreenShare !== 'function') {
+      showToast('当前客户端不支持手机发起屏幕共享');
+      return;
+    }
+    state.screenProfile = normalizeScreenProfile(state.screenProfile);
+    saveScreenProfile(state.screenProfile);
+    state.screen.starting = true;
+    state.screen.failed = false;
+    state.screen.remoteStop = false;
+    syncControls();
+    notifyNativeQualityState();
+    try {
+      bridge.requestScreenShare(JSON.stringify(state.screenProfile));
+    } catch (error) {
+      state.screen.starting = false;
+      showToast('无法请求屏幕共享：' + friendlyError(error));
+      syncControls();
+    }
+  }
+  async function cleanupScreenShare() {
+    state.screen.remoteStop = true;
+    if (state.screen.videoAbort) {
+      try { state.screen.videoAbort.abort(); } catch (_) {}
+      state.screen.videoAbort = null;
+    }
+    if (state.screen.audioAbort) {
+      try { state.screen.audioAbort.abort(); } catch (_) {}
+      state.screen.audioAbort = null;
+    }
+    var decoder = state.screen.videoDecoder;
+    state.screen.videoDecoder = null;
+    if (decoder) {
+      try { decoder.close(); } catch (_) {}
+    }
+    var local = state.room && state.room.localParticipant;
+    if (local) {
+      var videoTrack = state.screen.videoTrack;
+      var audioTrack = state.screen.audioTrack;
+      state.screen.videoTrack = null;
+      state.screen.audioTrack = null;
+      if (videoTrack) {
+        try { await local.unpublishTrack(videoTrack, true); }
+        catch (_) { try { videoTrack.stop(); } catch (_) {} }
+      }
+      if (audioTrack) {
+        try { await local.unpublishTrack(audioTrack, true); }
+        catch (_) { try { audioTrack.stop(); } catch (_) {} }
+      }
+    }
+    if (state.screen.audioNode) {
+      try { state.screen.audioNode.disconnect(); } catch (_) {}
+      state.screen.audioNode = null;
+    }
+    if (state.screen.audioContext) {
+      try { state.screen.audioContext.close(); } catch (_) {}
+      state.screen.audioContext = null;
+    }
+    state.screen.canvas = null;
+    state.screen.context = null;
+    state.screen.width = 0;
+    state.screen.height = 0;
+    state.screen.audioMode = 'none';
+    state.screen.active = false;
+    state.screen.starting = false;
+    state.screen.stopping = false;
+  }
+  async function stopScreenShare() {
+    if (!state.screen.active && !state.screen.starting && !state.screen.stopping) return;
+    state.screen.stopping = true;
+    state.screen.remoteStop = true;
+    bridgeCall('stopScreenShare');
+    await cleanupScreenShare();
+    refresh();
+    notifyNativeQualityState();
+    showToast('已停止屏幕共享');
+  }
+  window.liveScreenShareEvent = function (raw) {
+    var event = raw;
+    if (typeof raw === 'string') {
+      try { event = JSON.parse(raw); } catch (_) { event = null; }
+    }
+    if (!event || typeof event !== 'object') return;
+    if (event.state === 'starting') {
+      return;
+    }
+    if (event.state === 'started') {
+      if (state.screen.remoteStop) {
+        bridgeCall('stopScreenShare');
+        return;
+      }
+      void beginNativeScreenShare(event);
+      return;
+    }
+    if (event.state === 'error') {
+      state.screen.starting = false;
+      state.screen.active = false;
+      showToast(event.message || '屏幕共享失败');
+      void cleanupScreenShare();
+      refresh();
+      notifyNativeQualityState();
+      return;
+    }
+    if (event.state === 'stopped') {
+      if (state.screen.active || state.screen.starting) {
+        state.screen.remoteStop = true;
+        void cleanupScreenShare().then(function () {
+          refresh();
+          notifyNativeQualityState();
+          showToast('屏幕共享已停止');
+        });
+      } else {
+        state.screen.stopping = false;
+        syncControls();
+        notifyNativeQualityState();
+      }
+    }
+  };
+  window.livePipMode = function (enabled) {
+    app.classList.toggle('pip', !!enabled);
+  };
   function showToast(message) {
     els.toast.textContent = message;
     els.toast.classList.add('show');
@@ -814,6 +1357,13 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     state.micBusy = true;
     syncControls();
     var target = !state.micOn;
+    if (target && (state.screen.active || state.screen.starting) &&
+      state.screen.audioMode && state.screen.audioMode !== 'none') {
+      showToast('屏幕共享音频已接管麦克风，请停止共享或改用系统音频后再开麦克风');
+      state.micBusy = false;
+      syncControls();
+      return;
+    }
     try {
       await state.room.localParticipant.setMicrophoneEnabled(target);
     } catch (error) {
@@ -832,13 +1382,9 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     var target = !state.camOn;
     try {
       if (target) {
-        await state.room.localParticipant.setCameraEnabled(
-          true,
-          cameraCaptureOptions(state.cameraProfile),
-          cameraPublishOptions(state.cameraProfile)
-        );
+        await restartCameraTrack(state.room.localParticipant, state.cameraProfile);
       } else {
-        await state.room.localParticipant.setCameraEnabled(false);
+        await stopCameraTrack(state.room.localParticipant);
       }
     } catch (error) {
       showToast('无法' + (target ? '开启' : '关闭') + '摄像头：' + friendlyError(error));
@@ -869,6 +1415,10 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     state.connected = false;
     state.fullscreenId = null;
     app.classList.remove('fullscreen');
+    if (state.screen.active || state.screen.starting) {
+      bridgeCall('stopScreenShare');
+      void cleanupScreenShare();
+    }
     stopAllMedia();
     renderMeta();
     syncControls();
@@ -953,6 +1503,10 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
   window.closeLiveRoom = function () {
     if (state.closing) return;
     state.closing = true;
+    if (state.screen.active || state.screen.starting) {
+      bridgeCall('stopScreenShare');
+      void cleanupScreenShare();
+    }
     stopAllMedia();
     els.loading.classList.remove('show');
     var room = state.room;
@@ -973,7 +1527,16 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
   els.camBtn.addEventListener('click', function () { void toggleCamera(); });
   els.pauseBtn.addEventListener('click', togglePlayback);
   els.fsBtn.addEventListener('click', toggleFullscreen);
-  els.qualityBtn.addEventListener('click', openQualityPanel);
+  els.qualityBtn.addEventListener('click', function () {
+    var bridge = window.AndroidLive;
+    if (bridge && typeof bridge.openSettings === 'function') {
+      try {
+        bridge.openSettings(JSON.stringify(qualitySnapshot()));
+        return;
+      } catch (_) {}
+    }
+    openQualityPanel();
+  });
   els.qualityClose.addEventListener('click', closeQualityPanel);
   els.qualityPanel.addEventListener('click', function (event) {
     if (event.target === els.qualityPanel) closeQualityPanel();
@@ -1004,6 +1567,9 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     updateAudioPrompt();
   });
   document.addEventListener('pointerdown', function () {
+    if (state.screen.audioContext && state.screen.audioContext.state === 'suspended') {
+      state.screen.audioContext.resume().catch(function () {});
+    }
     if (!state.room || !state.connected || state.closing || state.failed || state.paused) return;
     tiles.forEach(function (tile) {
       if (tile.video.paused) playMedia(tile.video);

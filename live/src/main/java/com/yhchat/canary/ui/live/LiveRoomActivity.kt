@@ -2,10 +2,16 @@ package com.yhchat.canary.ui.live
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.PictureInPictureParams
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.media.MediaProjectionManager
+import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
@@ -22,6 +28,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -86,9 +95,11 @@ class LiveRoomActivity : ComponentActivity() {
 
     private var roomWebView: WebView? = null
     private var pendingWebPermission: PermissionRequest? = null
+    private var pendingScreenShareOptions: ScreenCaptureOptions? = null
     private var configSent = false
     private var leaving = false
     private var destroyed = false
+    private var pipMode by mutableStateOf(false)
 
     private data class CachedProfile(
         val name: String,
@@ -115,10 +126,48 @@ class LiveRoomActivity : ComponentActivity() {
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
         grantPendingWebPermission()
+        continuePendingScreenShare()
+    }
+
+    private val screenCaptureLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val options = pendingScreenShareOptions
+        pendingScreenShareOptions = null
+        if (options == null) return@registerForActivityResult
+        if (result.resultCode != RESULT_OK || result.data == null) {
+            LiveScreenCaptureBus.emit("error", "已取消屏幕共享授权")
+            return@registerForActivityResult
+        }
+        if (options.audioMode != "none" && !hasRuntimePermission(Manifest.permission.RECORD_AUDIO)) {
+            LiveScreenCaptureBus.emit("error", "没有录音权限，无法携带共享音频")
+            return@registerForActivityResult
+        }
+        LiveScreenCaptureBus.resetPipes()
+        runCatching {
+            LiveScreenCaptureService.start(this, result.resultCode, result.data!!, options)
+        }.onFailure {
+            LiveScreenCaptureBus.closePipes()
+            LiveScreenCaptureBus.emit(
+                "error",
+                "无法启动屏幕共享服务：${it.message ?: it.javaClass.simpleName}"
+            )
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        LiveScreenCaptureBus.listener = { payload ->
+            runOnUiThread {
+                if (!destroyed && !leaving) {
+                    val quoted = Gson().toJson(payload)
+                    roomWebView?.evaluateJavascript(
+                        "if (window.liveScreenShareEvent) window.liveScreenShareEvent($quoted);",
+                        null
+                    )
+                }
+            }
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -169,6 +218,18 @@ class LiveRoomActivity : ComponentActivity() {
                 val resourceRequest = request ?: return null
                 val url = resourceRequest.url
                 val host = url.host ?: return null
+                if (resourceRequest.method == "GET" && url.scheme == "https" && host == ASSET_HOST) {
+                    when (url.path) {
+                        "/assets/live/screen-video" -> return streamResponse(
+                            "video/avc",
+                            LiveScreenCaptureBus.claimVideo()
+                        )
+                        "/assets/live/screen-audio" -> return streamResponse(
+                            "application/octet-stream",
+                            LiveScreenCaptureBus.claimAudio()
+                        )
+                    }
+                }
                 if (resourceRequest.method == "GET" && isTrustedImageHost(host)) {
                     return interceptImage(resourceRequest)
                 }
@@ -220,6 +281,27 @@ class LiveRoomActivity : ComponentActivity() {
         return runCatching {
             WebResourceResponse(mimeType, "utf-8", assets.open(assetPath))
         }.getOrNull()
+    }
+
+    private fun streamResponse(mimeType: String, stream: java.io.InputStream?): WebResourceResponse {
+        if (stream == null) {
+            return WebResourceResponse(
+                "text/plain",
+                "utf-8",
+                404,
+                "No active capture stream",
+                mapOf("Cache-Control" to "no-store"),
+                java.io.ByteArrayInputStream(ByteArray(0))
+            )
+        }
+        return WebResourceResponse(
+            mimeType,
+            null,
+            200,
+            "OK",
+            mapOf("Cache-Control" to "no-store", "Connection" to "keep-alive"),
+            stream
+        )
     }
 
     private fun isTrustedImageHost(host: String): Boolean {
@@ -430,6 +512,58 @@ class LiveRoomActivity : ComponentActivity() {
         return ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
     }
 
+    private fun requestNativeScreenShare(rawOptions: String) {
+        if (destroyed || leaving || pendingScreenShareOptions != null) return
+        if (isInPictureInPictureMode) return
+        val options = ScreenCaptureOptions.parse(rawOptions)
+        if (options.audioMode != "none" &&
+            !hasRuntimePermission(Manifest.permission.RECORD_AUDIO)
+        ) {
+            pendingScreenShareOptions = options
+            permissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+        } else {
+            launchScreenProjection(options)
+        }
+    }
+
+    private fun continuePendingScreenShare() {
+        val options = pendingScreenShareOptions ?: return
+        if (options.audioMode != "none" &&
+            !hasRuntimePermission(Manifest.permission.RECORD_AUDIO)
+        ) {
+            pendingScreenShareOptions = null
+            LiveScreenCaptureBus.emit("error", "未授权录音，无法携带共享音频")
+            return
+        }
+        launchScreenProjection(options)
+    }
+
+    private fun launchScreenProjection(options: ScreenCaptureOptions) {
+        if (destroyed || leaving) return
+        pendingScreenShareOptions = options
+        val manager = getSystemService(MediaProjectionManager::class.java)
+        runCatching {
+            screenCaptureLauncher.launch(manager.createScreenCaptureIntent())
+        }.onFailure {
+            pendingScreenShareOptions = null
+            LiveScreenCaptureBus.emit("error", "无法打开屏幕共享授权：${it.message ?: it.javaClass.simpleName}")
+        }
+    }
+
+    private fun enterMiniWindow() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        if (isInPictureInPictureMode || leaving) return
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        runCatching {
+            enterPictureInPictureMode(
+                PictureInPictureParams.Builder()
+                    .setAspectRatio(Rational(16, 9))
+                    .build()
+            )
+        }
+    }
+
     private fun grantPendingWebPermission() {
         val pending = pendingWebPermission ?: return
         pendingWebPermission = null
@@ -478,10 +612,52 @@ class LiveRoomActivity : ComponentActivity() {
                 if (!destroyed && !leaving) loadUserProfile(id)
             }
         }
+
+        @JavascriptInterface
+        fun requestScreenShare(optionsJson: String) {
+            runOnUiThread {
+                if (!destroyed && !leaving) requestNativeScreenShare(optionsJson)
+            }
+        }
+
+        @JavascriptInterface
+        fun stopScreenShare() {
+            runOnUiThread {
+                if (!destroyed && !leaving) {
+                    LiveScreenCaptureService.stop(this@LiveRoomActivity)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun enterMiniWindow() {
+            runOnUiThread { if (!destroyed && !leaving) enterMiniWindow() }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        pipMode = isInPictureInPictureMode
+        roomWebView?.evaluateJavascript(
+            "if (window.livePipMode) window.livePipMode($isInPictureInPictureMode);",
+            null
+        )
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (isInPictureInPictureMode || leaving || pendingScreenShareOptions != null) return
+        if (configSent) enterMiniWindow()
     }
 
     override fun onDestroy() {
         destroyed = true
+        LiveScreenCaptureBus.listener = null
+        LiveScreenCaptureService.stop(this)
+        LiveScreenCaptureBus.closePipes()
         profileExecutor.shutdownNow()
         pendingWebPermission?.let { runCatching { it.deny() } }
         pendingWebPermission = null
