@@ -32,6 +32,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.google.gson.Gson
+import com.google.gson.JsonParser
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
 
 class LiveRoomActivity : ComponentActivity() {
 
@@ -51,6 +58,12 @@ class LiveRoomActivity : ComponentActivity() {
         private const val LIVEKIT_SCRIPT_PATH = "/assets/live/livekit-client.umd.js"
         private const val ROOM_PAGE_ASSET = "live/room.html"
         private const val LIVEKIT_SCRIPT_ASSET = "live/livekit-client.umd.js"
+        private const val USER_HOMEPAGE_URL = "https://chat-web-go.jwzhd.com/v1/user/homepage"
+        private const val IMAGE_REFERER = "https://myapp.jwznb.com"
+        private const val IMAGE_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36"
+        private const val PROFILE_CACHE_MILLIS = 30 * 60 * 1000L
+        private const val MAX_AVATAR_REDIRECTS = 3
     }
 
     private val roomConfig by lazy {
@@ -75,6 +88,28 @@ class LiveRoomActivity : ComponentActivity() {
     private var pendingWebPermission: PermissionRequest? = null
     private var configSent = false
     private var leaving = false
+    private var destroyed = false
+
+    private data class CachedProfile(
+        val name: String,
+        val avatarUrl: String,
+        val fetchedAt: Long
+    )
+
+    private val profileCache = ConcurrentHashMap<String, CachedProfile>()
+    private val loadingProfiles = ConcurrentHashMap.newKeySet<String>()
+    private val profileExecutor = Executors.newFixedThreadPool(4)
+    private val profileClient = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .callTimeout(12, TimeUnit.SECONDS)
+        .build()
+    private val imageClient = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -131,7 +166,11 @@ class LiveRoomActivity : ComponentActivity() {
                 view: WebView?,
                 request: WebResourceRequest?
             ): WebResourceResponse? {
-                val url = request?.url ?: return null
+                val resourceRequest = request ?: return null
+                val url = resourceRequest.url
+                if (resourceRequest.method == "GET" && isTrustedImageHost(url.host)) {
+                    return interceptImage(resourceRequest)
+                }
                 if (url.scheme != "https" || url.host != ASSET_HOST) return null
                 return when (url.path) {
                     "/assets/live/room.html" -> assetResponse("text/html", ROOM_PAGE_ASSET)
@@ -180,6 +219,165 @@ class LiveRoomActivity : ComponentActivity() {
         return runCatching {
             WebResourceResponse(mimeType, "utf-8", assets.open(assetPath))
         }.getOrNull()
+    }
+
+    private fun isTrustedImageHost(host: String): Boolean {
+        return host.equals("jwznb.com", ignoreCase = true) ||
+            host.endsWith(".jwznb.com", ignoreCase = true)
+    }
+
+    /**
+     * The chat image host requires the desktop web Referer. Loading the image through
+     * the WebView interceptor keeps the room page on its local origin and also covers
+     * avatars fetched from the user profile endpoint.
+     */
+    private fun interceptImage(original: WebResourceRequest): WebResourceResponse? {
+        var url = original.url
+        return runCatching {
+            var redirects = 0
+            while (redirects <= MAX_AVATAR_REDIRECTS) {
+                if (url.scheme != "https" || !isTrustedImageHost(url.host)) return null
+                val builder = Request.Builder()
+                    .url(url)
+                    .header("Referer", IMAGE_REFERER)
+                    .header("User-Agent", IMAGE_USER_AGENT)
+                original.requestHeaders?.forEach { (name, value) ->
+                    if (name.equals("Range", ignoreCase = true)) builder.header(name, value)
+                }
+                val response = imageClient.newCall(builder.get().build()).execute()
+                val redirect = if (response.isRedirect) {
+                    response.header("Location")?.let { url.resolve(it) }
+                } else {
+                    null
+                }
+                if (redirect != null) {
+                    response.close()
+                    if (!isTrustedImageHost(redirect.host)) return null
+                    url = redirect
+                    redirects += 1
+                    continue
+                }
+                val body = response.body
+                if (!response.isSuccessful || body == null) {
+                    response.close()
+                    return null
+                }
+                val contentType = body.contentType()
+                val mime = contentType?.let { "${it.type}/${it.subtype}" } ?: "image/jpeg"
+                if (!mime.startsWith("image/") && mime != "application/octet-stream") {
+                    response.close()
+                    return null
+                }
+                val headers = mutableMapOf("Cache-Control" to "public, max-age=300")
+                response.header("Content-Range")?.let { headers["Content-Range"] = it }
+                response.header("Accept-Ranges")?.let { headers["Accept-Ranges"] = it }
+                return WebResourceResponse(
+                    mime,
+                    null,
+                    response.code,
+                    response.message.ifBlank { "OK" },
+                    headers,
+                    body.byteStream()
+                )
+            }
+            null
+        }.getOrNull()
+    }
+
+    private fun loadUserProfile(userId: String) {
+        if (destroyed || leaving) return
+        if (!Regex("^\\d{1,20}$").matches(userId)) return
+        val cached = profileCache[userId]
+        if (cached != null && System.currentTimeMillis() - cached.fetchedAt < PROFILE_CACHE_MILLIS) {
+            sendProfileResult(cached, userId)
+            return
+        }
+        if (!loadingProfiles.add(userId)) return
+        profileExecutor.execute {
+            val client = profileClient
+            val result = runCatching {
+                val url = USER_HOMEPAGE_URL.toHttpUrlOrNull()
+                    ?.newBuilder()
+                    ?.addQueryParameter("userId", userId)
+                    ?.build()
+                    ?: throw IllegalStateException("无效的接口地址")
+                val request = Request.Builder()
+                    .url(url)
+                    .header("Accept", "application/json")
+                    .header("User-Agent", IMAGE_USER_AGENT)
+                    .get()
+                    .build()
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code}")
+                    val body = response.body?.string()
+                        ?: throw IllegalStateException("用户资料为空")
+                    val root = JsonParser.parseString(body).asJsonObject
+                    if (root.get("code")?.asInt != 1) {
+                        throw IllegalStateException(
+                            root.get("msg")?.takeIf { !it.isJsonNull }?.asString ?: "获取用户信息失败"
+                        )
+                    }
+                    val user = root.getAsJsonObject("data")
+                        ?.getAsJsonObject("user")
+                        ?: throw IllegalStateException("用户资料为空")
+                    CachedProfile(
+                        name = user.get("nickname")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty(),
+                        avatarUrl = normalizeAvatarUrl(
+                            user.get("avatarUrl")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
+                        ),
+                        fetchedAt = System.currentTimeMillis()
+                    )
+                }
+            }
+            loadingProfiles.remove(userId)
+            if (destroyed) return@execute
+            result.onSuccess { profile ->
+                profileCache[userId] = profile
+                sendProfileResult(profile, userId)
+            }.onFailure {
+                sendProfileFailure(userId)
+            }
+        }
+    }
+
+    private fun sendProfileResult(profile: CachedProfile, userId: String? = null) {
+        val id = userId ?: return
+        val payload = Gson().toJson(
+            mapOf(
+                "id" to id,
+                "ok" to true,
+                "name" to profile.name,
+                "avatarUrl" to profile.avatarUrl
+            )
+        )
+        sendProfileCallback(payload)
+    }
+
+    private fun sendProfileFailure(userId: String) {
+        val payload = Gson().toJson(mapOf("id" to userId, "ok" to false))
+        sendProfileCallback(payload)
+    }
+
+    private fun sendProfileCallback(payload: String) {
+        if (destroyed) return
+        runOnUiThread {
+            if (destroyed || leaving) return@runOnUiThread
+            roomWebView?.evaluateJavascript(
+                "if (window.liveProfileResult) window.liveProfileResult($payload);",
+                null
+            )
+        }
+    }
+
+    private fun normalizeAvatarUrl(url: String): String {
+        if (url.isBlank()) return ""
+        return if (url.startsWith("https://", ignoreCase = true) ||
+            url.startsWith("http://", ignoreCase = true)
+        ) {
+            url
+        } else {
+            "https://chat-img.jwznb.com/${url.trimStart('/')}"
+        }
     }
 
     private fun sendRoomConfig() {
@@ -270,9 +468,20 @@ class LiveRoomActivity : ComponentActivity() {
                 }
             }
         }
+
+        @JavascriptInterface
+        fun loadUser(userId: String) {
+            val id = userId.trim()
+            if (id.length !in 1..20 || !id.all { it.isDigit() }) return
+            runOnUiThread {
+                if (!destroyed && !leaving) loadUserProfile(id)
+            }
+        }
     }
 
     override fun onDestroy() {
+        destroyed = true
+        profileExecutor.shutdownNow()
         pendingWebPermission?.let { runCatching { it.deny() } }
         pendingWebPermission = null
         roomWebView?.let { webView ->

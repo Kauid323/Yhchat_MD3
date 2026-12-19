@@ -13,6 +13,8 @@ button { font: inherit; color: inherit; border: 0; cursor: pointer; }
 button:disabled { opacity: .42; cursor: default; }
 #app { position: relative; width: 100%; height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; background: radial-gradient(circle at 50% 0%, #14233b 0, #070B14 48%); }
 .top { display: flex; align-items: center; gap: 12px; padding: 12px 16px 8px; flex: none; }
+.top-action { flex: none; margin-left: auto; padding: 8px 12px; border-radius: 11px; background: #172236; border: 1px solid rgba(148,163,184,.22); color: #E2E8F0; font-size: 12px; font-weight: 650; }
+.top-action:active { background: #22324f; }
 .avatar { position: relative; width: 44px; height: 44px; border-radius: 14px; overflow: hidden; flex: none; display: grid; place-items: center; background: #1e293b; color: #e2e8f0; font-size: 19px; font-weight: 700; }
 .avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .heading { min-width: 0; }
@@ -26,6 +28,10 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
 .tile.local video { transform: scaleX(-1); }
 .tile.sharing video { object-fit: contain; background: #000; transform: none; }
 .placeholder { position: absolute; inset: 0; display: grid; place-items: center; background: linear-gradient(145deg, #162133, #0f172a); color: #CBD5E1; font-size: 40px; font-weight: 700; }
+.placeholder-initial { display: block; }
+.tile-avatar { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: none; }
+.placeholder.has-avatar .placeholder-initial { display: none; }
+.placeholder.has-avatar .tile-avatar { display: block; }
 .info { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; display: flex; flex-direction: column; gap: 2px; padding: 28px 10px 9px; background: linear-gradient(transparent, rgba(2,6,23,.9)); font-size: 12px; }
 .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 44px; }
 .status { color: #CBD5E1; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -63,6 +69,18 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
 #toast { position: absolute; left: 50%; top: 74px; z-index: 50; max-width: calc(100% - 32px); padding: 9px 14px; border-radius: 12px; background: rgba(15,23,42,.96); border: 1px solid rgba(148,163,184,.25); color: #F8FAFC; font-size: 12px; line-height: 1.35; text-align: center; opacity: 0; pointer-events: none; transform: translate(-50%, -4px); transition: opacity .15s ease, transform .15s ease; }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
 #audioSink { position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none; }
+.panel { position: absolute; inset: 0; z-index: 45; display: none; overflow-y: auto; padding: 74px 14px 22px; background: rgba(4,8,16,.8); }
+.panel.show { display: block; }
+.panel-card { width: min(420px, 100%); margin: 0 auto; padding: 16px; border-radius: 18px; background: #0f172a; border: 1px solid rgba(148,163,184,.22); box-shadow: 0 20px 60px rgba(0,0,0,.45); }
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.panel-head strong { font-size: 15px; }
+.panel-close { padding: 7px 13px; border-radius: 10px; background: #38BDF8; color: #06121f; font-size: 12px; font-weight: 700; }
+.quality-section + .quality-section { margin-top: 16px; padding-top: 14px; border-top: 1px solid rgba(148,163,184,.14); }
+.quality-section h3 { margin: 0 0 9px; font-size: 13px; }
+.quality-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.quality-fields label { display: grid; gap: 5px; min-width: 0; color: #94A3B8; font-size: 11px; }
+.quality-fields select { width: 100%; min-width: 0; padding: 8px 6px; border-radius: 9px; border: 1px solid rgba(148,163,184,.25); background: #162133; color: #F8FAFC; font-size: 12px; }
+.hint { margin: 9px 0 0; color: #94A3B8; font-size: 11px; line-height: 1.5; }
 </style>
 </head>
 <body>
@@ -76,12 +94,34 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       <h1 id="title">语音房间</h1>
       <div id="meta" aria-live="polite">正在连接…</div>
     </div>
+    <button id="qualityBtn" class="top-action" type="button" disabled aria-label="推流画质设置">画质</button>
   </header>
   <main id="stage">
     <div id="grid"></div>
   </main>
   <button id="audioBtn" class="audio-prompt" type="button">点击开启房间声音</button>
   <div id="audioSink" aria-hidden="true"></div>
+  <div id="qualityPanel" class="panel" role="dialog" aria-modal="true" aria-labelledby="qualityTitle">
+    <div class="panel-card">
+      <div class="panel-head">
+        <strong id="qualityTitle">本机推流画质</strong>
+        <button id="qualityClose" class="panel-close" type="button">完成</button>
+      </div>
+      <section class="quality-section">
+        <h3>摄像头</h3>
+        <div class="quality-fields">
+          <label>分辨率<select id="camHeight"></select></label>
+          <label>帧率<select id="camFps"></select></label>
+          <label>码率上限<select id="camMbps"></select></label>
+        </div>
+        <p class="hint">只调整本机摄像头的推流目标；实际效果取决于摄像头能力和网络。关闭摄像头时修改，会在下次开启时生效。</p>
+      </section>
+      <section class="quality-section">
+        <h3>屏幕共享</h3>
+        <p class="hint">当前安卓 WebView 不支持发起屏幕共享，但会正常显示其他成员共享的屏幕（优先高清）。手机端发起共享需要引入原生 WebRTC，当前版本未内置。</p>
+      </section>
+    </div>
+  </div>
   <footer id="controls">
     <button id="micBtn" class="ctl" type="button" disabled aria-label="麦克风">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg>
@@ -134,18 +174,119 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     avatarInitial: $('avatarInitial'), loading: $('loading'), error: $('error'),
     errorText: $('errorText'), errorBack: $('errorBack'), audioBtn: $('audioBtn'),
     toast: $('toast'), micBtn: $('micBtn'), camBtn: $('camBtn'), pauseBtn: $('pauseBtn'),
-    fsBtn: $('fsBtn'), hangBtn: $('hangBtn'), pauseLabel: $('pauseLabel'), fsLabel: $('fsLabel')
+    fsBtn: $('fsBtn'), hangBtn: $('hangBtn'), pauseLabel: $('pauseLabel'), fsLabel: $('fsLabel'),
+    qualityBtn: $('qualityBtn'), qualityPanel: $('qualityPanel'), qualityClose: $('qualityClose'),
+    camHeight: $('camHeight'), camFps: $('camFps'), camMbps: $('camMbps')
   };
+  var CAMERA_PROFILE_KEY = 'yh.live.camera-profile';
+  var QUALITY_HEIGHTS = [720, 1080, 1440, 2160, 2880, 4320, 0];
+  var QUALITY_FPS = [15, 24, 30, 60, 90, 120, 144, 165, 240, 0];
+  var QUALITY_MBPS = [0, 2, 4, 6, 8, 12, 16, 24, 35, 50];
+  var DEFAULT_CAMERA_PROFILE = { height: 1080, fps: 30, mbps: 0 };
+
+  function validProfileValue(value, allowed, fallback) {
+    var number = Number(value);
+    return allowed.indexOf(number) >= 0 ? number : fallback;
+  }
+  function normalizeCameraProfile(value) {
+    var source = value && typeof value === 'object' ? value : {};
+    return {
+      height: validProfileValue(source.height, QUALITY_HEIGHTS, DEFAULT_CAMERA_PROFILE.height),
+      fps: validProfileValue(source.fps, QUALITY_FPS, DEFAULT_CAMERA_PROFILE.fps),
+      mbps: validProfileValue(source.mbps, QUALITY_MBPS, DEFAULT_CAMERA_PROFILE.mbps)
+    };
+  }
+  function readCameraProfile() {
+    try {
+      return normalizeCameraProfile(JSON.parse(localStorage.getItem(CAMERA_PROFILE_KEY) || 'null'));
+    } catch (_) {
+      return normalizeCameraProfile(null);
+    }
+  }
+  function saveCameraProfile(profile) {
+    try { localStorage.setItem(CAMERA_PROFILE_KEY, JSON.stringify(profile)); } catch (_) {}
+  }
+  function sameCameraProfile(a, b) {
+    return a.height === b.height && a.fps === b.fps && a.mbps === b.mbps;
+  }
   var state = {
     room: null, started: false, connected: false, connecting: false, closing: false,
     failed: false, reconnecting: false, micBusy: false, camBusy: false,
     micOn: false, camOn: false, paused: false, joinedAt: null, fullscreenId: null,
-    audioBlocked: false, config: {}
+    audioBlocked: false, config: {}, cameraProfile: readCameraProfile(), qualityOpen: false
   };
   var tiles = new Map();
+  var profiles = new Map();
   var toastTimer = null;
 
   function textValue(value) { return typeof value === 'string' ? value : ''; }
+  function numericUserId(value) {
+    var id = textValue(value).trim();
+    return /^\d{1,20}$/.test(id) ? id : '';
+  }
+  function normalizeAvatarUrl(value) {
+    var url = textValue(value).trim();
+    if (!url) return '';
+    if (/^https?:\/\//i.test(url)) return url;
+    return 'https://chat-img.jwznb.com/' + url.replace(/^\/+/, '');
+  }
+  function ensureProfile(id) {
+    if (!numericUserId(id) || profiles.has(id)) return;
+    var bridge = window.AndroidLive;
+    if (!bridge || typeof bridge.loadUser !== 'function') {
+      profiles.set(id, { name: '', avatarUrl: '', status: 'failed' });
+      return;
+    }
+    profiles.set(id, { name: '', avatarUrl: '', status: 'loading' });
+    try { bridge.loadUser(id); } catch (_) {
+      profiles.set(id, { name: '', avatarUrl: '', status: 'failed' });
+    }
+  }
+  window.liveProfileResult = function (result) {
+    var id = numericUserId(result && result.id);
+    if (!id) return;
+    var previous = profiles.get(id) || { name: '', avatarUrl: '', status: 'loading' };
+    if (result && result.ok) {
+      profiles.set(id, {
+        name: textValue(result.name).trim() || previous.name,
+        avatarUrl: normalizeAvatarUrl(result.avatarUrl) || previous.avatarUrl,
+        status: 'done'
+      });
+    } else {
+      profiles.set(id, { name: previous.name, avatarUrl: previous.avatarUrl, status: 'failed' });
+    }
+    refresh();
+  };
+  function participantIdentity(participant, isLocal) {
+    var identity = textValue(participant && participant.identity).trim();
+    return { identity: identity, id: numericUserId(isLocal ? state.config.userId : identity) };
+  }
+  function participantProfile(participant, isLocal) {
+    var identity = participantIdentity(participant, isLocal);
+    var profile = null;
+    if (identity.id) {
+      ensureProfile(identity.id);
+      profile = profiles.get(identity.id) || null;
+    }
+    var serverName = textValue(participant && participant.name).trim();
+    var meaningfulServerName = serverName && serverName !== identity.identity ? serverName : '';
+    var name = '';
+    if (isLocal) {
+      name = (profile && profile.name) || meaningfulServerName || '我';
+    } else if (meaningfulServerName) {
+      name = meaningfulServerName;
+    } else if (profile && profile.name) {
+      name = profile.name;
+    } else if (profile && profile.status === 'loading') {
+      name = '加载成员资料…';
+    } else {
+      name = serverName || '成员';
+    }
+    return {
+      name: name || '成员',
+      avatarUrl: profile && profile.avatarUrl ? normalizeAvatarUrl(profile.avatarUrl) : ''
+    };
+  }
   function firstChar(value) {
     var chars = Array.from((value || '').trim());
     return chars.length ? chars[0] : '成';
@@ -156,6 +297,137 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     if (/NotFound|DevicesNotFound/i.test(raw)) return '未找到可用设备';
     if (/NotReadable|TrackStart/i.test(raw)) return '设备被占用或无法启动';
     return raw.length > 140 ? raw.slice(0, 140) + '…' : raw;
+  }
+  function fillQualitySelect(select, values, format) {
+    while (select.firstChild) select.removeChild(select.firstChild);
+    values.forEach(function (value) {
+      var option = document.createElement('option');
+      option.value = String(value);
+      option.textContent = format(value);
+      select.appendChild(option);
+    });
+  }
+  function initializeQualityControls() {
+    fillQualitySelect(els.camHeight, QUALITY_HEIGHTS, function (value) {
+      return value ? value + 'p' : '跟随摄像头';
+    });
+    fillQualitySelect(els.camFps, QUALITY_FPS, function (value) {
+      return value ? value + ' FPS' : '跟随摄像头';
+    });
+    fillQualitySelect(els.camMbps, QUALITY_MBPS, function (value) {
+      return value ? value + ' Mbps' : '自动';
+    });
+    syncQualityControls();
+  }
+  function syncQualityControls() {
+    els.camHeight.value = String(state.cameraProfile.height);
+    els.camFps.value = String(state.cameraProfile.fps);
+    els.camMbps.value = String(state.cameraProfile.mbps);
+    var disabled = !!state.camBusy;
+    els.camHeight.disabled = disabled;
+    els.camFps.disabled = disabled;
+    els.camMbps.disabled = disabled;
+  }
+  function openQualityPanel() {
+    if (!state.room || state.closing || state.failed) return;
+    state.qualityOpen = true;
+    syncQualityControls();
+    els.qualityPanel.classList.add('show');
+  }
+  function closeQualityPanel() {
+    state.qualityOpen = false;
+    els.qualityPanel.classList.remove('show');
+  }
+  function cameraCaptureOptions(profile) {
+    var options = {};
+    if (profile.height) {
+      options.width = { ideal: Math.round(profile.height * 16 / 9) };
+      options.height = { ideal: profile.height };
+    }
+    if (profile.fps) options.frameRate = { ideal: profile.fps };
+    return options;
+  }
+  function cameraPublishOptions(profile) {
+    var options = { videoCodec: 'vp8' };
+    var encoding = {};
+    if (profile.mbps || profile.fps) {
+      var automaticMbps = Math.max(
+        1.5,
+        (profile.height || 720) * (profile.height || 720) * 16 / 9 * 3 *
+          (profile.fps || 30) / (1920 * 1080 * 30)
+      );
+      encoding.maxBitrate = Math.round((profile.mbps || automaticMbps) * 1000000);
+    }
+    if (profile.fps) encoding.maxFramerate = profile.fps;
+    if (encoding.maxBitrate || encoding.maxFramerate) options.videoEncoding = encoding;
+    return options;
+  }
+  function localCameraPublication(local) {
+    if (!local) return null;
+    if (typeof local.getTrackPublication === 'function') {
+      var publication = local.getTrackPublication(LK.Track.Source.Camera);
+      if (publication) return publication;
+    }
+    var publications = local.trackPublications ? Array.from(local.trackPublications.values()) : [];
+    return publications.find(function (publication) {
+      return publication.source === LK.Track.Source.Camera;
+    }) || null;
+  }
+  async function restartCameraTrack(local, profile) {
+    var publication = localCameraPublication(local);
+    if (publication && publication.track && typeof local.unpublishTrack === 'function') {
+      await local.unpublishTrack(publication.track, true);
+    }
+    await local.setCameraEnabled(
+      true,
+      cameraCaptureOptions(profile),
+      cameraPublishOptions(profile)
+    );
+  }
+  async function setCameraProfile(value) {
+    var next = normalizeCameraProfile(value);
+    if (sameCameraProfile(state.cameraProfile, next)) {
+      syncQualityControls();
+      return;
+    }
+    var previous = state.cameraProfile;
+    state.cameraProfile = next;
+    saveCameraProfile(next);
+    syncQualityControls();
+    var local = state.room && state.connected && state.room.localParticipant;
+    if (!local || !state.connected || !local.isCameraEnabled || state.camBusy) return;
+    state.camBusy = true;
+    syncControls();
+    try {
+      await restartCameraTrack(local, next);
+      showToast('摄像头推流画质已更新');
+    } catch (error) {
+      state.cameraProfile = previous;
+      saveCameraProfile(previous);
+      try { await restartCameraTrack(local, previous); } catch (_) {}
+      showToast('无法应用画质：' + friendlyError(error) + '，已恢复原设置');
+    } finally {
+      state.camBusy = false;
+      var current = state.room && state.room.localParticipant;
+      state.camOn = !!(current && current.isCameraEnabled);
+      refresh();
+      syncQualityControls();
+    }
+  }
+  function changeCameraProfile(key, rawValue) {
+    if (state.camBusy) {
+      syncQualityControls();
+      return;
+    }
+    var allowed = key === 'height' ? QUALITY_HEIGHTS : key === 'fps' ? QUALITY_FPS : QUALITY_MBPS;
+    var next = {
+      height: state.cameraProfile.height,
+      fps: state.cameraProfile.fps,
+      mbps: state.cameraProfile.mbps
+    };
+    next[key] = validProfileValue(rawValue, allowed, state.cameraProfile[key]);
+    syncQualityControls();
+    void setCameraProfile(next);
   }
   function showToast(message) {
     els.toast.textContent = message;
@@ -182,8 +454,8 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     els.title.textContent = title;
     document.title = title;
     els.avatarInitial.textContent = firstChar(title);
-    var avatar = textValue(state.config.roomAvatarUrl).trim();
-    if (/^https?:\/\//i.test(avatar)) {
+    var avatar = normalizeAvatarUrl(state.config.roomAvatarUrl);
+    if (avatar) {
       els.avatarImg.onload = function () { els.avatarImg.hidden = false; els.avatarInitial.hidden = true; };
       els.avatarImg.onerror = function () { els.avatarImg.hidden = true; els.avatarInitial.hidden = false; };
       els.avatarImg.src = avatar;
@@ -307,6 +579,14 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     video.style.display = 'none';
     var placeholder = document.createElement('div');
     placeholder.className = 'placeholder';
+    var initial = document.createElement('span');
+    initial.className = 'placeholder-initial';
+    var avatar = document.createElement('img');
+    avatar.className = 'tile-avatar';
+    avatar.alt = '';
+    avatar.referrerPolicy = 'no-referrer';
+    placeholder.appendChild(initial);
+    placeholder.appendChild(avatar);
     var info = document.createElement('div');
     info.className = 'info';
     var name = document.createElement('div');
@@ -340,7 +620,9 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     });
     return {
       key: key, root: root, video: video, placeholder: placeholder, name: name,
-      status: status, expand: expand, audio: audio, videoTrack: null, audioTracks: []
+      initial: initial, avatar: avatar, avatarUrl: '', avatarReady: false,
+      status: status, expand: expand, audio: audio, videoTrack: null, audioTracks: [],
+      videoQualityPub: null
     };
   }
   function cleanupTile(tile) {
@@ -351,9 +633,33 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     tile.audio.remove();
   }
   function updateTile(tile, participant, isLocal, order) {
-    var rawName = (participant.name || participant.identity || '成员').trim() || '成员';
+    var profile = participantProfile(participant, isLocal);
+    var rawName = profile.name;
     tile.name.textContent = isLocal ? rawName + '（我）' : rawName;
-    tile.placeholder.textContent = firstChar(rawName);
+    tile.initial.textContent = firstChar(rawName);
+    if (tile.avatarUrl !== profile.avatarUrl) {
+      tile.avatarUrl = profile.avatarUrl;
+      tile.avatarReady = false;
+      tile.avatar.onload = null;
+      tile.avatar.onerror = null;
+      tile.placeholder.classList.remove('has-avatar');
+      if (profile.avatarUrl) {
+        var requestedUrl = profile.avatarUrl;
+        tile.avatar.onload = function () {
+          if (tile.avatarUrl !== requestedUrl) return;
+          tile.avatarReady = true;
+          tile.placeholder.classList.add('has-avatar');
+        };
+        tile.avatar.onerror = function () {
+          if (tile.avatarUrl !== requestedUrl) return;
+          tile.avatarReady = false;
+          tile.placeholder.classList.remove('has-avatar');
+        };
+        tile.avatar.src = requestedUrl;
+      } else {
+        tile.avatar.removeAttribute('src');
+      }
+    }
     tile.root.classList.toggle('local', isLocal);
     tile.root.classList.toggle('speaking', !!participant.isSpeaking);
     tile.root.style.order = String(order);
@@ -367,6 +673,15 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       return publication.source === LK.Track.Source.ScreenShare;
     }) || videoList[0] || null;
     var videoTrack = videoPublication ? videoPublication.track : null;
+    if (!isLocal && videoPublication && videoPublication.source === LK.Track.Source.ScreenShare &&
+      tile.videoQualityPub !== videoPublication) {
+      try {
+        if (typeof videoPublication.setVideoQuality === 'function' && LK.VideoQuality) {
+          videoPublication.setVideoQuality(LK.VideoQuality.HIGH);
+          tile.videoQualityPub = videoPublication;
+        }
+      } catch (_) {}
+    }
     tile.root.classList.toggle('sharing', !!videoPublication &&
       videoPublication.source === LK.Track.Source.ScreenShare);
     if (videoTrack !== tile.videoTrack) {
@@ -476,6 +791,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     var active = state.connected && !state.closing && !state.failed;
     els.micBtn.disabled = !active || state.micBusy;
     els.camBtn.disabled = !active || state.camBusy;
+    els.qualityBtn.disabled = !state.room || state.closing || state.failed;
     els.pauseBtn.disabled = !active || !state.room;
     els.fsBtn.disabled = !active || tiles.size === 0;
     els.hangBtn.disabled = state.closing;
@@ -491,6 +807,8 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     els.camBtn.setAttribute('aria-label', state.camOn ? '关闭摄像头' : '开启摄像头');
     els.pauseBtn.setAttribute('aria-label', state.paused ? '继续播放' : '暂停播放');
     els.fsBtn.setAttribute('aria-label', state.fullscreenId ? '退出全屏' : '全屏');
+    if (!state.room || state.closing || state.failed) closeQualityPanel();
+    syncQualityControls();
   }
   async function toggleMicrophone() {
     if (!state.room || !state.connected || state.micBusy || state.closing) return;
@@ -514,7 +832,15 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     syncControls();
     var target = !state.camOn;
     try {
-      await state.room.localParticipant.setCameraEnabled(target);
+      if (target) {
+        await state.room.localParticipant.setCameraEnabled(
+          true,
+          cameraCaptureOptions(state.cameraProfile),
+          cameraPublishOptions(state.cameraProfile)
+        );
+      } else {
+        await state.room.localParticipant.setCameraEnabled(false);
+      }
     } catch (error) {
       showToast('无法' + (target ? '开启' : '关闭') + '摄像头：' + friendlyError(error));
     } finally {
@@ -643,10 +969,25 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     if (state.room && !state.closing) window.closeLiveRoom();
   });
 
+  initializeQualityControls();
   els.micBtn.addEventListener('click', function () { void toggleMicrophone(); });
   els.camBtn.addEventListener('click', function () { void toggleCamera(); });
   els.pauseBtn.addEventListener('click', togglePlayback);
   els.fsBtn.addEventListener('click', toggleFullscreen);
+  els.qualityBtn.addEventListener('click', openQualityPanel);
+  els.qualityClose.addEventListener('click', closeQualityPanel);
+  els.qualityPanel.addEventListener('click', function (event) {
+    if (event.target === els.qualityPanel) closeQualityPanel();
+  });
+  els.camHeight.addEventListener('change', function () {
+    changeCameraProfile('height', els.camHeight.value);
+  });
+  els.camFps.addEventListener('change', function () {
+    changeCameraProfile('fps', els.camFps.value);
+  });
+  els.camMbps.addEventListener('change', function () {
+    changeCameraProfile('mbps', els.camMbps.value);
+  });
   els.hangBtn.addEventListener('click', function () { bridgeCall('hangUp'); });
   els.errorBack.addEventListener('click', function () { bridgeCall('hangUp'); });
   els.audioBtn.addEventListener('click', async function () {
