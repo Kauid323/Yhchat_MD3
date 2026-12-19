@@ -17,10 +17,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - flavor: standard
-            gradle_task: assembleStandardDebug
-            artifact_name: apk-standard-debug
-            asset_name: app-standard-debug.apk
+          - flavor: various
+            gradle_task: assembleVariousDebug
+            artifact_name: apk-various-debug
+            asset_name: app-various-debug.apk
 
     steps:
       - name: Checkout code

@@ -17,22 +17,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - flavor: standard
-            gradle_task: assembleStandardRelease
-            artifact_name: apk-standard
-            asset_name: app-standard-release.apk
-          - flavor: player
-            gradle_task: assemblePlayerRelease
-            artifact_name: apk-player
-            asset_name: app-player-release.apk
-          - flavor: live
-            gradle_task: assembleLiveRelease
-            artifact_name: apk-live
-            asset_name: app-live-release.apk
-          - flavor: full
-            gradle_task: assembleFullRelease
-            artifact_name: apk-full
-            asset_name: app-full-release.apk
+          - flavor: various
+            gradle_task: assembleVariousRelease
+            artifact_name: apk-various
+            asset_name: app-various-release.apk
 
     steps:
       - name: Checkout code
@@ -247,10 +235,7 @@ jobs:
           RUN_ID="${{ github.run_id }}"
           REPO="${{ github.repository }}"
           ACTIONS_RUN_URL="https://github.com/${REPO}/actions/runs/${RUN_ID}"
-          STANDARD_APK_URL="https://nightly.link/${REPO}/actions/runs/${RUN_ID}/apk-standard.zip"
-          PLAYER_APK_URL="https://nightly.link/${REPO}/actions/runs/${RUN_ID}/apk-player.zip"
-          LIVE_APK_URL="https://nightly.link/${REPO}/actions/runs/${RUN_ID}/apk-live.zip"
-          FULL_APK_URL="https://nightly.link/${REPO}/actions/runs/${RUN_ID}/apk-full.zip"
+          VARIOUS_APK_URL="https://nightly.link/${REPO}/actions/runs/${RUN_ID}/apk-various.zip"
 
           # 本次构建到底包含哪些 commit。
           #
@@ -316,10 +301,7 @@ jobs:
             printf -- '- **Actions Run**: [查看 Actions 构建与产物](%s)\n' "${ACTIONS_RUN_URL}"
             printf '\n'
             printf '## Build Variants (点击直链下载)\n'
-            printf -- '- **StandardRelease**: [app-standard-release.apk (zip)](%s)\n' "${STANDARD_APK_URL}"
-            printf -- '- **PlayerRelease**: [app-player-release.apk (zip)](%s)\n' "${PLAYER_APK_URL}"
-            printf -- '- **LiveRelease**: [app-live-release.apk (zip)](%s)\n' "${LIVE_APK_URL}"
-            printf -- '- **FullRelease**: [app-full-release.apk (zip)](%s)\n' "${FULL_APK_URL}"
+            printf -- '- **VariousRelease**: [app-various-release.apk (zip)](%s)\n' "${VARIOUS_APK_URL}"
             printf '\n'
             printf '## Changelog\n'
             printf '%s\n' "${CHANGELOG}"
@@ -421,10 +403,7 @@ jobs:
           fi
 
           BOT_APKS=(
-            "release-assets/app-standard-release.apk"
-            "release-assets/app-player-release.apk"
-            "release-assets/app-live-release.apk"
-            "release-assets/app-full-release.apk"
+            "release-assets/app-various-release.apk"
           )
 
           for apk in "${BOT_APKS[@]}"
@@ -445,7 +424,7 @@ jobs:
           SUMMARY_PAYLOAD=$(jq -n \
             --arg recvId "$BOT_RECV_ID" \
             --arg recvType "$BOT_RECV_TYPE" \
-            --arg text "Build bot notification finished. StandardRelease, PlayerRelease, LiveRelease, and FullRelease were sent when upload succeeded; files >= 20MB were skipped." \
+            --arg text "Build bot notification finished. VariousRelease was sent when upload succeeded; files >= 20MB were skipped." \
             '{
               recvId: $recvId,
               recvType: $recvType,
