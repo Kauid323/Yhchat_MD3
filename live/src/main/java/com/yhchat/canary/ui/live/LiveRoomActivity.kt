@@ -1,72 +1,37 @@
 package com.yhchat.canary.ui.live
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.os.Bundle
+import android.view.ViewGroup
+import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ExitToApp
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MicOff
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material.icons.filled.VideocamOff
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.CloseFullscreen
-import androidx.compose.material.icons.outlined.OpenInFull
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
-import kotlinx.coroutines.delay
+import com.google.gson.Gson
 
 class LiveRoomActivity : ComponentActivity() {
 
@@ -80,6 +45,12 @@ class LiveRoomActivity : ComponentActivity() {
         private const val EXTRA_HOST_NICKNAME = "live_host_nickname"
         private const val EXTRA_USER_TOKEN = "live_user_token"
         private const val EXTRA_CURRENT_USER_ID = "live_current_user_id"
+
+        private const val ASSET_HOST = "appassets.androidplatform.net"
+        private const val LIVE_PAGE_URL = "https://$ASSET_HOST/assets/live/room.html"
+        private const val LIVEKIT_SCRIPT_PATH = "/assets/live/livekit-client.umd.js"
+        private const val ROOM_PAGE_ASSET = "live/room.html"
+        private const val LIVEKIT_SCRIPT_ASSET = "live/livekit-client.umd.js"
     }
 
     private val roomConfig by lazy {
@@ -100,525 +71,213 @@ class LiveRoomActivity : ComponentActivity() {
         LiveRoomViewModel.Factory(application, roomConfig)
     }
 
-    private var permissionsGranted by mutableStateOf(false)
+    private var roomWebView: WebView? = null
+    private var pendingWebPermission: PermissionRequest? = null
+    private var configSent = false
+    private var leaving = false
 
-    private val permissionsLauncher = registerForActivityResult(
+    private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
-        permissionsGranted = hasRequiredPermissions()
+        grantPendingWebPermission()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        permissionsGranted = hasRequiredPermissions()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
 
         setContent {
-            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            MaterialTheme {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFF070B14))
+                        .systemBarsPadding()
+                ) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { createRoomWebView() }
+                    )
+                }
+                BackHandler { requestLeave() }
+            }
+        }
+    }
 
-            LaunchedEffect(permissionsGranted) {
-                if (permissionsGranted) {
-                    viewModel.connectIfNeeded()
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createRoomWebView(): WebView {
+        val webView = WebView(this)
+        roomWebView = webView
+        webView.setBackgroundColor(android.graphics.Color.rgb(7, 11, 20))
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            allowFileAccess = false
+            allowContentAccess = false
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(false)
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        }
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): WebResourceResponse? {
+                val url = request?.url ?: return null
+                if (url.scheme != "https" || url.host != ASSET_HOST) return null
+                return when (url.path) {
+                    "/assets/live/room.html" -> assetResponse("text/html", ROOM_PAGE_ASSET)
+                    LIVEKIT_SCRIPT_PATH -> assetResponse("application/javascript", LIVEKIT_SCRIPT_ASSET)
+                    else -> null
                 }
             }
 
-            LaunchedEffect(uiState.isLandscapeFullscreen) {
-                requestedOrientation = if (uiState.isLandscapeFullscreen) {
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean {
+                val url = request?.url ?: return true
+                return !(url.scheme == "https" && url.host == ASSET_HOST &&
+                    url.path?.startsWith("/assets/live/") == true)
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                if (url == LIVE_PAGE_URL) {
+                    configSent = false
+                }
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                if (url == LIVE_PAGE_URL) {
+                    sendRoomConfig()
+                }
+            }
+        }
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                val permissionRequest = request ?: return
+                runOnUiThread {
+                    handleWebPermissionRequest(permissionRequest)
+                }
+            }
+        }
+        webView.addJavascriptInterface(LiveJsBridge(), "AndroidLive")
+        webView.loadUrl(LIVE_PAGE_URL)
+        return webView
+    }
+
+    private fun assetResponse(mimeType: String, assetPath: String): WebResourceResponse? {
+        return runCatching {
+            WebResourceResponse(mimeType, "utf-8", assets.open(assetPath))
+        }.getOrNull()
+    }
+
+    private fun sendRoomConfig() {
+        if (configSent) return
+        val webView = roomWebView ?: return
+        configSent = true
+        val payload = Gson().toJson(
+            mapOf(
+                "token" to roomConfig.joinToken,
+                "title" to roomConfig.roomTitle.ifBlank { "语音房间" },
+                "roomId" to roomConfig.roomId,
+                "hostNickname" to roomConfig.hostNickname,
+                "roomAvatarUrl" to roomConfig.roomAvatarUrl,
+                "userId" to roomConfig.currentUserId
+            )
+        )
+        webView.evaluateJavascript("window.startLiveRoom($payload);", null)
+    }
+
+    private fun handleWebPermissionRequest(request: PermissionRequest) {
+        val supported = request.resources?.filter {
+            it == PermissionRequest.RESOURCE_AUDIO_CAPTURE || it == PermissionRequest.RESOURCE_VIDEO_CAPTURE
+        }.orEmpty()
+        if (supported.isEmpty()) {
+            runCatching { request.deny() }
+            return
+        }
+
+        val missing = supported.mapNotNull { permissionForResource(it) }
+            .filterNot { hasRuntimePermission(it) }
+            .distinct()
+        if (missing.isEmpty()) {
+            runCatching { request.grant(supported.toTypedArray()) }
+            return
+        }
+
+        pendingWebPermission?.let { runCatching { it.deny() } }
+        pendingWebPermission = request
+        permissionLauncher.launch(missing.toTypedArray())
+    }
+
+    private fun permissionForResource(resource: String): String? = when (resource) {
+        PermissionRequest.RESOURCE_AUDIO_CAPTURE -> Manifest.permission.RECORD_AUDIO
+        PermissionRequest.RESOURCE_VIDEO_CAPTURE -> Manifest.permission.CAMERA
+        else -> null
+    }
+
+    private fun hasRuntimePermission(permission: String): Boolean {
+        return ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun grantPendingWebPermission() {
+        val pending = pendingWebPermission ?: return
+        pendingWebPermission = null
+        val grantedResources = pending.resources?.filter { resource ->
+            permissionForResource(resource)?.let { hasRuntimePermission(it) } == true
+        }.orEmpty()
+        runCatching {
+            if (grantedResources.isEmpty()) pending.deny() else pending.grant(grantedResources.toTypedArray())
+        }
+    }
+
+    private fun requestLeave() {
+        if (leaving) return
+        leaving = true
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        roomWebView?.evaluateJavascript(
+            "if (window.closeLiveRoom) window.closeLiveRoom();",
+            null
+        )
+        viewModel.leaveRoom { finish() }
+    }
+
+    private inner class LiveJsBridge {
+        @JavascriptInterface
+        fun hangUp() {
+            runOnUiThread { requestLeave() }
+        }
+
+        @JavascriptInterface
+        fun setFullscreen(fullscreen: Boolean) {
+            runOnUiThread {
+                if (leaving) return@runOnUiThread
+                requestedOrientation = if (fullscreen) {
                     ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 } else {
                     ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 }
             }
-
-            MaterialTheme {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = Color(0xFF070B14)
-                ) {
-                    BackHandler {
-                        viewModel.leaveRoom { finish() }
-                    }
-
-                    if (!permissionsGranted) {
-                        PermissionGate(
-                            onRequestPermission = {
-                                permissionsLauncher.launch(
-                                    arrayOf(
-                                        Manifest.permission.RECORD_AUDIO,
-                                        Manifest.permission.CAMERA
-                                    )
-                                )
-                            }
-                        )
-                    } else {
-                        LiveRoomScreen(
-                            state = uiState,
-                            onToggleMic = viewModel::toggleMicrophone,
-                            onToggleCamera = viewModel::toggleCamera,
-                            onTogglePlayback = viewModel::togglePlayback,
-                            onToggleFullscreen = viewModel::toggleLandscapeFullscreen,
-                            onParticipantFullscreen = viewModel::showParticipantFullscreen,
-                            onExitParticipantFullscreen = viewModel::exitParticipantFullscreen,
-                            onHangUp = { viewModel.leaveRoom { finish() } },
-                            onDismissError = viewModel::clearError
-                        )
-                    }
-                }
-            }
         }
     }
 
-    private fun hasRequiredPermissions(): Boolean {
-        val audioGranted = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.RECORD_AUDIO
-        ) == PackageManager.PERMISSION_GRANTED
-        val cameraGranted = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.CAMERA
-        ) == PackageManager.PERMISSION_GRANTED
-        return audioGranted && cameraGranted
-    }
-}
-
-@Composable
-private fun PermissionGate(
-    onRequestPermission: () -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF101826)),
-            shape = RoundedCornerShape(28.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = "需要麦克风和摄像头权限",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "授权后进入直播房间并建立房间控制连接。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.72f)
-                )
-                Button(onClick = onRequestPermission) {
-                    Text("授权并进入")
-                }
-            }
+    override fun onDestroy() {
+        pendingWebPermission?.let { runCatching { it.deny() } }
+        pendingWebPermission = null
+        roomWebView?.let { webView ->
+            webView.stopLoading()
+            webView.removeJavascriptInterface("AndroidLive")
+            (webView.parent as? ViewGroup)?.removeView(webView)
+            webView.destroy()
         }
-    }
-}
-
-@Composable
-private fun LiveRoomScreen(
-    state: LiveRoomUiState,
-    onToggleMic: () -> Unit,
-    onToggleCamera: () -> Unit,
-    onTogglePlayback: () -> Unit,
-    onToggleFullscreen: () -> Unit,
-    onParticipantFullscreen: (String) -> Unit,
-    onExitParticipantFullscreen: () -> Unit,
-    onHangUp: () -> Unit,
-    onDismissError: () -> Unit
-) {
-    var elapsedSeconds by remember(state.joinedAtMillis) { mutableLongStateOf(0L) }
-    val fullscreenParticipant = remember(state.participants, state.fullscreenParticipantId) {
-        state.participants.firstOrNull { it.participantId == state.fullscreenParticipantId }
-    }
-    var fullscreenControlsVisible by remember(state.isLandscapeFullscreen, state.fullscreenParticipantId) {
-        mutableStateOf(!state.isLandscapeFullscreen)
-    }
-
-    LaunchedEffect(state.joinedAtMillis) {
-        val joinedAt = state.joinedAtMillis ?: return@LaunchedEffect
-        while (true) {
-            elapsedSeconds = ((System.currentTimeMillis() - joinedAt) / 1000L).coerceAtLeast(0L)
-            delay(1000)
-        }
-    }
-
-    if (state.isLandscapeFullscreen && fullscreenParticipant != null) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            ParticipantTileCard(
-                participant = fullscreenParticipant,
-                isPlaybackPaused = state.isPlaybackPaused,
-                modifier = Modifier.fillMaxSize(),
-                onEnterFullscreen = { onParticipantFullscreen(fullscreenParticipant.participantId) },
-                onExitFullscreen = onExitParticipantFullscreen,
-                isFullscreen = true,
-                controlsVisible = fullscreenControlsVisible,
-                onToggleControlsVisibility = {
-                    fullscreenControlsVisible = !fullscreenControlsVisible
-                }
-            )
-
-            if (state.error != null && fullscreenControlsVisible) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = Color(0xCC3A1E22)),
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 16.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = state.error,
-                            color = Color.White,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Button(onClick = onDismissError) {
-                            Text("关闭")
-                        }
-                    }
-                }
-            }
-
-            if (fullscreenControlsVisible) {
-                LiveRoomControlsBar(
-                    state = state,
-                    elapsedSeconds = elapsedSeconds,
-                    onToggleMic = onToggleMic,
-                    onToggleCamera = onToggleCamera,
-                    onTogglePlayback = onTogglePlayback,
-                    onToggleFullscreen = onToggleFullscreen,
-                    onHangUp = onHangUp,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 18.dp)
-                )
-            }
-        }
-        return
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 14.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            AsyncImage(
-                model = state.roomAvatarUrl,
-                contentDescription = state.hostNickname,
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(CircleShape),
-                contentScale = ContentScale.Crop
-            )
-
-            Spacer(modifier = Modifier.size(12.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = state.roomTitle,
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = buildString {
-                        append(state.participants.size)
-                        append(" 人")
-                        if (state.joinedAtMillis != null) {
-                            append(" · 已加入 ")
-                            append(formatElapsedTime(elapsedSeconds))
-                        }
-                    },
-                    color = Color.White.copy(alpha = 0.72f),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            }
-        }
-
-        if (state.error != null) {
-            Spacer(modifier = Modifier.height(12.dp))
-            Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF3A1E22)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = state.error,
-                        color = Color.White,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Button(onClick = onDismissError) {
-                        Text("关闭")
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        if (state.isConnecting && state.participants.isEmpty()) {
-            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = Color.White)
-            }
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 180.dp),
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                items(state.participants, key = { participant -> participant.participantId }) { participant ->
-                    ParticipantTileCard(
-                        participant = participant,
-                        isPlaybackPaused = state.isPlaybackPaused,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(180.dp),
-                        onEnterFullscreen = { onParticipantFullscreen(participant.participantId) },
-                        onExitFullscreen = onExitParticipantFullscreen,
-                        isFullscreen = false
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        LiveRoomControlsBar(
-            state = state,
-            elapsedSeconds = elapsedSeconds,
-            onToggleMic = onToggleMic,
-            onToggleCamera = onToggleCamera,
-            onTogglePlayback = onTogglePlayback,
-            onToggleFullscreen = onToggleFullscreen,
-            onHangUp = onHangUp,
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
-private fun ParticipantTileCard(
-    participant: LiveParticipantTile,
-    isPlaybackPaused: Boolean,
-    modifier: Modifier = Modifier,
-    onEnterFullscreen: () -> Unit,
-    onExitFullscreen: () -> Unit,
-    isFullscreen: Boolean,
-    controlsVisible: Boolean = true,
-    onToggleControlsVisibility: (() -> Unit)? = null
-) {
-    Card(
-        modifier = modifier,
-        shape = RoundedCornerShape(if (isFullscreen) 0.dp else 24.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF111827))
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(isFullscreen, onToggleControlsVisibility, onEnterFullscreen, onExitFullscreen) {
-                    detectTapGestures(
-                        onTap = {
-                            if (isFullscreen) {
-                                onToggleControlsVisibility?.invoke()
-                            }
-                        },
-                        onDoubleTap = {
-                            if (isFullscreen) {
-                                onExitFullscreen()
-                            } else {
-                                onEnterFullscreen()
-                            }
-                        }
-                    )
-                }
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0xFF162133)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = participant.displayName.take(1),
-                    color = Color.White,
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            if (controlsVisible) {
-                FilledIconButton(
-                    onClick = if (isFullscreen) onExitFullscreen else onEnterFullscreen,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(12.dp)
-                        .size(38.dp)
-                ) {
-                    Icon(
-                        imageVector = if (isFullscreen) Icons.Outlined.Close else Icons.Outlined.OpenInFull,
-                        contentDescription = if (isFullscreen) "退出单画面全屏" else "单画面全屏"
-                    )
-                }
-            }
-
-            if (isPlaybackPaused) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.28f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "已暂停",
-                        color = Color.White,
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                }
-            }
-
-            if (controlsVisible) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.48f))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = participant.displayName,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = when {
-                                participant.isSpeaking -> "正在说话"
-                                participant.isMuted -> "麦克风已静音"
-                                else -> "在线"
-                            },
-                            color = Color.White.copy(alpha = 0.72f),
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LiveRoomControlsBar(
-    state: LiveRoomUiState,
-    elapsedSeconds: Long,
-    onToggleMic: () -> Unit,
-    onToggleCamera: () -> Unit,
-    onTogglePlayback: () -> Unit,
-    onToggleFullscreen: () -> Unit,
-    onHangUp: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        if (state.isLandscapeFullscreen) {
-            Text(
-                text = buildString {
-                    append(state.roomTitle)
-                    append(" · ")
-                    append(state.participants.size)
-                    append(" 人")
-                    if (state.joinedAtMillis != null) {
-                        append(" · 已加入 ")
-                        append(formatElapsedTime(elapsedSeconds))
-                    }
-                },
-                color = Color.White.copy(alpha = 0.82f),
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(horizontal = 8.dp)
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            FilledIconButton(onClick = onToggleMic) {
-                Icon(
-                    imageVector = if (state.isMicEnabled) Icons.Default.Mic else Icons.Default.MicOff,
-                    contentDescription = "麦克风"
-                )
-            }
-            FilledIconButton(onClick = onToggleCamera) {
-                Icon(
-                    imageVector = if (state.isCameraEnabled) Icons.Default.Videocam else Icons.Default.VideocamOff,
-                    contentDescription = "摄像头"
-                )
-            }
-            FilledIconButton(onClick = onTogglePlayback) {
-                Icon(
-                    imageVector = if (state.isPlaybackPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
-                    contentDescription = "播放控制"
-                )
-            }
-            FilledIconButton(onClick = onToggleFullscreen) {
-                Icon(
-                    imageVector = if (state.isLandscapeFullscreen) {
-                        Icons.Outlined.CloseFullscreen
-                    } else {
-                        Icons.Outlined.OpenInFull
-                    },
-                    contentDescription = "横屏全屏"
-                )
-            }
-            FilledIconButton(onClick = onHangUp) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ExitToApp,
-                    contentDescription = "挂断"
-                )
-            }
-        }
-    }
-}
-
-private fun formatElapsedTime(seconds: Long): String {
-    val hours = seconds / 3600
-    val minutes = (seconds % 3600) / 60
-    val secs = seconds % 60
-    return if (hours > 0) {
-        String.format("%02d:%02d:%02d", hours, minutes, secs)
-    } else {
-        String.format("%02d:%02d", minutes, secs)
+        roomWebView = null
+        super.onDestroy()
     }
 }

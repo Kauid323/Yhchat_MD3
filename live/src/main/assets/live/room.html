@@ -1,0 +1,672 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>语音房间</title>
+<style>
+:root { color-scheme: dark; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #070B14; color: #F8FAFC; }
+body { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+button { font: inherit; color: inherit; border: 0; cursor: pointer; }
+button:disabled { opacity: .42; cursor: default; }
+#app { position: relative; width: 100%; height: 100%; display: flex; flex-direction: column; overflow: hidden; background: radial-gradient(circle at 50% 0%, #14233b 0, #070B14 48%); }
+.top { display: flex; align-items: center; gap: 12px; padding: 12px 16px 8px; flex: none; }
+.avatar { position: relative; width: 44px; height: 44px; border-radius: 14px; overflow: hidden; flex: none; display: grid; place-items: center; background: #1e293b; color: #e2e8f0; font-size: 19px; font-weight: 700; }
+.avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.heading { min-width: 0; }
+h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#meta { margin-top: 3px; color: #94A3B8; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#stage { position: relative; flex: 1; min-height: 0; padding: 4px 10px 8px; overflow: hidden; }
+#grid { width: 100%; height: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); grid-auto-rows: minmax(160px, 25vh); gap: 10px; align-content: start; overflow-y: auto; padding: 2px; }
+.tile { position: relative; min-width: 0; border-radius: 18px; overflow: hidden; background: #111827; border: 1px solid rgba(148,163,184,.16); transition: border-color .15s ease, box-shadow .15s ease; }
+.tile.speaking { border-color: #38BDF8; box-shadow: inset 0 0 0 1px #38BDF8; }
+.tile video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #0b1220; }
+.tile.local video { transform: scaleX(-1); }
+.tile.sharing video { object-fit: contain; background: #000; transform: none; }
+.placeholder { position: absolute; inset: 0; display: grid; place-items: center; background: linear-gradient(145deg, #162133, #0f172a); color: #CBD5E1; font-size: 40px; font-weight: 700; }
+.info { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; display: flex; flex-direction: column; gap: 2px; padding: 28px 10px 9px; background: linear-gradient(transparent, rgba(2,6,23,.9)); font-size: 12px; }
+.name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 44px; }
+.status { color: #CBD5E1; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.status.speaking { color: #7DD3FC; }
+.expand { position: absolute; top: 8px; right: 8px; z-index: 4; padding: 5px 8px; border-radius: 9px; background: rgba(15,23,42,.72); border: 1px solid rgba(255,255,255,.18); color: #fff; font-size: 10px; line-height: 1.2; }
+#app.paused .tile::after { content: "已暂停"; position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; background: rgba(0,0,0,.5); font-size: 14px; }
+#app.fullscreen #stage { position: fixed; inset: 0; z-index: 20; padding: 0; background: #000; }
+#app.fullscreen #grid { display: block; padding: 0; overflow: hidden; }
+#app.fullscreen .tile { display: none; }
+#app.fullscreen .tile.selected { display: block; position: absolute; inset: 0; width: 100%; height: 100%; border: 0; border-radius: 0; box-shadow: none; }
+#app.fullscreen .tile.selected video { object-fit: contain; }
+#app.fullscreen .top { visibility: hidden; }
+#app.fullscreen .info { padding-bottom: 72px; background: linear-gradient(transparent, rgba(2,6,23,.72)); }
+#controls { flex: none; display: flex; align-items: stretch; justify-content: space-around; gap: 4px; padding: 8px 10px 10px; background: rgba(7,11,20,.92); border-top: 1px solid rgba(148,163,184,.12); z-index: 25; }
+#app.fullscreen #controls { position: fixed; left: 0; right: 0; bottom: 0; background: linear-gradient(transparent, rgba(2,6,23,.88)); border-top: 0; }
+.ctl { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 7px 2px; border-radius: 14px; background: transparent; color: #CBD5E1; }
+.ctl .label { font-size: 10px; line-height: 1.1; white-space: nowrap; }
+.ctl svg { width: 22px; height: 22px; fill: currentColor; }
+.ctl.on { background: rgba(56,189,248,.14); color: #7DD3FC; }
+.ctl.hangup { color: #F87171; }
+.ctl .play-icon { display: none; }
+#app.paused .ctl .pause-icon { display: none; }
+#app.paused .ctl .play-icon { display: block; }
+.overlay { position: absolute; inset: 0; z-index: 40; display: none; place-items: center; background: rgba(7,11,20,.93); padding: 24px; text-align: center; }
+.overlay.show { display: grid; }
+.loading-box { display: flex; flex-direction: column; align-items: center; gap: 14px; color: #CBD5E1; font-size: 13px; }
+.spinner { width: 34px; height: 34px; border-radius: 50%; border: 3px solid rgba(148,163,184,.25); border-top-color: #38BDF8; animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.error-box { max-width: 340px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.error-box h2 { margin: 0; font-size: 18px; }
+#errorText { color: #CBD5E1; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+#errorBack { padding: 10px 24px; border-radius: 12px; background: #38BDF8; color: #06121f; font-weight: 700; }
+.audio-prompt { position: absolute; left: 50%; bottom: 86px; z-index: 35; transform: translateX(-50%); display: none; padding: 10px 18px; border-radius: 999px; background: #38BDF8; color: #06121f; font-size: 13px; font-weight: 700; box-shadow: 0 4px 18px rgba(0,0,0,.35); white-space: nowrap; }
+.audio-prompt.show { display: block; }
+#toast { position: absolute; left: 50%; top: 74px; z-index: 50; max-width: calc(100% - 32px); padding: 9px 14px; border-radius: 12px; background: rgba(15,23,42,.96); border: 1px solid rgba(148,163,184,.25); color: #F8FAFC; font-size: 12px; line-height: 1.35; text-align: center; opacity: 0; pointer-events: none; transform: translate(-50%, -4px); transition: opacity .15s ease, transform .15s ease; }
+#toast.show { opacity: 1; transform: translate(-50%, 0); }
+#audioSink { position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <div class="avatar" id="avatar">
+      <span id="avatarInitial">语</span>
+      <img id="avatarImg" alt="" referrerpolicy="no-referrer" hidden>
+    </div>
+    <div class="heading">
+      <h1 id="title">语音房间</h1>
+      <div id="meta" aria-live="polite">正在连接…</div>
+    </div>
+  </header>
+  <main id="stage">
+    <div id="grid"></div>
+  </main>
+  <button id="audioBtn" class="audio-prompt" type="button">点击开启房间声音</button>
+  <div id="audioSink" aria-hidden="true"></div>
+  <footer id="controls">
+    <button id="micBtn" class="ctl" type="button" disabled aria-label="麦克风">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg>
+      <span class="label">麦克风关</span>
+    </button>
+    <button id="camBtn" class="ctl" type="button" disabled aria-label="摄像头">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z"/></svg>
+      <span class="label">摄像头关</span>
+    </button>
+    <button id="pauseBtn" class="ctl" type="button" disabled aria-label="暂停播放">
+      <svg class="pause-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
+      <svg class="play-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+      <span class="label" id="pauseLabel">暂停播放</span>
+    </button>
+    <button id="fsBtn" class="ctl" type="button" disabled aria-label="全屏">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>
+      <span class="label" id="fsLabel">全屏</span>
+    </button>
+    <button id="hangBtn" class="ctl hangup" type="button" disabled aria-label="离开房间">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.62 10.79a15.05 15.05 0 0 0 6.59 6.59l2.2-2.2a1 1 0 0 1 1.01-.24c1.12.37 2.33.57 3.58.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1C10.61 21 3 13.39 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.46.57 3.58a1 1 0 0 1-.25 1.01l-2.2 2.2z"/></svg>
+      <span class="label">离开</span>
+    </button>
+  </footer>
+  <div id="loading" class="overlay show">
+    <div class="loading-box">
+      <div class="spinner"></div>
+      <div>正在连接房间…</div>
+    </div>
+  </div>
+  <div id="error" class="overlay" role="alert">
+    <div class="error-box">
+      <h2>无法进入房间</h2>
+      <div id="errorText"></div>
+      <button id="errorBack" type="button">返回</button>
+    </div>
+  </div>
+  <div id="toast" role="status" aria-live="polite"></div>
+</div>
+<script src="livekit-client.umd.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  var LK = window.LivekitClient;
+  var LIVEKIT_URL = 'wss://livekit.jwznb.com';
+  var $ = function (id) { return document.getElementById(id); };
+  var app = $('app'), grid = $('grid'), audioSink = $('audioSink');
+  var els = {
+    title: $('title'), meta: $('meta'), avatar: $('avatar'), avatarImg: $('avatarImg'),
+    avatarInitial: $('avatarInitial'), loading: $('loading'), error: $('error'),
+    errorText: $('errorText'), errorBack: $('errorBack'), audioBtn: $('audioBtn'),
+    toast: $('toast'), micBtn: $('micBtn'), camBtn: $('camBtn'), pauseBtn: $('pauseBtn'),
+    fsBtn: $('fsBtn'), hangBtn: $('hangBtn'), pauseLabel: $('pauseLabel'), fsLabel: $('fsLabel')
+  };
+  var state = {
+    room: null, started: false, connected: false, connecting: false, closing: false,
+    failed: false, reconnecting: false, micBusy: false, camBusy: false,
+    micOn: false, camOn: false, paused: false, joinedAt: null, fullscreenId: null,
+    audioBlocked: false, config: {}
+  };
+  var tiles = new Map();
+  var toastTimer = null;
+
+  function textValue(value) { return typeof value === 'string' ? value : ''; }
+  function firstChar(value) {
+    var chars = Array.from((value || '').trim());
+    return chars.length ? chars[0] : '成';
+  }
+  function friendlyError(error) {
+    var raw = error && (error.message || error.name) ? (error.message || error.name) : String(error || '未知错误');
+    if (/NotAllowed|Permission|denied/i.test(raw)) return '权限被拒绝';
+    if (/NotFound|DevicesNotFound/i.test(raw)) return '未找到可用设备';
+    if (/NotReadable|TrackStart/i.test(raw)) return '设备被占用或无法启动';
+    return raw.length > 140 ? raw.slice(0, 140) + '…' : raw;
+  }
+  function showToast(message) {
+    els.toast.textContent = message;
+    els.toast.classList.add('show');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { els.toast.classList.remove('show'); }, 3600);
+  }
+  function showError(message) {
+    state.failed = true;
+    els.errorText.textContent = message;
+    els.error.classList.add('show');
+    els.loading.classList.remove('show');
+    state.audioBlocked = false;
+    updateAudioPrompt();
+    syncControls();
+  }
+  function setConnecting(visible) {
+    state.connecting = visible;
+    els.loading.classList.toggle('show', visible);
+  }
+  function configure(config) {
+    state.config = config || {};
+    var title = textValue(state.config.title).trim() || '语音房间';
+    els.title.textContent = title;
+    document.title = title;
+    els.avatarInitial.textContent = firstChar(title);
+    var avatar = textValue(state.config.roomAvatarUrl).trim();
+    if (/^https?:\/\//i.test(avatar)) {
+      els.avatarImg.onload = function () { els.avatarImg.hidden = false; els.avatarInitial.hidden = true; };
+      els.avatarImg.onerror = function () { els.avatarImg.hidden = true; els.avatarInitial.hidden = false; };
+      els.avatarImg.src = avatar;
+    } else {
+      els.avatarImg.hidden = true;
+      els.avatarInitial.hidden = false;
+    }
+  }
+  function formatElapsed(milliseconds) {
+    var total = Math.max(0, Math.floor(milliseconds / 1000));
+    var hours = Math.floor(total / 3600);
+    var minutes = Math.floor((total % 3600) / 60);
+    var seconds = total % 60;
+    var mmss = String(minutes).padStart(2, '0') + ':' + String(seconds).padStart(2, '0');
+    return hours > 0 ? String(hours) + ':' + mmss : mmss;
+  }
+  function renderMeta() {
+    var count = tiles.size;
+    var host = textValue(state.config.hostNickname).trim();
+    var parts = [];
+    if (host) parts.push('主持人：' + host);
+    if (state.connecting && !state.connected) {
+      parts.push('正在连接…');
+    } else if (state.reconnecting) {
+      parts.push('网络波动，正在重连…');
+    } else if (state.connected) {
+      parts.push(count + ' 人在线');
+      if (state.joinedAt) parts.push(formatElapsed(Date.now() - state.joinedAt));
+    } else {
+      parts.push('未连接');
+    }
+    els.meta.textContent = parts.join(' · ');
+    els.meta.title = els.meta.textContent;
+  }
+  function playMedia(element) {
+    if (!element || !element.srcObject || state.paused) return;
+    try {
+      var playing = element.play();
+      if (playing && playing.catch) {
+        playing.catch(function () {
+          if (!state.paused && element.tagName === 'AUDIO') {
+            state.audioBlocked = true;
+            updateAudioPrompt();
+          }
+        });
+      }
+    } catch (_) {
+      if (!state.paused && element.tagName === 'AUDIO') {
+        state.audioBlocked = true;
+        updateAudioPrompt();
+      }
+    }
+  }
+  function stopAllMedia() {
+    tiles.forEach(function (tile) {
+      try { tile.video.pause(); tile.audio.pause(); } catch (_) {}
+      tile.video.srcObject = null;
+      tile.audio.srcObject = null;
+      tile.videoTrack = null;
+      tile.audioTracks = [];
+    });
+  }
+  function updateAudioPrompt() {
+    var blocked = state.connected && !state.closing && !state.failed &&
+      (state.audioBlocked || (state.room && state.room.canPlaybackAudio === false));
+    els.audioBtn.classList.toggle('show', !!blocked);
+  }
+  function applyPlayback() {
+    app.classList.toggle('paused', state.paused);
+    tiles.forEach(function (tile) {
+      if (state.paused) {
+        try { tile.video.pause(); tile.audio.pause(); } catch (_) {}
+      } else {
+        playMedia(tile.video);
+        playMedia(tile.audio);
+      }
+    });
+    renderMeta();
+    syncControls();
+  }
+  function enterFullscreen(identity) {
+    if (!tiles.has(identity)) return;
+    state.fullscreenId = identity;
+    app.classList.add('fullscreen');
+    refreshSelection();
+    syncControls();
+    bridgeCall('setFullscreen', true);
+  }
+  function exitFullscreen() {
+    if (!state.fullscreenId) return;
+    state.fullscreenId = null;
+    app.classList.remove('fullscreen');
+    refreshSelection();
+    syncControls();
+    bridgeCall('setFullscreen', false);
+  }
+  function refreshSelection() {
+    tiles.forEach(function (tile) {
+      var selected = state.fullscreenId === tile.key;
+      tile.root.classList.toggle('selected', selected);
+      tile.expand.textContent = selected ? '退出' : '全屏';
+      tile.expand.setAttribute('aria-label', selected ? '退出全屏' : '全屏查看');
+    });
+  }
+  function bridgeCall(method, value) {
+    try {
+      var bridge = window.AndroidLive;
+      if (!bridge) return;
+      if (value === undefined) bridge[method]();
+      else bridge[method](value);
+    } catch (_) {}
+  }
+  function createTile(key) {
+    var root = document.createElement('div');
+    root.className = 'tile';
+    var video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.setAttribute('playsinline', '');
+    video.setAttribute('webkit-playsinline', '');
+    video.style.display = 'none';
+    var placeholder = document.createElement('div');
+    placeholder.className = 'placeholder';
+    var info = document.createElement('div');
+    info.className = 'info';
+    var name = document.createElement('div');
+    name.className = 'name';
+    var status = document.createElement('div');
+    status.className = 'status';
+    info.appendChild(name);
+    info.appendChild(status);
+    var expand = document.createElement('button');
+    expand.type = 'button';
+    expand.className = 'expand';
+    expand.textContent = '全屏';
+    root.appendChild(video);
+    root.appendChild(placeholder);
+    root.appendChild(info);
+    root.appendChild(expand);
+    var audio = document.createElement('audio');
+    audio.style.display = 'none';
+    audio.preload = 'auto';
+    audio.setAttribute('playsinline', '');
+    audioSink.appendChild(audio);
+    root.addEventListener('dblclick', function (event) {
+      event.preventDefault();
+      if (state.fullscreenId === key) exitFullscreen();
+      else enterFullscreen(key);
+    });
+    expand.addEventListener('click', function (event) {
+      event.stopPropagation();
+      if (state.fullscreenId === key) exitFullscreen();
+      else enterFullscreen(key);
+    });
+    return {
+      key: key, root: root, video: video, placeholder: placeholder, name: name,
+      status: status, expand: expand, audio: audio, videoTrack: null, audioTracks: []
+    };
+  }
+  function cleanupTile(tile) {
+    try { tile.video.pause(); tile.audio.pause(); } catch (_) {}
+    tile.video.srcObject = null;
+    tile.audio.srcObject = null;
+    tile.root.remove();
+    tile.audio.remove();
+  }
+  function updateTile(tile, participant, isLocal, order) {
+    var rawName = (participant.name || participant.identity || '成员').trim() || '成员';
+    tile.name.textContent = isLocal ? rawName + '（我）' : rawName;
+    tile.placeholder.textContent = firstChar(rawName);
+    tile.root.classList.toggle('local', isLocal);
+    tile.root.classList.toggle('speaking', !!participant.isSpeaking);
+    tile.root.style.order = String(order);
+
+    var publications = participant.trackPublications ? Array.from(participant.trackPublications.values()) : [];
+    var videoList = publications.filter(function (publication) {
+      return publication.kind === LK.Track.Kind.Video && publication.track &&
+        publication.track.mediaStreamTrack && !publication.isMuted;
+    });
+    var videoPublication = videoList.find(function (publication) {
+      return publication.source === LK.Track.Source.ScreenShare;
+    }) || videoList[0] || null;
+    var videoTrack = videoPublication && videoPublication.track ? videoPublication.track.mediaStreamTrack : null;
+    tile.root.classList.toggle('sharing', !!videoPublication &&
+      videoPublication.source === LK.Track.Source.ScreenShare);
+    if (videoTrack !== tile.videoTrack) {
+      tile.video.pause();
+      tile.video.srcObject = null;
+      if (videoTrack) {
+        tile.video.srcObject = new MediaStream([videoTrack]);
+        tile.video.style.display = 'block';
+        tile.placeholder.style.display = 'none';
+        playMedia(tile.video);
+      } else {
+        tile.video.style.display = 'none';
+        tile.placeholder.style.display = 'grid';
+      }
+      tile.videoTrack = videoTrack;
+    }
+
+    var audioList = publications.filter(function (publication) {
+      return publication.kind === LK.Track.Kind.Audio;
+    });
+    var hasMicrophone = audioList.some(function (publication) {
+      return publication.track && publication.track.mediaStreamTrack && !publication.isMuted &&
+        publication.source !== LK.Track.Source.ScreenShareAudio;
+    });
+    var statusText;
+    if (participant.isSpeaking) statusText = '正在说话';
+    else if (videoPublication) statusText = videoPublication.source === LK.Track.Source.ScreenShare ? '共享屏幕' : '视频';
+    else if (!hasMicrophone) statusText = '麦克风已静音';
+    else statusText = '在线';
+    tile.status.textContent = statusText;
+    tile.status.classList.toggle('speaking', !!participant.isSpeaking);
+
+    if (isLocal) {
+      if (tile.audioTracks.length) {
+        tile.audio.pause();
+        tile.audio.srcObject = null;
+        tile.audioTracks = [];
+      }
+    } else {
+      var audioTracks = audioList.filter(function (publication) {
+        return publication.track && publication.track.mediaStreamTrack && !publication.isMuted;
+      }).map(function (publication) { return publication.track.mediaStreamTrack; });
+      var changed = audioTracks.length !== tile.audioTracks.length;
+      if (!changed) {
+        for (var i = 0; i < audioTracks.length; i += 1) {
+          if (audioTracks[i] !== tile.audioTracks[i]) { changed = true; break; }
+        }
+      }
+      if (changed) {
+        tile.audio.pause();
+        tile.audio.srcObject = audioTracks.length ? new MediaStream(audioTracks) : null;
+        tile.audioTracks = audioTracks;
+        if (audioTracks.length) playMedia(tile.audio);
+      }
+    }
+  }
+  function refresh() {
+    if (!state.room) return;
+    var participants = [];
+    if (state.room.localParticipant) participants.push(state.room.localParticipant);
+    state.room.remoteParticipants.forEach(function (participant) { participants.push(participant); });
+    var seen = new Set();
+    participants.forEach(function (participant, index) {
+      var key = participant.identity || participant.sid || ('participant-' + index);
+      seen.add(key);
+      var tile = tiles.get(key);
+      if (!tile) {
+        tile = createTile(key);
+        tiles.set(key, tile);
+        grid.appendChild(tile.root);
+      }
+      updateTile(tile, participant, participant === state.room.localParticipant, index);
+    });
+    tiles.forEach(function (tile, key) {
+      if (!seen.has(key)) {
+        cleanupTile(tile);
+        tiles.delete(key);
+      }
+    });
+    if (state.fullscreenId && !seen.has(state.fullscreenId)) exitFullscreen();
+    var local = state.room.localParticipant;
+    state.micOn = !!(local && local.isMicrophoneEnabled);
+    state.camOn = !!(local && local.isCameraEnabled);
+    refreshSelection();
+    renderMeta();
+    syncControls();
+    updateAudioPrompt();
+    applyPlaybackStateToNewTiles();
+  }
+  function applyPlaybackStateToNewTiles() {
+    // Newly attached media may request playback while paused; keep them stopped.
+    if (state.paused) {
+      tiles.forEach(function (tile) {
+        try { tile.video.pause(); tile.audio.pause(); } catch (_) {}
+      });
+    }
+  }
+  function syncControls() {
+    var active = state.connected && !state.closing && !state.failed;
+    els.micBtn.disabled = !active || state.micBusy;
+    els.camBtn.disabled = !active || state.camBusy;
+    els.pauseBtn.disabled = !active || !state.room;
+    els.fsBtn.disabled = !active || tiles.size === 0;
+    els.hangBtn.disabled = state.closing;
+    els.micBtn.classList.toggle('on', state.micOn);
+    els.camBtn.classList.toggle('on', state.camOn);
+    els.micBtn.setAttribute('aria-pressed', String(state.micOn));
+    els.camBtn.setAttribute('aria-pressed', String(state.camOn));
+    els.micBtn.querySelector('.label').textContent = state.micOn ? '麦克风开' : '麦克风关';
+    els.camBtn.querySelector('.label').textContent = state.camOn ? '摄像头开' : '摄像头关';
+    els.pauseLabel.textContent = state.paused ? '继续播放' : '暂停播放';
+    els.fsLabel.textContent = state.fullscreenId ? '退出全屏' : '全屏';
+    els.micBtn.setAttribute('aria-label', state.micOn ? '关闭麦克风' : '开启麦克风');
+    els.camBtn.setAttribute('aria-label', state.camOn ? '关闭摄像头' : '开启摄像头');
+    els.pauseBtn.setAttribute('aria-label', state.paused ? '继续播放' : '暂停播放');
+    els.fsBtn.setAttribute('aria-label', state.fullscreenId ? '退出全屏' : '全屏');
+  }
+  async function toggleMicrophone() {
+    if (!state.room || !state.connected || state.micBusy || state.closing) return;
+    state.micBusy = true;
+    syncControls();
+    var target = !state.micOn;
+    try {
+      await state.room.localParticipant.setMicrophoneEnabled(target);
+    } catch (error) {
+      showToast('无法' + (target ? '开启' : '关闭') + '麦克风：' + friendlyError(error));
+    } finally {
+      state.micBusy = false;
+      var local = state.room && state.room.localParticipant;
+      state.micOn = !!(local && local.isMicrophoneEnabled);
+      refresh();
+    }
+  }
+  async function toggleCamera() {
+    if (!state.room || !state.connected || state.camBusy || state.closing) return;
+    state.camBusy = true;
+    syncControls();
+    var target = !state.camOn;
+    try {
+      await state.room.localParticipant.setCameraEnabled(target);
+    } catch (error) {
+      showToast('无法' + (target ? '开启' : '关闭') + '摄像头：' + friendlyError(error));
+    } finally {
+      state.camBusy = false;
+      var local = state.room && state.room.localParticipant;
+      state.camOn = !!(local && local.isCameraEnabled);
+      refresh();
+    }
+  }
+  function togglePlayback() {
+    if (!state.room || !state.connected || state.closing) return;
+    state.paused = !state.paused;
+    applyPlayback();
+  }
+  function toggleFullscreen() {
+    if (state.fullscreenId) {
+      exitFullscreen();
+      return;
+    }
+    var first = tiles.keys().next();
+    if (!first.done) enterFullscreen(first.value);
+  }
+  function onRoomDisconnected() {
+    if (state.closing) return;
+    if (!state.connected) return;
+    state.closing = true;
+    state.connected = false;
+    state.fullscreenId = null;
+    app.classList.remove('fullscreen');
+    stopAllMedia();
+    renderMeta();
+    syncControls();
+    bridgeCall('hangUp');
+  }
+  function bindRoom(room) {
+    var events = [
+      LK.RoomEvent.ParticipantConnected, LK.RoomEvent.ParticipantDisconnected,
+      LK.RoomEvent.ParticipantNameChanged, LK.RoomEvent.TrackPublished,
+      LK.RoomEvent.TrackUnpublished, LK.RoomEvent.TrackSubscribed,
+      LK.RoomEvent.TrackUnsubscribed, LK.RoomEvent.TrackMuted, LK.RoomEvent.TrackUnmuted,
+      LK.RoomEvent.ActiveSpeakersChanged, LK.RoomEvent.ConnectionQualityChanged,
+      LK.RoomEvent.LocalTrackPublished, LK.RoomEvent.LocalTrackUnpublished,
+      LK.RoomEvent.LocalTrackSubscribed
+    ];
+    events.forEach(function (eventName) { room.on(eventName, refresh); });
+    room.on(LK.RoomEvent.AudioPlaybackStatusChanged, function () {
+      if (room.canPlaybackAudio) state.audioBlocked = false;
+      updateAudioPrompt();
+    });
+    room.on(LK.RoomEvent.Connected, function () {
+      state.connected = true;
+      state.reconnecting = false;
+      state.failed = false;
+      state.joinedAt = state.joinedAt || Date.now();
+      setConnecting(false);
+      refresh();
+      updateAudioPrompt();
+    });
+    room.on(LK.RoomEvent.Reconnecting, function () {
+      if (state.closing) return;
+      state.reconnecting = true;
+      renderMeta();
+    });
+    room.on(LK.RoomEvent.Reconnected, function () {
+      state.reconnecting = false;
+      refresh();
+    });
+    room.on(LK.RoomEvent.Disconnected, onRoomDisconnected);
+  }
+  window.startLiveRoom = async function (config) {
+    if (state.started) return;
+    state.started = true;
+    configure(config);
+    if (!LK || !LK.Room) {
+      setConnecting(false);
+      showError('直播组件加载失败，请重新进入房间。');
+      return;
+    }
+    if (!config || !config.token) {
+      setConnecting(false);
+      showError('缺少房间凭证，请返回重试。');
+      return;
+    }
+    var room;
+    try {
+      room = new LK.Room({ dynacast: true });
+      state.room = room;
+      bindRoom(room);
+      setConnecting(true);
+      renderMeta();
+      await room.connect(LIVEKIT_URL, config.token, { autoSubscribe: true });
+      if (state.closing) {
+        try { await room.disconnect(true); } catch (_) {}
+        return;
+      }
+      state.connected = true;
+      state.joinedAt = state.joinedAt || Date.now();
+      setConnecting(false);
+      refresh();
+      updateAudioPrompt();
+    } catch (error) {
+      if (state.closing) return;
+      setConnecting(false);
+      if (room) {
+        room.removeAllListeners();
+        try { await room.disconnect(true); } catch (_) {}
+      }
+      showError('无法连接房间：' + friendlyError(error));
+    }
+  };
+  window.closeLiveRoom = function () {
+    if (state.closing) return;
+    state.closing = true;
+    stopAllMedia();
+    els.loading.classList.remove('show');
+    var room = state.room;
+    if (room) {
+      try {
+        var result = room.disconnect(true);
+        if (result && result.catch) result.catch(function () {});
+      } catch (_) {}
+    }
+    syncControls();
+  };
+  window.addEventListener('pagehide', function () {
+    if (state.room && !state.closing) window.closeLiveRoom();
+  });
+
+  els.micBtn.addEventListener('click', function () { void toggleMicrophone(); });
+  els.camBtn.addEventListener('click', function () { void toggleCamera(); });
+  els.pauseBtn.addEventListener('click', togglePlayback);
+  els.fsBtn.addEventListener('click', toggleFullscreen);
+  els.hangBtn.addEventListener('click', function () { bridgeCall('hangUp'); });
+  els.errorBack.addEventListener('click', function () { bridgeCall('hangUp'); });
+  els.audioBtn.addEventListener('click', async function () {
+    if (!state.room) return;
+    try {
+      await state.room.startAudio();
+      state.audioBlocked = false;
+      tiles.forEach(function (tile) {
+        playMedia(tile.video);
+        playMedia(tile.audio);
+      });
+    } catch (_) {
+      showToast('请再次点击以开启声音');
+    }
+    updateAudioPrompt();
+  });
+  document.addEventListener('pointerdown', function () {
+    if (!state.room || !state.connected || state.closing || state.failed) return;
+    if (state.audioBlocked || state.room.canPlaybackAudio === false) {
+      state.room.startAudio().then(function () {
+        state.audioBlocked = false;
+        tiles.forEach(function (tile) { playMedia(tile.audio); });
+        updateAudioPrompt();
+      }).catch(function () {});
+    }
+  }, true);
+  setInterval(renderMeta, 1000);
+})();
+</script>
+</body>
+</html>

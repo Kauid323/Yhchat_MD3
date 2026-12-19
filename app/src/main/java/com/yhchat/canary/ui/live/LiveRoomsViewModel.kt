@@ -79,6 +79,7 @@ class LiveRoomsViewModel @Inject constructor(
                     joiningRoomId = null,
                     error = infoResult.exceptionOrNull()?.message ?: "获取直播房间详情失败"
                 )
+                liveRepository.hangUpLiveRoom(room.roomId)
                 return@launch
             }
 
