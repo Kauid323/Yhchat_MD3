@@ -262,7 +262,8 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       active: false, starting: false, stopping: false, audioContext: null, videoDecoder: null,
       videoTrack: null, audioTrack: null, canvas: null, context: null,
       videoObject: null, audioNode: null, audioAbort: null, videoAbort: null,
-      remoteStop: false, width: 0, height: 0
+      remoteStop: false, width: 0, height: 0, ignoreStopped: false,
+      restarting: false, restartRequested: false
     },
     recordings: new Map()
   };
@@ -603,7 +604,8 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       }
     }
     var action = textValue(payload.action);
-    if (action === 'start-screen') void startScreenShare();
+    if (action === 'restart-screen') void restartScreenShare();
+    else if (action === 'start-screen') void startScreenShare();
     else if (action === 'stop-screen') void stopScreenShare();
     syncControls();
     notifyNativeQualityState();
@@ -887,12 +889,18 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       await startScreenVideoIngest();
       state.screen.active = true;
       state.screen.starting = false;
+      if (state.screen.restartRequested) {
+        state.screen.restartRequested = false;
+        state.screen.restarting = false;
+        if (state.screen.active) void restartScreenShare();
+      }
       showToast(profile.audioMode === 'none'
         ? '正在共享屏幕'
         : '正在共享屏幕与音频，房间麦克风已停用');
     } catch (error) {
       state.screen.starting = false;
       state.screen.active = false;
+      state.screen.restartRequested = false;
       state.screen.failed = true;
       showToast('无法开始屏幕共享：' + friendlyError(error));
       bridgeCall('stopScreenShare');
@@ -974,6 +982,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     state.screen.stopping = false;
   }
   async function stopScreenShare() {
+    state.screen.restartRequested = false;
     if (!state.screen.active && !state.screen.starting && !state.screen.stopping) return;
     state.screen.stopping = true;
     state.screen.remoteStop = true;
@@ -982,6 +991,31 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     refresh();
     notifyNativeQualityState();
     showToast('已停止屏幕共享');
+  }
+  async function restartScreenShare() {
+    if (!state.room || !state.connected || state.closing || state.failed) return;
+    if (state.screen.restarting) return;
+    // Applying a new profile while sharing used to only save it for the next
+    // share. Restart the native capture so resolution, fps, bitrate and audio
+    // source all take effect immediately (with a fresh projection consent).
+    if (state.screen.starting && !state.screen.active) {
+      state.screen.restartRequested = true;
+      showToast('当前共享启动完成后会按新配置重新开始');
+      return;
+    }
+    if (!state.screen.active && !state.screen.starting) {
+      startScreenShare();
+      return;
+    }
+    state.screen.restarting = true;
+    state.screen.ignoreStopped = true;
+    showToast('正在按新配置重新开始共享…');
+    try {
+      await stopScreenShare();
+      if (state.screen.restarting) startScreenShare();
+    } finally {
+      state.screen.restarting = false;
+    }
   }
   window.liveScreenShareEvent = function (raw) {
     var event = raw;
@@ -993,6 +1027,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       return;
     }
     if (event.state === 'started') {
+      state.screen.ignoreStopped = false;
       if (state.screen.remoteStop) {
         bridgeCall('stopScreenShare');
         return;
@@ -1001,6 +1036,8 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       return;
     }
     if (event.state === 'error') {
+      state.screen.ignoreStopped = false;
+      state.screen.restartRequested = false;
       state.screen.starting = false;
       state.screen.active = false;
       showToast(event.message || '屏幕共享失败');
@@ -1010,6 +1047,11 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       return;
     }
     if (event.state === 'stopped') {
+      if (state.screen.ignoreStopped) {
+        state.screen.ignoreStopped = false;
+        state.screen.stopping = false;
+        return;
+      }
       if (state.screen.active || state.screen.starting) {
         state.screen.remoteStop = true;
         void cleanupScreenShare().then(function () {

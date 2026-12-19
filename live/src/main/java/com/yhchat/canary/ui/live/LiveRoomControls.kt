@@ -178,7 +178,10 @@ internal fun LiveRoomSettingsSheet(
 
             HorizontalDivider()
 
-            var cameraFields by remember(state.camera) { mutableStateOf(ProfileFields.from(state.camera)) }
+            // Keep the user's draft while the sheet is open. A snapshot from the
+            // WebView (camera/profile events) must not reset fields or audio-mode
+            // selections before the user presses Apply.
+            var cameraFields by remember { mutableStateOf(ProfileFields.from(state.camera)) }
             var cameraError by remember { mutableStateOf("") }
             Text("摄像头推流", style = MaterialTheme.typography.titleMedium)
             PresetRow(
@@ -217,8 +220,8 @@ internal fun LiveRoomSettingsSheet(
 
             HorizontalDivider()
 
-            var screenFields by remember(state.screen) { mutableStateOf(ProfileFields.from(state.screen)) }
-            var screenAudioMode by remember(state.screen.audioMode) { mutableStateOf(state.screen.audioMode) }
+            var screenFields by remember { mutableStateOf(ProfileFields.from(state.screen)) }
+            var screenAudioMode by remember { mutableStateOf(state.screen.audioMode) }
             var screenError by remember { mutableStateOf("") }
             Text("手机屏幕共享", style = MaterialTheme.typography.titleMedium)
             Text(
@@ -290,7 +293,9 @@ internal fun LiveRoomSettingsSheet(
                         }
                     },
                     modifier = Modifier.weight(1f)
-                ) { Text("应用共享画质") }
+                ) {
+                    Text(if (state.screenSharing) "应用并重启共享" else "应用共享画质")
+                }
                 Button(
                     onClick = {
                         if (state.screenSharing) {
@@ -309,7 +314,7 @@ internal fun LiveRoomSettingsSheet(
             }
             if (state.screenSharing) {
                 Text(
-                    "正在共享屏幕。可从通知栏停止，也可以点上方“停止共享”。",
+                    "正在共享屏幕。修改分辨率、帧率、码率或声音来源后点“应用并重启共享”，会重新弹出系统录屏授权并立即生效。可从通知栏停止，也可以点上方“停止共享”。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary
                 )

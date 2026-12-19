@@ -213,8 +213,9 @@ class LiveRoomActivity : ComponentActivity() {
                             sendNativeQualitySettings()
                         },
                         onApplyScreen = { screen ->
+                            val restart = nativeQualityState.screenSharing
                             nativeQualityState = nativeQualityState.copy(screen = screen)
-                            sendNativeQualitySettings()
+                            sendNativeQualitySettings(if (restart) "restart-screen" else null)
                         },
                         onStartScreen = { screen ->
                             nativeQualityState = nativeQualityState.copy(screen = screen)
@@ -683,6 +684,7 @@ class LiveRoomActivity : ComponentActivity() {
         fun stopScreenShare() {
             runOnUiThread {
                 if (!destroyed && !leaving) {
+                    pendingScreenShareOptions = null
                     LiveScreenCaptureService.stop(this@LiveRoomActivity)
                 }
             }
