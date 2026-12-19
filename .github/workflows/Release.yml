@@ -25,38 +25,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - flavor: standard
-            gradle_task: assembleStandardRelease
-            artifact_name: apk-standard
-            asset_name: app-standard-release.apk
-          - flavor: miuix
-            gradle_task: assembleMiuixRelease
-            artifact_name: apk-miuix
-            asset_name: app-miuix-release.apk
-          - flavor: player
-            gradle_task: assemblePlayerRelease
-            artifact_name: apk-player
-            asset_name: app-player-release.apk
-          - flavor: playermiuix
-            gradle_task: assemblePlayermiuixRelease
-            artifact_name: apk-playermiuix
-            asset_name: app-playermiuix-release.apk
-          - flavor: live
-            gradle_task: assembleLiveRelease
-            artifact_name: apk-live
-            asset_name: app-live-release.apk
-          - flavor: livemiuix
-            gradle_task: assembleLivemiuixRelease
-            artifact_name: apk-livemiuix
-            asset_name: app-livemiuix-release.apk
-          - flavor: full
-            gradle_task: assembleFullRelease
-            artifact_name: apk-full
-            asset_name: app-full-release.apk
-          - flavor: fullmiuix
-            gradle_task: assembleFullmiuixRelease
-            artifact_name: apk-fullmiuix
-            asset_name: app-fullmiuix-release.apk
+          - flavor: various
+            gradle_task: assembleVariousRelease
+            artifact_name: apk-various
+            asset_name: app-various-release.apk
 
     steps:
       - name: Checkout code
@@ -266,14 +238,7 @@ jobs:
           else
             TAG_NAME="build-${{ steps.commit.outputs.hash }}"
           fi
-          STANDARD_APK_URL="https://github.com/${{ github.repository }}/releases/download/${TAG_NAME}/app-standard-release.apk"
-          MIUIX_APK_URL="https://github.com/${{ github.repository }}/releases/download/${TAG_NAME}/app-miuix-release.apk"
-          PLAYER_APK_URL="https://github.com/${{ github.repository }}/releases/download/${TAG_NAME}/app-player-release.apk"
-          PLAYER_MIUIX_APK_URL="https://github.com/${{ github.repository }}/releases/download/${TAG_NAME}/app-playermiuix-release.apk"
-          LIVE_APK_URL="https://github.com/${{ github.repository }}/releases/download/${TAG_NAME}/app-live-release.apk"
-          LIVE_MIUIX_APK_URL="https://github.com/${{ github.repository }}/releases/download/${TAG_NAME}/app-livemiuix-release.apk"
-          FULL_APK_URL="https://github.com/${{ github.repository }}/releases/download/${TAG_NAME}/app-full-release.apk"
-          FULL_MIUIX_APK_URL="https://github.com/${{ github.repository }}/releases/download/${TAG_NAME}/app-fullmiuix-release.apk"
+          VARIOUS_APK_URL="https://github.com/${{ github.repository }}/releases/download/${TAG_NAME}/app-various-release.apk"
           BEFORE_SHA="${{ github.event.before }}"
           EMPTY_BEFORE="0000000000000000000000000000000000000000"
           FULL_CHANGELOG_LINE=""
@@ -330,14 +295,7 @@ jobs:
             printf -- '- **Branch**: %s\n' "${{ github.ref_name }}"
             printf '\n'
             printf '## Build Variants\n'
-            printf -- '- **Standard**: [app-standard-release.apk](%s)\n' "${STANDARD_APK_URL}"
-            printf -- '- **Miuix**: [app-miuix-release.apk](%s)\n' "${MIUIX_APK_URL}"
-            printf -- '- **Player**: [app-player-release.apk](%s)\n' "${PLAYER_APK_URL}"
-            printf -- '- **PlayerMiuix**: [app-playermiuix-release.apk](%s)\n' "${PLAYER_MIUIX_APK_URL}"
-            printf -- '- **Live**: [app-live-release.apk](%s)\n' "${LIVE_APK_URL}"
-            printf -- '- **LiveMiuix**: [app-livemiuix-release.apk](%s)\n' "${LIVE_MIUIX_APK_URL}"
-            printf -- '- **Full**: [app-full-release.apk](%s)\n' "${FULL_APK_URL}"
-            printf -- '- **FullMiuix**: [app-fullmiuix-release.apk](%s)\n' "${FULL_MIUIX_APK_URL}"
+            printf -- '- **Various**: [app-various-release.apk](%s)\n' "${VARIOUS_APK_URL}"
             printf '\n'
             printf '## Changelog\n'
             printf '%s\n' "${CHANGELOG}"
@@ -359,10 +317,7 @@ jobs:
             printf -- '- **Branch**: %s\n' "${{ github.ref_name }}"
             printf '\n'
             printf '## Build Variants\n'
-            printf -- '- **StandardRelease**: [app-standard-release.apk](%s)\n' "${STANDARD_APK_URL}"
-            printf -- '- **MiuixRelease**: [app-miuix-release.apk](%s)\n' "${MIUIX_APK_URL}"
-            printf -- '- **PlayerRelease**: [app-player-release.apk](%s)\n' "${PLAYER_APK_URL}"
-            printf -- '- **PlayermiuixRelease**: [app-playermiuix-release.apk](%s)\n' "${PLAYER_MIUIX_APK_URL}"
+            printf -- '- **VariousRelease**: [app-various-release.apk](%s)\n' "${VARIOUS_APK_URL}"
             printf '\n'
             printf '## Changelog\n'
             printf '%s\n' "${CHANGELOG}"
@@ -479,10 +434,7 @@ jobs:
           fi
 
           BOT_APKS=(
-            "release-assets/app-standard-release.apk"
-            "release-assets/app-miuix-release.apk"
-            "release-assets/app-player-release.apk"
-            "release-assets/app-playermiuix-release.apk"
+            "release-assets/app-various-release.apk"
           )
 
           for apk in "${BOT_APKS[@]}"
@@ -503,7 +455,7 @@ jobs:
           SUMMARY_PAYLOAD=$(jq -n \
             --arg recvId "$BOT_RECV_ID" \
             --arg recvType "$BOT_RECV_TYPE" \
-            --arg text "Release bot notification finished. StandardRelease, MiuixRelease, PlayerRelease, and PlayermiuixRelease were sent when upload succeeded; files >= 20MB were skipped." \
+            --arg text "Release bot notification finished. VariousRelease was sent when upload succeeded; files >= 20MB were skipped." \
             '{
               recvId: $recvId,
               recvType: $recvType,

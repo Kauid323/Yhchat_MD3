@@ -21,11 +21,14 @@ room state toggles, signal socket, hang-up HTTP request, permission gate, contro
 full-screen behavior and error state are retained. No real-time media transport is
 provided by the app after this removal; Media3 video-message playback is unaffected.
 
-## Legacy CI task aliases
+## CI workflows
 
-Old workflow files still invoke names such as `assembleStandardDebug` and
-`assembleStandardRelease`. Those names are registered as Gradle `Copy` compatibility
-aliases that depend on `assembleVariousDebug` / `assembleVariousRelease` and copy the
-built APK into the old output directory expected by CI. They do not define any extra
-product flavor. Prefer `assembleVariousDebug` / `assembleVariousRelease` for new
-commands and update workflows to those names when possible.
+The Android CI, Android Debug CI and manual Release workflows each build only
+`assembleVariousDebug` or `assembleVariousRelease`. Artifacts, release notes and bot
+uploads use the `various` name.
+
+The old names such as `assembleStandardDebug` and `assembleStandardRelease` remain
+registered as Gradle `Copy` compatibility aliases that depend on
+`assembleVariousDebug` / `assembleVariousRelease` and copy the built APK into the old
+output directory expected by CI. They do not define any extra product flavor. Prefer
+`assembleVariousDebug` / `assembleVariousRelease` for new commands.
