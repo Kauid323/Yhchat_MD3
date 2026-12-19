@@ -110,6 +110,10 @@ class LiveRoomActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     private fun createRoomWebView(): WebView {
         val webView = WebView(this)
+        webView.layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
         roomWebView = webView
         webView.setBackgroundColor(android.graphics.Color.rgb(7, 11, 20))
         webView.settings.apply {
