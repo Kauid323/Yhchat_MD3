@@ -3,6 +3,7 @@ package com.yhchat.canary.player
 import android.app.Activity
 import android.content.Context
 import android.content.pm.ActivityInfo
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -32,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -56,6 +58,9 @@ import coil.compose.AsyncImage
 import coil.decode.VideoFrameDecoder
 import coil.request.ImageRequest
 import coil.request.videoFrameMillis
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private const val RefererValue = "https://myapp.jwznb.com"
 private const val UserAgentValue = "Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36"
@@ -73,6 +78,11 @@ fun Media3VideoMessageView(
     val previewImageLoader = rememberVideoPreviewImageLoader(context)
     val previewRequest = remember(videoUrl) { createVideoPreviewRequest(context, videoUrl) }
     var showPlayer by rememberSaveable(videoUrl) { mutableStateOf(false) }
+    val durationMs by produceState<Long?>(initialValue = null, videoUrl) {
+        value = withContext(Dispatchers.IO) {
+            readVideoDurationMs(videoUrl)
+        }
+    }
 
     Surface(
         modifier = modifier
@@ -120,6 +130,19 @@ fun Media3VideoMessageView(
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
+            }
+
+            durationMs?.takeIf { it > 0L }?.let { duration ->
+                Text(
+                    text = formatVideoDuration(duration),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
+                        .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
             }
         }
     }
@@ -288,6 +311,36 @@ private fun createVideoPreviewRequest(context: Context, videoUrl: String): Image
         .crossfade(true)
         .allowHardware(false)
         .build()
+}
+
+private fun readVideoDurationMs(videoUrl: String): Long? {
+    val retriever = MediaMetadataRetriever()
+    return try {
+        retriever.setDataSource(
+            videoUrl,
+            mapOf(
+                "Referer" to RefererValue,
+                "User-Agent" to UserAgentValue
+            )
+        )
+        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+    } catch (_: Exception) {
+        null
+    } finally {
+        runCatching { retriever.release() }
+    }
+}
+
+private fun formatVideoDuration(durationMs: Long): String {
+    val totalSeconds = (durationMs / 1000L).coerceAtLeast(0L)
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0L) {
+        String.format(Locale.ROOT, "%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format(Locale.ROOT, "%02d:%02d", minutes, seconds)
+    }
 }
 
 private fun deriveVideoFileName(videoUrl: String): String {

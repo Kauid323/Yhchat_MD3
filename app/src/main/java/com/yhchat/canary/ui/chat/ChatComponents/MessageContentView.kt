@@ -783,7 +783,7 @@ fun MessageContentView(
                     VideoMessageView(
                         videoUrl = videoUrl,
                         textColor = textColor,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.widthIn(max = 220.dp),
                         onLongClick = onLongClick
                     )
                 }
