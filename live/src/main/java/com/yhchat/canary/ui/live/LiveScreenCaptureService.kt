@@ -227,10 +227,10 @@ class LiveScreenCaptureService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> {
-                startForegroundCapture()
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
                 val data = intent.getParcelableExtra<Intent>(EXTRA_RESULT_DATA)
                 val options = ScreenCaptureOptions.parse(intent.getStringExtra(EXTRA_OPTIONS))
+                startForegroundCapture(options.audioMode != "none")
                 if (data == null) {
                     LiveScreenCaptureBus.emit("error", "缺少屏幕捕捉授权数据")
                     stopSelf()
@@ -247,13 +247,17 @@ class LiveScreenCaptureService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun startForegroundCapture() {
+    private fun startForegroundCapture(includeMicrophone: Boolean) {
         val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            if (includeMicrophone && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            }
             startForeground(
                 NOTIFICATION_ID,
                 notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                types
             )
         } else {
             startForeground(NOTIFICATION_ID, notification)
