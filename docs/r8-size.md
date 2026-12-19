@@ -23,7 +23,12 @@
 
 ## 在已有 CI release 构建中验证
 
-本次只做静态审查，没有运行构建/测试，也没有可复现的前后 APK 数据，不能给出减少 MB 或百分比。
+本次对 `9f4919b` 在云端 Android CI 完成四个 flavor 的 Release 构建。Standard
+Release APK 从 `8,296,496` 字节降到 `7,772,150` 字节（减少 `524,346` 字节，
+约 `0.50 MiB`）；压缩 DEX 从 `6,726,737` 字节降到 `6,205,276` 字节，DEX
+文件从 3 个降到 2 个。`mapping.txt` 中 Tink 保留类从 1417 个降到 243 个
+（其中 shaded Protobuf 从 361 个降到 64 个）。这些数据来自同一 Standard
+Release 变体的两次云端构建，不等同于实机功能验证。
 
 后续比较必须保持相同 variant（例如 standardRelease）、签名方式、ABI、资源配置与依赖锁定。使用 Android Studio APK Analyzer 比较 dex/resources/assets/native lib 分项；保存每次发布的 `app/build/outputs/mapping/<variant>/mapping.txt`，并检查 `configuration.txt`、`usage.txt` 与 `seeds.txt`（依 AGP 输出配置而定）。崩溃报告需要配套同一次构建的 mapping 才能 retrace，不能拿另一版本映射解读。
 
