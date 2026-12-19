@@ -1,4 +1,5 @@
 import java.util.Properties
+import org.gradle.api.tasks.Copy
 
 plugins {
     alias(libs.plugins.android.application)
@@ -82,22 +83,7 @@ android {
     flavorDimensions += "variant"
 
     productFlavors {
-        create("standard") {
-            dimension = "variant"
-            buildConfigField("boolean", "WITH_PLAYER", "false")
-            buildConfigField("boolean", "WITH_LIVE", "false")
-        }
-        create("player") {
-            dimension = "variant"
-            buildConfigField("boolean", "WITH_PLAYER", "true")
-            buildConfigField("boolean", "WITH_LIVE", "false")
-        }
-        create("live") {
-            dimension = "variant"
-            buildConfigField("boolean", "WITH_PLAYER", "false")
-            buildConfigField("boolean", "WITH_LIVE", "true")
-        }
-        create("full") {
+        create("various") {
             dimension = "variant"
             buildConfigField("boolean", "WITH_PLAYER", "true")
             buildConfigField("boolean", "WITH_LIVE", "true")
@@ -146,6 +132,24 @@ androidComponents {
     }
 }
 
+// Keep legacy assemble task names addressable for existing release/debug workflows.
+// They are compatibility aliases only; the actual product flavor is "various".
+listOf("standard", "player", "live", "full").forEach { legacyFlavor ->
+    val flavorName = legacyFlavor.replaceFirstChar { it.uppercase() }
+    listOf("Debug", "Release").forEach { buildType ->
+        val buildTypeDir = buildType.lowercase()
+        tasks.register<Copy>("assemble${flavorName}${buildType}") {
+            group = "build"
+            description = "Compatibility alias for assembleVarious$buildType."
+            dependsOn("assembleVarious$buildType")
+            from(layout.buildDirectory.dir("outputs/apk/various/$buildTypeDir")) {
+                include("*.apk")
+            }
+            into(layout.buildDirectory.dir("outputs/apk/$legacyFlavor/$buildTypeDir"))
+        }
+    }
+}
+
 kotlin {
     jvmToolchain(21)
 }
@@ -155,14 +159,12 @@ dependencies {
     implementation(project(":service"))
     implementation(project(":markdown"))
     implementation(project(":htmltext"))
+    implementation(project(":player"))
+    implementation(project(":live"))
     if (enableNativeJavaScript) {
         implementation(project(":javascript"))
     }
     coreLibraryDesugaring(libs.desugar.jdk.libs)
-    add("playerImplementation", project(":player"))
-    add("liveImplementation", project(":live"))
-    add("fullImplementation", project(":player"))
-    add("fullImplementation", project(":live"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)

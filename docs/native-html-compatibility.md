@@ -9,7 +9,7 @@
   links and CSS motion continue through the unconditional `:htmltext` module.
   Pages requiring JavaScript-generated content or script event handlers need an opt-in build.
 - Enable the interpreter explicitly with `-PenableNativeJavaScript=true`, for example
-  `./gradlew :app:assembleStandardDebug -PenableNativeJavaScript=true`.
+  `./gradlew :app:assembleVariousDebug -PenableNativeJavaScript=true`.
   Use the same flag for `:javascript:testDebugUnitTest` and `:rhino-android:test`.
   The app selects a script adapter source directory only for opt-in builds; default
   builds use a null session factory and never initialize or download page scripts.

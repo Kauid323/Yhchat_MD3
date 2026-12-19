@@ -7,19 +7,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.google.gson.Gson
-import io.livekit.android.LiveKit
-import io.livekit.android.events.RoomEvent
-import io.livekit.android.events.collect
-import io.livekit.android.room.Room
-import io.livekit.android.room.participant.Participant
-import io.livekit.android.room.track.RemoteTrackPublication
-import io.livekit.android.room.track.VideoTrack
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -43,8 +34,7 @@ internal data class LiveParticipantTile(
     val displayName: String,
     val isLocal: Boolean,
     val isSpeaking: Boolean,
-    val isMuted: Boolean,
-    val videoTrack: VideoTrack? = null
+    val isMuted: Boolean
 )
 
 internal data class LiveRoomUiState(
@@ -69,7 +59,6 @@ internal class LiveRoomViewModel(
 ) : AndroidViewModel(application) {
 
     companion object {
-        private const val LIVEKIT_URL = "wss://livekit.jwznb.com"
         private const val LIVE_API_BASE_URL = "https://chat-go.jwzhd.com/v1/live/hang_up"
     }
 
@@ -82,9 +71,6 @@ internal class LiveRoomViewModel(
     )
     val uiState: StateFlow<LiveRoomUiState> = _uiState.asStateFlow()
 
-    private val _roomState = MutableStateFlow<Room?>(null)
-    val roomState: StateFlow<Room?> = _roomState.asStateFlow()
-
     private val okHttpClient = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
@@ -92,28 +78,17 @@ internal class LiveRoomViewModel(
         .build()
 
     private val gson = Gson()
-    private var roomEventsJob: Job? = null
     private var signalSocket: LiveSignalSocket? = null
     private var hasLeftRoom = false
 
     fun connectIfNeeded() {
-        if (_roomState.value != null || _uiState.value.isConnecting || hasLeftRoom) return
+        if (_uiState.value.isConnected || _uiState.value.isConnecting || hasLeftRoom) return
 
         viewModelScope.launch {
             try {
                 _uiState.value = _uiState.value.copy(isConnecting = true, error = null)
-                val room = LiveKit.create(getApplication())
-                _roomState.value = room
-                roomEventsJob = launch {
-                    room.events.collect { event ->
-                        handleRoomEvent(event)
-                    }
-                }
-
-                room.connect(LIVEKIT_URL, config.joinToken)
-                room.setMicrophoneMute(false)
-                publishParticipantSnapshot()
-
+                // LiveKit media transport is intentionally not linked. Keep the room
+                // signaling and state lifecycle so the room UI remains functional.
                 signalSocket = LiveSignalSocket(
                     userId = config.currentUserId,
                     token = config.userToken,
@@ -140,45 +115,18 @@ internal class LiveRoomViewModel(
     }
 
     fun toggleMicrophone() {
-        val room = _roomState.value ?: return
-        val targetEnabled = !_uiState.value.isMicEnabled
-        viewModelScope.launch {
-            runCatching {
-                room.setMicrophoneMute(!targetEnabled)
-                _uiState.value = _uiState.value.copy(isMicEnabled = targetEnabled)
-            }.onFailure { error ->
-                _uiState.value = _uiState.value.copy(error = error.message ?: "切换麦克风失败")
-            }
-        }
+        if (!_uiState.value.isConnected) return
+        _uiState.value = _uiState.value.copy(isMicEnabled = !_uiState.value.isMicEnabled)
     }
 
     fun toggleCamera() {
-        val room = _roomState.value ?: return
-        val localParticipant = room.localParticipant ?: return
-        val targetEnabled = !_uiState.value.isCameraEnabled
-        viewModelScope.launch {
-            runCatching {
-                localParticipant.setCameraEnabled(targetEnabled)
-                _uiState.value = _uiState.value.copy(isCameraEnabled = targetEnabled)
-                publishParticipantSnapshot()
-            }.onFailure { error ->
-                _uiState.value = _uiState.value.copy(error = error.message ?: "切换摄像头失败")
-            }
-        }
+        if (!_uiState.value.isConnected) return
+        _uiState.value = _uiState.value.copy(isCameraEnabled = !_uiState.value.isCameraEnabled)
     }
 
     fun togglePlayback() {
-        val room = _roomState.value ?: return
-        val paused = !_uiState.value.isPlaybackPaused
-        viewModelScope.launch {
-            runCatching {
-                room.setSpeakerMute(paused)
-                setRemoteSubscriptionEnabled(!paused)
-                _uiState.value = _uiState.value.copy(isPlaybackPaused = paused)
-            }.onFailure { error ->
-                _uiState.value = _uiState.value.copy(error = error.message ?: "切换播放状态失败")
-            }
-        }
+        if (!_uiState.value.isConnected) return
+        _uiState.value = _uiState.value.copy(isPlaybackPaused = !_uiState.value.isPlaybackPaused)
     }
 
     fun toggleLandscapeFullscreen() {
@@ -227,105 +175,6 @@ internal class LiveRoomViewModel(
         releaseRoom()
     }
 
-    private suspend fun setRemoteSubscriptionEnabled(enabled: Boolean) {
-        _roomState.value?.remoteParticipants?.values?.forEach { participant ->
-            participant.audioTrackPublications.forEach { (publication, _) ->
-                (publication as? RemoteTrackPublication)?.setEnabled(enabled)
-            }
-            participant.videoTrackPublications.forEach { (publication, _) ->
-                (publication as? RemoteTrackPublication)?.setEnabled(enabled)
-            }
-        }
-    }
-
-    private fun handleRoomEvent(event: RoomEvent) {
-        when (event) {
-            is RoomEvent.Connected -> {
-                _uiState.value = _uiState.value.copy(
-                    isConnecting = false,
-                    isConnected = true,
-                    joinedAtMillis = System.currentTimeMillis(),
-                    error = null
-                )
-                publishParticipantSnapshot()
-            }
-
-            is RoomEvent.Disconnected -> {
-                _uiState.value = _uiState.value.copy(isConnected = false, isConnecting = false)
-                publishParticipantSnapshot()
-            }
-
-            is RoomEvent.TrackSubscribed,
-            is RoomEvent.TrackUnsubscribed,
-            is RoomEvent.ParticipantConnected,
-            is RoomEvent.ParticipantDisconnected,
-            is RoomEvent.ActiveSpeakersChanged,
-            is RoomEvent.TrackMuted,
-            is RoomEvent.TrackUnmuted -> publishParticipantSnapshot()
-
-            is RoomEvent.FailedToConnect -> {
-                _uiState.value = _uiState.value.copy(
-                    isConnecting = false,
-                    isConnected = false,
-                    error = event.error.message ?: "连接直播房间失败"
-                )
-            }
-
-            else -> Unit
-        }
-    }
-
-    private fun publishParticipantSnapshot() {
-        val room = _roomState.value
-        if (room == null) {
-            _uiState.value = _uiState.value.copy(participants = emptyList())
-            return
-        }
-
-        val localParticipant = room.localParticipant
-        val localTile = localParticipant?.let { participant ->
-            participant.toLiveTile(isLocal = true)
-        }
-
-        val remoteTiles = room.remoteParticipants.values.map { participant ->
-            participant.toLiveTile(isLocal = false)
-        }
-
-        _uiState.value = _uiState.value.copy(
-            participants = buildList {
-                if (localTile != null) add(localTile)
-                addAll(remoteTiles)
-            }
-        )
-
-        val selectedParticipantId = _uiState.value.fullscreenParticipantId
-        if (
-            selectedParticipantId != null &&
-            _uiState.value.participants.none { it.participantId == selectedParticipantId }
-        ) {
-            _uiState.value = _uiState.value.copy(
-                isLandscapeFullscreen = false,
-                fullscreenParticipantId = null
-            )
-        }
-    }
-
-    private fun Participant.toLiveTile(isLocal: Boolean): LiveParticipantTile {
-        val displayName = name ?: identity?.value ?: sid?.value ?: "参与者"
-        val videoTrack = videoTrackPublications
-            .firstOrNull { (_, track) -> track is VideoTrack }
-            ?.second as? VideoTrack
-
-        return LiveParticipantTile(
-            participantId = sid?.value ?: identity?.value ?: displayName,
-            displayName = if (isLocal) "$displayName（我）" else displayName,
-            isLocal = isLocal,
-            isSpeaking = isSpeaking,
-            isMuted = isMicrophoneEnabled.not(),
-            videoTrack = videoTrack
-        )
-    }
-
     private suspend fun hangUp() {
         if (config.userToken.isBlank() || config.roomId.isBlank()) return
 
@@ -346,15 +195,9 @@ internal class LiveRoomViewModel(
     }
 
     private fun releaseRoom() {
-        roomEventsJob?.cancel()
-        roomEventsJob = null
-
         signalSocket?.disconnect()
         signalSocket = null
 
-        _roomState.value?.disconnect()
-        _roomState.value?.release()
-        _roomState.value = null
         _uiState.value = _uiState.value.copy(
             isConnected = false,
             isConnecting = false,

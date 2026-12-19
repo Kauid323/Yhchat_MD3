@@ -66,9 +66,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
-import io.livekit.android.compose.ui.ScaleType
-import io.livekit.android.compose.ui.VideoTrackView
-import io.livekit.android.room.Room
 import kotlinx.coroutines.delay
 
 class LiveRoomActivity : ComponentActivity() {
@@ -118,7 +115,6 @@ class LiveRoomActivity : ComponentActivity() {
 
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-            val room by viewModel.roomState.collectAsStateWithLifecycle()
 
             LaunchedEffect(permissionsGranted) {
                 if (permissionsGranted) {
@@ -157,7 +153,6 @@ class LiveRoomActivity : ComponentActivity() {
                     } else {
                         LiveRoomScreen(
                             state = uiState,
-                            room = room,
                             onToggleMic = viewModel::toggleMicrophone,
                             onToggleCamera = viewModel::toggleCamera,
                             onTogglePlayback = viewModel::togglePlayback,
@@ -214,7 +209,7 @@ private fun PermissionGate(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "授权后才会建立 LiveKit 连接并显示房间画面。",
+                    text = "授权后进入直播房间并建立房间控制连接。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.White.copy(alpha = 0.72f)
                 )
@@ -229,7 +224,6 @@ private fun PermissionGate(
 @Composable
 private fun LiveRoomScreen(
     state: LiveRoomUiState,
-    room: Room?,
     onToggleMic: () -> Unit,
     onToggleCamera: () -> Unit,
     onTogglePlayback: () -> Unit,
@@ -259,7 +253,6 @@ private fun LiveRoomScreen(
         Box(modifier = Modifier.fillMaxSize()) {
             ParticipantTileCard(
                 participant = fullscreenParticipant,
-                room = room,
                 isPlaybackPaused = state.isPlaybackPaused,
                 modifier = Modifier.fillMaxSize(),
                 onEnterFullscreen = { onParticipantFullscreen(fullscreenParticipant.participantId) },
@@ -402,7 +395,6 @@ private fun LiveRoomScreen(
                 items(state.participants, key = { participant -> participant.participantId }) { participant ->
                     ParticipantTileCard(
                         participant = participant,
-                        room = room,
                         isPlaybackPaused = state.isPlaybackPaused,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -433,7 +425,6 @@ private fun LiveRoomScreen(
 @Composable
 private fun ParticipantTileCard(
     participant: LiveParticipantTile,
-    room: Room?,
     isPlaybackPaused: Boolean,
     modifier: Modifier = Modifier,
     onEnterFullscreen: () -> Unit,
@@ -467,28 +458,18 @@ private fun ParticipantTileCard(
                     )
                 }
         ) {
-            if (room != null && participant.videoTrack != null && !isPlaybackPaused) {
-                VideoTrackView(
-                    videoTrack = participant.videoTrack,
-                    modifier = Modifier.fillMaxSize(),
-                    passedRoom = room,
-                    mirror = participant.isLocal,
-                    scaleType = ScaleType.Fill
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF162133)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = participant.displayName.take(1),
+                    color = Color.White,
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold
                 )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0xFF162133)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = participant.displayName.take(1),
-                        color = Color.White,
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
             }
 
             if (controlsVisible) {
