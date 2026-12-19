@@ -8,7 +8,7 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.media.MediaProjectionManager
+import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
@@ -100,6 +100,8 @@ class LiveRoomActivity : ComponentActivity() {
     private var leaving = false
     private var destroyed = false
     private var pipMode by mutableStateOf(false)
+    private var nativeSettingsOpen by mutableStateOf(false)
+    private var nativeQualityState by mutableStateOf(LiveQualityPanelState())
 
     private data class CachedProfile(
         val name: String,
@@ -186,9 +188,49 @@ class LiveRoomActivity : ComponentActivity() {
                         factory = { createRoomWebView() }
                     )
                 }
-                BackHandler { requestLeave() }
+                if (nativeSettingsOpen && !pipMode) {
+                    LiveRoomSettingsSheet(
+                        state = nativeQualityState,
+                        onDismiss = { nativeSettingsOpen = false },
+                        onApplyCamera = { camera ->
+                            nativeQualityState = nativeQualityState.copy(camera = camera)
+                            sendNativeQualitySettings()
+                        },
+                        onApplyScreen = { screen ->
+                            nativeQualityState = nativeQualityState.copy(screen = screen)
+                            sendNativeQualitySettings()
+                        },
+                        onStartScreen = { screen ->
+                            nativeQualityState = nativeQualityState.copy(screen = screen)
+                            sendNativeQualitySettings("start-screen")
+                        },
+                        onStopScreen = {
+                            sendNativeQualitySettings("stop-screen")
+                        },
+                        onMinimize = {
+                            nativeSettingsOpen = false
+                            window.decorView.postDelayed({
+                                if (!destroyed && !leaving) enterMiniWindow()
+                            }, 220L)
+                        }
+                    )
+                }
+                BackHandler {
+                    if (nativeSettingsOpen) nativeSettingsOpen = false else requestLeave()
+                }
             }
         }
+    }
+
+    private fun sendNativeQualitySettings(action: String? = null) {
+        val webView = roomWebView ?: return
+        val payload = mutableMapOf<String, Any?>(
+            "camera" to nativeQualityState.camera,
+            "screen" to nativeQualityState.screen
+        )
+        if (action != null) payload["action"] = action
+        val script = "if (window.liveApplySettings) window.liveApplySettings(${Gson().toJson(payload)});"
+        webView.evaluateJavascript(script, null)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -632,6 +674,23 @@ class LiveRoomActivity : ComponentActivity() {
         @JavascriptInterface
         fun enterMiniWindow() {
             runOnUiThread { if (!destroyed && !leaving) enterMiniWindow() }
+        }
+
+        @JavascriptInterface
+        fun openSettings(stateJson: String) {
+            runOnUiThread {
+                if (destroyed || leaving) return@runOnUiThread
+                nativeQualityState = LiveQualityPanelState.parse(stateJson)
+                nativeSettingsOpen = true
+            }
+        }
+
+        @JavascriptInterface
+        fun onQualityStateChanged(stateJson: String) {
+            runOnUiThread {
+                if (destroyed || leaving) return@runOnUiThread
+                nativeQualityState = LiveQualityPanelState.parse(stateJson)
+            }
         }
     }
 

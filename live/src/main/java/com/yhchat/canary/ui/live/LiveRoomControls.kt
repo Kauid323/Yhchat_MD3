@@ -1,0 +1,445 @@
+package com.yhchat.canary.ui.live
+
+import android.os.Build
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+
+internal data class LiveQualityProfile(
+    val width: Int = 1920,
+    val height: Int = 1080,
+    val fps: Int = 30,
+    val mbps: Int = 0
+) {
+    fun normalized(): LiveQualityProfile {
+        val safeHeight = if (height == 0) 0 else height.coerceIn(240, 4320).let { it - it % 2 }
+        val safeWidth = width.coerceIn(160, 7680).let { it - it % 2 }
+        return copy(
+            width = safeWidth,
+            height = safeHeight,
+            fps = if (fps == 0) 0 else fps.coerceIn(1, 120),
+            mbps = mbps.coerceIn(0, 100)
+        )
+    }
+}
+
+internal data class LiveScreenQualityProfile(
+    val width: Int = 1280,
+    val height: Int = 720,
+    val fps: Int = 30,
+    val mbps: Int = 4,
+    val audioMode: String = "none"
+) {
+    fun normalized(): LiveScreenQualityProfile = copy(
+        width = width.coerceIn(320, 7680).let { it - it % 2 },
+        height = height.coerceIn(240, 4320).let { it - it % 2 },
+        fps = fps.coerceIn(1, 120),
+        mbps = mbps.coerceIn(0, 100),
+        audioMode = if (audioMode == "system" || audioMode == "mic" || audioMode == "mix") audioMode else "none"
+    )
+}
+
+internal data class LiveQualityPanelState(
+    val camera: LiveQualityProfile = LiveQualityProfile(),
+    val screen: LiveScreenQualityProfile = LiveScreenQualityProfile(),
+    val screenSharing: Boolean = false
+) {
+    companion object {
+        fun parse(raw: String?): LiveQualityPanelState {
+            val root = runCatching { JsonParser.parseString(raw.orEmpty()).asJsonObject }.getOrNull()
+                ?: return LiveQualityPanelState()
+            val camera = root.getAsJsonObject("camera")?.let { json ->
+                LiveQualityProfile(
+                    width = json.intOr("width", 1920),
+                    height = json.intOr("height", 1080),
+                    fps = json.intOr("fps", 30),
+                    mbps = json.intOr("mbps", 0)
+                ).normalized()
+            } ?: LiveQualityProfile()
+            val screen = root.getAsJsonObject("screen")?.let { json ->
+                LiveScreenQualityProfile(
+                    width = json.intOr("width", 1280),
+                    height = json.intOr("height", 720),
+                    fps = json.intOr("fps", 30),
+                    mbps = json.intOr("mbps", 4),
+                    audioMode = json.stringOr("audioMode", "none")
+                ).normalized()
+            } ?: LiveScreenQualityProfile()
+            val sharing = runCatching {
+                root.get("screenSharing")?.takeIf { !it.isJsonNull }?.asBoolean == true
+            }.getOrDefault(false)
+            return LiveQualityPanelState(camera, screen, sharing)
+        }
+
+        private fun JsonObject.intOr(key: String, fallback: Int): Int {
+            return runCatching { get(key)?.takeIf { !it.isJsonNull }?.asInt }.getOrNull() ?: fallback
+        }
+
+        private fun JsonObject.stringOr(key: String, fallback: String): String {
+            return runCatching { get(key)?.takeIf { !it.isJsonNull }?.asString }.getOrNull() ?: fallback
+        }
+    }
+}
+
+private data class ProfileFields(
+    val width: String = "",
+    val height: String = "",
+    val fps: String = "",
+    val mbps: String = ""
+) {
+    companion object {
+        fun from(profile: LiveQualityProfile) = ProfileFields(
+            profile.width.toString(),
+            profile.height.toString(),
+            profile.fps.toString(),
+            profile.mbps.toString()
+        )
+
+        fun from(profile: LiveScreenQualityProfile) = ProfileFields(
+            profile.width.toString(),
+            profile.height.toString(),
+            profile.fps.toString(),
+            profile.mbps.toString()
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun LiveRoomSettingsSheet(
+    state: LiveQualityPanelState,
+    onDismiss: () -> Unit,
+    onApplyCamera: (LiveQualityProfile) -> Unit,
+    onApplyScreen: (LiveScreenQualityProfile) -> Unit,
+    onStartScreen: (LiveScreenQualityProfile) -> Unit,
+    onStopScreen: () -> Unit,
+    onMinimize: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("直播画面设置", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        "直接由安卓原生控件调整，实时应用到房间。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                TextButton(onClick = onMinimize) { Text("悬浮小窗") }
+            }
+
+            HorizontalDivider()
+
+            var cameraFields by remember(state.camera) { mutableStateOf(ProfileFields.from(state.camera)) }
+            var cameraError by remember { mutableStateOf("") }
+            Text("摄像头推流", style = MaterialTheme.typography.titleMedium)
+            PresetRow(
+                presets = listOf(
+                    "720p" to LiveQualityProfile(1280, 720, 30, 0),
+                    "1080p" to LiveQualityProfile(1920, 1080, 30, 0),
+                    "1440p" to LiveQualityProfile(2560, 1440, 30, 0),
+                    "2160p" to LiveQualityProfile(3840, 2160, 30, 0)
+                ),
+                selected = state.camera,
+                onSelect = { cameraFields = ProfileFields.from(it) }
+            )
+            QualityFields(
+                fields = cameraFields,
+                onChange = { cameraFields = it }
+            )
+            Text(
+                "宽/高为像素，帧率 1–120，码率 0 表示自动（最多 100 Mbps）。高度或帧率填 0 表示跟随摄像头；自定义值会被设备能力限制。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (cameraError.isNotBlank()) {
+                Text(cameraError, color = MaterialTheme.colorScheme.error)
+            }
+            OutlinedButton(
+                onClick = {
+                    val parsed = parseCameraFields(cameraFields)
+                    if (parsed == null) cameraError = "请填写有效数值：宽 160–7680，高 0 或 240–4320，帧率 0 或 1–120，码率 0–100"
+                    else {
+                        cameraError = ""
+                        onApplyCamera(parsed)
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("应用摄像头画质") }
+
+            HorizontalDivider()
+
+            var screenFields by remember(state.screen) { mutableStateOf(ProfileFields.from(state.screen)) }
+            var screenAudioMode by remember(state.screen.audioMode) { mutableStateOf(state.screen.audioMode) }
+            var screenError by remember { mutableStateOf("") }
+            Text("手机屏幕共享", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "由 MediaProjection + MediaCodec 原生采集，经 WebView 注入 LiveKit。共享期间房间麦克风按钮会停用，避免与共享音频重复。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            PresetRow(
+                presets = listOf(
+                    "720p" to LiveOpticalPreset(1280, 720, 30, 4),
+                    "1080p" to LiveOpticalPreset(1920, 1080, 30, 6),
+                    "1440p" to LiveOpticalPreset(2560, 1440, 30, 12),
+                    "2160p" to LiveOpticalPreset(3840, 2160, 30, 24)
+                ),
+                selected = screenFields,
+                onSelect = { screenFields = it }
+            )
+            QualityFields(
+                fields = screenFields,
+                onChange = { screenFields = it },
+                fpsLabel = "帧率",
+                bitrateLabel = "码率 Mbps"
+            )
+            Text(
+                "自定义分辨率（宽 320–7680、高 240–4320）、帧率和码率；画质越高越耗性能与流量。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text("共享音频来源", style = MaterialTheme.typography.titleSmall)
+            val modes = listOf(
+                "none" to "不带音频",
+                "system" to "系统音频",
+                "mic" to "仅麦克风",
+                "mix" to "系统 + 麦克风"
+            )
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                modes.forEach { (mode, label) ->
+                    FilterChip(
+                        selected = screenAudioMode == mode,
+                        onClick = { screenAudioMode = mode },
+                        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    )
+                }
+            }
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                Text(
+                    "系统音频采集需要 Android 10 及以上；当前设备只能选择不带音频或仅麦克风。",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            if (screenError.isNotBlank()) {
+                Text(screenError, color = MaterialTheme.colorScheme.error)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        val parsed = parseScreenFields(screenFields, screenAudioMode)
+                        if (parsed == null) screenError = "请填写有效数值：宽 320–7680，高 240–4320，帧率 1–120，码率 0–100"
+                        else {
+                            screenError = ""
+                            onApplyScreen(parsed)
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                ) { Text("应用共享画质") }
+                Button(
+                    onClick = {
+                        if (state.screenSharing) {
+                            onStopScreen()
+                        } else {
+                            val parsed = parseScreenFields(screenFields, screenAudioMode)
+                            if (parsed == null) screenError = "请填写有效数值：宽 320–7680，高 240–4320，帧率 1–120，码率 0–100"
+                            else {
+                                screenError = ""
+                                onStartScreen(parsed)
+                            }
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                ) { Text(if (state.screenSharing) "停止共享" else "开始共享") }
+            }
+            if (state.screenSharing) {
+                Text(
+                    "正在共享屏幕。可从通知栏停止，也可以点上方“停止共享”。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("完成") }
+        }
+    }
+}
+
+private data class LiveOpticalPreset(
+    val width: Int,
+    val height: Int,
+    val fps: Int,
+    val mbps: Int
+)
+
+@Composable
+private fun PresetRow(
+    presets: List<Pair<String, LiveQualityProfile>>,
+    selected: LiveQualityProfile,
+    onSelect: (LiveQualityProfile) -> Unit
+) {
+    Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        presets.forEach { (label, profile) ->
+            FilterChip(
+                selected = selected.width == profile.width && selected.height == profile.height &&
+                    selected.fps == profile.fps && selected.mbps == profile.mbps,
+                onClick = { onSelect(profile) },
+                label = { Text(label, maxLines = 1) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun PresetRow(
+    presets: List<Pair<String, LiveOpticalPreset>>,
+    selected: ProfileFields,
+    onSelect: (ProfileFields) -> Unit
+) {
+    Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        presets.forEach { (label, preset) ->
+            val profile = ProfileFields(
+                preset.width.toString(), preset.height.toString(),
+                preset.fps.toString(), preset.mbps.toString()
+            )
+            FilterChip(
+                selected = selected == profile,
+                onClick = { onSelect(profile) },
+                label = { Text(label, maxLines = 1) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun QualityFields(
+    fields: ProfileFields,
+    onChange: (ProfileFields) -> Unit,
+    fpsLabel: String = "帧率",
+    bitrateLabel: String = "码率 Mbps"
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        NumberField("宽度 px", fields.width, Modifier.weight(1f)) {
+            onChange(fields.copy(width = it))
+        }
+        NumberField("高度 px", fields.height, Modifier.weight(1f)) {
+            onChange(fields.copy(height = it))
+        }
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        NumberField(fpsLabel, fields.fps, Modifier.weight(1f)) {
+            onChange(fields.copy(fps = it))
+        }
+        NumberField(bitrateLabel, fields.mbps, Modifier.weight(1f)) {
+            onChange(fields.copy(mbps = it))
+        }
+    }
+}
+
+@Composable
+private fun NumberField(
+    label: String,
+    value: String,
+    modifier: Modifier,
+    onChange: (String) -> Unit
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = { raw -> onChange(raw.filter { it.isDigit() }.take(7)) },
+        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        modifier = modifier
+    )
+}
+
+private fun parseCameraFields(fields: ProfileFields): LiveQualityProfile? {
+    val width = fields.width.toIntOrNull() ?: return null
+    val height = fields.height.toIntOrNull() ?: return null
+    val fps = fields.fps.toIntOrNull() ?: return null
+    val mbps = fields.mbps.toIntOrNull() ?: return null
+    if (width !in 160..7680) return null
+    if (height != 0 && height !in 240..4320) return null
+    if (fps != 0 && fps !in 1..120) return null
+    if (mbps !in 0..100) return null
+    return LiveQualityProfile(width, height, fps, mbps).normalized()
+}
+
+private fun parseScreenFields(fields: ProfileFields, audioMode: String): LiveScreenQualityProfile? {
+    val width = fields.width.toIntOrNull() ?: return null
+    val height = fields.height.toIntOrNull() ?: return null
+    val fps = fields.fps.toIntOrNull() ?: return null
+    val mbps = fields.mbps.toIntOrNull() ?: return null
+    if (width !in 320..7680) return null
+    if (height !in 240..4320) return null
+    if (fps !in 1..120) return null
+    if (mbps !in 0..100) return null
+    return LiveScreenQualityProfile(width, height, fps, mbps, audioMode).normalized()
+}

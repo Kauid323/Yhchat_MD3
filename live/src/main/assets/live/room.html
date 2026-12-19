@@ -470,6 +470,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       state.camOn = !!(current && current.isCameraEnabled);
       refresh();
       syncQualityControls();
+      notifyNativeQualityState();
     }
   }
   function changeCameraProfile(key, rawValue) {

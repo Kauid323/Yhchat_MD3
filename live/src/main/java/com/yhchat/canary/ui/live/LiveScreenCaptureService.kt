@@ -20,8 +20,8 @@ import android.media.AudioRecord
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
-import android.media.MediaProjection
-import android.media.MediaProjectionManager
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.Handler
@@ -174,7 +174,7 @@ class LiveScreenCaptureService : Service() {
         private const val SAMPLE_RATE = 48_000
         private const val AUDIO_CHUNK_SAMPLES = 960 // 20 ms stereo at 48 kHz
 
-        fun start(context: Context, resultCode: Int, data: Intent, options: ScreenCaptureOptions) {
+        internal fun start(context: Context, resultCode: Int, data: Intent, options: ScreenCaptureOptions) {
             val intent = Intent(context, LiveScreenCaptureService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_RESULT_CODE, resultCode)
