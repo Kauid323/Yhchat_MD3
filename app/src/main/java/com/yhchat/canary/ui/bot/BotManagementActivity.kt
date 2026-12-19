@@ -13,7 +13,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +21,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,7 +31,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -48,7 +45,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeTopAppBar
@@ -72,11 +68,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,6 +77,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.yhchat.canary.ui.base.BaseActivity
+import com.yhchat.canary.ui.settings.SettingsCustomItem
+import com.yhchat.canary.ui.settings.SettingsGroup
+import com.yhchat.canary.ui.settings.SettingsItemCell
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 
 /**
@@ -200,13 +196,14 @@ private fun BotManagementScreen(
                 .padding(paddingValues)
                 .nestedScroll(scrollBehavior.nestedScrollConnection)
                 .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
+                .padding(top = 8.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             uiState.error?.let { message ->
                 ErrorBanner(
                     message = message,
-                    onRetry = { viewModel.load(botId, botToken) }
+                    onRetry = { viewModel.load(botId, botToken) },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                 )
             }
 
@@ -214,52 +211,44 @@ private fun BotManagementScreen(
                 botName = botName,
                 botId = botId,
                 isLoading = uiState.isLoading,
-                isStopped = uiState.botIsStop
+                isStopped = uiState.botIsStop,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
             )
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SectionLabel("管理选项")
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(28.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow
-                ) {
-                    Column {
-                        ManagementOption(
+            SettingsGroup(
+                title = "管理选项",
+                items = listOf(
+                    {
+                        SettingsItemCell(
                             icon = Icons.Default.Info,
                             title = "查看详情",
                             subtitle = "查看机器人详细信息",
-                            iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            iconContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            onClick = { BotDetailActivity.start(context, botId, botName, 3) },
-                            dividerAfter = true
+                            onClick = { BotDetailActivity.start(context, botId, botName, 3) }
                         )
-                        ManagementOption(
+                    },
+                    {
+                        SettingsItemCell(
                             icon = Icons.Default.Settings,
                             title = "机器人设置",
                             subtitle = "配置机器人参数",
-                            iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            iconContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                             onClick = {
                                 BotSettingsActivity.start(context, botId, botName, uiState.currentBotToken)
-                            },
-                            dividerAfter = true
+                            }
                         )
-                        ManagementOption(
+                    },
+                    {
+                        SettingsItemCell(
                             icon = Icons.Default.Memory,
                             title = "大模型设置",
                             subtitle = "配置机器人使用的 LLM",
-                            iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                            iconContentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                            onClick = { BotLlmSettingsActivity.start(context, botId, botName) },
-                            dividerAfter = true
+                            onClick = { BotLlmSettingsActivity.start(context, botId, botName) }
                         )
-                        ManagementOption(
+                    },
+                    {
+                        SettingsItemCell(
                             icon = Icons.AutoMirrored.Filled.Chat,
                             title = "进入聊天",
                             subtitle = "与机器人对话",
-                            iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            iconContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                             onClick = {
                                 val intent = Intent(
                                     context,
@@ -270,33 +259,37 @@ private fun BotManagementScreen(
                                     putExtra("chatName", botName)
                                 }
                                 context.startActivity(intent)
-                            },
-                            dividerAfter = true
+                            }
                         )
-                        ManagementOption(
+                    },
+                    {
+                        SettingsItemCell(
                             icon = Icons.Default.Edit,
                             title = "编辑机器人",
                             subtitle = "修改机器人信息",
-                            iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            iconContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            onClick = { BotEditActivity.start(context, botId, botName) },
-                            dividerAfter = false
+                            onClick = { BotEditActivity.start(context, botId, botName) }
                         )
                     }
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SectionLabel("机器人控制")
-                BotControlCard(
-                    botIsStop = uiState.botIsStop,
-                    isLoading = uiState.isLoading,
-                    isStoppingBot = uiState.isStoppingBot,
-                    isDeletingBot = uiState.isDeletingBot,
-                    onToggle = { viewModel.toggleBotStop(botId) },
-                    onDeleteRequest = { showDeleteDialog = true }
                 )
-            }
+            )
+
+            SettingsGroup(
+                title = "机器人控制",
+                items = listOf(
+                    {
+                        SettingsCustomItem {
+                            BotControlContent(
+                                botIsStop = uiState.botIsStop,
+                                isLoading = uiState.isLoading,
+                                isStoppingBot = uiState.isStoppingBot,
+                                isDeletingBot = uiState.isDeletingBot,
+                                onToggle = { viewModel.toggleBotStop(botId) },
+                                onDeleteRequest = { showDeleteDialog = true }
+                            )
+                        }
+                    }
+                )
+            )
         }
     }
 
@@ -342,10 +335,11 @@ private fun BotHeroCard(
     botName: String,
     botId: String,
     isLoading: Boolean,
-    isStopped: Boolean
+    isStopped: Boolean,
+    modifier: Modifier = Modifier
 ) {
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(32.dp),
         color = MaterialTheme.colorScheme.primaryContainer
     ) {
@@ -467,9 +461,13 @@ private fun BotStatusPill(isLoading: Boolean, isStopped: Boolean) {
 }
 
 @Composable
-private fun ErrorBanner(message: String, onRetry: () -> Unit) {
+private fun ErrorBanner(
+    message: String,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.errorContainer
     ) {
@@ -512,85 +510,7 @@ private fun ErrorBanner(message: String, onRetry: () -> Unit) {
 }
 
 @Composable
-private fun SectionLabel(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(horizontal = 4.dp)
-    )
-}
-
-@Composable
-private fun ManagementOption(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    iconContainerColor: Color,
-    iconContentColor: Color,
-    onClick: () -> Unit,
-    dividerAfter: Boolean
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(role = Role.Button, onClick = onClick)
-            .heightIn(min = 80.dp)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Surface(
-            modifier = Modifier.size(48.dp),
-            shape = RoundedCornerShape(16.dp),
-            color = iconContainerColor,
-            contentColor = iconContentColor
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-        }
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Icon(
-            imageVector = Icons.Default.ChevronRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-        )
-    }
-    if (dividerAfter) {
-        HorizontalDivider(
-            modifier = Modifier.padding(start = 80.dp, end = 16.dp),
-            thickness = 0.5.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-        )
-    }
-}
-
-@Composable
-private fun BotControlCard(
+private fun BotControlContent(
     botIsStop: Boolean,
     isLoading: Boolean,
     isStoppingBot: Boolean,
@@ -599,80 +519,76 @@ private fun BotControlCard(
     onDeleteRequest: () -> Unit
 ) {
     val actionsBusy = isLoading || isStoppingBot || isDeletingBot
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        FilledTonalButton(
+            onClick = onToggle,
+            enabled = !actionsBusy,
+            modifier = Modifier.fillMaxWidth(),
+            shape = CircleShape,
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp)
         ) {
-            FilledTonalButton(
-                onClick = onToggle,
-                enabled = !actionsBusy,
-                modifier = Modifier.fillMaxWidth(),
-                shape = CircleShape,
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp)
-            ) {
-                if (isStoppingBot) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = LocalContentColor.current
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("处理中…")
-                } else {
-                    Icon(
-                        imageVector = if (botIsStop) Icons.Default.PlayArrow else Icons.Default.PowerSettingsNew,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (botIsStop) "启用机器人" else "停用机器人")
-                }
+            if (isStoppingBot) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = LocalContentColor.current
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("处理中…")
+            } else {
+                Icon(
+                    imageVector = if (botIsStop) Icons.Default.PlayArrow else Icons.Default.PowerSettingsNew,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(if (botIsStop) "启用机器人" else "停用机器人")
             }
-
-            OutlinedButton(
-                onClick = onDeleteRequest,
-                enabled = !actionsBusy,
-                modifier = Modifier.fillMaxWidth(),
-                shape = CircleShape,
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = MaterialTheme.colorScheme.error
-                ),
-                border = BorderStroke(
-                    1.dp,
-                    MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
-                ),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp)
-            ) {
-                if (isDeletingBot) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = LocalContentColor.current
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("删除中…")
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.DeleteOutline,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("删除机器人")
-                }
-            }
-
-            Text(
-                text = "停用后机器人会暂时停止响应；删除操作不可恢复。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 4.dp)
-            )
         }
+
+        OutlinedButton(
+            onClick = onDeleteRequest,
+            enabled = !actionsBusy,
+            modifier = Modifier.fillMaxWidth(),
+            shape = CircleShape,
+            colors = ButtonDefaults.outlinedButtonColors(
+                contentColor = MaterialTheme.colorScheme.error
+            ),
+            border = BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+            ),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp)
+        ) {
+            if (isDeletingBot) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = LocalContentColor.current
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("删除中…")
+            } else {
+                Icon(
+                    imageVector = Icons.Default.DeleteOutline,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("删除机器人")
+            }
+        }
+
+        Text(
+            text = "停用后机器人会暂时停止响应；删除操作不可恢复。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
     }
 }
