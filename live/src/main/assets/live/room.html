@@ -118,7 +118,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       </section>
       <section class="quality-section">
         <h3>屏幕共享</h3>
-        <p class="hint">当前安卓 WebView 不支持发起屏幕共享，但会正常显示其他成员共享的屏幕（优先高清）。手机端发起共享需要引入原生 WebRTC，当前版本未内置。</p>
+        <p class="hint">当前版本暂不支持在手机上发起屏幕共享，但会正常显示其他成员共享的屏幕，并优先使用高清画质。</p>
       </section>
     </div>
   </div>
@@ -340,10 +340,9 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
   }
   function cameraCaptureOptions(profile) {
     var options = {};
-    if (profile.height) {
-      options.width = { ideal: Math.round(profile.height * 16 / 9) };
-      options.height = { ideal: profile.height };
-    }
+    var height = profile.height || 2160;
+    options.width = { ideal: Math.round(height * 16 / 9) };
+    options.height = { ideal: height };
     if (profile.fps) options.frameRate = { ideal: profile.fps };
     return options;
   }
@@ -353,7 +352,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     if (profile.mbps || profile.fps) {
       var automaticMbps = Math.max(
         1.5,
-        (profile.height || 720) * (profile.height || 720) * 16 / 9 * 3 *
+        (profile.height || 1080) * (profile.height || 1080) * 16 / 9 * 3 *
           (profile.fps || 30) / (1920 * 1080 * 30)
       );
       encoding.maxBitrate = Math.round((profile.mbps || automaticMbps) * 1000000);

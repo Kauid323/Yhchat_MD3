@@ -168,7 +168,8 @@ class LiveRoomActivity : ComponentActivity() {
             ): WebResourceResponse? {
                 val resourceRequest = request ?: return null
                 val url = resourceRequest.url
-                if (resourceRequest.method == "GET" && isTrustedImageHost(url.host)) {
+                val host = url.host ?: return null
+                if (resourceRequest.method == "GET" && isTrustedImageHost(host)) {
                     return interceptImage(resourceRequest)
                 }
                 if (url.scheme != "https" || url.host != ASSET_HOST) return null
@@ -232,7 +233,7 @@ class LiveRoomActivity : ComponentActivity() {
      * avatars fetched from the user profile endpoint.
      */
     private fun interceptImage(original: WebResourceRequest): WebResourceResponse? {
-        var url = original.url
+        var url = original.url.toHttpUrlOrNull() ?: return null
         return runCatching {
             var redirects = 0
             while (redirects <= MAX_AVATAR_REDIRECTS) {
