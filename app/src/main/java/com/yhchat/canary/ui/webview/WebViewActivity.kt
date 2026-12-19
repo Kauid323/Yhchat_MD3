@@ -4,6 +4,7 @@ package com.yhchat.canary.ui.webview
 
 import android.annotation.SuppressLint
 import android.app.DownloadManager
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -183,6 +184,8 @@ class WebViewActivity : BaseActivity() {
                     addCategory(Intent.CATEGORY_BROWSABLE)
                 }
                 context.startActivity(intent)
+            } catch (e: ActivityNotFoundException) {
+                Toast.makeText(context, "无法打开浏览器：没有可处理该链接的应用", Toast.LENGTH_SHORT).show()
             } catch (e: Exception) {
                 CrashHandler.showCaughtException(context, e)
                 Toast.makeText(context, "无法打开浏览器", Toast.LENGTH_SHORT).show()
@@ -580,6 +583,8 @@ fun WebViewScreen(
                             }
                             context.startActivity(intent)
                         }
+                    } catch (e: ActivityNotFoundException) {
+                        Toast.makeText(context, "未找到可处理该链接的应用", Toast.LENGTH_SHORT).show()
                     } catch (e: Exception) {
                         CrashHandler.showCaughtException(context, e)
                         Toast.makeText(context, "未找到可处理该链接的应用", Toast.LENGTH_SHORT).show()
