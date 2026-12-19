@@ -49,10 +49,12 @@ fun LiveRoomsBottomSheet(
     rooms: List<LiveRoomItem>,
     isLoading: Boolean,
     joiningRoomId: String?,
+    isStartingCall: Boolean,
     error: String?,
     onDismiss: () -> Unit,
     onRetry: () -> Unit,
-    onJoin: (LiveRoomItem) -> Unit
+    onJoin: (LiveRoomItem) -> Unit,
+    onStartCall: () -> Unit
 ) {
     val context = LocalContext.current
 
@@ -88,8 +90,31 @@ fun LiveRoomsBottomSheet(
             Spacer(modifier = Modifier.height(6.dp))
 
             Text(
-                text = "有房间时才显示入口，点击加入后直接进房间页。",
+                text = "直接发起群语音通话并发送通话消息，或加入正在进行的房间。",
                 style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Button(
+                onClick = onStartCall,
+                enabled = !isStartingCall && joiningRoomId == null,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (isStartingCall) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text("正在发起语音通话")
+                } else {
+                    Text("发起群语音通话")
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "会向群成员发送语音通话消息，创建成功后直接进入语音房。",
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(modifier = Modifier.height(16.dp))

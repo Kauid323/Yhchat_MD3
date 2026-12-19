@@ -8,10 +8,21 @@ import com.yhchat.canary.data.model.LiveJoinResponse
 import com.yhchat.canary.data.model.LiveRoomInfo
 import com.yhchat.canary.data.model.LiveRoomInfoRequest
 import com.yhchat.canary.data.model.LiveRoomItem
+import com.yhchat.canary.proto.send_message
+import com.yhchat.canary.proto.send_message_send
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
+
+data class GroupVoiceCallStart(
+    val roomId: String,
+    val joinToken: String,
+    val title: String
+)
 
 @Singleton
 class LiveRepository @Inject constructor(
@@ -88,6 +99,45 @@ class LiveRepository @Inject constructor(
             require(response.isSuccessful) { "挂断房间失败: HTTP ${response.code()}" }
             val body = response.body() ?: error("挂断房间响应为空")
             require(body.code == 1) { body.message.ifBlank { "挂断房间失败" } }
+        }
+    }
+
+    /**
+     * Sends a content-type 13 group voice call message and returns the LiveKit token the
+     * server issues for the room it just created.
+     */
+    suspend fun startGroupVoiceCall(
+        groupId: String,
+        invitees: List<String>
+    ): Result<GroupVoiceCallStart> = withContext(Dispatchers.IO) {
+        runCatching {
+            val token = tokenRepository.getTokenSync().orEmpty()
+            require(token.isNotBlank()) { "未登录" }
+            val msgId = UUID.randomUUID().toString().replace("-", "")
+            val content = send_message_send.Content.newBuilder()
+                .setRoomName("语音通话")
+                .addAllCallInvitees(invitees.map { it.trim() }.filter { it.isNotEmpty() }.distinct())
+                .build()
+            val request = send_message_send.newBuilder()
+                .setMsgId(msgId)
+                .setChatId(groupId)
+                .setChatType(2L)
+                .setContent(content)
+                .setContentType(13L)
+                .build()
+            val response = apiService.sendMessage(
+                token = token,
+                request = request.toByteArray().toRequestBody("application/x-protobuf".toMediaType())
+            )
+            require(response.isSuccessful) { "发起语音通话失败: HTTP ${response.code()}" }
+            val body = response.body() ?: error("发起语音通话响应为空")
+            val parsed = body.use { send_message.parseFrom(it.bytes()) }
+            require(parsed.status.code == 1) {
+                parsed.status.msg.ifBlank { "发起语音通话失败" }
+            }
+            val joinToken = parsed.joinToken
+            require(joinToken.isNotBlank()) { "服务器未返回语音通话入会凭据" }
+            GroupVoiceCallStart(roomId = msgId, joinToken = joinToken, title = "语音通话")
         }
     }
 }

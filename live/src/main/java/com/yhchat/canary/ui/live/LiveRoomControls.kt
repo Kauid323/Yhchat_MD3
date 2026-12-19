@@ -79,7 +79,7 @@ internal data class LiveQualityPanelState(
         fun parse(raw: String?): LiveQualityPanelState {
             val root = runCatching { JsonParser.parseString(raw.orEmpty()).asJsonObject }.getOrNull()
                 ?: return LiveQualityPanelState()
-            val camera = root.getAsJsonObject("camera")?.let { json ->
+            val camera = root.get("camera")?.takeIf { it.isJsonObject }?.asJsonObject?.let { json ->
                 LiveQualityProfile(
                     width = json.intOr("width", 1920),
                     height = json.intOr("height", 1080),
@@ -87,7 +87,7 @@ internal data class LiveQualityPanelState(
                     mbps = json.intOr("mbps", 0)
                 ).normalized()
             } ?: LiveQualityProfile()
-            val screen = root.getAsJsonObject("screen")?.let { json ->
+            val screen = root.get("screen")?.takeIf { it.isJsonObject }?.asJsonObject?.let { json ->
                 LiveScreenQualityProfile(
                     width = json.intOr("width", 1280),
                     height = json.intOr("height", 720),

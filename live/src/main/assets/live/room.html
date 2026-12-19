@@ -389,13 +389,21 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     state.qualityOpen = false;
     els.qualityPanel.classList.remove('show');
   }
-  function cameraCaptureOptions(profile) {
+  function cameraCaptureOptions(profile, exact) {
     var options = {};
-    var height = profile.height || 2160;
-    var width = profile.width || Math.round(height * 16 / 9);
-    options.width = { ideal: width };
-    options.height = { ideal: height };
-    if (profile.fps) options.frameRate = { ideal: profile.fps };
+    var mode = exact ? 'exact' : 'ideal';
+    // height === 0 means "follow the camera": leave the resolution unrestricted.
+    if (profile.height > 0) {
+      var width = profile.width || Math.round(profile.height * 16 / 9);
+      options.width = {};
+      options.width[mode] = width;
+      options.height = {};
+      options.height[mode] = profile.height;
+    }
+    if (profile.fps) {
+      options.frameRate = {};
+      options.frameRate[mode] = profile.fps;
+    }
     return options;
   }
   function cameraPublishOptions(profile) {
@@ -431,11 +439,26 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     if (publication && publication.track && typeof local.unpublishTrack === 'function') {
       await local.unpublishTrack(publication.track, true);
     }
-    await local.setCameraEnabled(
-      true,
-      cameraCaptureOptions(profile),
-      cameraPublishOptions(profile)
-    );
+    try {
+      await local.setCameraEnabled(
+        true,
+        cameraCaptureOptions(profile, true),
+        cameraPublishOptions(profile)
+      );
+      return 'exact';
+    } catch (error) {
+      if (error && (error.name === 'OverconstrainedError' || error.name === 'ConstraintNotSatisfiedError')) {
+        // Not every device/WebView accepts exact FPS/resolution combinations. Keep the
+        // requested profile and use the closest stream the camera advertises.
+        await local.setCameraEnabled(
+          true,
+          cameraCaptureOptions(profile, false),
+          cameraPublishOptions(profile)
+        );
+        return 'ideal';
+      }
+      throw error;
+    }
   }
   async function stopCameraTrack(local) {
     var publication = localCameraPublication(local);
@@ -449,24 +472,28 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     var next = normalizeCameraProfile(value);
     if (sameCameraProfile(state.cameraProfile, next)) {
       syncQualityControls();
+      notifyNativeQualityState();
       return;
     }
-    var previous = state.cameraProfile;
     state.cameraProfile = next;
     saveCameraProfile(next);
     syncQualityControls();
     var local = state.room && state.connected && state.room.localParticipant;
-    if (!local || !state.connected || !local.isCameraEnabled || state.camBusy) return;
+    if (!local || !state.connected || !local.isCameraEnabled || state.camBusy) {
+      notifyNativeQualityState();
+      return;
+    }
     state.camBusy = true;
     syncControls();
     try {
-      await restartCameraTrack(local, next);
-      showToast('摄像头推流画质已更新');
+      var mode = await restartCameraTrack(local, next);
+      showToast(mode === 'ideal'
+        ? '设备不支持刚才的精确参数，已用最接近的画质；设置值已保留'
+        : '摄像头推流画质已更新');
     } catch (error) {
-      state.cameraProfile = previous;
-      saveCameraProfile(previous);
-      try { await restartCameraTrack(local, previous); } catch (_) {}
-      showToast('无法应用画质：' + friendlyError(error) + '，已恢复原设置');
+      // Never silently discard the user's requested profile; keep the new fields so
+      // they can retry or adjust them.
+      showToast('无法按该画质开启摄像头：' + friendlyError(error) + '；设置已保留');
     } finally {
       state.camBusy = false;
       var current = state.room && state.room.localParticipant;
@@ -700,8 +727,19 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       configured = true;
     } catch (_) {}
     if (!configured) {
-      decoder.configure({ codec: codec, optimizeForLatency: true });
+      try {
+        decoder.configure({ codec: codec, optimizeForLatency: true });
+        configured = true;
+      } catch (error) {
+        try { decoder.close(); } catch (_) {}
+        throw error;
+      }
     }
+    if (!configured) {
+      try { decoder.close(); } catch (_) {}
+      throw new Error('无法配置屏幕视频解码器');
+    }
+    state.screen.needKey = true;
     state.screen.videoDecoder = decoder;
   }
   async function startScreenVideoIngest() {
@@ -713,19 +751,32 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     });
     var pump = pumpFramedStream(response, function (packet) {
       if (!state.screen.active && !state.screen.starting) return;
+      if (packet.byteLength < 2) return;
+      var flags = packet[0];
+      var payload = packet.subarray(1);
+      var inspected = inspectAnnexB(payload);
+      if ((flags & 2) !== 0) {
+        // CSD packet: configure only, it is not an encoded access unit.
+        if (!state.screen.videoDecoder && inspected.hasSps) configureScreenVideoDecoder(payload);
+        return;
+      }
       var decoder = state.screen.videoDecoder;
-      if (!decoder) configureScreenVideoDecoder(packet);
+      if (!decoder) {
+        if (!inspected.hasSps && (flags & 1) === 0) return;
+        configureScreenVideoDecoder(payload);
+      }
       decoder = state.screen.videoDecoder;
       if (!decoder || decoder.state !== 'configured') return;
-      var inspected = inspectAnnexB(packet);
-      var key = inspected.hasSps || inspected.hasIdr;
+      var key = (flags & 1) !== 0 || inspected.hasIdr;
+      if (state.screen.needKey && !key) return;
       if (!key && decoder.decodeQueueSize > 12) return;
       try {
         decoder.decode(new EncodedVideoChunk({
           type: key ? 'key' : 'delta',
           timestamp: Math.round(performance.now() * 1000),
-          data: packet
+          data: payload
         }));
+        if (key) state.screen.needKey = false;
       } catch (error) {
         handleScreenShareInterrupted(new Error('视频解码失败：' + (error && error.message ? error.message : error)));
       }
@@ -790,6 +841,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     saveScreenProfile(profile);
     state.screen.failed = false;
     state.screen.remoteStop = false;
+    state.screen.needKey = true;
     state.screen.starting = true;
     syncControls();
     try {
@@ -1885,6 +1937,22 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       setConnecting(false);
       refresh();
       updateAudioPrompt();
+      if (state.config.autoMic === true) {
+        state.micBusy = true;
+        syncControls();
+        try {
+          await room.localParticipant.setMicrophoneEnabled(true);
+          if (state.closing) return;
+          state.micOn = !!room.localParticipant.isMicrophoneEnabled;
+        } catch (error) {
+          if (state.closing) return;
+          showToast('无法自动开启麦克风：' + friendlyError(error) + '，可点击麦克风重试');
+        } finally {
+          state.micBusy = false;
+          state.micOn = !!(room.localParticipant && room.localParticipant.isMicrophoneEnabled);
+          refresh();
+        }
+      }
     } catch (error) {
       if (state.closing) return;
       setConnecting(false);

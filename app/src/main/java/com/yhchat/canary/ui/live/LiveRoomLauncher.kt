@@ -18,6 +18,7 @@ object LiveRoomLauncher {
     const val EXTRA_HOST_NICKNAME = "live_host_nickname"
     const val EXTRA_USER_TOKEN = "live_user_token"
     const val EXTRA_CURRENT_USER_ID = "live_current_user_id"
+    const val EXTRA_AUTO_MIC = "live_auto_mic"
 
     private const val ROOM_ACTIVITY_CLASS = "com.yhchat.canary.ui.live.LiveRoomActivity"
     private val gson = Gson()
@@ -37,6 +38,7 @@ object LiveRoomLauncher {
                 putExtra(EXTRA_HOST_NICKNAME, payload.hostNickname)
                 putExtra(EXTRA_USER_TOKEN, payload.userToken)
                 putExtra(EXTRA_CURRENT_USER_ID, payload.currentUserId)
+                putExtra(EXTRA_AUTO_MIC, payload.autoMic)
                 if (context !is Activity) {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }

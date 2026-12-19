@@ -796,6 +796,14 @@ fun MessageContentView(
                     isMyMessage = isMyMessage
                 )
             }
+            13 -> {
+                val callLabel = content.callText?.takeIf { it.isNotBlank() } ?: "语音通话"
+                val callStatus = content.callStatusText?.takeIf { it.isNotBlank() }
+                Text(
+                    text = if (callStatus != null) "$callLabel · $callStatus" else callLabel,
+                    style = MaterialTheme.typography.bodyMedium.copy(color = textColor)
+                )
+            }
             else -> {
                 // 其他类型消息，显示文本内容
                 content.text?.let { text ->

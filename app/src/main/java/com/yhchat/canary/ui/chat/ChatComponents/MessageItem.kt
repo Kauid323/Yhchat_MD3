@@ -1056,6 +1056,7 @@ private fun com.yhchat.canary.data.model.MessageContent.operationText(contentTyp
             audioUrl,
             audioTime?.let { "时长：${formatAudioDuration(it)}" }
         ).joinToString("\n")
+        13 -> listOfNotNull(callText, callStatusText).joinToString("\n").ifBlank { "语音通话" }
         else -> listOfNotNull(
             text,
             imageUrl,

@@ -31,6 +31,7 @@ import android.view.Surface
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -57,9 +58,14 @@ internal data class ScreenCaptureOptions(
             val width = number("width", 1280).coerceIn(320, 7680).let { it - (it % 2) }
             val height = number("height", 720).coerceIn(240, 4320).let { it - (it % 2) }
             val fps = number("fps", 30).coerceIn(1, 120)
-            val bitrate = number("mbps", 0).let { mbps ->
-                if (mbps > 0) mbps.coerceIn(1, 100) * 1_000_000
-                else automaticBitrate(width, height, fps)
+            val directBitrate = number("bitrate", 0)
+            val bitrate = if (directBitrate > 0) {
+                directBitrate.coerceIn(200_000, 100_000_000)
+            } else {
+                number("mbps", 0).let { mbps ->
+                    if (mbps > 0) mbps.coerceIn(1, 100) * 1_000_000
+                    else automaticBitrate(width, height, fps)
+                }
             }
             val mode = json.optString("audioMode", "none")
                 .let { if (it == "system" || it == "mic" || it == "mix") it else "none" }
@@ -173,6 +179,9 @@ class LiveScreenCaptureService : Service() {
         private const val NOTIFICATION_ID = 7311
         private const val SAMPLE_RATE = 48_000
         private const val AUDIO_CHUNK_SAMPLES = 960 // 20 ms stereo at 48 kHz
+        private const val VIDEO_PACKET_DELTA: Byte = 0
+        private const val VIDEO_PACKET_KEY: Byte = 1
+        private const val VIDEO_PACKET_CONFIG: Byte = 2
 
         internal fun start(context: Context, resultCode: Int, data: Intent, options: ScreenCaptureOptions) {
             val intent = Intent(context, LiveScreenCaptureService::class.java).apply {
@@ -221,7 +230,7 @@ class LiveScreenCaptureService : Service() {
                 startForegroundCapture()
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
                 val data = intent.getParcelableExtra<Intent>(EXTRA_RESULT_DATA)
-                val options = parseOptions(intent.getStringExtra(EXTRA_OPTIONS))
+                val options = ScreenCaptureOptions.parse(intent.getStringExtra(EXTRA_OPTIONS))
                 if (data == null) {
                     LiveScreenCaptureBus.emit("error", "缺少屏幕捕捉授权数据")
                     stopSelf()
@@ -236,22 +245,6 @@ class LiveScreenCaptureService : Service() {
             else -> stopSelf()
         }
         return START_NOT_STICKY
-    }
-
-    private fun parseOptions(raw: String?): ScreenCaptureOptions {
-        if (raw.isNullOrBlank()) return ScreenCaptureOptions()
-        return runCatching {
-            val json = JSONObject(raw)
-            ScreenCaptureOptions(
-                width = json.optInt("width", 1280).coerceIn(320, 7680).let { it - it % 2 },
-                height = json.optInt("height", 720).coerceIn(240, 4320).let { it - it % 2 },
-                fps = json.optInt("fps", 30).coerceIn(1, 120),
-                bitrate = json.optInt("bitrate", 4_000_000).coerceIn(200_000, 100_000_000),
-                audioMode = json.optString("audioMode", "none").let {
-                    if (it == "system" || it == "mic" || it == "mix") it else "none"
-                }
-            )
-        }.getOrElse { ScreenCaptureOptions() }
     }
 
     private fun startForegroundCapture() {
@@ -391,6 +384,17 @@ class LiveScreenCaptureService : Service() {
     private fun encodeLoop(codec: MediaCodec) {
         val info = MediaCodec.BufferInfo()
         val pipe = liveVideoPipe
+        var codecConfig = ByteArray(0)
+        var configSent = false
+        fun sendConfig(config: ByteArray) {
+            if (pipe == null || config.isEmpty()) return
+            val packet = ByteArray(config.size + 1)
+            packet[0] = VIDEO_PACKET_CONFIG
+            System.arraycopy(config, 0, packet, 1, config.size)
+            val header = ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN).putInt(packet.size).array()
+            pipe.write(header, packet, 0, packet.size)
+            configSent = true
+        }
         try {
             while (running.get()) {
                 val index = try {
@@ -399,18 +403,48 @@ class LiveScreenCaptureService : Service() {
                     break
                 }
                 if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    writeCodecConfig(codec, pipe)
+                    val fromFormat = readCodecConfig(codec)
+                    if (fromFormat.isNotEmpty() && !fromFormat.contentEquals(codecConfig)) {
+                        codecConfig = fromFormat
+                        sendConfig(codecConfig)
+                    }
                     continue
                 }
                 if (index < 0) continue
                 val buffer = codec.getOutputBuffer(index)
+                val isConfig = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
                 if (buffer != null && info.size > 0) {
-                    val bytes = ByteArray(info.size)
+                    val raw = ByteArray(info.size)
                     buffer.position(info.offset)
                     buffer.limit(info.offset + info.size)
-                    buffer.get(bytes)
-                    val header = ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN).putInt(bytes.size).array()
-                    pipe?.write(header, bytes, 0, bytes.size)
+                    buffer.get(raw)
+                    val bytes = normalizeAnnexB(raw)
+                    if (isConfig) {
+                        if (hasSps(bytes)) {
+                            codecConfig = bytes
+                            sendConfig(codecConfig)
+                        }
+                    } else {
+                        val key = (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0 ||
+                            hasIdr(bytes)
+                        var frame = bytes
+                        if (key) {
+                            // CSD lives in the output format on some encoders. Put it in front of
+                            // each key frame too so the WebView decoder can always restart on one.
+                            if (codecConfig.isNotEmpty() && !(hasSps(frame) && hasPps(frame))) {
+                                frame = codecConfig + frame
+                            }
+                            if (!configSent && codecConfig.isNotEmpty()) sendConfig(codecConfig)
+                        }
+                        if (pipe != null) {
+                            val packet = ByteArray(frame.size + 1)
+                            packet[0] = if (key) VIDEO_PACKET_KEY else VIDEO_PACKET_DELTA
+                            System.arraycopy(frame, 0, packet, 1, frame.size)
+                            val header = ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN)
+                                .putInt(packet.size).array()
+                            pipe.write(header, packet, 0, packet.size)
+                        }
+                    }
                 }
                 val end = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
                 codec.releaseOutputBuffer(index, false)
@@ -423,22 +457,65 @@ class LiveScreenCaptureService : Service() {
         }
     }
 
-    private fun writeCodecConfig(codec: MediaCodec, pipe: LiveScreenPipe?) {
-        if (pipe == null) return
+    private fun readCodecConfig(codec: MediaCodec): ByteArray {
         val format = codec.outputFormat
         val parts = listOfNotNull("csd-0", "csd-1").mapNotNull { key ->
             format.getByteBuffer(key)?.let { csd ->
                 val copy = csd.duplicate()
                 val bytes = ByteArray(copy.remaining())
                 copy.get(bytes)
-                bytes
+                normalizeAnnexB(bytes)
             }
         }
-        if (parts.isEmpty()) return
-        val bytes = parts.reduce { acc, next -> acc + next }
-        val header = ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN).putInt(bytes.size).array()
-        pipe.write(header, bytes, 0, bytes.size)
+        if (parts.isEmpty()) return ByteArray(0)
+        return parts.reduce { acc, next -> acc + next }
     }
+
+    /** MediaCodec normally emits Annex B, but accept length-prefixed AVC output as well. */
+    private fun normalizeAnnexB(input: ByteArray): ByteArray {
+        if (input.isEmpty()) return input
+        val startsWithCode = (input.size >= 4 && input[0] == 0.toByte() && input[1] == 0.toByte() &&
+            input[2] == 0.toByte() && input[3] == 1.toByte()) ||
+            (input.size >= 3 && input[0] == 0.toByte() && input[1] == 0.toByte() &&
+                input[2] == 1.toByte())
+        if (startsWithCode) return input
+        val output = ByteArrayOutputStream()
+        var offset = 0
+        try {
+            while (offset + 4 <= input.size) {
+                val length = ByteBuffer.wrap(input, offset, 4).order(ByteOrder.BIG_ENDIAN).getInt()
+                if (length <= 0 || offset + 4 + length > input.size) return input
+                output.write(byteArrayOf(0, 0, 0, 1))
+                output.write(input, offset + 4, length)
+                offset += 4 + length
+            }
+        } catch (_: IOException) {
+            return input
+        }
+        return if (offset == input.size && output.size() > 0) output.toByteArray() else input
+    }
+
+    private fun nalTypes(input: ByteArray): List<Int> {
+        val types = ArrayList<Int>()
+        var index = 0
+        while (index + 3 < input.size) {
+            val three = input[index] == 0.toByte() && input[index + 1] == 0.toByte() &&
+                input[index + 2] == 1.toByte()
+            val four = !three && input[index] == 0.toByte() && input[index + 1] == 0.toByte() &&
+                input[index + 2] == 0.toByte() && input[index + 3] == 1.toByte()
+            if (three || four) {
+                index += if (four) 4 else 3
+                if (index < input.size) types.add(input[index].toInt() and 31)
+            } else {
+                index += 1
+            }
+        }
+        return types
+    }
+
+    private fun hasSps(input: ByteArray): Boolean = nalTypes(input).contains(7)
+    private fun hasPps(input: ByteArray): Boolean = nalTypes(input).contains(8)
+    private fun hasIdr(input: ByteArray): Boolean = nalTypes(input).contains(5)
 
     private fun audioLoop(mediaProjection: MediaProjection, mode: String) {
         val pipe = liveAudioPipe ?: return

@@ -1821,7 +1821,7 @@ fun ChatScreen(
                         uiState = uiState,
                         showTtsButton = showTtsButton,
                         showRefreshButton = showRefreshButton,
-                        showLiveButton = liveEnabled && liveRoomsState.rooms.isNotEmpty(),
+                        showLiveButton = liveEnabled,
                         onBackClick = onBackClick,
                         onRefreshClick = { viewModel.refreshLatestMessages() },
                         onTtsClick = { showFloatingTtsWindow = true },
@@ -2065,6 +2065,7 @@ fun ChatScreen(
             rooms = liveRoomsState.rooms,
             isLoading = liveRoomsState.isLoading,
             joiningRoomId = liveRoomsState.joiningRoomId,
+            isStartingCall = liveRoomsState.isStartingCall,
             error = liveRoomsState.error,
             onDismiss = { showLiveRoomsSheet = false },
             onRetry = {
@@ -2073,6 +2074,9 @@ fun ChatScreen(
             },
             onJoin = { room ->
                 liveRoomsViewModel.join(room)
+            },
+            onStartCall = {
+                liveRoomsViewModel.startGroupVoiceCall(groupId = chatId)
             }
         )
     }

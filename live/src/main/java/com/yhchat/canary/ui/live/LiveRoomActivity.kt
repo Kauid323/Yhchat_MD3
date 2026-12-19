@@ -61,6 +61,7 @@ class LiveRoomActivity : ComponentActivity() {
         private const val EXTRA_HOST_NICKNAME = "live_host_nickname"
         private const val EXTRA_USER_TOKEN = "live_user_token"
         private const val EXTRA_CURRENT_USER_ID = "live_current_user_id"
+        private const val EXTRA_AUTO_MIC = "live_auto_mic"
 
         private const val ASSET_HOST = "appassets.androidplatform.net"
         private const val LIVE_PAGE_URL = "https://$ASSET_HOST/assets/live/room.html"
@@ -85,7 +86,8 @@ class LiveRoomActivity : ComponentActivity() {
             roomAvatarUrl = intent.getStringExtra(EXTRA_ROOM_AVATAR_URL).orEmpty(),
             hostNickname = intent.getStringExtra(EXTRA_HOST_NICKNAME).orEmpty(),
             userToken = intent.getStringExtra(EXTRA_USER_TOKEN).orEmpty(),
-            currentUserId = intent.getStringExtra(EXTRA_CURRENT_USER_ID).orEmpty()
+            currentUserId = intent.getStringExtra(EXTRA_CURRENT_USER_ID).orEmpty(),
+            autoMic = intent.getBooleanExtra(EXTRA_AUTO_MIC, false)
         )
     }
 
@@ -530,7 +532,8 @@ class LiveRoomActivity : ComponentActivity() {
                 "roomId" to roomConfig.roomId,
                 "hostNickname" to roomConfig.hostNickname,
                 "roomAvatarUrl" to roomConfig.roomAvatarUrl,
-                "userId" to roomConfig.currentUserId
+                "userId" to roomConfig.currentUserId,
+                "autoMic" to roomConfig.autoMic
             )
         )
         webView.evaluateJavascript("window.startLiveRoom($payload);", null)

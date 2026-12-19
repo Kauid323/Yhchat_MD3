@@ -63,6 +63,7 @@ message Msg {
         int64 quote_video_time = 24; // 引用视频时长
         int64 sticker_item_id = 25; // 表情ID
         int64 sticker_pack_id = 26; // 表情包ID
+        repeated string call_invitees = 28; // 语音通话邀请成员
         string call_text = 29; // 语音通话文字
         string call_status_text = 32; // 语音通话状态文字
         int64 width = 33; // 图片的宽度
@@ -154,6 +155,7 @@ message send_message_send {
         uint64 quote_video_time = 24; // 引用视频时长
         int64 sticker_item_id = 25; // 表情ID
         int64 sticker_pack_id = 26; // 表情包ID
+        repeated string call_invitees = 28; // 语音通话邀请成员
         string room_name = 29; // 语音房间发送显示信息的文本
         string bot_llm_params = 36; // 机器人大模型参数
     }
@@ -175,6 +177,7 @@ message send_message_send {
 
 message send_message {
     Status status = 1;
+    string join_token = 3; // 群语音通话入会凭据
 }
 
 message button_report_send {

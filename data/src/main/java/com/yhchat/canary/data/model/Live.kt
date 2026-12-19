@@ -131,5 +131,6 @@ data class LiveRoomLaunchPayload(
     val roomAvatarUrl: String = "",
     val hostNickname: String = "",
     val userToken: String,
-    val currentUserId: String
+    val currentUserId: String,
+    val autoMic: Boolean = false
 )
