@@ -674,10 +674,16 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     if (typeof raw === 'string') {
       try { payload = JSON.parse(raw); } catch (_) { payload = null; }
     }
-    if (!payload || typeof payload !== 'object') return;
+    if (!payload || typeof payload !== 'object') {
+      notifyAudioDiagnostic('画质设置-收到', 'liveApplySettings 收到的 payload 无效，已忽略：' + String(raw));
+      return;
+    }
     if (payload.camera) void setCameraProfile(payload.camera);
     if (payload.screen) {
       var previousAudioMode = state.screenProfile.audioMode;
+      notifyAudioDiagnostic('画质设置-收到',
+        '原生下发 payload.screen.audioMode=' + textValue(payload.screen.audioMode) +
+        '；当前 state.screenProfile.audioMode=' + previousAudioMode);
       state.screenProfile = normalizeScreenProfile(payload.screen);
       saveScreenProfile(state.screenProfile);
       if (previousAudioMode !== state.screenProfile.audioMode) {

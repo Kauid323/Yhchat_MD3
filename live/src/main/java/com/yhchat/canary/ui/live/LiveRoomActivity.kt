@@ -286,6 +286,8 @@ class LiveRoomActivity : ComponentActivity() {
                         },
                         onApplyScreen = { screen ->
                             val restart = nativeQualityState.screenSharing
+                            logAudioDiagnostic("设置面板-应用",
+                                "收到 onApplyScreen，screen.audioMode=" + screen.audioMode + "，restart=" + restart)
                             nativeQualityState = nativeQualityState.copy(screen = screen)
                             sendNativeQualitySettings(
                                 action = if (restart) "restart-screen" else null,
@@ -293,6 +295,8 @@ class LiveRoomActivity : ComponentActivity() {
                             )
                         },
                         onStartScreen = { screen ->
+                            logAudioDiagnostic("设置面板-开始",
+                                "收到 onStartScreen，screen.audioMode=" + screen.audioMode)
                             nativeQualityState = nativeQualityState.copy(screen = screen)
                             sendNativeQualitySettings("start-screen", includeCamera = false)
                         },
@@ -356,6 +360,9 @@ class LiveRoomActivity : ComponentActivity() {
         if (includeCamera) payload["camera"] = nativeQualityState.camera
         if (includeScreen) payload["screen"] = nativeQualityState.screen
         if (action != null) payload["action"] = action
+        logAudioDiagnostic("设置面板-下发",
+            "sendNativeQualitySettings action=" + action + " includeScreen=" + includeScreen +
+                " screen.audioMode=" + nativeQualityState.screen.audioMode)
         val script = "if (window.liveApplySettings) window.liveApplySettings(${Gson().toJson(payload)});"
         webView.evaluateJavascript(script, null)
     }
