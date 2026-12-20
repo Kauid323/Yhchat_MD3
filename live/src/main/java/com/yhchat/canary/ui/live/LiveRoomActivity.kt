@@ -28,6 +28,9 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.annotation.OptIn
@@ -116,6 +119,7 @@ class LiveRoomActivity : ComponentActivity() {
     private var leaving = false
     private var destroyed = false
     private var pipMode by mutableStateOf(false)
+    private var nativeImmersive by mutableStateOf(false)
     private var nativeRoomState by mutableStateOf(LiveNativeRoomState())
     private var nativeSettingsOpen by mutableStateOf(false)
     private var audioDiagnosticsOpen by mutableStateOf(false)
@@ -248,29 +252,31 @@ class LiveRoomActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxSize(),
                         factory = { createRoomWebView() }
                     )
-                    LiveNativeRoomControls(
-                        title = roomConfig.roomTitle,
-                        state = nativeRoomState,
-                        pipMode = pipMode,
-                        onAction = ::sendNativeRoomAction,
-                        onSettings = {
+                    if (!nativeImmersive) {
+                        LiveNativeRoomControls(
+                            title = roomConfig.roomTitle,
+                            state = nativeRoomState,
+                            pipMode = pipMode,
+                            onAction = ::sendNativeRoomAction,
+                            onSettings = {
                             // The native panel only shows whatever was last pushed from the
                             // WebView; that can be stale (e.g. after an automatic restart the
                             // JS side triggered on its own). Pull a fresh snapshot before
                             // showing the sheet so the displayed audio mode matches what is
                             // actually running.
-                            roomWebView?.evaluateJavascript(
-                                "(function(){try{var s=window.liveGetQualityState&&window.liveGetQualityState();" +
-                                    "if(s&&window.AndroidLive&&window.AndroidLive.onQualityStateChanged)" +
-                                    "window.AndroidLive.onQualityStateChanged(s);}catch(e){}})();",
-                                null
-                            )
-                            nativeSettingsOpen = true
-                        },
-                        onAudioDetails = { audioDiagnosticsOpen = true },
-                        onMinimize = { enterMiniWindow() },
-                        onLeave = { requestLeave() }
-                    )
+                                roomWebView?.evaluateJavascript(
+                                    "(function(){try{var s=window.liveGetQualityState&&window.liveGetQualityState();" +
+                                        "if(s&&window.AndroidLive&&window.AndroidLive.onQualityStateChanged)" +
+                                        "window.AndroidLive.onQualityStateChanged(s);}catch(e){}})();",
+                                    null
+                                )
+                                nativeSettingsOpen = true
+                            },
+                            onAudioDetails = { audioDiagnosticsOpen = true },
+                            onMinimize = { enterMiniWindow() },
+                            onLeave = { requestLeave() }
+                        )
+                    }
                 }
                 if (nativeSettingsOpen && !pipMode) {
                     LiveRoomSettingsSheet(
@@ -875,6 +881,11 @@ class LiveRoomActivity : ComponentActivity() {
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
         if (isInPictureInPictureMode || leaving) return
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        nativeImmersive = false
+        runCatching {
+            WindowCompat.getInsetsController(window, window.decorView)
+                .show(WindowInsetsCompat.Type.systemBars())
+        }
         runCatching {
             enterPictureInPictureMode(
                 PictureInPictureParams.Builder()
@@ -899,6 +910,11 @@ class LiveRoomActivity : ComponentActivity() {
         if (leaving) return
         leaving = true
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        nativeImmersive = false
+        runCatching {
+            WindowCompat.getInsetsController(window, window.decorView)
+                .show(WindowInsetsCompat.Type.systemBars())
+        }
         roomWebView?.evaluateJavascript(
             "if (window.closeLiveRoom) window.closeLiveRoom();",
             null
@@ -920,6 +936,15 @@ class LiveRoomActivity : ComponentActivity() {
                     ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 } else {
                     ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                }
+                nativeImmersive = fullscreen
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                if (fullscreen) {
+                    controller.systemBarsBehavior =
+                        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    controller.hide(WindowInsetsCompat.Type.systemBars())
+                } else {
+                    controller.show(WindowInsetsCompat.Type.systemBars())
                 }
             }
         }
