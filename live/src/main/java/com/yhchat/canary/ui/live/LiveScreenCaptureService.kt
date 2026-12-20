@@ -679,6 +679,63 @@ class LiveScreenCaptureService : Service() {
         thread.start()
     }
 
+    private fun openPlaybackAudioRecord(
+        projection: MediaProjection,
+        preferredFormat: AudioFormat
+    ): AudioRecord {
+        val capture = AudioPlaybackCaptureConfiguration.Builder(projection)
+            .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+            .addMatchingUsage(AudioAttributes.USAGE_GAME)
+            .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+            .build()
+        val formats = listOf(
+            preferredFormat,
+            AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(SAMPLE_RATE).setChannelMask(AudioFormat.CHANNEL_IN_MONO).build(),
+            AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(44_100).setChannelMask(AudioFormat.CHANNEL_IN_STEREO).build(),
+            AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(44_100).setChannelMask(AudioFormat.CHANNEL_IN_MONO).build()
+        )
+        var lastError: Throwable? = null
+        for (format in formats) {
+            val minBuffer = AudioRecord.getMinBufferSize(
+                format.sampleRate,
+                format.channelMask,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+            if (minBuffer <= 0) {
+                lastError = IllegalStateException("${format.sampleRate}Hz getMinBufferSize=$minBuffer")
+                continue
+            }
+            val channels = if (format.channelMask == AudioFormat.CHANNEL_IN_MONO) 1 else 2
+            val bufferBytes = maxOf(minBuffer * 2, format.sampleRate / 10 * channels * 2 * 2)
+            var record: AudioRecord? = null
+            try {
+                record = AudioRecord.Builder()
+                    .setAudioFormat(format)
+                    .setBufferSizeInBytes(bufferBytes)
+                    .setAudioPlaybackCaptureConfig(capture)
+                    .build()
+                if (record.state != AudioRecord.STATE_INITIALIZED) {
+                    throw IllegalStateException("${format.sampleRate}Hz/${channels}声道未初始化")
+                }
+                record.startRecording()
+                if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                    throw IllegalStateException("${format.sampleRate}Hz/${channels}声道未进入录音状态")
+                }
+                return record
+            } catch (error: Throwable) {
+                lastError = error
+                runCatching { record?.release() }
+            }
+        }
+        throw IllegalStateException(
+            "系统音频所有采集格式均启动失败：${lastError?.message ?: lastError?.javaClass?.simpleName ?: "未知错误"}",
+            lastError
+        )
+    }
+
     private fun audioLoop(mediaProjection: MediaProjection, mode: String) {
         val pipe = liveAudioPipe ?: return
         val askedSystem = mode == "system" || mode == "mix"
@@ -702,20 +759,7 @@ class LiveScreenCaptureService : Service() {
         }
         if (wantSystem) {
             try {
-                val capture = AudioPlaybackCaptureConfiguration.Builder(mediaProjection)
-                    .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
-                    .addMatchingUsage(AudioAttributes.USAGE_GAME)
-                    .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
-                    .build()
-                val record = AudioRecord.Builder()
-                    .setAudioFormat(format)
-                    .setBufferSizeInBytes(recordBuffer)
-                    .setAudioPlaybackCaptureConfig(capture)
-                    .build()
-                if (record.state != AudioRecord.STATE_INITIALIZED) {
-                    record.release()
-                    throw IllegalStateException("系统音频 AudioRecord 未初始化")
-                }
+                val record = openPlaybackAudioRecord(mediaProjection, format)
                 if (record.sampleRate !in 8_000..192_000 ||
                     (record.channelCount != 1 && record.channelCount != 2)
                 ) {
@@ -769,7 +813,9 @@ class LiveScreenCaptureService : Service() {
         for (source in candidates) {
             synchronized(records) { records.add(source.record) }
             try {
-                source.record.startRecording()
+                if (source.record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                    source.record.startRecording()
+                }
                 if (source.record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
                     throw IllegalStateException("启动后录音状态为 ${source.record.recordingState}")
                 }

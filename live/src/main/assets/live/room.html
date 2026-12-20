@@ -1180,7 +1180,10 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       height: event.height || state.screenProfile.height,
       fps: event.fps || state.screenProfile.fps,
       mbps: state.screenProfile.mbps,
-      audioMode: event.audioMode || state.screenProfile.audioMode
+      // Native capture only handles playback audio. Microphone audio uses the
+      // already-published room microphone track, avoiding a second AudioRecord
+      // owner competing for the device input.
+      audioMode: state.screenProfile.audioMode
     });
     state.screenProfile = profile;
     saveScreenProfile(profile);
@@ -1217,11 +1220,8 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       });
       state.screen.videoTrack = sourceTrack;
       var audioTrack = null;
-      if (profile.audioMode !== 'none') {
-        if (local.isMicrophoneEnabled) {
-          try { await local.setMicrophoneEnabled(false); } catch (_) {}
-        }
-        audioTrack = await startScreenAudioIngest(profile.audioMode);
+      if (profile.audioMode === 'system' || profile.audioMode === 'mix') {
+        audioTrack = await startScreenAudioIngest('system');
         state.screen.audioTrack = audioTrack;
         await local.publishTrack(new LK.LocalAudioTrack(audioTrack, {}), {
           name: 'yh-screen-audio',
@@ -1239,7 +1239,15 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       }
       showToast(profile.audioMode === 'none'
         ? '正在共享屏幕'
-        : '正在共享屏幕与音频，房间麦克风已停用');
+        : profile.audioMode === 'mic'
+          ? (local.isMicrophoneEnabled
+            ? '正在共享屏幕，使用房间麦克风发送声音'
+            : '正在共享屏幕，但房间麦克风没有开启')
+          : profile.audioMode === 'mix'
+            ? (local.isMicrophoneEnabled
+              ? '正在共享屏幕与系统音频，房间麦克风保持可用'
+              : '正在共享系统音频，房间麦克风没有开启')
+            : '正在共享屏幕与系统音频');
     } catch (error) {
       state.screen.starting = false;
       state.screen.active = false;
@@ -1271,7 +1279,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     state.screen.audioNoticeDismissed = false;
     state.screen.audioSignalToastShown = false;
     hideScreenAudioNotice();
-    if (state.screenProfile.audioMode !== 'none' &&
+    if ((state.screenProfile.audioMode === 'system' || state.screenProfile.audioMode === 'mix') &&
       typeof window.MediaStreamTrackGenerator !== 'function') {
       ensureScreenAudioContext();
     }
@@ -1280,18 +1288,14 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     state.screen.remoteStop = false;
     syncControls();
     notifyNativeQualityState();
-    if (state.screenProfile.audioMode !== 'none') {
+    if (state.screenProfile.audioMode === 'mic' || state.screenProfile.audioMode === 'mix') {
       var local = state.room.localParticipant;
-      if (local && local.isMicrophoneEnabled) {
+      if (local && !local.isMicrophoneEnabled) {
         try {
-          await local.setMicrophoneEnabled(false);
+          await local.setMicrophoneEnabled(true);
         } catch (error) {
           if (!state.screen.starting) return;
-          state.screen.starting = false;
-          showToast('无法停用房间麦克风，未开始共享音频：' + friendlyError(error));
-          syncControls();
-          notifyNativeQualityState();
-          return;
+          showToast('无法开启房间麦克风：' + friendlyError(error) + '；继续共享屏幕');
         }
         state.micOn = !!(local && local.isMicrophoneEnabled);
         refresh();
@@ -1305,7 +1309,11 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       return;
     }
     try {
-      bridge.requestScreenShare(JSON.stringify(state.screenProfile));
+      var nativeProfile = Object.assign({}, state.screenProfile, {
+        audioMode: state.screenProfile.audioMode === 'system' ||
+          state.screenProfile.audioMode === 'mix' ? 'system' : 'none'
+      });
+      bridge.requestScreenShare(JSON.stringify(nativeProfile));
     } catch (error) {
       state.screen.starting = false;
       showToast('无法请求屏幕共享：' + friendlyError(error));
@@ -2388,16 +2396,6 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     state.micBusy = true;
     syncControls();
     var target = !state.micOn;
-    var screenAudioMode = state.screen.starting && state.screen.audioMode === 'none'
-      ? state.screenProfile.audioMode
-      : state.screen.audioMode;
-    if (target && (state.screen.active || state.screen.starting) &&
-      screenAudioMode && screenAudioMode !== 'none') {
-      showToast('屏幕共享音频已接管麦克风，请停止共享或改用系统音频后再开麦克风');
-      state.micBusy = false;
-      syncControls();
-      return;
-    }
     try {
       await state.room.localParticipant.setMicrophoneEnabled(target);
     } catch (error) {
