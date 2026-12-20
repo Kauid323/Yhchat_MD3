@@ -111,6 +111,7 @@ class LiveRoomActivity : ComponentActivity() {
     private var leaving = false
     private var destroyed = false
     private var pipMode by mutableStateOf(false)
+    private var nativeRoomState by mutableStateOf(LiveNativeRoomState())
     private var nativeSettingsOpen by mutableStateOf(false)
     private var nativeQualityState by mutableStateOf(LiveQualityPanelState())
     private var media3Player by mutableStateOf<LiveFrameMedia3Player?>(null)
@@ -218,6 +219,15 @@ class LiveRoomActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxSize(),
                         factory = { createRoomWebView() }
                     )
+                    LiveNativeRoomControls(
+                        title = roomConfig.roomTitle,
+                        state = nativeRoomState,
+                        pipMode = pipMode,
+                        onAction = ::sendNativeRoomAction,
+                        onSettings = { nativeSettingsOpen = true },
+                        onMinimize = { enterMiniWindow() },
+                        onLeave = { requestLeave() }
+                    )
                 }
                 if (nativeSettingsOpen && !pipMode) {
                     LiveRoomSettingsSheet(
@@ -284,6 +294,15 @@ class LiveRoomActivity : ComponentActivity() {
         if (action != null) payload["action"] = action
         val script = "if (window.liveApplySettings) window.liveApplySettings(${Gson().toJson(payload)});"
         webView.evaluateJavascript(script, null)
+    }
+
+    private fun sendNativeRoomAction(action: String) {
+        if (destroyed || leaving) return
+        val encoded = Gson().toJson(action)
+        roomWebView?.evaluateJavascript(
+            "if (window.liveNativeAction) window.liveNativeAction($encoded);",
+            null
+        )
     }
 
     private fun openMedia3Player() {
@@ -908,6 +927,14 @@ class LiveRoomActivity : ComponentActivity() {
             runOnUiThread {
                 if (destroyed || leaving) return@runOnUiThread
                 nativeQualityState = LiveQualityPanelState.parse(stateJson)
+            }
+        }
+
+        @JavascriptInterface
+        fun onNativeRoomStateChanged(stateJson: String) {
+            runOnUiThread {
+                if (destroyed || leaving) return@runOnUiThread
+                nativeRoomState = LiveNativeRoomState.parse(stateJson)
             }
         }
 

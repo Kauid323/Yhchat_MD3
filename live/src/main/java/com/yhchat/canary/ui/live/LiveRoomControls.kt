@@ -2,14 +2,18 @@ package com.yhchat.canary.ui.live
 
 import android.os.Build
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
@@ -23,6 +27,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -30,6 +35,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,6 +58,132 @@ internal data class LiveQualityProfile(
             fps = if (fps == 0) 0 else fps.coerceIn(1, 120),
             mbps = mbps.coerceIn(0, 100)
         )
+    }
+}
+
+internal data class LiveNativeRoomState(
+    val connected: Boolean = false,
+    val connecting: Boolean = true,
+    val reconnecting: Boolean = false,
+    val micOn: Boolean = false,
+    val camOn: Boolean = false,
+    val screenSharing: Boolean = false,
+    val paused: Boolean = false,
+    val participantCount: Int = 0,
+    val micBusy: Boolean = false,
+    val camBusy: Boolean = false
+) {
+    companion object {
+        fun parse(raw: String?): LiveNativeRoomState {
+            val json = runCatching { JsonParser.parseString(raw.orEmpty()).asJsonObject }.getOrNull()
+                ?: return LiveNativeRoomState()
+            fun bool(key: String, fallback: Boolean = false) =
+                runCatching { json.get(key)?.asBoolean }.getOrNull() ?: fallback
+            fun int(key: String, fallback: Int = 0) =
+                runCatching { json.get(key)?.asInt }.getOrNull() ?: fallback
+            return LiveNativeRoomState(
+                connected = bool("connected"),
+                connecting = bool("connecting", !bool("connected")),
+                reconnecting = bool("reconnecting"),
+                micOn = bool("micOn"),
+                camOn = bool("camOn"),
+                screenSharing = bool("screenSharing"),
+                paused = bool("paused"),
+                participantCount = int("participantCount"),
+                micBusy = bool("micBusy"),
+                camBusy = bool("camBusy")
+            )
+        }
+    }
+}
+
+@Composable
+internal fun LiveNativeRoomControls(
+    title: String,
+    state: LiveNativeRoomState,
+    pipMode: Boolean,
+    onAction: (String) -> Unit,
+    onSettings: () -> Unit,
+    onMinimize: () -> Unit,
+    onLeave: () -> Unit
+) {
+    if (pipMode) return
+    Column(Modifier.fillMaxSize()) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = Color(0xE6101726)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 2.dp, top = 5.dp, bottom = 5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(title.ifBlank { "语音房间" }, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleSmall)
+                    val status = when {
+                        state.reconnecting -> "连接中断，正在恢复…"
+                        state.connected -> "${state.participantCount} 人 · 已连接"
+                        state.connecting -> "正在连接…"
+                        else -> "连接已断开"
+                    }
+                    Text(status, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (state.reconnecting || !state.connected) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                TextButton(onClick = onSettings, enabled = state.connected) { Text("设置") }
+                TextButton(onClick = onMinimize, enabled = state.connected) { Text("小窗") }
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = Color(0xE6101726)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                    .navigationBarsPadding().padding(horizontal = 3.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                NativeLiveAction("麦克风", if (state.micOn) "已开" else "已关", state.connected && !state.micBusy,
+                    state.micOn, { onAction("microphone") })
+                NativeLiveAction("摄像头", if (state.camOn) "已开" else "已关", state.connected && !state.camBusy,
+                    state.camOn, { onAction("camera") })
+                NativeLiveAction("屏幕", if (state.screenSharing) "停止" else "共享", state.connected,
+                    state.screenSharing, { onAction("screen") })
+                NativeLiveAction("播放", if (state.paused) "继续" else "暂停", state.connected,
+                    state.paused, { onAction("playback") })
+                NativeLiveAction("全屏", "画面", state.connected,
+                    false, { onAction("fullscreen") })
+                NativeLiveAction("离开", "房间", true, false, onLeave, danger = true)
+            }
+        }
+    }
+}
+
+@Composable
+private fun NativeLiveAction(
+    title: String,
+    subtitle: String,
+    enabled: Boolean,
+    selected: Boolean,
+    onClick: () -> Unit,
+    danger: Boolean = false
+) {
+    Column(
+        modifier = Modifier.widthIn(min = 54.dp).heightIn(min = 48.dp)
+            .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 5.dp, vertical = 3.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(title, style = MaterialTheme.typography.labelMedium,
+            color = when { !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = .38f)
+                danger -> Color(0xFFFF7474)
+                selected -> Color(0xFF7DD3FC)
+                else -> MaterialTheme.colorScheme.onSurface })
+        Text(subtitle, style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

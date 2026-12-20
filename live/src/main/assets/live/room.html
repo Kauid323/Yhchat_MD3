@@ -92,6 +92,8 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
 #app.pip .top, #app.pip #controls, #app.pip .info, #app.pip .record, #app.pip .expand { display: none; }
 #app.pip #stage { padding: 0; }
 #app.pip #grid { padding: 0; gap: 2px; grid-auto-rows: 100%; }
+#app.native-controls .top, #app.native-controls #controls { display: none; }
+#app.native-controls #stage { padding-top: 4px; padding-bottom: 4px; }
 </style>
 </head>
 <body>
@@ -271,7 +273,8 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
   }
   var state = {
     room: null, started: false, connected: false, connecting: false, closing: false,
-    failed: false, reconnecting: false, micBusy: false, camBusy: false,
+    failed: false, reconnecting: false, reconnectGraceUntil: 0, reconnectTimer: null,
+    micBusy: false, camBusy: false,
     micOn: false, camOn: false, paused: false, joinedAt: null, fullscreenId: null,
     audioBlocked: false, config: {}, cameraProfile: readCameraProfile(), qualityOpen: false,
     screenProfile: readScreenProfile(), screen: {
@@ -612,6 +615,43 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       }
     } catch (_) {}
   }
+  function notifyNativeRoomState() {
+    try {
+      var room = state.room;
+      var local = room && room.localParticipant;
+      var remoteCount = room && room.remoteParticipants ? room.remoteParticipants.size : 0;
+      var bridge = window.AndroidLive;
+      if (bridge && typeof bridge.onNativeRoomStateChanged === 'function') {
+        bridge.onNativeRoomStateChanged(JSON.stringify({
+          connected: !!state.connected,
+          connecting: !!state.connecting,
+          reconnecting: !!state.reconnecting,
+          micOn: !!(local && local.isMicrophoneEnabled),
+          camOn: !!(local && local.isCameraEnabled),
+          screenSharing: !!(state.screen.active || state.screen.starting),
+          paused: !!state.paused,
+          participantCount: (local ? 1 : 0) + remoteCount,
+          micBusy: !!state.micBusy,
+          camBusy: !!state.camBusy
+        }));
+      }
+    } catch (_) {}
+  }
+  window.liveNativeAction = function (action) {
+    switch (textValue(action)) {
+      case 'microphone': void toggleMicrophone(); break;
+      case 'camera': void toggleCamera(); break;
+      case 'screen':
+        if (state.screen.active || state.screen.starting) void stopScreenShare();
+        else void startScreenShare();
+        break;
+      case 'playback': togglePlayback(); break;
+      case 'fullscreen': toggleFullscreen(); break;
+    }
+  };
+  window.liveSetNativeControls = function (enabled) {
+    app.classList.toggle('native-controls', !!enabled);
+  };
   window.liveGetQualityState = function () {
     return JSON.stringify(qualitySnapshot());
   };
@@ -2187,6 +2227,13 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       return publication.source === LK.Track.Source.ScreenShare;
     }) || videoList[0] || null;
     var videoTrack = videoPublication ? videoPublication.track : null;
+    // LiveKit can briefly remove a remote publication while ICE/transport is
+    // recovering. Keep the last attached frame during that short gap instead
+    // of replacing every participant with an avatar and rebuilding the grid.
+    if (!videoTrack && state.reconnecting && Date.now() < state.reconnectGraceUntil &&
+      tile.videoTrack) {
+      videoTrack = tile.videoTrack;
+    }
     if (!isLocal && videoPublication && videoPublication.source === LK.Track.Source.ScreenShare &&
       tile.videoQualityPub !== videoPublication) {
       try {
@@ -2333,6 +2380,8 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     els.fsBtn.setAttribute('aria-label', state.fullscreenId ? '退出全屏' : '全屏');
     if (!state.room || state.closing || state.failed) closeQualityPanel();
     syncQualityControls();
+    notifyNativeRoomState();
+    notifyNativeQualityState();
   }
   async function toggleMicrophone() {
     if (!state.room || !state.connected || state.micBusy || state.closing) return;
@@ -2437,10 +2486,21 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     room.on(LK.RoomEvent.Reconnecting, function () {
       if (state.closing) return;
       state.reconnecting = true;
+      state.reconnectGraceUntil = Date.now() + 8000;
+      if (state.reconnectTimer) clearTimeout(state.reconnectTimer);
+      state.reconnectTimer = setTimeout(function () {
+        state.reconnectTimer = null;
+        state.reconnectGraceUntil = 0;
+        if (state.room && !state.closing) refresh();
+      }, 8000);
       renderMeta();
+      syncControls();
     });
     room.on(LK.RoomEvent.Reconnected, function () {
       state.reconnecting = false;
+      state.reconnectGraceUntil = 0;
+      if (state.reconnectTimer) clearTimeout(state.reconnectTimer);
+      state.reconnectTimer = null;
       refresh();
     });
     room.on(LK.RoomEvent.Disconnected, onRoomDisconnected);
@@ -2448,6 +2508,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
   window.startLiveRoom = async function (config) {
     if (state.started) return;
     state.started = true;
+    window.liveSetNativeControls(true);
     configure(config);
     if (!LK || !LK.Room) {
       setConnecting(false);
@@ -2522,9 +2583,9 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     }
     syncControls();
   };
-  window.addEventListener('pagehide', function () {
-    if (state.room && !state.closing) window.closeLiveRoom();
-  });
+  // pagehide may be dispatched by Android/WebView while the Activity enters a
+  // picture-in-picture or background state. Only the explicit native hang-up
+  // action owns room teardown; unloading the document must not disconnect it.
 
   initializeQualityControls();
   els.micBtn.addEventListener('click', function () { void toggleMicrophone(); });
