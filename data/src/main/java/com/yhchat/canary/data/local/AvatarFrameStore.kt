@@ -446,6 +446,7 @@ class AvatarFrameStore private constructor(context: Context) {
                 }
             }
         }
+        return null
     }
 
     private fun svgDimension(value: String?): Float? = value

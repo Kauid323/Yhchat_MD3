@@ -130,7 +130,7 @@ class LiveRepository @Inject constructor(
                 request = request.toByteArray().toRequestBody("application/x-protobuf".toMediaType())
             )
             if (!response.isSuccessful) {
-                val errorBytes = response.errorBody()?.use { it.bytes() }.orEmpty()
+                val errorBytes = response.errorBody()?.use { it.bytes() } ?: ByteArray(0)
                 val serverMessage = runCatching { send_message.parseFrom(errorBytes).status.msg }
                     .getOrNull()
                     ?.takeIf { it.isNotBlank() }

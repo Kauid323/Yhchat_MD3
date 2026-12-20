@@ -375,7 +375,7 @@ internal fun LiveRoomSettingsSheet(
             var screenError by remember { mutableStateOf("") }
             Text("手机屏幕共享", style = MaterialTheme.typography.titleMedium)
             Text(
-                "画面由 MediaProjection + MediaCodec 原生采集，经 WebView 注入 LiveKit。仅麦克风模式复用房间麦克风；混合模式同时发送房间麦克风与系统回放。系统回放仅支持 Android 10+ 且只采集允许内录的声音；部分 App、DRM 或受保护内容会被系统排除。",
+                "画面由 MediaProjection + MediaCodec 原生采集；声音由 Android AudioRecord 采集，经 WebAudio 混音后发送到 LiveKit 麦克风轨。共享音频期间会释放浏览器麦克风，避免设备争抢。系统回放仅支持 Android 10+ 且只采集允许内录的声音；部分 App、DRM 或受保护内容会被系统排除。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
