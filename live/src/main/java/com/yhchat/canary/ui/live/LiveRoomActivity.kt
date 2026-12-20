@@ -175,20 +175,29 @@ class LiveRoomActivity : ComponentActivity() {
     ) { result ->
         val options = pendingScreenShareOptions
         pendingScreenShareOptions = null
-        if (options == null) return@registerForActivityResult
+        if (options == null) {
+            logAudioDiagnostic("屏幕授权", "收到系统授权结果，但没有待处理的共享请求（可能因 Activity 重建而丢失）")
+            return@registerForActivityResult
+        }
         if (result.resultCode != RESULT_OK || result.data == null) {
+            logAudioDiagnostic("屏幕授权", "用户取消或拒绝了屏幕共享授权（resultCode=${result.resultCode}）")
             LiveScreenCaptureBus.emit("error", "已取消屏幕共享授权")
             return@registerForActivityResult
         }
+        logAudioDiagnostic("屏幕授权", "系统授权通过，准备启动采集服务，audioMode=${options.audioMode}")
         if (options.audioMode != "none" && !hasRuntimePermission(Manifest.permission.RECORD_AUDIO)) {
+            logAudioDiagnostic("录音权限", "授权通过后发现仍无录音权限，取消启动")
             LiveScreenCaptureBus.emit("error", "没有录音权限，无法携带共享音频")
             return@registerForActivityResult
         }
         LiveScreenCaptureBus.resetPipes()
         runCatching {
             LiveScreenCaptureService.start(this, result.resultCode, result.data!!, options)
+        }.onSuccess {
+            logAudioDiagnostic("采集服务", "已请求启动采集服务")
         }.onFailure {
             LiveScreenCaptureBus.closePipes()
+            logAudioDiagnostic("采集服务", "启动失败：${it.message ?: it.javaClass.simpleName}")
             LiveScreenCaptureBus.emit(
                 "error",
                 "无法启动屏幕共享服务：${it.message ?: it.javaClass.simpleName}"
@@ -796,14 +805,31 @@ class LiveRoomActivity : ComponentActivity() {
         return ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
     }
 
+    private fun logAudioDiagnostic(source: String, message: String) {
+        if (destroyed) return
+        audioDiagnostics = (audioDiagnostics + LiveAudioDiagnostic(
+            atMillis = System.currentTimeMillis(),
+            source = source.take(32),
+            message = message.take(600)
+        )).takeLast(60)
+    }
+
     private fun requestNativeScreenShare(rawOptions: String) {
-        if (destroyed || leaving || pendingScreenShareOptions != null) return
-        if (isInPictureInPictureMode) return
+        if (destroyed || leaving || pendingScreenShareOptions != null) {
+            logAudioDiagnostic("共享请求", "被忽略：destroyed=$destroyed leaving=$leaving 已有待处理请求=${pendingScreenShareOptions != null}")
+            return
+        }
+        if (isInPictureInPictureMode) {
+            logAudioDiagnostic("共享请求", "被忽略：当前处于小窗模式")
+            return
+        }
         val options = ScreenCaptureOptions.parse(rawOptions)
+        logAudioDiagnostic("共享请求", "原生已收到请求，audioMode=${options.audioMode}")
         if (options.audioMode != "none" &&
             !hasRuntimePermission(Manifest.permission.RECORD_AUDIO)
         ) {
             pendingScreenShareOptions = options
+            logAudioDiagnostic("录音权限", "尚未授权，正在弹出系统权限请求")
             permissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
         } else {
             launchScreenProjection(options)
@@ -816,6 +842,7 @@ class LiveRoomActivity : ComponentActivity() {
             !hasRuntimePermission(Manifest.permission.RECORD_AUDIO)
         ) {
             pendingScreenShareOptions = null
+            logAudioDiagnostic("录音权限", "用户拒绝了录音权限，共享未发起")
             LiveScreenCaptureBus.emit("error", "未授权录音，无法携带共享音频")
             return
         }
@@ -825,11 +852,13 @@ class LiveRoomActivity : ComponentActivity() {
     private fun launchScreenProjection(options: ScreenCaptureOptions) {
         if (destroyed || leaving) return
         pendingScreenShareOptions = options
+        logAudioDiagnostic("屏幕授权", "正在弹出系统屏幕共享授权对话框")
         val manager = getSystemService(MediaProjectionManager::class.java)
         runCatching {
             screenCaptureLauncher.launch(manager.createScreenCaptureIntent())
         }.onFailure {
             pendingScreenShareOptions = null
+            logAudioDiagnostic("屏幕授权", "无法打开系统授权对话框：${it.message ?: it.javaClass.simpleName}")
             LiveScreenCaptureBus.emit("error", "无法打开屏幕共享授权：${it.message ?: it.javaClass.simpleName}")
         }
     }

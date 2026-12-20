@@ -1382,6 +1382,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     }
     try {
       bridge.requestScreenShare(JSON.stringify(state.screenProfile));
+      notifyAudioDiagnostic('共享请求', '已向原生发起共享请求，audioMode=' + state.screenProfile.audioMode);
     } catch (error) {
       state.screen.starting = false;
       showToast('无法请求屏幕共享：' + friendlyError(error));
@@ -1523,6 +1524,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     }
     if (event.state === 'started') {
       state.screen.ignoreStopped = false;
+      notifyAudioDiagnostic('共享请求', '原生视频采集已启动，进入发布流程，audioMode=' + (event.audioMode || '未知'));
       if (state.screen.remoteStop) {
         bridgeCall('stopScreenShare');
         return;
@@ -1535,6 +1537,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       state.screen.restartRequested = false;
       state.screen.starting = false;
       state.screen.active = false;
+      notifyAudioDiagnostic('共享请求', event.message || '屏幕共享失败');
       showToast(event.message || '屏幕共享失败');
       void cleanupScreenShare();
       refresh();
