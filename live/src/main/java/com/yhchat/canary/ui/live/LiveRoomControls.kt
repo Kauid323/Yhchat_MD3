@@ -111,7 +111,7 @@ internal fun LiveNativeRoomControls(
     Column(Modifier.fillMaxSize()) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            color = Color(0xE6101726)
+            color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 2.dp, top = 5.dp, bottom = 5.dp),
@@ -138,7 +138,7 @@ internal fun LiveNativeRoomControls(
         Spacer(Modifier.weight(1f))
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            color = Color(0xE6101726)
+            color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
@@ -180,7 +180,7 @@ private fun NativeLiveAction(
         Text(title, style = MaterialTheme.typography.labelMedium,
             color = when { !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = .38f)
                 danger -> Color(0xFFFF7474)
-                selected -> Color(0xFF7DD3FC)
+                selected -> MaterialTheme.colorScheme.primary
                 else -> MaterialTheme.colorScheme.onSurface })
         Text(subtitle, style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
