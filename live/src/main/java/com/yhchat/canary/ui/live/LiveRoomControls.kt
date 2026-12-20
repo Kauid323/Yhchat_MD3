@@ -470,7 +470,18 @@ internal fun LiveRoomSettingsSheet(
                 modes.forEach { (mode, label) ->
                     FilterChip(
                         selected = screenAudioMode == mode,
-                        onClick = { screenAudioMode = mode },
+                        onClick = {
+                            screenAudioMode = mode
+                            // Apply immediately: otherwise this selection only lives in this
+                            // sheet's draft state, and starting the share from the bottom bar's
+                            // "屏幕" toggle (which reads the last-saved profile, not this draft)
+                            // silently falls back to whatever audio mode was saved before.
+                            val parsed = parseScreenFields(screenFields, mode)
+                            if (parsed != null) {
+                                screenError = ""
+                                onApplyScreen(parsed)
+                            }
+                        },
                         label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     )
                 }
