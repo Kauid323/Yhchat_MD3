@@ -282,7 +282,10 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       restarting: false, restartRequested: false, audioAnalyser: null,
       audioMonitorTimer: null, audioMonitorMode: 'none', systemAudible: false,
       audioFailures: {}, audioNoticeKind: '', audioNoticeAction: null,
-      audioNoticeDismissed: false, audioSignalToastShown: false
+      audioNoticeDismissed: false, audioSignalToastShown: false,
+      audioBackend: 'none', audioGenerator: null, audioWriter: null,
+      audioWriteQueue: [], audioWriteActive: false, audioWriteToken: 0,
+      audioTimestamp: 0, audioFramesSubmitted: 0, audioWriterFailed: false
     },
     recordings: new Map(),
     media3: {
@@ -879,6 +882,101 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       state.screen.audioMonitorTimer = null;
     }
   }
+  function failScreenAudioGenerator(error) {
+    if (state.screen.audioWriterFailed) return;
+    state.screen.audioWriterFailed = true;
+    var message = '共享音频发送失败：' + friendlyError(error);
+    state.screen.audioFailures.generator = message;
+    if (!state.screen.audioNoticeDismissed) {
+      showScreenAudioNotice(message, '', null, 'failure');
+    }
+    if (state.screen.audioAbort) {
+      try { state.screen.audioAbort.abort(); } catch (_) {}
+    }
+  }
+  function drainScreenAudioGenerator() {
+    if (state.screen.audioBackend !== 'generator' || state.screen.audioWriteActive) return;
+    var writer = state.screen.audioWriter;
+    var queue = state.screen.audioWriteQueue;
+    if (!writer || !queue.length) return;
+    var frame = queue.shift();
+    var token = state.screen.audioWriteToken;
+    state.screen.audioWriteActive = true;
+    var writing;
+    try {
+      writing = writer.write(frame);
+    } catch (error) {
+      state.screen.audioWriteActive = false;
+      try { frame.close(); } catch (_) {}
+      failScreenAudioGenerator(error);
+      return;
+    }
+    Promise.resolve(writing).then(function () {
+      if (state.screen.audioWriteToken !== token) return;
+      state.screen.audioWriteActive = false;
+      drainScreenAudioGenerator();
+    }, function (error) {
+      if (state.screen.audioWriteToken !== token) return;
+      state.screen.audioWriteActive = false;
+      try { frame.close(); } catch (_) {}
+      failScreenAudioGenerator(error);
+    });
+  }
+  function enqueueScreenAudioPacket(packet) {
+    if (state.screen.audioBackend !== 'generator' || state.screen.audioWriterFailed) return;
+    var frames = Math.floor(packet.byteLength / 4);
+    if (frames <= 0 || packet.byteLength % 4 !== 0) return;
+    var audioData;
+    try {
+      var pcm = new Int16Array(packet.buffer, packet.byteOffset, frames * 2);
+      audioData = new window.AudioData({
+        format: 's16',
+        sampleRate: 48000,
+        numberOfFrames: frames,
+        numberOfChannels: 2,
+        timestamp: state.screen.audioTimestamp,
+        data: pcm
+      });
+    } catch (error) {
+      failScreenAudioGenerator(error);
+      return;
+    }
+    state.screen.audioTimestamp += Math.round(frames * 1000000 / 48000);
+    state.screen.audioFramesSubmitted += frames;
+    var queue = state.screen.audioWriteQueue;
+    if (queue.length >= 8) {
+      var dropped = queue.shift();
+      try { dropped.close(); } catch (_) {}
+    }
+    queue.push(audioData);
+    drainScreenAudioGenerator();
+  }
+  function createScreenAudioGenerator() {
+    if (typeof window.MediaStreamTrackGenerator !== 'function' ||
+      typeof window.AudioData !== 'function') return null;
+    var generator = new window.MediaStreamTrackGenerator({ kind: 'audio' });
+    var writer;
+    try {
+      if (!generator || !generator.writable ||
+        typeof generator.writable.getWriter !== 'function') {
+        throw new Error('音频发送轨道不可写');
+      }
+      writer = generator.writable.getWriter();
+    } catch (error) {
+      try { generator.stop(); } catch (_) {}
+      throw error;
+    }
+    state.screen.audioBackend = 'generator';
+    state.screen.audioGenerator = generator;
+    state.screen.audioWriter = writer;
+    state.screen.audioWriteQueue = [];
+    state.screen.audioWriteActive = false;
+    state.screen.audioWriteToken += 1;
+    state.screen.audioTimestamp = 0;
+    state.screen.audioFramesSubmitted = 0;
+    state.screen.audioWriterFailed = false;
+    return generator;
+  }
   function startScreenAudioMonitor(context, mode) {
     stopScreenAudioMonitor();
     var analyser = state.screen.audioAnalyser;
@@ -886,9 +984,9 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     var startedAt = Date.now();
     state.screen.audioMonitorMode = mode;
     state.screen.audioMonitorTimer = setInterval(function () {
-      if (state.screen.audioContext !== context) return;
+      if (state.screen.audioBackend === 'worklet' && state.screen.audioContext !== context) return;
       if (!state.screen.active && !state.screen.starting) return;
-      if (context.state !== 'running') {
+      if (state.screen.audioBackend === 'worklet' && context && context.state !== 'running') {
         if (!state.screen.audioNoticeDismissed &&
           (!state.screen.audioNoticeKind || state.screen.audioNoticeKind === 'context')
         ) {
@@ -901,7 +999,8 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
         }
         return;
       }
-      if (state.screen.audioNoticeKind === 'context') hideScreenAudioNotice();
+      if (state.screen.audioBackend === 'worklet' &&
+        state.screen.audioNoticeKind === 'context') hideScreenAudioNotice();
       var level = 0;
       if (analyser && samples && typeof analyser.getFloatTimeDomainData === 'function') {
         try {
@@ -916,6 +1015,17 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
         showToast('网页音频通道已收到声音');
       }
       var elapsed = Date.now() - startedAt;
+      if (state.screen.audioBackend === 'generator' && elapsed > 2500 &&
+        state.screen.audioFramesSubmitted === 0 && !state.screen.audioNoticeDismissed &&
+        !state.screen.audioNoticeKind && !state.screen.audioWriterFailed
+      ) {
+        showScreenAudioNotice(
+          '未收到共享音频数据，请确认录音权限并在系统提示中允许录制音频',
+          '',
+          null,
+          'empty'
+        );
+      }
       if (screenAudioNeedsSystem(mode) && elapsed > 7000 &&
         !state.screen.systemAudible && !state.screen.audioFailures.system &&
         !state.screen.audioNoticeDismissed && !state.screen.audioNoticeKind
@@ -955,34 +1065,48 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     }
   }
   async function startScreenAudioIngest(mode) {
-    var AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContextClass || !window.AudioWorkletNode) throw new Error('当前系统 WebView 不支持音频混音组件');
-    var context = ensureScreenAudioContext();
-    if (!context) throw new Error('无法创建共享声音音频上下文');
-    if (Math.abs(context.sampleRate - 48000) > 1) {
-      throw new Error('当前系统 WebView 的音频采样率不是 48 kHz（' + context.sampleRate + '），无法接入共享声音');
-    }
-    var resume = context.resume();
-    if (resume && resume.catch) resume.catch(function () {});
-    if (!context.audioWorklet) throw new Error('当前系统 WebView 不支持音频混音组件');
-    var moduleUrl = URL.createObjectURL(new Blob([screenWorkletCode], { type: 'application/javascript' }));
+    var generator = null;
+    var context = null;
+    var node = null;
+    var destination = null;
     try {
-      await context.audioWorklet.addModule(moduleUrl);
-    } finally {
-      URL.revokeObjectURL(moduleUrl);
+      generator = createScreenAudioGenerator();
+    } catch (_) {
+      generator = null;
     }
-    var node = new AudioWorkletNode(context, 'yh-pcm-player', {
-      numberOfInputs: 0,
-      numberOfOutputs: 1,
-      outputChannelCount: [2]
-    });
-    var destination = context.createMediaStreamDestination();
-    var analyser = context.createAnalyser();
-    analyser.fftSize = 1024;
-    node.connect(analyser);
-    analyser.connect(destination);
-    state.screen.audioNode = node;
-    state.screen.audioAnalyser = analyser;
+    if (!generator) {
+      // Compatibility path for older WebViews without insertable audio tracks.
+      state.screen.audioBackend = 'none';
+      var AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass || !window.AudioWorkletNode) throw new Error('当前系统 WebView 不支持音频混音组件');
+      context = ensureScreenAudioContext();
+      if (!context) throw new Error('无法创建共享声音音频上下文');
+      if (Math.abs(context.sampleRate - 48000) > 1) {
+        throw new Error('当前系统 WebView 的音频采样率不是 48 kHz（' + context.sampleRate + '），无法接入共享声音');
+      }
+      var resume = context.resume();
+      if (resume && resume.catch) resume.catch(function () {});
+      if (!context.audioWorklet) throw new Error('当前系统 WebView 不支持音频混音组件');
+      var moduleUrl = URL.createObjectURL(new Blob([screenWorkletCode], { type: 'application/javascript' }));
+      try {
+        await context.audioWorklet.addModule(moduleUrl);
+      } finally {
+        URL.revokeObjectURL(moduleUrl);
+      }
+      node = new AudioWorkletNode(context, 'yh-pcm-player', {
+        numberOfInputs: 0,
+        numberOfOutputs: 1,
+        outputChannelCount: [2]
+      });
+      destination = context.createMediaStreamDestination();
+      var analyser = context.createAnalyser();
+      analyser.fftSize = 1024;
+      node.connect(analyser);
+      analyser.connect(destination);
+      state.screen.audioNode = node;
+      state.screen.audioAnalyser = analyser;
+      state.screen.audioBackend = 'worklet';
+    }
     var abort = new AbortController();
     state.screen.audioAbort = abort;
     var response = await fetch(SCREEN_AUDIO_STREAM_URL, {
@@ -990,6 +1114,10 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       signal: abort.signal
     });
     var pump = pumpFramedStream(response, function (packet) {
+      if (state.screen.audioBackend === 'generator') {
+        enqueueScreenAudioPacket(packet);
+        return;
+      }
       var frames = Math.floor(packet.byteLength / 4);
       if (frames <= 0) return;
       var view = new DataView(packet.buffer, packet.byteOffset, packet.byteLength);
@@ -1003,7 +1131,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     }, abort.signal);
     pump.catch(handleScreenShareInterrupted);
     startScreenAudioMonitor(context, mode);
-    return destination.stream.getAudioTracks()[0];
+    return generator || destination.stream.getAudioTracks()[0];
   }
 
   async function beginNativeScreenShare(event) {
@@ -1103,7 +1231,10 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     state.screen.audioNoticeDismissed = false;
     state.screen.audioSignalToastShown = false;
     hideScreenAudioNotice();
-    if (state.screenProfile.audioMode !== 'none') ensureScreenAudioContext();
+    if (state.screenProfile.audioMode !== 'none' &&
+      typeof window.MediaStreamTrackGenerator !== 'function') {
+      ensureScreenAudioContext();
+    }
     state.screen.starting = true;
     state.screen.failed = false;
     state.screen.remoteStop = false;
@@ -1157,6 +1288,30 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       try { state.screen.audioAnalyser.disconnect(); } catch (_) {}
       state.screen.audioAnalyser = null;
     }
+    state.screen.audioWriteToken += 1;
+    state.screen.audioBackend = 'none';
+    var pendingAudioFrames = state.screen.audioWriteQueue;
+    state.screen.audioWriteQueue = [];
+    pendingAudioFrames.forEach(function (frame) {
+      try { frame.close(); } catch (_) {}
+    });
+    var audioWriter = state.screen.audioWriter;
+    state.screen.audioWriter = null;
+    if (audioWriter) {
+      try {
+        var closingWriter = audioWriter.close();
+        if (closingWriter && closingWriter.catch) closingWriter.catch(function () {});
+      } catch (_) {}
+    }
+    var audioGenerator = state.screen.audioGenerator;
+    state.screen.audioGenerator = null;
+    if (audioGenerator) {
+      try { audioGenerator.stop(); } catch (_) {}
+    }
+    state.screen.audioWriteActive = false;
+    state.screen.audioTimestamp = 0;
+    state.screen.audioFramesSubmitted = 0;
+    state.screen.audioWriterFailed = false;
     if (state.screen.audioContext) {
       try { state.screen.audioContext.close(); } catch (_) {}
       state.screen.audioContext = null;

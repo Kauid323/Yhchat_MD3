@@ -681,13 +681,9 @@ class LiveScreenCaptureService : Service() {
 
     private fun audioLoop(mediaProjection: MediaProjection, mode: String) {
         val pipe = liveAudioPipe ?: return
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
-            (mode == "system" || mode == "mix")
-        ) {
-            LiveScreenCaptureBus.emitAudio("failed", "system", "系统音频采集需要 Android 10 及以上版本")
-            return
-        }
-        val wantSystem = mode == "system" || mode == "mix"
+        val askedSystem = mode == "system" || mode == "mix"
+        val systemSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        val wantSystem = askedSystem && systemSupported
         val wantMic = mode == "mic" || mode == "mix"
         val minBuffer = AudioRecord.getMinBufferSize(
             SAMPLE_RATE, AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT
@@ -701,6 +697,9 @@ class LiveScreenCaptureService : Service() {
         val errors = mutableListOf<String>()
         val candidates = mutableListOf<ScreenAudioSource>()
 
+        if (askedSystem && !systemSupported) {
+            errors.add("系统音频：采集需要 Android 10 及以上版本")
+        }
         if (wantSystem) {
             try {
                 val capture = AudioPlaybackCaptureConfiguration.Builder(mediaProjection)
