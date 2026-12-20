@@ -56,7 +56,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
-@OptIn(markerClass = UnstableApi::class)
+@OptIn(UnstableApi::class)
 class LiveRoomActivity : ComponentActivity() {
 
     companion object {
@@ -370,7 +370,7 @@ class LiveRoomActivity : ComponentActivity() {
                 .orEmpty()
             if (!response.isSuccessful) {
                 throw IOException(
-                    "获取推流码失败：HTTP ${response.code()}" +
+                    "获取推流码失败：HTTP ${response.code}" +
                         if (message.isNotEmpty()) "，$message" else ""
                 )
             }

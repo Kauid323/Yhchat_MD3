@@ -22,8 +22,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
+import com.yhchat.canary.live.R
 
-@OptIn(markerClass = UnstableApi::class)
+@OptIn(UnstableApi::class)
 @Composable
 internal fun LiveMedia3PlayerOverlay(
     player: LiveFrameMedia3Player,

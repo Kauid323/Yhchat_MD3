@@ -27,7 +27,7 @@ import kotlin.math.roundToInt
  * rendered video frames, and this player renders them into a real
  * [androidx.media3.ui.PlayerView] using the project's Media3 version.
  */
-@OptIn(markerClass = UnstableApi::class)
+@OptIn(UnstableApi::class)
 internal class LiveFrameMedia3Player : SimpleBasePlayer(Looper.getMainLooper()) {
     private companion object {
         val COMMANDS: Player.Commands = Player.Commands.Builder()
