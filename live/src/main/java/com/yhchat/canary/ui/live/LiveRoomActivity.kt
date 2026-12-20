@@ -246,7 +246,6 @@ class LiveRoomActivity : ComponentActivity() {
                     modifier = Modifier
                         .fillMaxSize()
                         .background(MaterialTheme.colorScheme.background)
-                        .systemBarsPadding()
                 ) {
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
@@ -274,7 +273,19 @@ class LiveRoomActivity : ComponentActivity() {
                             },
                             onAudioDetails = { audioDiagnosticsOpen = true },
                             onMinimize = { enterMiniWindow() },
-                            onLeave = { requestLeave() }
+                            onLeave = { requestLeave() },
+                            onTopBarHeightChanged = { heightDp ->
+                                roomWebView?.evaluateJavascript(
+                                    "if (window.liveSetInsets) window.liveSetInsets(${heightDp.value}, null);",
+                                    null
+                                )
+                            },
+                            onBottomBarHeightChanged = { heightDp ->
+                                roomWebView?.evaluateJavascript(
+                                    "if (window.liveSetInsets) window.liveSetInsets(null, ${heightDp.value});",
+                                    null
+                                )
+                            }
                         )
                     }
                 }

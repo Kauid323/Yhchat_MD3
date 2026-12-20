@@ -98,7 +98,8 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
 #app.pip #stage { padding: 0; }
 #app.pip #grid { padding: 0; gap: 2px; grid-auto-rows: 100%; }
 #app.native-controls .top, #app.native-controls #controls { display: none; }
-#app.native-controls #stage { padding-top: 4px; padding-bottom: 4px; }
+#app.native-controls #stage { padding-top: var(--native-inset-top, 56px); padding-bottom: var(--native-inset-bottom, 64px); }
+
 </style>
 </head>
 <body>
@@ -670,6 +671,18 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
   };
   window.liveSetNativeControls = function (enabled) {
     app.classList.toggle('native-controls', !!enabled);
+  };
+  window.liveSetInsets = function (topDp, bottomDp) {
+    try {
+      var stageEl = document.getElementById('stage');
+      if (!stageEl) return;
+      if (topDp !== null && topDp !== undefined && !isNaN(topDp)) {
+        stageEl.style.setProperty('--native-inset-top', Math.max(0, topDp) + 'px');
+      }
+      if (bottomDp !== null && bottomDp !== undefined && !isNaN(bottomDp)) {
+        stageEl.style.setProperty('--native-inset-bottom', Math.max(0, bottomDp) + 'px');
+      }
+    } catch (_) {}
   };
   window.liveGetQualityState = function () {
     return JSON.stringify(qualitySnapshot());

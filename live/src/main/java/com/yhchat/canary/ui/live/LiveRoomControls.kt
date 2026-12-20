@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
@@ -37,11 +38,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+
 
 internal data class LiveQualityProfile(
     val width: Int = 1920,
@@ -114,12 +119,19 @@ internal fun LiveNativeRoomControls(
     onSettings: () -> Unit,
     onAudioDetails: () -> Unit,
     onMinimize: () -> Unit,
-    onLeave: () -> Unit
+    onLeave: () -> Unit,
+    onTopBarHeightChanged: (Dp) -> Unit = {},
+    onBottomBarHeightChanged: (Dp) -> Unit = {}
 ) {
     if (pipMode) return
+    val density = LocalDensity.current
     Column(Modifier.fillMaxSize()) {
         Surface(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth()
+                .statusBarsPadding()
+                .onSizeChanged { size ->
+                    onTopBarHeightChanged(with(density) { size.height.toDp() })
+                },
             color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f)
         ) {
             Row(
@@ -147,7 +159,10 @@ internal fun LiveNativeRoomControls(
         }
         Spacer(Modifier.weight(1f))
         Surface(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth()
+                .onSizeChanged { size ->
+                    onBottomBarHeightChanged(with(density) { size.height.toDp() })
+                },
             color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f)
         ) {
             Row(
@@ -171,6 +186,7 @@ internal fun LiveNativeRoomControls(
         }
     }
 }
+
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
