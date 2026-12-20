@@ -118,6 +118,8 @@ class LiveRoomActivity : ComponentActivity() {
     private var pipMode by mutableStateOf(false)
     private var nativeRoomState by mutableStateOf(LiveNativeRoomState())
     private var nativeSettingsOpen by mutableStateOf(false)
+    private var audioDiagnosticsOpen by mutableStateOf(false)
+    private var audioDiagnostics by mutableStateOf<List<LiveAudioDiagnostic>>(emptyList())
     private var nativeQualityState by mutableStateOf(LiveQualityPanelState())
     private var media3Player by mutableStateOf<LiveFrameMedia3Player?>(null)
     private var media3Title by mutableStateOf("")
@@ -243,6 +245,7 @@ class LiveRoomActivity : ComponentActivity() {
                         pipMode = pipMode,
                         onAction = ::sendNativeRoomAction,
                         onSettings = { nativeSettingsOpen = true },
+                        onAudioDetails = { audioDiagnosticsOpen = true },
                         onMinimize = { enterMiniWindow() },
                         onLeave = { requestLeave() }
                     )
@@ -276,6 +279,12 @@ class LiveRoomActivity : ComponentActivity() {
                         }
                     )
                 }
+                if (audioDiagnosticsOpen && !pipMode) {
+                    LiveAudioDiagnosticsSheet(
+                        entries = audioDiagnostics,
+                        onDismiss = { audioDiagnosticsOpen = false }
+                    )
+                }
                 media3Player?.let { player ->
                     LiveMedia3PlayerOverlay(
                         player = player,
@@ -295,6 +304,7 @@ class LiveRoomActivity : ComponentActivity() {
                     when {
                         streamInfoUi != null -> dismissStreamInfo()
                         media3Player != null -> closeMedia3Player()
+                        audioDiagnosticsOpen -> audioDiagnosticsOpen = false
                         nativeSettingsOpen -> nativeSettingsOpen = false
                         else -> requestLeave()
                     }
@@ -953,6 +963,20 @@ class LiveRoomActivity : ComponentActivity() {
             runOnUiThread {
                 if (destroyed || leaving) return@runOnUiThread
                 nativeRoomState = LiveNativeRoomState.parse(stateJson)
+            }
+        }
+
+        @JavascriptInterface
+        fun onAudioDiagnostic(source: String, message: String) {
+            val safeSource = source.take(32).ifBlank { "音频" }
+            val safeMessage = message.take(600).ifBlank { "未知音频事件" }
+            runOnUiThread {
+                if (destroyed) return@runOnUiThread
+                audioDiagnostics = (audioDiagnostics + LiveAudioDiagnostic(
+                    atMillis = System.currentTimeMillis(),
+                    source = safeSource,
+                    message = safeMessage
+                )).takeLast(60)
             }
         }
 

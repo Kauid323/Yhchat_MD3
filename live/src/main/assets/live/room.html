@@ -290,7 +290,8 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       audioNoticeDismissed: false, audioSignalToastShown: false,
       audioBackend: 'none', audioGenerator: null, audioWriter: null,
       audioWriteQueue: [], audioWriteActive: false, audioWriteToken: 0,
-      audioTimestamp: 0, audioFramesSubmitted: 0, audioWriterFailed: false
+      audioTimestamp: 0, audioFramesSubmitted: 0, audioWriterFailed: false,
+      audioFirstPackets: { system: false, mic: false }
     },
     recordings: new Map(),
     media3: {
@@ -642,6 +643,14 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       }
     } catch (_) {}
   }
+  function notifyAudioDiagnostic(source, message) {
+    try {
+      var bridge = window.AndroidLive;
+      if (bridge && typeof bridge.onAudioDiagnostic === 'function') {
+        bridge.onAudioDiagnostic(textValue(source).slice(0, 32), textValue(message).slice(0, 600));
+      }
+    } catch (_) {}
+  }
   window.liveNativeAction = function (action) {
     switch (textValue(action)) {
       case 'microphone': void toggleMicrophone(); break;
@@ -759,6 +768,10 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
   function handleScreenShareInterrupted(error) {
     if (error && error.name === 'AbortError') return;
     if (state.screen.failed || state.closing) return;
+    state.audioStatus = '共享数据流中断：' +
+      (error && error.name ? error.name + '：' : '') +
+      (error && error.message ? error.message : friendlyError(error));
+    notifyAudioDiagnostic('WebView 音频/视频数据流', state.audioStatus);
     state.screen.failed = true;
     showToast('屏幕共享中断：' + friendlyError(error));
     bridgeCall('stopScreenShare');
@@ -1035,6 +1048,9 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
         if (!state.screen.audioNoticeDismissed &&
           (!state.screen.audioNoticeKind || state.screen.audioNoticeKind === 'context')
         ) {
+          state.audioStatus = 'WebAudio 混音上下文已挂起，尚未处理 PCM';
+          notifyAudioDiagnostic('WebAudio', state.audioStatus);
+          syncControls();
           showScreenAudioNotice(
             '共享声音尚未启用，点击右侧按钮恢复音频处理',
             '启用声音',
@@ -1045,7 +1061,12 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
         return;
       }
       if (state.screen.audioBackend === 'worklet' &&
-        state.screen.audioNoticeKind === 'context') hideScreenAudioNotice();
+        state.screen.audioNoticeKind === 'context') {
+        hideScreenAudioNotice();
+        state.audioStatus = 'WebAudio 混音上下文已运行';
+        notifyAudioDiagnostic('WebAudio', state.audioStatus);
+        syncControls();
+      }
       var level = 0;
       if (analyser && samples && typeof analyser.getFloatTimeDomainData === 'function') {
         try {
@@ -1057,6 +1078,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       }
       if (level > 0.0008 && !state.screen.audioSignalToastShown) {
         state.screen.audioSignalToastShown = true;
+        notifyAudioDiagnostic('WebAudio', 'Worklet 输出端检测到非零混音波形');
         showToast('网页音频通道已收到声音');
       }
       var elapsed = Date.now() - startedAt;
@@ -1075,8 +1097,12 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
         !state.screen.systemAudible && !state.screen.audioFailures.system &&
         !state.screen.audioNoticeDismissed && !state.screen.audioNoticeKind
       ) {
+        var noSystemAudioMessage = '7 秒内没有采到系统回放声音；请确认当前播放 App 允许内录，通话/受保护声音可能被 Android 排除';
+        state.audioStatus = noSystemAudioMessage;
+        notifyAudioDiagnostic('系统回放', noSystemAudioMessage);
+        syncControls();
         showScreenAudioNotice(
-          '7 秒内未收到系统音频：请让其他 App 播放声音，并确认该 App 允许被录制；部分 App 或受保护内容会被系统排除',
+          noSystemAudioMessage,
           '',
           null,
           'silence'
@@ -1090,24 +1116,31 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     var source = textValue(event.source);
     if (kind === 'started') {
       if (source === 'system') state.screen.systemAudible = false;
+      state.audioStatus = (source === 'mic' ? '原生麦克风' : '系统回放') + '已启动，等待音频样本';
+      notifyAudioDiagnostic(source === 'mic' ? '原生麦克风' : '系统回放', state.audioStatus);
+      syncControls();
       return;
     }
     if (kind === 'audible') {
       if (source === 'system') state.screen.systemAudible = true;
       state.audioStatus = (source === 'mic' ? '原生麦克风' : '系统回放') +
         '采集有声音；上传尚未确认';
+      notifyAudioDiagnostic(source === 'mic' ? '原生麦克风' : '系统回放', state.audioStatus);
       if (source === 'system' && state.screen.audioNoticeKind === 'silence') hideScreenAudioNotice();
       if (!state.screen.audioSignalToastShown) {
         state.screen.audioSignalToastShown = true;
         showToast((source === 'mic' ? '原生麦克风' : '系统回放') + '采集有声音；正在发布共享音轨');
       }
+      syncControls();
       return;
     }
     if (kind === 'failed') {
       var message = textValue(event.message) || '共享声音采集失败';
       state.screen.audioFailures[source || 'all'] = message;
       state.audioStatus = message;
+      notifyAudioDiagnostic(source || '共享音频', message);
       showScreenAudioNotice(message, '', null, 'failure');
+      syncControls();
     }
   }
   async function startScreenAudioIngest(mode) {
@@ -1115,9 +1148,8 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     var context = null;
     var node = null;
     var destination = null;
-    // Keep one ordinary WebAudio destination track for the room's existing
-    // microphone sender. LiveKit and the official client both treat it as the
-    // microphone source, while this graph mixes native system PCM into it.
+    // Build one ordinary WebAudio destination track, then publish it in the
+    // LiveKit microphone slot so the official client receives the mixed PCM.
     if (!generator) {
       // Compatibility path for older WebViews without insertable audio tracks.
       state.screen.audioBackend = 'none';
@@ -1157,9 +1189,15 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       cache: 'no-store',
       signal: abort.signal
     });
+    notifyAudioDiagnostic('WebView 音频管道', '音频流已打开，等待 native PCM 数据');
     var pump = pumpFramedStream(response, function (packet) {
       if (packet.byteLength < 5) return;
       var source = packet[0] === 1 ? 'mic' : 'system';
+      if (!state.screen.audioFirstPackets[source]) {
+        state.screen.audioFirstPackets[source] = true;
+        notifyAudioDiagnostic(source === 'mic' ? '原生麦克风 → WebView' : '系统回放 → WebView',
+          '收到首个 PCM 包：' + Math.floor((packet.byteLength - 1) / 4) + ' stereo frames');
+      }
       var pcmOffset = packet.byteOffset + 1;
       var pcmLength = packet.byteLength - 1;
       var frames = Math.floor(pcmLength / 4);
@@ -1179,6 +1217,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
   }
 
   async function beginNativeScreenShare(event) {
+    var audioPhase = '准备共享轨道';
     var profile = normalizeScreenProfile({
       width: event.width || state.screenProfile.width,
       height: event.height || state.screenProfile.height,
@@ -1224,8 +1263,10 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       state.screen.videoTrack = sourceTrack;
       var audioTrack = null;
       if (profile.audioMode !== 'none') {
+        audioPhase = '接入 Android 原生音频流';
         audioTrack = await startScreenAudioIngest(profile.audioMode);
         state.screen.audioTrack = audioTrack;
+        audioPhase = '向 LiveKit 发布音轨';
         var externalAudioTrack = new LK.LocalAudioTrack(audioTrack, {}, true);
         var audioPublication = await local.publishTrack(externalAudioTrack, {
           name: 'yh-screen-audio',
@@ -1235,7 +1276,11 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
         if (!audioPublication) throw new Error('LiveKit 未返回音轨发布结果');
         state.screen.audioLocalTrack = externalAudioTrack;
         state.screen.audioMicEnabled = profile.audioMode === 'mic' || profile.audioMode === 'mix';
-        state.audioStatus = 'LiveKit 已接受本机共享音轨；远端订阅未确认';
+        var publicationSid = audioPublication.trackSid || audioPublication.sid || '未返回 SID';
+        state.audioStatus = 'LiveKit 已接受本机音轨；远端订阅未确认';
+        notifyAudioDiagnostic('LiveKit 发布',
+          'publishTrack 已完成，source=Microphone，SID=' + publicationSid +
+          '；这只确认本机发布调用成功，不确认远端订阅');
       }
       state.screen.audioMode = profile.audioMode;
       await startScreenVideoIngest();
@@ -1258,9 +1303,10 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
               ? '正在通过房间麦克风轨发送共享麦克风音频'
               : '正在通过房间麦克风轨发送系统音频');
     } catch (error) {
-      state.audioStatus = '共享音轨发布失败：' +
+      state.audioStatus = audioPhase + '失败：' +
         (error && error.name ? error.name + '：' : '') +
         (error && error.message ? error.message : String(error || '未知错误'));
+      notifyAudioDiagnostic(audioPhase, state.audioStatus);
       state.screen.starting = false;
       state.screen.active = false;
       state.screen.restartRequested = false;
@@ -1290,6 +1336,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     state.screen.audioNoticeAction = null;
     state.screen.audioNoticeDismissed = false;
     state.screen.audioSignalToastShown = false;
+    state.screen.audioFirstPackets = { system: false, mic: false };
     hideScreenAudioNotice();
     if (state.screenProfile.audioMode === 'system' || state.screenProfile.audioMode === 'mix') {
       ensureScreenAudioContext();
@@ -1310,6 +1357,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
           state.audioStatus = '无法释放房间麦克风，未启动原生音频采集：' +
             (error && error.name ? error.name + '：' : '') +
             (error && error.message ? error.message : friendlyError(error));
+          notifyAudioDiagnostic('麦克风释放', state.audioStatus);
           showToast(state.audioStatus);
           syncControls();
           notifyNativeQualityState();
@@ -2456,6 +2504,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       var rawMicError = (error && error.name ? error.name + '：' : '') +
         (error && error.message ? error.message : String(error || '未知错误'));
       state.audioStatus = '麦克风启动失败：' + rawMicError;
+      notifyAudioDiagnostic('房间麦克风', state.audioStatus);
       showToast('无法' + (target ? '开启' : '关闭') + '麦克风：' + rawMicError);
     } finally {
       state.micBusy = false;
@@ -2607,6 +2656,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
           var rawMicError = (error && error.name ? error.name + '：' : '') +
             (error && error.message ? error.message : String(error || '未知错误'));
           state.audioStatus = '麦克风启动失败：' + rawMicError;
+          notifyAudioDiagnostic('房间麦克风', state.audioStatus);
           showToast('无法自动开启麦克风：' + rawMicError + '，可点击麦克风重试');
         } finally {
           state.micBusy = false;

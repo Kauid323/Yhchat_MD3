@@ -99,6 +99,12 @@ internal data class LiveNativeRoomState(
     }
 }
 
+internal data class LiveAudioDiagnostic(
+    val atMillis: Long,
+    val source: String,
+    val message: String
+)
+
 @Composable
 internal fun LiveNativeRoomControls(
     title: String,
@@ -106,6 +112,7 @@ internal fun LiveNativeRoomControls(
     pipMode: Boolean,
     onAction: (String) -> Unit,
     onSettings: () -> Unit,
+    onAudioDetails: () -> Unit,
     onMinimize: () -> Unit,
     onLeave: () -> Unit
 ) {
@@ -123,7 +130,6 @@ internal fun LiveNativeRoomControls(
                     Text(title.ifBlank { "语音房间" }, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.titleSmall)
                     val status = when {
-                        state.audioStatus.isNotBlank() -> state.audioStatus
                         state.reconnecting -> "连接中断，正在恢复…"
                         state.connected -> "${state.participantCount} 人 · 已连接"
                         state.connecting -> "正在连接…"
@@ -134,6 +140,7 @@ internal fun LiveNativeRoomControls(
                         color = if (state.reconnecting || !state.connected) MaterialTheme.colorScheme.error
                         else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                TextButton(onClick = onAudioDetails) { Text("音频诊断") }
                 TextButton(onClick = onSettings, enabled = state.connected) { Text("设置") }
                 TextButton(onClick = onMinimize, enabled = state.connected) { Text("小窗") }
             }
@@ -161,6 +168,55 @@ internal fun LiveNativeRoomControls(
                     false, { onAction("fullscreen") })
                 NativeLiveAction("离开", "房间", true, false, onLeave, danger = true)
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun LiveAudioDiagnosticsSheet(
+    entries: List<LiveAudioDiagnostic>,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().heightIn(max = 620.dp)
+                .verticalScroll(rememberScrollState()).navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("音频采集与发送记录", style = MaterialTheme.typography.titleLarge)
+            Text(
+                "本机采集事件和 LiveKit 发布结果会分别记录；本机发布成功不代表远端已经订阅。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (entries.isEmpty()) {
+                Text("暂无音频事件。开始麦克风或屏幕音频共享后，记录会显示在这里。",
+                    modifier = Modifier.padding(vertical = 24.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                entries.asReversed().forEach { entry ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = MaterialTheme.shapes.medium
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                "${android.text.format.DateFormat.format("HH:mm:ss", entry.atMillis)} · ${entry.source}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(entry.message, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            }
+            TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text("关闭") }
         }
     }
 }
