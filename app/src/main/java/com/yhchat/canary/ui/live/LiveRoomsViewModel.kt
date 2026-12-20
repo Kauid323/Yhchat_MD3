@@ -112,18 +112,33 @@ class LiveRoomsViewModel @Inject constructor(
             _uiState.value = _uiState.value.copy(isStartingCall = true, error = null)
             val currentUserId = liveRepository.getCurrentUserId().orEmpty()
             val invitees = mutableListOf<String>()
+            var memberLoadError: String? = null
             var page = 1
             while (page <= 5) {
-                val members = groupRepository.getGroupMembers(groupId, size = 100, page = page)
-                    .getOrNull()
-                    ?: break
+                val memberResult = groupRepository.getGroupMembers(groupId, size = 100, page = page)
+                val members = memberResult.getOrNull()
+                if (members == null) {
+                    memberLoadError = memberResult.exceptionOrNull()?.message
+                    break
+                }
                 invitees += members.map { it.userId }
                     .filter { it.isNotBlank() && it != currentUserId }
                 if (members.size < 100) break
                 page += 1
             }
 
-            val started = liveRepository.startGroupVoiceCall(groupId, invitees, roomName)
+            val uniqueInvitees = invitees.distinct()
+            if (uniqueInvitees.isEmpty()) {
+                _uiState.value = _uiState.value.copy(
+                    isStartingCall = false,
+                    error = memberLoadError?.takeIf { it.isNotBlank() }
+                        ?.let { "读取群成员失败，未发送通话消息：$it" }
+                        ?: "没有读取到可邀请的群成员，未发送通话消息"
+                )
+                return@launch
+            }
+
+            val started = liveRepository.startGroupVoiceCall(groupId, uniqueInvitees, roomName)
             val call = started.getOrNull()
             if (call == null) {
                 _uiState.value = _uiState.value.copy(

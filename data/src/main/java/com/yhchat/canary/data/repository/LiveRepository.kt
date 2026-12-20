@@ -131,11 +131,24 @@ class LiveRepository @Inject constructor(
                 token = token,
                 request = request.toByteArray().toRequestBody("application/x-protobuf".toMediaType())
             )
-            require(response.isSuccessful) { "发起语音通话失败: HTTP ${response.code()}" }
+            if (!response.isSuccessful) {
+                val errorBytes = response.errorBody()?.use { it.bytes() }.orEmpty()
+                val serverMessage = runCatching { send_message.parseFrom(errorBytes).status.msg }
+                    .getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: errorBytes.toString(Charsets.UTF_8).trim()
+                        .takeIf { it.isNotBlank() && it.none { ch -> ch == '\u0000' } }
+                        ?.take(180)
+                error(
+                    "发送通话消息失败: HTTP ${response.code()}" +
+                        (serverMessage?.let { "，$it" } ?: "")
+                )
+            }
             val body = response.body() ?: error("发起语音通话响应为空")
             val parsed = body.use { send_message.parseFrom(it.bytes()) }
             require(parsed.status.code == 1) {
-                parsed.status.msg.ifBlank { "发起语音通话失败" }
+                "发送通话消息失败" +
+                    (parsed.status.msg.takeIf { it.isNotBlank() }?.let { "：$it" } ?: "：服务器拒绝了请求")
             }
             var joinToken = parsed.joinToken
             if (joinToken.isBlank()) {
