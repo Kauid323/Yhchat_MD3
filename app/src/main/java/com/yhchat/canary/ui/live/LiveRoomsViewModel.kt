@@ -106,7 +106,7 @@ class LiveRoomsViewModel @Inject constructor(
         }
     }
 
-    fun startGroupVoiceCall(groupId: String) {
+    fun startGroupVoiceCall(groupId: String, roomName: String) {
         if (_uiState.value.isStartingCall || _uiState.value.joiningRoomId != null) return
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isStartingCall = true, error = null)
@@ -123,7 +123,7 @@ class LiveRoomsViewModel @Inject constructor(
                 page += 1
             }
 
-            val started = liveRepository.startGroupVoiceCall(groupId, invitees)
+            val started = liveRepository.startGroupVoiceCall(groupId, invitees, roomName)
             val call = started.getOrNull()
             if (call == null) {
                 _uiState.value = _uiState.value.copy(

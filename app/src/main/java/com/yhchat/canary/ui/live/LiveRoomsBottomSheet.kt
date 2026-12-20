@@ -25,9 +25,14 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,10 +60,11 @@ fun LiveRoomsBottomSheet(
     onDismiss: () -> Unit,
     onRetry: () -> Unit,
     onJoin: (LiveRoomItem) -> Unit,
-    onStartCall: () -> Unit
+    onStartCall: (String) -> Unit
 ) {
     val context = LocalContext.current
     val busyWithCall = isStartingCall || joiningRoomId != null
+    var roomName by remember { mutableStateOf("语音通话") }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -84,8 +90,8 @@ fun LiveRoomsBottomSheet(
                     Text("刷新")
                 }
                 FilledTonalButton(
-                    onClick = onStartCall,
-                    enabled = !busyWithCall,
+                    onClick = { onStartCall(roomName.trim()) },
+                    enabled = !busyWithCall && roomName.isNotBlank(),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                 ) {
                     if (isStartingCall) {
@@ -100,6 +106,16 @@ fun LiveRoomsBottomSheet(
                     }
                 }
             }
+
+            OutlinedTextField(
+                value = roomName,
+                onValueChange = { roomName = it.take(60) },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                label = { Text("通话消息显示文字") },
+                supportingText = { Text("最多 60 字；会显示在聊天消息和房间标题") },
+                singleLine = true,
+                enabled = !busyWithCall
+            )
 
             if (error != null) {
                 Row(

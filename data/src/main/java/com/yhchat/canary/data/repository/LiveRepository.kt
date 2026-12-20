@@ -108,14 +108,16 @@ class LiveRepository @Inject constructor(
      */
     suspend fun startGroupVoiceCall(
         groupId: String,
-        invitees: List<String>
+        invitees: List<String>,
+        roomName: String
     ): Result<GroupVoiceCallStart> = withContext(Dispatchers.IO) {
         runCatching {
             val token = tokenRepository.getTokenSync().orEmpty()
             require(token.isNotBlank()) { "未登录" }
+            val displayName = roomName.trim().take(60).ifBlank { "语音通话" }
             val msgId = UUID.randomUUID().toString().replace("-", "")
             val content = send_message_send.Content.newBuilder()
-                .setRoomName("语音通话")
+                .setRoomName(displayName)
                 .addAllCallInvitees(invitees.map { it.trim() }.filter { it.isNotEmpty() }.distinct())
                 .build()
             val request = send_message_send.newBuilder()
@@ -137,7 +139,7 @@ class LiveRepository @Inject constructor(
             }
             val joinToken = parsed.joinToken
             require(joinToken.isNotBlank()) { "服务器未返回语音通话入会凭据" }
-            GroupVoiceCallStart(roomId = msgId, joinToken = joinToken, title = "语音通话")
+            GroupVoiceCallStart(roomId = msgId, joinToken = joinToken, title = displayName)
         }
     }
 }

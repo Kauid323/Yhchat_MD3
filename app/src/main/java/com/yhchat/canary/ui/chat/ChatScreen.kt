@@ -2075,8 +2075,8 @@ fun ChatScreen(
             onJoin = { room ->
                 liveRoomsViewModel.join(room)
             },
-            onStartCall = {
-                liveRoomsViewModel.startGroupVoiceCall(groupId = chatId)
+            onStartCall = { roomName ->
+                liveRoomsViewModel.startGroupVoiceCall(groupId = chatId, roomName = roomName)
             }
         )
     }
