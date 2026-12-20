@@ -244,7 +244,20 @@ class LiveRoomActivity : ComponentActivity() {
                         state = nativeRoomState,
                         pipMode = pipMode,
                         onAction = ::sendNativeRoomAction,
-                        onSettings = { nativeSettingsOpen = true },
+                        onSettings = {
+                            // The native panel only shows whatever was last pushed from the
+                            // WebView; that can be stale (e.g. after an automatic restart the
+                            // JS side triggered on its own). Pull a fresh snapshot before
+                            // showing the sheet so the displayed audio mode matches what is
+                            // actually running.
+                            roomWebView?.evaluateJavascript(
+                                "(function(){try{var s=window.liveGetQualityState&&window.liveGetQualityState();" +
+                                    "if(s&&window.AndroidLive&&window.AndroidLive.onQualityStateChanged)" +
+                                    "window.AndroidLive.onQualityStateChanged(s);}catch(e){}})();",
+                                null
+                            )
+                            nativeSettingsOpen = true
+                        },
                         onAudioDetails = { audioDiagnosticsOpen = true },
                         onMinimize = { enterMiniWindow() },
                         onLeave = { requestLeave() }
@@ -256,19 +269,30 @@ class LiveRoomActivity : ComponentActivity() {
                         onDismiss = { nativeSettingsOpen = false },
                         onApplyCamera = { camera ->
                             nativeQualityState = nativeQualityState.copy(camera = camera)
-                            sendNativeQualitySettings()
+                            // Camera-only change: never re-send the screen/audio profile here.
+                            // It used to always ship nativeQualityState.screen too, which could
+                            // be stale and would silently overwrite the live screen-audio
+                            // profile the next time screen sharing restarts.
+                            sendNativeQualitySettings(includeScreen = false)
                         },
                         onApplyScreen = { screen ->
                             val restart = nativeQualityState.screenSharing
                             nativeQualityState = nativeQualityState.copy(screen = screen)
-                            sendNativeQualitySettings(if (restart) "restart-screen" else null)
+                            sendNativeQualitySettings(
+                                action = if (restart) "restart-screen" else null,
+                                includeCamera = false
+                            )
                         },
                         onStartScreen = { screen ->
                             nativeQualityState = nativeQualityState.copy(screen = screen)
-                            sendNativeQualitySettings("start-screen")
+                            sendNativeQualitySettings("start-screen", includeCamera = false)
                         },
                         onStopScreen = {
-                            sendNativeQualitySettings("stop-screen")
+                            sendNativeQualitySettings(
+                                "stop-screen",
+                                includeCamera = false,
+                                includeScreen = false
+                            )
                         },
                         onOpenMedia3 = { openMedia3Player() },
                         onMinimize = {
@@ -313,12 +337,15 @@ class LiveRoomActivity : ComponentActivity() {
         }
     }
 
-    private fun sendNativeQualitySettings(action: String? = null) {
+    private fun sendNativeQualitySettings(
+        action: String? = null,
+        includeCamera: Boolean = true,
+        includeScreen: Boolean = true
+    ) {
         val webView = roomWebView ?: return
-        val payload = mutableMapOf<String, Any?>(
-            "camera" to nativeQualityState.camera,
-            "screen" to nativeQualityState.screen
-        )
+        val payload = mutableMapOf<String, Any?>()
+        if (includeCamera) payload["camera"] = nativeQualityState.camera
+        if (includeScreen) payload["screen"] = nativeQualityState.screen
         if (action != null) payload["action"] = action
         val script = "if (window.liveApplySettings) window.liveApplySettings(${Gson().toJson(payload)});"
         webView.evaluateJavascript(script, null)

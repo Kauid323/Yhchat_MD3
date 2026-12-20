@@ -677,8 +677,14 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     if (!payload || typeof payload !== 'object') return;
     if (payload.camera) void setCameraProfile(payload.camera);
     if (payload.screen) {
+      var previousAudioMode = state.screenProfile.audioMode;
       state.screenProfile = normalizeScreenProfile(payload.screen);
       saveScreenProfile(state.screenProfile);
+      if (previousAudioMode !== state.screenProfile.audioMode) {
+        notifyAudioDiagnostic('画质设置',
+          '共享音频来源从「' + previousAudioMode + '」变为「' + state.screenProfile.audioMode +
+          '」；action=' + (textValue(payload.action) || '无'));
+      }
       if (state.screen.active || state.screen.starting) {
         showToast('屏幕共享画质将在下次开始共享时生效');
       }
