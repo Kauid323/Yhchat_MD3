@@ -712,19 +712,20 @@ class LiveScreenCaptureService : Service() {
             val bufferBytes = maxOf(minBuffer * 2, format.sampleRate / 10 * channels * 2 * 2)
             var record: AudioRecord? = null
             try {
-                record = AudioRecord.Builder()
+                val candidate = AudioRecord.Builder()
                     .setAudioFormat(format)
                     .setBufferSizeInBytes(bufferBytes)
                     .setAudioPlaybackCaptureConfig(capture)
                     .build()
-                if (record.state != AudioRecord.STATE_INITIALIZED) {
+                record = candidate
+                if (candidate.state != AudioRecord.STATE_INITIALIZED) {
                     throw IllegalStateException("${format.sampleRate}Hz/${channels}声道未初始化")
                 }
-                record.startRecording()
-                if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                candidate.startRecording()
+                if (candidate.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
                     throw IllegalStateException("${format.sampleRate}Hz/${channels}声道未进入录音状态")
                 }
-                return record
+                return candidate
             } catch (error: Throwable) {
                 lastError = error
                 runCatching { record?.release() }

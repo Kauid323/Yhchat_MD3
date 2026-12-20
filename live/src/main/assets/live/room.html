@@ -376,7 +376,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     var raw = error && (error.message || error.name) ? (error.message || error.name) : String(error || '未知错误');
     if (/NotAllowed|Permission|denied/i.test(raw)) return '权限被拒绝';
     if (/NotFound|DevicesNotFound/i.test(raw)) return '未找到可用设备';
-    if (/NotReadable|TrackStart/i.test(raw)) return '设备被占用或无法启动';
+    if (/NotReadable|TrackStart/i.test(raw)) return '设备被占用或无法启动：' + raw;
     return raw.length > 140 ? raw.slice(0, 140) + '…' : raw;
   }
   function fillQualitySelect(select, values, format) {
