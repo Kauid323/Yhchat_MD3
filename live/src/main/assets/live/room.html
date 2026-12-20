@@ -1214,7 +1214,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     }
   }
 
-  function startScreenShare() {
+  async function startScreenShare() {
     if (!state.room || !state.connected || state.closing || state.failed) return;
     if (state.screen.active || state.screen.starting || state.screen.stopping) return;
     var bridge = window.AndroidLive;
@@ -1240,6 +1240,30 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     state.screen.remoteStop = false;
     syncControls();
     notifyNativeQualityState();
+    if (state.screenProfile.audioMode !== 'none') {
+      var local = state.room.localParticipant;
+      if (local && local.isMicrophoneEnabled) {
+        try {
+          await local.setMicrophoneEnabled(false);
+        } catch (error) {
+          if (!state.screen.starting) return;
+          state.screen.starting = false;
+          showToast('无法停用房间麦克风，未开始共享音频：' + friendlyError(error));
+          syncControls();
+          notifyNativeQualityState();
+          return;
+        }
+        state.micOn = !!(local && local.isMicrophoneEnabled);
+        refresh();
+      }
+    }
+    if (!state.screen.starting) return;
+    if (!state.room || !state.connected || state.closing || state.failed) {
+      state.screen.starting = false;
+      syncControls();
+      notifyNativeQualityState();
+      return;
+    }
     try {
       bridge.requestScreenShare(JSON.stringify(state.screenProfile));
     } catch (error) {
@@ -2315,8 +2339,11 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     state.micBusy = true;
     syncControls();
     var target = !state.micOn;
+    var screenAudioMode = state.screen.starting && state.screen.audioMode === 'none'
+      ? state.screenProfile.audioMode
+      : state.screen.audioMode;
     if (target && (state.screen.active || state.screen.starting) &&
-      state.screen.audioMode && state.screen.audioMode !== 'none') {
+      screenAudioMode && screenAudioMode !== 'none') {
       showToast('屏幕共享音频已接管麦克风，请停止共享或改用系统音频后再开麦克风');
       state.micBusy = false;
       syncControls();
