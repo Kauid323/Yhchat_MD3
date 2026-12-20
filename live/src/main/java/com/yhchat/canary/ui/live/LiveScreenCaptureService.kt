@@ -871,9 +871,6 @@ class LiveScreenCaptureService : Service() {
             startAudioReader(source)
         }
 
-        val systemQueue = ready.firstOrNull { it.id == "system" }?.queue
-        val micQueue = ready.firstOrNull { it.id == "mic" }?.queue
-        val mixed = ShortArray(AUDIO_CHUNK_FRAMES * 2)
         val pcm = ByteArray(AUDIO_CHUNK_FRAMES * 2 * 2)
         val order = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN)
         try {
@@ -899,21 +896,15 @@ class LiveScreenCaptureService : Service() {
                 } else if (delayNanos < -300_000_000L) {
                     nextDeadline = System.nanoTime()
                 }
-                val systemChunk = systemQueue?.poll()
-                val micChunk = micQueue?.poll()
-                if (systemChunk == null && micChunk == null) continue
-                order.clear()
-                for (index in mixed.indices) {
-                    val systemValue = systemChunk?.get(index)?.toInt() ?: 0
-                    val micValue = micChunk?.get(index)?.toInt() ?: 0
-                    order.putShort(
-                        (systemValue + micValue).coerceIn(
-                            Short.MIN_VALUE.toInt(),
-                            Short.MAX_VALUE.toInt()
-                        ).toShort()
-                    )
+                for (source in ready) {
+                    val chunk = source.queue.poll() ?: continue
+                    order.clear()
+                    chunk.forEach { sample -> order.putShort(sample) }
+                    val taggedPcm = ByteArray(pcm.size + 1)
+                    taggedPcm[0] = if (source.id == "mic") 1 else 0
+                    System.arraycopy(pcm, 0, taggedPcm, 1, pcm.size)
+                    pipe.writePcm(taggedPcm, 0, taggedPcm.size)
                 }
-                pipe.writePcm(pcm, 0, pcm.size)
             }
         } catch (_: InterruptedException) {
             // The capture was stopped. Records are released by stopCapture().

@@ -561,13 +561,16 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     "class YhPcmPlayer extends AudioWorkletProcessor {",
     "  constructor() {",
     "    super();",
-    "    this.queue = [];",
-    "    this.offset = 0;",
+    "    this.queues = { system: [], mic: [] };",
+    "    this.offsets = { system: 0, mic: 0 };",
+    "    this.micEnabled = true;",
     "    this.port.onmessage = (event) => {",
     "      const data = event.data;",
+    "      if (data && data.kind === 'micEnabled') { this.micEnabled = !!data.enabled; return; }",
     "      if (!data || !data.left || !data.right) return;",
-    "      this.queue.push(data);",
-    "      if (this.queue.length > 200) this.queue.splice(0, this.queue.length - 200);",
+    "      const source = data.source === 'mic' ? 'mic' : 'system';",
+    "      this.queues[source].push(data);",
+    "      if (this.queues[source].length > 200) this.queues[source].splice(0, this.queues[source].length - 200);",
     "    };",
     "  }",
     "  process(inputs, outputs) {",
@@ -576,19 +579,18 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     "    const left = out[0];",
     "    const right = out[1] || out[0];",
     "    for (let n = 0; n < left.length; n += 1) {",
-    "      while (this.queue.length && this.offset >= this.queue[0].left.length) {",
-    "        this.queue.shift();",
-    "        this.offset = 0;",
+    "      let l = 0, r = 0;",
+    "      for (const source of ['system', 'mic']) {",
+    "        const queue = this.queues[source];",
+    "        while (queue.length && this.offsets[source] >= queue[0].left.length) { queue.shift(); this.offsets[source] = 0; }",
+    "        if (queue.length && (source !== 'mic' || this.micEnabled)) {",
+    "          const packet = queue[0], offset = this.offsets[source];",
+    "          l += packet.left[offset] || 0; r += packet.right[offset] || 0;",
+    "        }",
+    "        if (queue.length) this.offsets[source] += 1;",
     "      }",
-    "      if (!this.queue.length) {",
-    "        left[n] = 0;",
-    "        if (right !== left) right[n] = 0;",
-    "      } else {",
-    "        const packet = this.queue[0];",
-    "        left[n] = packet.left[this.offset] || 0;",
-    "        if (right !== left) right[n] = packet.right[this.offset] || 0;",
-    "        this.offset += 1;",
-    "      }",
+    "      left[n] = Math.max(-1, Math.min(1, l));",
+    "      if (right !== left) right[n] = Math.max(-1, Math.min(1, r));",
     "    }",
     "    return true;",
     "  }",
@@ -1156,20 +1158,20 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       signal: abort.signal
     });
     var pump = pumpFramedStream(response, function (packet) {
-      if (state.screen.audioBackend === 'generator') {
-        enqueueScreenAudioPacket(packet);
-        return;
-      }
-      var frames = Math.floor(packet.byteLength / 4);
+      if (packet.byteLength < 5) return;
+      var source = packet[0] === 1 ? 'mic' : 'system';
+      var pcmOffset = packet.byteOffset + 1;
+      var pcmLength = packet.byteLength - 1;
+      var frames = Math.floor(pcmLength / 4);
       if (frames <= 0) return;
-      var view = new DataView(packet.buffer, packet.byteOffset, packet.byteLength);
+      var view = new DataView(packet.buffer, pcmOffset, pcmLength);
       var left = new Float32Array(frames);
       var right = new Float32Array(frames);
       for (var index = 0; index < frames; index += 1) {
         left[index] = view.getInt16(index * 4, true) / 32768;
         right[index] = view.getInt16(index * 4 + 2, true) / 32768;
       }
-      node.port.postMessage({ left: left, right: right }, [left.buffer, right.buffer]);
+      node.port.postMessage({ source: source, left: left, right: right }, [left.buffer, right.buffer]);
     }, abort.signal);
     pump.catch(handleScreenShareInterrupted);
     startScreenAudioMonitor(context, mode);
@@ -2418,15 +2420,23 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     state.micBusy = true;
     syncControls();
     var target = !state.micOn;
-    if (state.screen.active && state.screen.audioLocalTrack) {
+    if (state.screen.active && state.screen.audioTrack && state.screen.audioLocalTrack) {
       try {
         if (state.screen.audioMode === 'system' && target) {
           throw new Error('系统音频模式不采集麦克风；请停止共享并选择混合模式');
         }
-        if (target) await state.screen.audioLocalTrack.unmute();
-        else await state.screen.audioLocalTrack.mute();
+        if (state.screen.audioMode === 'mix') {
+          if (!state.screen.audioNode) throw new Error('共享音频混音器未就绪');
+          state.screen.audioNode.port.postMessage({ kind: 'micEnabled', enabled: target });
+        } else if (target) {
+          await state.screen.audioLocalTrack.unmute();
+        } else {
+          await state.screen.audioLocalTrack.mute();
+        }
         state.screen.audioMicEnabled = target;
-        state.audioStatus = target ? '共享麦克风音轨已开启；远端订阅未确认' : '共享音轨已静音';
+        state.audioStatus = state.screen.audioMode === 'mix'
+          ? (target ? '混合音轨中的麦克风已开启；系统声音继续发送' : '麦克风输入已静音；系统声音继续发送')
+          : (target ? '共享麦克风音轨已开启；远端订阅未确认' : '共享麦克风音轨已静音');
       } catch (error) {
         state.audioStatus = error && error.message ? error.message : friendlyError(error);
         showToast(state.audioStatus);
