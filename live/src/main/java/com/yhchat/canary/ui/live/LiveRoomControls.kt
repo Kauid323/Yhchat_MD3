@@ -1,8 +1,13 @@
 package com.yhchat.canary.ui.live
 
 import android.os.Build
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,7 +15,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -27,6 +34,7 @@ import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
@@ -54,18 +62,23 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.rememberModalBottomSheetState
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 
@@ -99,7 +112,8 @@ internal data class LiveNativeRoomState(
     val participantCount: Int = 0,
     val micBusy: Boolean = false,
     val camBusy: Boolean = false,
-    val audioStatus: String = ""
+    val audioStatus: String = "",
+    val joinedAtMs: Long = 0L
 ) {
     companion object {
         fun parse(raw: String?): LiveNativeRoomState {
@@ -109,6 +123,8 @@ internal data class LiveNativeRoomState(
                 runCatching { json.get(key)?.asBoolean }.getOrNull() ?: fallback
             fun int(key: String, fallback: Int = 0) =
                 runCatching { json.get(key)?.asInt }.getOrNull() ?: fallback
+            fun long(key: String, fallback: Long = 0L) =
+                runCatching { json.get(key)?.asLong }.getOrNull() ?: fallback
             return LiveNativeRoomState(
                 connected = bool("connected"),
                 connecting = bool("connecting", !bool("connected")),
@@ -120,7 +136,8 @@ internal data class LiveNativeRoomState(
                 participantCount = int("participantCount"),
                 micBusy = bool("micBusy"),
                 camBusy = bool("camBusy"),
-                audioStatus = runCatching { json.get("audioStatus")?.asString }.getOrNull().orEmpty()
+                audioStatus = runCatching { json.get("audioStatus")?.asString }.getOrNull().orEmpty(),
+                joinedAtMs = long("joinedAtMs")
             )
         }
     }
@@ -220,6 +237,145 @@ internal fun LiveNativeRoomControls(
         }
     }
 }
+
+/**
+ * A custom in-app floating mini window: a small draggable card showing the room title,
+ * avatar, online count and live duration, with a maximize button plus mic/camera/hang-up
+ * controls — unlike Android's system Picture-in-Picture, this is a Compose overlay this
+ * app fully styles itself. It replaces the full room UI while active and stays confined
+ * to this room screen (tap the maximize button, or drag it, to return to the full UI);
+ * it does not persist while navigating to other screens of the app the way a real
+ * system overlay window would.
+ */
+@Composable
+internal fun LiveFloatingMiniWindow(
+    title: String,
+    avatarUrl: String,
+    state: LiveNativeRoomState,
+    onAction: (String) -> Unit,
+    onMaximize: () -> Unit,
+    onLeave: () -> Unit
+) {
+    var elapsedLabel by remember { mutableStateOf("00:00") }
+    LaunchedEffect(state.joinedAtMs) {
+        while (true) {
+            val joined = state.joinedAtMs
+            elapsedLabel = if (joined > 0) {
+                val totalSeconds = ((System.currentTimeMillis() - joined) / 1000).coerceAtLeast(0)
+                val minutes = totalSeconds / 60
+                val seconds = totalSeconds % 60
+                val hours = minutes / 60
+                if (hours > 0) {
+                    "%d:%02d:%02d".format(hours, minutes % 60, seconds)
+                } else {
+                    "%02d:%02d".format(minutes, seconds)
+                }
+            } else {
+                "00:00"
+            }
+            kotlinx.coroutines.delay(1000)
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val density = LocalDensity.current
+        val maxWidthPx = with(density) { maxWidth.toPx() }
+        val maxHeightPx = with(density) { maxHeight.toPx() }
+        var offsetX by remember { mutableStateOf(with(density) { 16.dp.toPx() }) }
+        var offsetY by remember { mutableStateOf(with(density) { 90.dp.toPx() }) }
+        val cardWidthPx = with(density) { 220.dp.toPx() }
+        val cardHeightPx = with(density) { 148.dp.toPx() }
+        Surface(
+            modifier = Modifier
+                .offset { IntOffset(offsetX.toInt(), offsetY.toInt()) }
+                .width(220.dp)
+                .pointerInputDrag { dx, dy ->
+                    offsetX = (offsetX + dx).coerceIn(0f, (maxWidthPx - cardWidthPx).coerceAtLeast(0f))
+                    offsetY = (offsetY + dy).coerceIn(0f, (maxHeightPx - cardHeightPx).coerceAtLeast(0f))
+                },
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(20.dp),
+            shadowElevation = 10.dp,
+            border = androidx.compose.foundation.BorderStroke(
+                1.dp, MaterialTheme.colorScheme.outlineVariant
+            )
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (avatarUrl.isNotBlank()) {
+                        AsyncImage(
+                            model = avatarUrl,
+                            contentDescription = null,
+                            modifier = Modifier.size(36.dp).clip(CircleShape)
+                        )
+                    } else {
+                        Box(
+                            Modifier.size(36.dp).clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer)
+                        )
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            title.ifBlank { "语音房间" }.let { if (it.endsWith("的房间")) it else "${it}的房间" },
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            "${state.participantCount}人在线 · $elapsedLabel",
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    FilledTonalIconButton(onClick = onMaximize, modifier = Modifier.size(30.dp)) {
+                        Icon(Icons.Filled.OpenInFull, contentDescription = "展开", modifier = Modifier.size(15.dp))
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, alignment = Alignment.CenterHorizontally)
+                ) {
+                    FilledTonalIconButton(
+                        onClick = { onAction("microphone") },
+                        enabled = state.connected && !state.micBusy,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            if (state.micOn) Icons.Filled.Mic else Icons.Filled.MicOff,
+                            contentDescription = "麦克风", modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    FilledTonalIconButton(
+                        onClick = { onAction("camera") },
+                        enabled = state.connected && !state.camBusy,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            if (state.camOn) Icons.Filled.Videocam else Icons.Filled.VideocamOff,
+                            contentDescription = "摄像头", modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    FilledIconButton(
+                        onClick = onLeave,
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        ),
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(Icons.Filled.CallEnd, contentDescription = "挂断", modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun Modifier.pointerInputDrag(onDrag: (Float, Float) -> Unit): Modifier =
+    this.pointerInput(Unit) {
+        detectDragGestures { _, dragAmount ->
+            onDrag(dragAmount.x, dragAmount.y)
+        }
+    }
 
 
 
@@ -326,14 +482,16 @@ internal data class LiveScreenQualityProfile(
     val height: Int = 720,
     val fps: Int = 30,
     val mbps: Int = 4,
-    val audioMode: String = "none"
+    val audioMode: String = "none",
+    val videoCodec: String = "h264"
 ) {
     fun normalized(): LiveScreenQualityProfile = copy(
         width = width.coerceIn(320, 7680).let { it - it % 2 },
         height = height.coerceIn(240, 4320).let { it - it % 2 },
         fps = fps.coerceIn(1, 120),
         mbps = mbps.coerceIn(0, 100),
-        audioMode = if (audioMode == "system" || audioMode == "mic" || audioMode == "mix") audioMode else "none"
+        audioMode = if (audioMode == "system" || audioMode == "mic" || audioMode == "mix") audioMode else "none",
+        videoCodec = if (videoCodec == "vp8" || videoCodec == "vp9") videoCodec else "h264"
     )
 }
 
@@ -360,7 +518,8 @@ internal data class LiveQualityPanelState(
                     height = json.intOr("height", 720),
                     fps = json.intOr("fps", 30),
                     mbps = json.intOr("mbps", 4),
-                    audioMode = json.stringOr("audioMode", "none")
+                    audioMode = json.stringOr("audioMode", "none"),
+                    videoCodec = json.stringOr("videoCodec", "h264")
                 ).normalized()
             } ?: LiveScreenQualityProfile()
             val sharing = runCatching {
@@ -503,6 +662,7 @@ internal fun LiveRoomSettingsSheet(
 
             var screenFields by remember { mutableStateOf(ProfileFields.from(state.screen)) }
             var screenAudioMode by remember { mutableStateOf(state.screen.audioMode) }
+            var screenVideoCodec by remember { mutableStateOf(state.screen.videoCodec) }
             var screenError by remember { mutableStateOf("") }
             Text("手机屏幕共享", style = MaterialTheme.typography.titleMedium)
             Text(
@@ -551,7 +711,7 @@ internal fun LiveRoomSettingsSheet(
                             // sheet's draft state, and starting the share from the bottom bar's
                             // "屏幕" toggle (which reads the last-saved profile, not this draft)
                             // silently falls back to whatever audio mode was saved before.
-                            val parsed = parseScreenFields(screenFields, mode)
+                            val parsed = parseScreenFields(screenFields, mode, screenVideoCodec)
                             if (parsed != null) {
                                 screenError = ""
                                 onApplyScreen(parsed)
@@ -568,6 +728,36 @@ internal fun LiveRoomSettingsSheet(
                     style = MaterialTheme.typography.bodySmall
                 )
             }
+            Text("视频编码格式", style = MaterialTheme.typography.titleSmall)
+            val codecs = listOf(
+                "h264" to "H.264",
+                "vp8" to "VP8",
+                "vp9" to "VP9"
+            )
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                codecs.forEach { (codec, label) ->
+                    FilterChip(
+                        selected = screenVideoCodec == codec,
+                        onClick = {
+                            screenVideoCodec = codec
+                            val parsed = parseScreenFields(screenFields, screenAudioMode, codec)
+                            if (parsed != null) {
+                                screenError = ""
+                                onApplyScreen(parsed)
+                            }
+                        },
+                        label = { Text(label, maxLines = 1) }
+                    )
+                }
+            }
+            Text(
+                "VP8/VP9 在部分机型上编码效率更高但更耗电，少数旧设备可能不支持；不确定时保持 H.264。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             if (screenError.isNotBlank()) {
                 Text(screenError, color = MaterialTheme.colorScheme.error)
             }
@@ -577,7 +767,7 @@ internal fun LiveRoomSettingsSheet(
             ) {
                 OutlinedButton(
                     onClick = {
-                        val parsed = parseScreenFields(screenFields, screenAudioMode)
+                        val parsed = parseScreenFields(screenFields, screenAudioMode, screenVideoCodec)
                         if (parsed == null) screenError = "请填写有效数值：宽 320–7680，高 240–4320，帧率 1–120，码率 0–100"
                         else {
                             screenError = ""
@@ -593,7 +783,7 @@ internal fun LiveRoomSettingsSheet(
                         if (state.screenSharing) {
                             onStopScreen()
                         } else {
-                            val parsed = parseScreenFields(screenFields, screenAudioMode)
+                            val parsed = parseScreenFields(screenFields, screenAudioMode, screenVideoCodec)
                             if (parsed == null) screenError = "请填写有效数值：宽 320–7680，高 240–4320，帧率 1–120，码率 0–100"
                             else {
                                 screenError = ""
@@ -729,7 +919,7 @@ private fun parseCameraFields(fields: ProfileFields): LiveQualityProfile? {
     return LiveQualityProfile(width, height, fps, mbps).normalized()
 }
 
-private fun parseScreenFields(fields: ProfileFields, audioMode: String): LiveScreenQualityProfile? {
+private fun parseScreenFields(fields: ProfileFields, audioMode: String, videoCodec: String = "h264"): LiveScreenQualityProfile? {
     val width = fields.width.toIntOrNull() ?: return null
     val height = fields.height.toIntOrNull() ?: return null
     val fps = fields.fps.toIntOrNull() ?: return null
@@ -738,5 +928,5 @@ private fun parseScreenFields(fields: ProfileFields, audioMode: String): LiveScr
     if (height !in 240..4320) return null
     if (fps !in 1..120) return null
     if (mbps !in 0..100) return null
-    return LiveScreenQualityProfile(width, height, fps, mbps, audioMode).normalized()
+    return LiveScreenQualityProfile(width, height, fps, mbps, audioMode, videoCodec).normalized()
 }

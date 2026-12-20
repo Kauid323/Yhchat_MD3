@@ -121,7 +121,8 @@ internal data class ScreenCaptureOptions(
     val height: Int = 720,
     val fps: Int = 30,
     val bitrate: Int = 4_000_000,
-    val audioMode: String = "none"
+    val audioMode: String = "none",
+    val videoCodec: String = "h264"
 ) {
     companion object {
         fun parse(raw: String?): ScreenCaptureOptions {
@@ -143,7 +144,9 @@ internal data class ScreenCaptureOptions(
             }
             val mode = json.optString("audioMode", "none")
                 .let { if (it == "system" || it == "mic" || it == "mix") it else "none" }
-            return ScreenCaptureOptions(width, height, fps, bitrate, mode)
+            val codec = json.optString("videoCodec", "h264")
+                .let { if (it == "vp8" || it == "vp9") it else "h264" }
+            return ScreenCaptureOptions(width, height, fps, bitrate, mode, codec)
         }
 
         private fun automaticBitrate(width: Int, height: Int, fps: Int): Int {
@@ -153,6 +156,7 @@ internal data class ScreenCaptureOptions(
         }
     }
 }
+
 
 internal class LiveScreenPipe(bufferSize: Int) {
     private val input = PipedInputStream(bufferSize)
@@ -226,7 +230,7 @@ internal object LiveScreenCaptureBus {
     }
 
     fun emit(state: String, message: String = "", width: Int = 0, height: Int = 0,
-             fps: Int = 0, audioMode: String = "none") {
+             fps: Int = 0, audioMode: String = "none", videoCodec: String = "h264") {
         val payload = JSONObject()
             .put("state", state)
             .put("message", message)
@@ -234,6 +238,7 @@ internal object LiveScreenCaptureBus {
             .put("height", height)
             .put("fps", fps)
             .put("audioMode", audioMode)
+            .put("videoCodec", videoCodec)
             .toString()
         val current = listener ?: return
         Handler(Looper.getMainLooper()).post { current(payload) }
@@ -439,14 +444,19 @@ class LiveScreenCaptureService : Service() {
         try {
             liveVideoPipe = LiveScreenCaptureBus.videoPipe()
             liveAudioPipe = LiveScreenCaptureBus.audioPipe()
-            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, options.width, options.height).apply {
+            val mime = when (options.videoCodec) {
+                "vp8" -> MediaFormat.MIMETYPE_VIDEO_VP8
+                "vp9" -> MediaFormat.MIMETYPE_VIDEO_VP9
+                else -> MediaFormat.MIMETYPE_VIDEO_AVC
+            }
+            val format = MediaFormat.createVideoFormat(mime, options.width, options.height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                 setInteger(MediaFormat.KEY_BIT_RATE, options.bitrate)
                 setInteger(MediaFormat.KEY_FRAME_RATE, options.fps)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
                 setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
             }
-            val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            val codec = MediaCodec.createEncoderByType(mime)
             codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             val inputSurface = codec.createInputSurface()
             codec.start()
@@ -464,13 +474,14 @@ class LiveScreenCaptureService : Service() {
                 Handler(Looper.getMainLooper())
             )
             virtualDisplay = virtual
-            encoderThread = Thread({ encodeLoop(codec) }, "yh-screen-video").also { it.start() }
+            encoderThread = Thread({ encodeLoop(codec, options.videoCodec) }, "yh-screen-video").also { it.start() }
             if (options.audioMode != "none") {
                 audioThread = Thread({ audioLoop(mediaProjection, options.audioMode) }, "yh-screen-audio").also {
                     it.start()
                 }
             }
-            LiveScreenCaptureBus.emit("started", "", options.width, options.height, options.fps, options.audioMode)
+            LiveScreenCaptureBus.emit("started", "", options.width, options.height, options.fps,
+                options.audioMode, options.videoCodec)
         } catch (error: Throwable) {
             LiveScreenCaptureBus.emit("error", "屏幕编码启动失败：${error.message ?: error.javaClass.simpleName}")
             stopCapture()
@@ -478,7 +489,11 @@ class LiveScreenCaptureService : Service() {
         }
     }
 
-    private fun encodeLoop(codec: MediaCodec) {
+    private fun encodeLoop(codec: MediaCodec, videoCodec: String) {
+        if (videoCodec != "h264") {
+            encodeLoopSimple(codec)
+            return
+        }
         val info = MediaCodec.BufferInfo()
         val pipe = liveVideoPipe
         var codecConfig = ByteArray(0)
@@ -553,6 +568,52 @@ class LiveScreenCaptureService : Service() {
             // Codec was stopped concurrently.
         }
     }
+
+    /**
+     * VP8/VP9 encoder output buffers are already complete, self-contained frames (no
+     * Annex-B start codes, no separate SPS/PPS config layer like AVC) — every delta or
+     * key frame can be forwarded as-is, tagged only with the key-frame flag.
+     */
+    private fun encodeLoopSimple(codec: MediaCodec) {
+        val info = MediaCodec.BufferInfo()
+        val pipe = liveVideoPipe
+        try {
+            while (running.get()) {
+                val index = try {
+                    codec.dequeueOutputBuffer(info, 20_000)
+                } catch (_: IllegalStateException) {
+                    break
+                }
+                if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) continue
+                if (index < 0) continue
+                val buffer = codec.getOutputBuffer(index)
+                val isConfig = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                if (buffer != null && info.size > 0 && !isConfig) {
+                    val raw = ByteArray(info.size)
+                    buffer.position(info.offset)
+                    buffer.limit(info.offset + info.size)
+                    buffer.get(raw)
+                    val key = (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
+                    if (pipe != null) {
+                        val packet = ByteArray(raw.size + 1)
+                        packet[0] = if (key) VIDEO_PACKET_KEY else VIDEO_PACKET_DELTA
+                        System.arraycopy(raw, 0, packet, 1, raw.size)
+                        val header = ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN)
+                            .putInt(packet.size).array()
+                        pipe.write(header, packet, 0, packet.size)
+                    }
+                }
+                val end = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
+                codec.releaseOutputBuffer(index, false)
+                if (end) break
+            }
+        } catch (_: IOException) {
+            // The WebView went away or sharing was stopped. The capture is torn down by the owner.
+        } catch (_: IllegalStateException) {
+            // Codec was stopped concurrently.
+        }
+    }
+
 
     private fun readCodecConfig(codec: MediaCodec): ByteArray {
         val format = codec.outputFormat

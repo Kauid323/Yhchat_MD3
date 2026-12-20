@@ -28,6 +28,9 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
 .tile-mute { position: absolute; right: 8px; bottom: 8px; z-index: 3; width: 30px; height: 30px; border-radius: 999px; border: 0; background: rgba(2,6,23,.6); color: #e2e8f0; display: flex; align-items: center; justify-content: center; font-size: 15px; padding: 0; }
 .tile.local .tile-mute { display: none !important; }
 .tile-mute.muted { background: rgba(239,68,68,.75); }
+.tile-hide { position: absolute; right: 44px; bottom: 8px; z-index: 3; width: 30px; height: 30px; border-radius: 999px; border: 0; background: rgba(2,6,23,.6); color: #e2e8f0; display: flex; align-items: center; justify-content: center; font-size: 15px; padding: 0; }
+.tile.local .tile-hide { display: none !important; }
+.tile-hide.hidden-video { background: rgba(239,68,68,.75); }
 #app.fullscreen .tile.selected video { touch-action: none; }
 .tile.speaking { border-color: #38BDF8; box-shadow: inset 0 0 0 1px #38BDF8; }
 .tile video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #0b1220; }
@@ -213,7 +216,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
   var QUALITY_FPS = [15, 24, 30, 60, 90, 120, 144, 165, 240, 0];
   var QUALITY_MBPS = [0, 2, 4, 6, 8, 12, 16, 24, 35, 50];
   var DEFAULT_CAMERA_PROFILE = { width: 1920, height: 1080, fps: 30, mbps: 0 };
-  var DEFAULT_SCREEN_PROFILE = { width: 1280, height: 720, fps: 30, mbps: 4, audioMode: 'none' };
+  var DEFAULT_SCREEN_PROFILE = { width: 1280, height: 720, fps: 30, mbps: 4, audioMode: 'none', videoCodec: 'h264' };
 
   function validProfileValue(value, allowed, fallback) {
     var number = Number(value);
@@ -254,6 +257,8 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     var source = value && typeof value === 'object' ? value : {};
     var audioMode = textValue(source.audioMode);
     if (audioMode !== 'system' && audioMode !== 'mic' && audioMode !== 'mix') audioMode = 'none';
+    var videoCodec = textValue(source.videoCodec);
+    if (videoCodec !== 'vp8' && videoCodec !== 'vp9') videoCodec = 'h264';
     var width = clampInteger(source.width, 320, 7680, DEFAULT_SCREEN_PROFILE.width);
     var height = clampInteger(source.height, 240, 4320, DEFAULT_SCREEN_PROFILE.height);
     return {
@@ -261,7 +266,8 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       height: height - height % 2,
       fps: clampInteger(source.fps, 1, 120, DEFAULT_SCREEN_PROFILE.fps),
       mbps: clampInteger(source.mbps, 0, 100, DEFAULT_SCREEN_PROFILE.mbps),
-      audioMode: audioMode
+      audioMode: audioMode,
+      videoCodec: videoCodec
     };
   }
   function readScreenProfile() {
@@ -644,7 +650,8 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
           participantCount: (local ? 1 : 0) + remoteCount,
           micBusy: !!state.micBusy || !!(state.screen.starting && state.screenProfile.audioMode !== 'none'),
           camBusy: !!state.camBusy,
-          audioStatus: textValue(state.audioStatus)
+          audioStatus: textValue(state.audioStatus),
+          joinedAtMs: state.joinedAt || 0
         }));
       }
     } catch (_) {}
@@ -815,8 +822,17 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     var decoder = state.screen.videoDecoder;
     if (decoder) return;
     if (!window.VideoDecoder) throw new Error('当前系统 WebView 不支持视频解码组件');
-    var inspected = inspectAnnexB(bytes);
-    var codec = avcCodecString(inspected.sps);
+    var videoCodec = state.screenProfile.videoCodec;
+    var codec;
+    var isAnnexB = videoCodec !== 'vp8' && videoCodec !== 'vp9';
+    if (isAnnexB) {
+      var inspected = inspectAnnexB(bytes);
+      codec = avcCodecString(inspected.sps);
+    } else if (videoCodec === 'vp9') {
+      codec = 'vp09.00.10.08';
+    } else {
+      codec = 'vp8';
+    }
     decoder = new VideoDecoder({
       output: function (frame) {
         try {
@@ -834,14 +850,16 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       }
     });
     var configured = false;
-    try {
-      decoder.configure({
-        codec: codec,
-        optimizeForLatency: true,
-        avc: { format: 'annexb' }
-      });
-      configured = true;
-    } catch (_) {}
+    if (isAnnexB) {
+      try {
+        decoder.configure({
+          codec: codec,
+          optimizeForLatency: true,
+          avc: { format: 'annexb' }
+        });
+        configured = true;
+      } catch (_) {}
+    }
     if (!configured) {
       try {
         decoder.configure({ codec: codec, optimizeForLatency: true });
@@ -870,20 +888,27 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       if (packet.byteLength < 2) return;
       var flags = packet[0];
       var payload = packet.subarray(1);
-      var inspected = inspectAnnexB(payload);
-      if ((flags & 2) !== 0) {
+      var isAnnexB = state.screenProfile.videoCodec !== 'vp8' && state.screenProfile.videoCodec !== 'vp9';
+      var inspected = isAnnexB ? inspectAnnexB(payload) : null;
+      if (isAnnexB && (flags & 2) !== 0) {
         // CSD packet: configure only, it is not an encoded access unit.
         if (!state.screen.videoDecoder && inspected.hasSps) configureScreenVideoDecoder(payload);
         return;
       }
       var decoder = state.screen.videoDecoder;
+      var isKeyPacket = (flags & 1) !== 0 || (isAnnexB && inspected.hasIdr);
       if (!decoder) {
-        if (!inspected.hasSps && (flags & 1) === 0) return;
+        if (isAnnexB) {
+          if (!inspected.hasSps && !isKeyPacket) return;
+        } else if (!isKeyPacket) {
+          // VP8/VP9 frames carry no SPS; only a tagged key frame can bootstrap the decoder.
+          return;
+        }
         configureScreenVideoDecoder(payload);
       }
       decoder = state.screen.videoDecoder;
       if (!decoder || decoder.state !== 'configured') return;
-      var key = (flags & 1) !== 0 || inspected.hasIdr;
+      var key = isKeyPacket;
       if (state.screen.needKey && !key) return;
       if (!key && decoder.decodeQueueSize > 12) return;
       try {
@@ -893,6 +918,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
           data: payload
         }));
         if (key) state.screen.needKey = false;
+
       } catch (error) {
         handleScreenShareInterrupted(new Error('视频解码失败：' + (error && error.message ? error.message : error)));
       }
@@ -1821,7 +1847,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
   }
   function handleRecordingFailure(session, error) {
     if (!session || session.finished) return;
-    showToast('录制中断：' + friendlyError(error));
+    recordingToast('录制中断：' + friendlyError(error));
     stopRecordingSession(session);
   }
   function finishRecordingSession(session) {
@@ -1876,7 +1902,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     if (state.recordings.has(key)) return;
     var participant = findParticipantByKey(key);
     if (!participant) {
-      showToast('找不到要录制的画面');
+      recordingToast('找不到要录制的画面');
       return;
     }
     var isLocal = participant === state.room.localParticipant;
@@ -1884,7 +1910,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     var videoTrack = videoPublication && videoPublication.track &&
       videoPublication.track.mediaStreamTrack;
     if (!videoTrack) {
-      showToast('当前没有可录制的视频画面');
+      recordingToast('当前没有可录制的视频画面');
       return;
     }
     var bridge = window.AndroidLive;
@@ -1892,7 +1918,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       typeof bridge.recordingStart !== 'function' ||
       typeof bridge.recordingChunk !== 'function' ||
       typeof bridge.recordingStop !== 'function') {
-      showToast('当前客户端不支持原生视频录制');
+      recordingToast('当前客户端不支持原生视频录制');
       return;
     }
     var profile = participantProfile(participant, isLocal);
@@ -2002,8 +2028,14 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
           if (!base64) return;
           try {
             var currentBridge = window.AndroidLive;
-            if (currentBridge && typeof currentBridge.recordingChunk === 'function') {
-              currentBridge.recordingChunk(session.id, base64);
+            if (!currentBridge || typeof currentBridge.recordingChunk !== 'function') return;
+            // The JS bridge call can mangle/drop very large single strings (seen as
+            // "录制数据损坏" / corrupt base64 on the Kotlin side at higher bitrates).
+            // Send in safely-sized pieces aligned to 4-char base64 boundaries so each
+            // piece decodes independently; Kotlin just appends the raw bytes in order.
+            var CHUNK = 262144; // 256KB of base64 text per bridge call
+            for (var offset = 0; offset < base64.length; offset += CHUNK) {
+              currentBridge.recordingChunk(session.id, base64.slice(offset, offset + CHUNK));
             }
           } catch (error) {
             handleRecordingFailure(session, error);
@@ -2012,6 +2044,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
           handleRecordingFailure(session, error);
         });
       };
+
       recorder.onerror = function (event) {
         handleRecordingFailure(session, event && event.error ? event.error : new Error('录制器错误'));
       };
@@ -2020,7 +2053,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       };
       videoTrack.addEventListener('ended', function () {
         if (!session.finished && state.recordings.get(key) === session) {
-          showToast('录制画面已结束，正在保存');
+          recordingToast('录制画面已结束，正在保存');
           stopRecordingSession(session);
         }
       }, { once: true });
@@ -2031,7 +2064,8 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       recorder.start(1000);
       session.status = 'recording';
       session.running = true;
-      showToast('开始录制：' + session.label + '（含可用的房间音频）');
+      recordingToast('开始录制：' + session.label + '（含可用的房间音频）');
+
       refresh();
     } catch (error) {
       if (session.nativeStarted) {
@@ -2045,7 +2079,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       cleanupRecordingResources(session);
       if (state.recordings.get(key) === session) state.recordings.delete(key);
       refresh();
-      if (!session.stopping) showToast('无法开始录制：' + friendlyError(error));
+      if (!session.stopping) recordingToast('无法开始录制：' + friendlyError(error));
     }
   }
   function toggleRecordingForKey(key) {
@@ -2053,7 +2087,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     if (session) {
       if (session.status === 'starting' || session.preparing) {
         session.stopping = true;
-        showToast('正在结束准备中的录制');
+        recordingToast('正在结束准备中的录制');
         return;
       }
       stopRecordingSession(session);
@@ -2067,19 +2101,31 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       try { event = JSON.parse(raw); } catch (_) { event = null; }
     }
     if (!event || typeof event !== 'object') return;
+    // 'saved' / 'error' prompts are now shown as a native Android Toast from the
+    // Kotlin side (survives the WebView being backgrounded); only the session
+    // bookkeeping below still needs to happen here.
     if (event.state === 'error') {
-      if (event.message) showToast(event.message);
       var failed = findRecordingBySessionId(event.id);
       if (failed && !failed.finished) stopRecordingSession(failed);
-    } else if (event.state === 'saved' && event.message) {
-      showToast(event.message);
     }
   };
+
   function showToast(message) {
     els.toast.textContent = message;
     els.toast.classList.add('show');
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { els.toast.classList.remove('show'); }, 3600);
+  }
+  // Recording prompts use the native Android Toast (survives the WebView being
+  // backgrounded/covered); falls back to the web toast if the bridge is missing.
+  function recordingToast(message) {
+    try {
+      if (window.AndroidLive && typeof window.AndroidLive.nativeToast === 'function') {
+        window.AndroidLive.nativeToast(message);
+        return;
+      }
+    } catch (_) {}
+    showToast(message);
   }
   function showError(message) {
     state.failed = true;
@@ -2316,12 +2362,18 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     mute.className = 'tile-mute';
     mute.textContent = '🔊';
     mute.setAttribute('aria-label', '静音这个人的声音');
+    var hideVideo = document.createElement('button');
+    hideVideo.type = 'button';
+    hideVideo.className = 'tile-hide';
+    hideVideo.textContent = '👁';
+    hideVideo.setAttribute('aria-label', '不接收这个人的视频画面');
     root.appendChild(video);
     root.appendChild(placeholder);
     root.appendChild(info);
     root.appendChild(expand);
     root.appendChild(record);
     root.appendChild(mute);
+    root.appendChild(hideVideo);
     var audio = document.createElement('audio');
     audio.style.display = 'none';
     audio.preload = 'auto';
@@ -2358,14 +2410,46 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       mute.textContent = tile.muted ? '🔇' : '🔊';
       try { tile.audio.muted = tile.muted; } catch (_) {}
     });
+    hideVideo.addEventListener('click', function (event) {
+      event.stopPropagation();
+      tile.videoHidden = !tile.videoHidden;
+      hideVideo.classList.toggle('hidden-video', tile.videoHidden);
+      hideVideo.textContent = tile.videoHidden ? '🙈' : '👁';
+      if (tile.videoHidden && tile.videoTrack) {
+        if (typeof tile.videoTrack.detach === 'function') {
+          try { tile.videoTrack.detach(tile.video); } catch (_) {}
+        }
+        tile.video.pause();
+        tile.video.srcObject = null;
+        tile.video.style.display = 'none';
+        tile.placeholder.style.display = 'grid';
+        tile.videoTrack = null;
+      }
+      applyTileVideoSubscription(tile);
+    });
     var tile = {
       key: key, root: root, video: video, placeholder: placeholder, name: name,
       initial: initial, avatar: avatar, avatarUrl: '', avatarReady: false,
       status: status, expand: expand, record: record, mute: mute, muted: false,
+      hideVideo: hideVideo, videoHidden: false, videoPublication: null,
       audio: audio, videoTrack: null, audioTracks: [],
       videoQualityPub: null
     };
+
     return tile;
+  }
+  function applyTileVideoSubscription(tile) {
+    // Stop receiving video data entirely for a tile the viewer hid, saving
+    // decode time and bandwidth rather than just hiding it with CSS.
+    var publication = tile.videoPublication;
+    if (!publication || tile.isLocal || typeof publication.setSubscribed !== 'function') return;
+    try {
+      if (tile.videoHidden) {
+        if (publication.isSubscribed !== false) publication.setSubscribed(false);
+      } else {
+        if (publication.isSubscribed !== true) publication.setSubscribed(true);
+      }
+    } catch (_) {}
   }
   function cleanupTile(tile) {
     stopRecordingForKey(tile.key);
@@ -2417,6 +2501,8 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       return publication.source === LK.Track.Source.ScreenShare;
     }) || videoList[0] || null;
     var videoTrack = videoPublication ? videoPublication.track : null;
+    tile.videoPublication = videoPublication;
+    applyTileVideoSubscription(tile);
     // LiveKit can briefly remove a remote publication while ICE/transport is
     // recovering. Keep the last attached frame during that short gap instead
     // of replacing every participant with an avatar and rebuilding the grid.
@@ -2424,6 +2510,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       tile.videoTrack) {
       videoTrack = tile.videoTrack;
     }
+    if (tile.videoHidden && !isLocal) videoTrack = null;
     if (!isLocal && videoPublication && videoPublication.source === LK.Track.Source.ScreenShare &&
       tile.videoQualityPub !== videoPublication) {
       try {

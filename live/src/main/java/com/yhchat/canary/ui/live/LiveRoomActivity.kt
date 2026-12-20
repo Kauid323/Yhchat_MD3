@@ -39,6 +39,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.material3.MaterialExpressiveTheme
@@ -119,6 +121,7 @@ class LiveRoomActivity : ComponentActivity() {
     private var leaving = false
     private var destroyed = false
     private var pipMode by mutableStateOf(false)
+    private var miniFloatingOpen by mutableStateOf(false)
     private var nativeImmersive by mutableStateOf(false)
     private var nativeRoomState by mutableStateOf(LiveNativeRoomState())
     private var nativeSettingsOpen by mutableStateOf(false)
@@ -162,10 +165,22 @@ class LiveRoomActivity : ComponentActivity() {
                         "if (window.liveRecordingEvent) window.liveRecordingEvent($quoted);",
                         null
                     )
+                    // Recording start/stop/save prompts use a native Toast instead of the
+                    // web overlay: it stays visible even if the WebView is backgrounded or
+                    // the toast div is covered, and matches the rest of the app's native UI.
+                    runCatching {
+                        val obj = org.json.JSONObject(payload)
+                        val state = obj.optString("state")
+                        val message = obj.optString("message")
+                        if (message.isNotBlank() && (state == "saved" || state == "error")) {
+                            android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }
             }
         }
     }
+
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -248,10 +263,10 @@ class LiveRoomActivity : ComponentActivity() {
                         .background(MaterialTheme.colorScheme.background)
                 ) {
                     AndroidView(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = if (miniFloatingOpen) Modifier.size(1.dp) else Modifier.fillMaxSize(),
                         factory = { createRoomWebView() }
                     )
-                    if (!nativeImmersive) {
+                    if (!nativeImmersive && !miniFloatingOpen) {
                         LiveNativeRoomControls(
                             title = roomConfig.roomTitle,
                             state = nativeRoomState,
@@ -272,7 +287,7 @@ class LiveRoomActivity : ComponentActivity() {
                                 nativeSettingsOpen = true
                             },
                             onAudioDetails = { audioDiagnosticsOpen = true },
-                            onMinimize = { enterMiniWindow() },
+                            onMinimize = { miniFloatingOpen = true },
                             onLeave = { requestLeave() },
                             onTopBarHeightChanged = { heightDp ->
                                 roomWebView?.evaluateJavascript(
@@ -288,8 +303,19 @@ class LiveRoomActivity : ComponentActivity() {
                             }
                         )
                     }
+                    if (miniFloatingOpen) {
+                        LiveFloatingMiniWindow(
+                            title = roomConfig.roomTitle,
+                            avatarUrl = roomConfig.roomAvatarUrl,
+                            state = nativeRoomState,
+                            onAction = ::sendNativeRoomAction,
+                            onMaximize = { miniFloatingOpen = false },
+                            onLeave = { requestLeave() }
+                        )
+                    }
                 }
-                if (nativeSettingsOpen && !pipMode) {
+
+                if (nativeSettingsOpen && !pipMode && !miniFloatingOpen) {
                     LiveRoomSettingsSheet(
                         state = nativeQualityState,
                         onDismiss = { nativeSettingsOpen = false },
@@ -327,13 +353,11 @@ class LiveRoomActivity : ComponentActivity() {
                         onOpenMedia3 = { openMedia3Player() },
                         onMinimize = {
                             nativeSettingsOpen = false
-                            window.decorView.postDelayed({
-                                if (!destroyed && !leaving) enterMiniWindow()
-                            }, 220L)
+                            miniFloatingOpen = true
                         }
                     )
                 }
-                if (audioDiagnosticsOpen && !pipMode) {
+                if (audioDiagnosticsOpen && !pipMode && !miniFloatingOpen) {
                     LiveAudioDiagnosticsSheet(
                         entries = audioDiagnostics,
                         onDismiss = { audioDiagnosticsOpen = false }
@@ -360,6 +384,7 @@ class LiveRoomActivity : ComponentActivity() {
                         media3Player != null -> closeMedia3Player()
                         audioDiagnosticsOpen -> audioDiagnosticsOpen = false
                         nativeSettingsOpen -> nativeSettingsOpen = false
+                        miniFloatingOpen -> miniFloatingOpen = false
                         else -> requestLeave()
                     }
                 }
@@ -1092,6 +1117,16 @@ class LiveRoomActivity : ComponentActivity() {
         @JavascriptInterface
         fun recordingStop(sessionId: String) {
             recordingStore.stop(sessionId)
+        }
+
+        @JavascriptInterface
+        fun nativeToast(message: String) {
+            if (message.isBlank()) return
+            runOnUiThread {
+                if (!destroyed) {
+                    android.widget.Toast.makeText(this@LiveRoomActivity, message, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     }
 
