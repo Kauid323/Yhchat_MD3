@@ -71,7 +71,8 @@ internal data class LiveNativeRoomState(
     val paused: Boolean = false,
     val participantCount: Int = 0,
     val micBusy: Boolean = false,
-    val camBusy: Boolean = false
+    val camBusy: Boolean = false,
+    val audioStatus: String = ""
 ) {
     companion object {
         fun parse(raw: String?): LiveNativeRoomState {
@@ -91,7 +92,8 @@ internal data class LiveNativeRoomState(
                 paused = bool("paused"),
                 participantCount = int("participantCount"),
                 micBusy = bool("micBusy"),
-                camBusy = bool("camBusy")
+                camBusy = bool("camBusy"),
+                audioStatus = runCatching { json.get("audioStatus")?.asString }.getOrNull().orEmpty()
             )
         }
     }
@@ -121,6 +123,7 @@ internal fun LiveNativeRoomControls(
                     Text(title.ifBlank { "语音房间" }, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.titleSmall)
                     val status = when {
+                        state.audioStatus.isNotBlank() -> state.audioStatus
                         state.reconnecting -> "连接中断，正在恢复…"
                         state.connected -> "${state.participantCount} 人 · 已连接"
                         state.connecting -> "正在连接…"

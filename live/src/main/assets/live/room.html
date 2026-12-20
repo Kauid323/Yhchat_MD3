@@ -276,6 +276,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     failed: false, reconnecting: false, reconnectGraceUntil: 0, reconnectTimer: null,
     micBusy: false, camBusy: false,
     micOn: false, camOn: false, paused: false, joinedAt: null, fullscreenId: null,
+    audioStatus: '',
     audioBlocked: false, config: {}, cameraProfile: readCameraProfile(), qualityOpen: false,
     screenProfile: readScreenProfile(), screen: {
       active: false, starting: false, stopping: false, audioContext: null, videoDecoder: null,
@@ -632,7 +633,8 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
           paused: !!state.paused,
           participantCount: (local ? 1 : 0) + remoteCount,
           micBusy: !!state.micBusy,
-          camBusy: !!state.camBusy
+          camBusy: !!state.camBusy,
+          audioStatus: textValue(state.audioStatus)
         }));
       }
     } catch (_) {}
@@ -1090,10 +1092,11 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     if (kind === 'audible') {
       if (source === 'system') {
         state.screen.systemAudible = true;
+        state.audioStatus = '系统回放采集有声音；上传尚未确认';
         if (state.screen.audioNoticeKind === 'silence') hideScreenAudioNotice();
         if (!state.screen.audioSignalToastShown) {
           state.screen.audioSignalToastShown = true;
-          showToast('已检测到系统音频');
+          showToast('系统回放采集有声音；正在发布共享音轨');
         }
       }
       return;
@@ -1101,6 +1104,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     if (kind === 'failed') {
       var message = textValue(event.message) || '共享声音采集失败';
       state.screen.audioFailures[source || 'all'] = message;
+      state.audioStatus = message;
       showScreenAudioNotice(message, '', null, 'failure');
     }
   }
@@ -1223,10 +1227,12 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       if (profile.audioMode === 'system' || profile.audioMode === 'mix') {
         audioTrack = await startScreenAudioIngest('system');
         state.screen.audioTrack = audioTrack;
-        await local.publishTrack(new LK.LocalAudioTrack(audioTrack, {}), {
+        var audioPublication = await local.publishTrack(new LK.LocalAudioTrack(audioTrack, {}), {
           name: 'yh-screen-audio',
           source: LK.Track.Source.ScreenShareAudio
         });
+        if (!audioPublication) throw new Error('LiveKit 未返回共享音轨发布结果');
+        state.audioStatus = 'LiveKit 已接受本机共享音轨；远端订阅未确认';
       }
       state.screen.audioMode = profile.audioMode;
       await startScreenVideoIngest();
@@ -1249,6 +1255,9 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
               : '正在共享系统音频，房间麦克风没有开启')
             : '正在共享屏幕与系统音频');
     } catch (error) {
+      state.audioStatus = '共享音轨发布失败：' +
+        (error && error.name ? error.name + '：' : '') +
+        (error && error.message ? error.message : String(error || '未知错误'));
       state.screen.starting = false;
       state.screen.active = false;
       state.screen.restartRequested = false;
@@ -2398,8 +2407,14 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     var target = !state.micOn;
     try {
       await state.room.localParticipant.setMicrophoneEnabled(target);
+      state.audioStatus = target
+        ? '房间麦克风已开启；远端订阅未确认'
+        : '';
     } catch (error) {
-      showToast('无法' + (target ? '开启' : '关闭') + '麦克风：' + friendlyError(error));
+      var rawMicError = (error && error.name ? error.name + '：' : '') +
+        (error && error.message ? error.message : String(error || '未知错误'));
+      state.audioStatus = '麦克风启动失败：' + rawMicError;
+      showToast('无法' + (target ? '开启' : '关闭') + '麦克风：' + rawMicError);
     } finally {
       state.micBusy = false;
       var local = state.room && state.room.localParticipant;
@@ -2542,9 +2557,15 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
           await room.localParticipant.setMicrophoneEnabled(true);
           if (state.closing) return;
           state.micOn = !!room.localParticipant.isMicrophoneEnabled;
+          state.audioStatus = state.micOn
+            ? '房间麦克风已开启；远端订阅未确认'
+            : '';
         } catch (error) {
           if (state.closing) return;
-          showToast('无法自动开启麦克风：' + friendlyError(error) + '，可点击麦克风重试');
+          var rawMicError = (error && error.name ? error.name + '：' : '') +
+            (error && error.message ? error.message : String(error || '未知错误'));
+          state.audioStatus = '麦克风启动失败：' + rawMicError;
+          showToast('无法自动开启麦克风：' + rawMicError + '，可点击麦克风重试');
         } finally {
           state.micBusy = false;
           state.micOn = !!(room.localParticipant && room.localParticipant.isMicrophoneEnabled);
