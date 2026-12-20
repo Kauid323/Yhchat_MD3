@@ -2,7 +2,6 @@ package com.yhchat.canary.ui.live
 
 import android.os.Build
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,13 +14,36 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.ScreenShare
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.StopScreenShare
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -30,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.rememberModalBottomSheetState
+
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,7 +60,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.KeyboardType
@@ -132,11 +154,14 @@ internal fun LiveNativeRoomControls(
                 .onSizeChanged { size ->
                     onTopBarHeightChanged(with(density) { size.height.toDp() })
                 },
-            color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f)
+            color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f),
+            shape = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp),
+            shadowElevation = 3.dp
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 2.dp, top = 5.dp, bottom = 5.dp),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(title.ifBlank { "语音房间" }, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -152,9 +177,15 @@ internal fun LiveNativeRoomControls(
                         color = if (state.reconnecting || !state.connected) MaterialTheme.colorScheme.error
                         else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                TextButton(onClick = onAudioDetails) { Text("音频诊断") }
-                TextButton(onClick = onSettings, enabled = state.connected) { Text("设置") }
-                TextButton(onClick = onMinimize, enabled = state.connected) { Text("小窗") }
+                FilledTonalIconButton(onClick = onAudioDetails, modifier = Modifier.size(38.dp)) {
+                    Icon(Icons.Filled.GraphicEq, contentDescription = "音频诊断", modifier = Modifier.size(19.dp))
+                }
+                FilledTonalIconButton(onClick = onSettings, enabled = state.connected, modifier = Modifier.size(38.dp)) {
+                    Icon(Icons.Filled.Settings, contentDescription = "设置", modifier = Modifier.size(19.dp))
+                }
+                FilledTonalIconButton(onClick = onMinimize, enabled = state.connected, modifier = Modifier.size(38.dp)) {
+                    Icon(Icons.Filled.PictureInPictureAlt, contentDescription = "小窗", modifier = Modifier.size(19.dp))
+                }
             }
         }
         Spacer(Modifier.weight(1f))
@@ -163,29 +194,33 @@ internal fun LiveNativeRoomControls(
                 .onSizeChanged { size ->
                     onBottomBarHeightChanged(with(density) { size.height.toDp() })
                 },
-            color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f)
+            color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f),
+            shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+            shadowElevation = 3.dp
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-                    .navigationBarsPadding().padding(horizontal = 3.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                    .navigationBarsPadding().padding(horizontal = 8.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp, alignment = Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                NativeLiveAction("麦克风", if (state.micOn) "已开" else "已关", state.connected && !state.micBusy,
-                    state.micOn, { onAction("microphone") })
-                NativeLiveAction("摄像头", if (state.camOn) "已开" else "已关", state.connected && !state.camBusy,
-                    state.camOn, { onAction("camera") })
-                NativeLiveAction("屏幕", if (state.screenSharing) "停止" else "共享", state.connected,
-                    state.screenSharing, { onAction("screen") })
-                NativeLiveAction("播放", if (state.paused) "继续" else "暂停", state.connected,
-                    state.paused, { onAction("playback") })
-                NativeLiveAction("全屏", "画面", state.connected,
-                    false, { onAction("fullscreen") })
-                NativeLiveAction("离开", "房间", true, false, onLeave, danger = true)
+                NativeLiveAction(Icons.Filled.Mic, Icons.Filled.MicOff, if (state.micOn) "已开" else "已关",
+                    state.connected && !state.micBusy, state.micOn, { onAction("microphone") })
+                NativeLiveAction(Icons.Filled.Videocam, Icons.Filled.VideocamOff, if (state.camOn) "已开" else "已关",
+                    state.connected && !state.camBusy, state.camOn, { onAction("camera") })
+                NativeLiveAction(Icons.Filled.ScreenShare, Icons.Filled.StopScreenShare, if (state.screenSharing) "停止" else "共享",
+                    state.connected, state.screenSharing, { onAction("screen") })
+                NativeLiveAction(Icons.Filled.Pause, Icons.Filled.PlayArrow, if (state.paused) "继续" else "暂停",
+                    state.connected, state.paused, { onAction("playback") }, invertIconOnSelected = true)
+                NativeLiveAction(Icons.Filled.Fullscreen, Icons.Filled.FullscreenExit, "画面",
+                    state.connected, false, { onAction("fullscreen") })
+                NativeLiveAction(Icons.Filled.CallEnd, Icons.Filled.CallEnd, "房间",
+                    true, false, onLeave, danger = true)
             }
         }
     }
 }
+
 
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -239,28 +274,52 @@ internal fun LiveAudioDiagnosticsSheet(
 
 @Composable
 private fun NativeLiveAction(
-    title: String,
+    onIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    offIcon: androidx.compose.ui.graphics.vector.ImageVector,
     subtitle: String,
     enabled: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
-    danger: Boolean = false
+    danger: Boolean = false,
+    invertIconOnSelected: Boolean = false
 ) {
+    val icon = if (selected != invertIconOnSelected) onIcon else offIcon
     Column(
-        modifier = Modifier.widthIn(min = 54.dp).heightIn(min = 48.dp)
-            .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 5.dp, vertical = 3.dp),
+        modifier = Modifier.widthIn(min = 56.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Text(title, style = MaterialTheme.typography.labelMedium,
-            color = when { !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = .38f)
-                danger -> Color(0xFFFF7474)
-                selected -> MaterialTheme.colorScheme.primary
-                else -> MaterialTheme.colorScheme.onSurface })
+        when {
+            danger -> FilledIconButton(
+                onClick = onClick,
+                enabled = enabled,
+                modifier = Modifier.size(46.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer
+                )
+            ) { Icon(icon, contentDescription = subtitle) }
+            selected -> FilledIconButton(
+                onClick = onClick,
+                enabled = enabled,
+                modifier = Modifier.size(46.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                )
+            ) { Icon(icon, contentDescription = subtitle) }
+            else -> FilledTonalIconButton(
+                onClick = onClick,
+                enabled = enabled,
+                modifier = Modifier.size(46.dp)
+            ) { Icon(icon, contentDescription = subtitle) }
+        }
         Text(subtitle, style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
+            color = if (!enabled) MaterialTheme.colorScheme.onSurface.copy(alpha = .38f)
+            else MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
+
 
 internal data class LiveScreenQualityProfile(
     val width: Int = 1280,
