@@ -144,6 +144,7 @@ internal fun LiveRoomSettingsSheet(
     onApplyScreen: (LiveScreenQualityProfile) -> Unit,
     onStartScreen: (LiveScreenQualityProfile) -> Unit,
     onStopScreen: () -> Unit,
+    onOpenMedia3: () -> Unit,
     onMinimize: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -175,6 +176,19 @@ internal fun LiveRoomSettingsSheet(
                 }
                 TextButton(onClick = onMinimize) { Text("悬浮小窗") }
             }
+
+            HorizontalDivider()
+
+            Text("Media3 播放器", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "将当前全屏画面（否则优先屏幕共享、本机摄像头或首个成员画面）经 WebView 实时投到项目使用的 Media3 PlayerView。点击房间画面全屏后再打开，可指定成员或屏幕。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlinedButton(
+                onClick = onOpenMedia3,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("用 Media3 播放当前画面") }
 
             HorizontalDivider()
 

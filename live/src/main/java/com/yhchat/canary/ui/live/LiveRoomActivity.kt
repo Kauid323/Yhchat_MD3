@@ -8,9 +8,11 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
+import android.util.Base64
 import android.util.Rational
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
@@ -28,6 +30,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -40,15 +43,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.media3.common.util.UnstableApi
 import com.google.gson.Gson
 import com.google.gson.JsonParser
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 
+@OptIn(markerClass = UnstableApi::class)
 class LiveRoomActivity : ComponentActivity() {
 
     companion object {
@@ -74,6 +82,7 @@ class LiveRoomActivity : ComponentActivity() {
             "Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36"
         private const val PROFILE_CACHE_MILLIS = 30 * 60 * 1000L
         private const val MAX_AVATAR_REDIRECTS = 3
+        private const val STREAM_INFO_URL = "https://chat-go.jwzhd.com/v1/live/stream-info"
     }
 
     private val roomConfig by lazy {
@@ -104,6 +113,11 @@ class LiveRoomActivity : ComponentActivity() {
     private var pipMode by mutableStateOf(false)
     private var nativeSettingsOpen by mutableStateOf(false)
     private var nativeQualityState by mutableStateOf(LiveQualityPanelState())
+    private var media3Player by mutableStateOf<LiveFrameMedia3Player?>(null)
+    private var media3Title by mutableStateOf("")
+    private var media3Status by mutableStateOf("")
+    private var streamInfoUi by mutableStateOf<LiveStreamInfoUiState?>(null)
+    private var streamInfoRequestSeq = 0
 
     private data class CachedProfile(
         val name: String,
@@ -114,6 +128,7 @@ class LiveRoomActivity : ComponentActivity() {
     private val profileCache = ConcurrentHashMap<String, CachedProfile>()
     private val loadingProfiles = ConcurrentHashMap.newKeySet<String>()
     private val profileExecutor = Executors.newFixedThreadPool(4)
+    private val streamInfoExecutor = Executors.newSingleThreadExecutor()
     private val profileClient = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
@@ -224,6 +239,7 @@ class LiveRoomActivity : ComponentActivity() {
                         onStopScreen = {
                             sendNativeQualitySettings("stop-screen")
                         },
+                        onOpenMedia3 = { openMedia3Player() },
                         onMinimize = {
                             nativeSettingsOpen = false
                             window.decorView.postDelayed({
@@ -232,8 +248,28 @@ class LiveRoomActivity : ComponentActivity() {
                         }
                     )
                 }
+                media3Player?.let { player ->
+                    LiveMedia3PlayerOverlay(
+                        player = player,
+                        title = media3Title,
+                        status = media3Status,
+                        onClose = { closeMedia3Player() }
+                    )
+                }
+                streamInfoUi?.let { state ->
+                    LiveStreamInfoDialog(
+                        state = state,
+                        onRetry = { requestStreamInfo() },
+                        onDismiss = { dismissStreamInfo() }
+                    )
+                }
                 BackHandler {
-                    if (nativeSettingsOpen) nativeSettingsOpen = false else requestLeave()
+                    when {
+                        streamInfoUi != null -> dismissStreamInfo()
+                        media3Player != null -> closeMedia3Player()
+                        nativeSettingsOpen -> nativeSettingsOpen = false
+                        else -> requestLeave()
+                    }
                 }
             }
         }
@@ -248,6 +284,120 @@ class LiveRoomActivity : ComponentActivity() {
         if (action != null) payload["action"] = action
         val script = "if (window.liveApplySettings) window.liveApplySettings(${Gson().toJson(payload)});"
         webView.evaluateJavascript(script, null)
+    }
+
+    private fun openMedia3Player() {
+        if (media3Player != null || leaving || destroyed || isInPictureInPictureMode) return
+        nativeSettingsOpen = false
+        media3Title = "直播画面"
+        media3Status = "正在接收直播画面…"
+        media3Player = LiveFrameMedia3Player()
+        roomWebView?.evaluateJavascript(
+            "if (window.liveStartMedia3Display) window.liveStartMedia3Display();",
+            null
+        )
+    }
+
+    private fun closeMedia3Player() {
+        if (media3Player == null) return
+        media3Player = null
+        media3Status = ""
+        if (!destroyed) {
+            roomWebView?.evaluateJavascript(
+                "if (window.liveStopMedia3Display) window.liveStopMedia3Display();",
+                null
+            )
+        }
+    }
+
+    private fun requestStreamInfo() {
+        if (destroyed || leaving) return
+        if (streamInfoUi?.loading == true) return
+        val token = roomConfig.userToken.trim()
+        val roomId = roomConfig.roomId.trim()
+        if (token.isEmpty() || roomId.isEmpty()) {
+            streamInfoUi = LiveStreamInfoUiState(
+                error = "当前房间缺少登录凭据或房间号，请重新进入房间后再试"
+            )
+            return
+        }
+        val requestId = ++streamInfoRequestSeq
+        streamInfoUi = LiveStreamInfoUiState(loading = true)
+        streamInfoExecutor.execute {
+            val result = runCatching { fetchStreamInfo(token, roomId) }
+            runOnUiThread {
+                if (destroyed || leaving || requestId != streamInfoRequestSeq ||
+                    streamInfoUi == null
+                ) return@runOnUiThread
+                streamInfoUi = result.fold(
+                    onSuccess = { info ->
+                        LiveStreamInfoUiState(
+                            streamKey = info.first,
+                            url = info.second
+                        )
+                    },
+                    onFailure = { error ->
+                        LiveStreamInfoUiState(
+                            error = error.message?.takeIf { it.isNotBlank() }
+                                ?: "获取推流码失败"
+                        )
+                    }
+                )
+            }
+        }
+    }
+
+    private fun dismissStreamInfo() {
+        streamInfoRequestSeq += 1
+        streamInfoUi = null
+    }
+
+    private fun fetchStreamInfo(token: String, roomId: String): Pair<String, String> {
+        val payload = Gson().toJson(mapOf("roomId" to roomId))
+        val request = Request.Builder()
+            .url(STREAM_INFO_URL)
+            .header("token", token)
+            .header("Accept", "application/json")
+            .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+        profileClient.newCall(request).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            val root = runCatching { JsonParser.parseString(raw).asJsonObject }.getOrNull()
+            val message = root?.get("msg")
+                ?.takeIf { it.isJsonPrimitive }
+                ?.asString
+                ?.trim()
+                .orEmpty()
+            if (!response.isSuccessful) {
+                throw IOException(
+                    "获取推流码失败：HTTP ${response.code()}" +
+                        if (message.isNotEmpty()) "，$message" else ""
+                )
+            }
+            if (root == null) throw IOException("获取推流码失败：服务器返回无效数据")
+            val code = runCatching { root.get("code")?.asInt }.getOrNull()
+            if (code != 1) {
+                throw IOException(message.ifBlank { "获取推流码失败（code=${code ?: "未知"}）" })
+            }
+            val data = root.get("data")
+                ?.takeIf { it.isJsonObject }
+                ?.asJsonObject
+                ?: throw IOException("获取推流码失败：服务器未返回推流信息")
+            val streamKey = data.get("streamKey")
+                ?.takeIf { it.isJsonPrimitive }
+                ?.asString
+                ?.trim()
+                .orEmpty()
+            val url = data.get("url")
+                ?.takeIf { it.isJsonPrimitive }
+                ?.asString
+                ?.trim()
+                .orEmpty()
+            if (streamKey.isEmpty() || url.isEmpty()) {
+                throw IOException("获取推流码失败：服务器未返回推流码或推流地址")
+            }
+            return streamKey to url
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -691,6 +841,48 @@ class LiveRoomActivity : ComponentActivity() {
         }
 
         @JavascriptInterface
+        fun media3Frame(base64: String, width: Int, height: Int) {
+            if (base64.isEmpty() || base64.length > 8_000_000) return
+            val bytes = runCatching { Base64.decode(base64, Base64.DEFAULT) }.getOrNull()
+                ?: return
+            if (bytes.isEmpty() || bytes.size > 4_000_000) return
+            val bitmap = runCatching {
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }.getOrNull() ?: return
+            runOnUiThread {
+                val player = media3Player
+                if (destroyed || leaving || player == null) {
+                    bitmap.recycle()
+                } else {
+                    player.submitFrame(bitmap)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun media3Event(raw: String) {
+            val event = runCatching {
+                JsonParser.parseString(raw).asJsonObject
+            }.getOrNull() ?: return
+            val state = runCatching {
+                event.get("state")?.takeIf { it.isJsonPrimitive }?.asString
+            }.getOrNull() ?: return
+            val message = runCatching { event.get("message")?.asString }.getOrNull().orEmpty()
+            val title = runCatching { event.get("title")?.asString }.getOrNull().orEmpty()
+            runOnUiThread {
+                if (destroyed || leaving || media3Player == null) return@runOnUiThread
+                when (state) {
+                    "active" -> {
+                        media3Title = title.ifBlank { "直播画面" }
+                        media3Status = message.ifBlank { "Media3 实时接收中" }
+                    }
+                    "error" -> media3Status = message.ifBlank { "无法投射直播画面" }
+                    "stopped" -> media3Status = message.ifBlank { "画面源已结束" }
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun enterMiniWindow() {
             runOnUiThread { if (!destroyed && !leaving) enterMiniWindow() }
         }
@@ -701,6 +893,13 @@ class LiveRoomActivity : ComponentActivity() {
                 if (destroyed || leaving) return@runOnUiThread
                 nativeQualityState = LiveQualityPanelState.parse(stateJson)
                 nativeSettingsOpen = true
+            }
+        }
+
+        @JavascriptInterface
+        fun openStreamInfo() {
+            runOnUiThread {
+                if (!destroyed && !leaving) requestStreamInfo()
             }
         }
 
@@ -748,11 +947,14 @@ class LiveRoomActivity : ComponentActivity() {
 
     override fun onDestroy() {
         destroyed = true
+        media3Player?.release()
+        media3Player = null
         recordingStore.shutdownAndFinalizeAll()
         LiveScreenCaptureBus.listener = null
         LiveScreenCaptureService.stop(this)
         LiveScreenCaptureBus.closePipes()
         profileExecutor.shutdownNow()
+        streamInfoExecutor.shutdownNow()
         pendingWebPermission?.let { runCatching { it.deny() } }
         pendingWebPermission = null
         roomWebView?.let { webView ->

@@ -13,7 +13,8 @@ button { font: inherit; color: inherit; border: 0; cursor: pointer; }
 button:disabled { opacity: .42; cursor: default; }
 #app { position: relative; width: 100%; height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; background: radial-gradient(circle at 50% 0%, #14233b 0, #070B14 48%); }
 .top { display: flex; align-items: center; gap: 12px; padding: 12px 16px 8px; flex: none; }
-.top-action { flex: none; margin-left: auto; padding: 8px 12px; border-radius: 11px; background: #172236; border: 1px solid rgba(148,163,184,.22); color: #E2E8F0; font-size: 12px; font-weight: 650; }
+.top-actions { flex: none; margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.top-action { flex: none; padding: 8px 12px; border-radius: 11px; background: #172236; border: 1px solid rgba(148,163,184,.22); color: #E2E8F0; font-size: 12px; font-weight: 650; }
 .top-action:active { background: #22324f; }
 .avatar { position: relative; width: 44px; height: 44px; border-radius: 14px; overflow: hidden; flex: none; display: grid; place-items: center; background: #1e293b; color: #e2e8f0; font-size: 19px; font-weight: 700; }
 .avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -99,7 +100,10 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       <h1 id="title">语音房间</h1>
       <div id="meta" aria-live="polite">正在连接…</div>
     </div>
-    <button id="qualityBtn" class="top-action" type="button" disabled aria-label="推流画质设置">画质</button>
+    <div class="top-actions">
+      <button id="streamInfoBtn" class="top-action" type="button" disabled aria-label="获取推流码">推流码</button>
+      <button id="qualityBtn" class="top-action" type="button" disabled aria-label="推流画质设置">画质</button>
+    </div>
   </header>
   <main id="stage">
     <div id="grid"></div>
@@ -180,7 +184,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     errorText: $('errorText'), errorBack: $('errorBack'), audioBtn: $('audioBtn'),
     toast: $('toast'), micBtn: $('micBtn'), camBtn: $('camBtn'), pauseBtn: $('pauseBtn'),
     fsBtn: $('fsBtn'), hangBtn: $('hangBtn'), pauseLabel: $('pauseLabel'), fsLabel: $('fsLabel'),
-    qualityBtn: $('qualityBtn'), qualityPanel: $('qualityPanel'), qualityClose: $('qualityClose'),
+    streamInfoBtn: $('streamInfoBtn'), qualityBtn: $('qualityBtn'), qualityPanel: $('qualityPanel'), qualityClose: $('qualityClose'),
     camHeight: $('camHeight'), camFps: $('camFps'), camMbps: $('camMbps')
   };
   var CAMERA_PROFILE_KEY = 'yh.live.camera-profile';
@@ -265,7 +269,11 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       remoteStop: false, width: 0, height: 0, ignoreStopped: false,
       restarting: false, restartRequested: false
     },
-    recordings: new Map()
+    recordings: new Map(),
+    media3: {
+      active: false, timer: null, tileKey: null, label: '', canvas: null,
+      context: null, lastSent: 0
+    }
   };
   var tiles = new Map();
   var profiles = new Map();
@@ -1066,6 +1074,121 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       }
     }
   };
+  function media3CandidateTile() {
+    var candidates = Array.from(tiles.values()).filter(function (tile) {
+      return tile.video && tile.videoTrack;
+    });
+    var selected = candidates.find(function (tile) {
+      return tile.key === state.fullscreenId;
+    });
+    if (selected) return selected;
+    var sharing = candidates.find(function (tile) {
+      return tile.root.classList.contains('sharing');
+    });
+    if (sharing) return sharing;
+    var local = candidates.find(function (tile) { return tile.isLocal; });
+    return local || candidates[0] || null;
+  }
+  function notifyMedia3(event) {
+    try {
+      var bridge = window.AndroidLive;
+      if (bridge && typeof bridge.media3Event === 'function') {
+        bridge.media3Event(JSON.stringify(event));
+      }
+    } catch (_) {}
+  }
+  function stopMedia3Display(notify) {
+    var media3 = state.media3;
+    if (media3.timer) {
+      clearInterval(media3.timer);
+      media3.timer = null;
+    }
+    var wasActive = media3.active;
+    media3.active = false;
+    media3.tileKey = null;
+    media3.canvas = null;
+    media3.context = null;
+    media3.lastSent = 0;
+    if (notify && wasActive) notifyMedia3({ state: 'stopped', message: '画面源已结束' });
+  }
+  window.liveStopMedia3Display = function () {
+    stopMedia3Display(false);
+  };
+  window.liveStartMedia3Display = function () {
+    stopMedia3Display(false);
+    var tile = media3CandidateTile();
+    if (!tile) {
+      notifyMedia3({
+        state: 'error',
+        message: '当前没有可投射的视频画面，请先开启摄像头或等待成员画面'
+      });
+      return;
+    }
+    var canvas = document.createElement('canvas');
+    var context = canvas.getContext('2d');
+    if (!context) {
+      notifyMedia3({ state: 'error', message: '无法创建 Media3 画面转发画布' });
+      return;
+    }
+    var media3 = state.media3;
+    media3.active = true;
+    media3.tileKey = tile.key;
+    media3.label = tile.name.textContent || '直播画面';
+    media3.canvas = canvas;
+    media3.context = context;
+    media3.lastSent = 0;
+    notifyMedia3({
+      state: 'active',
+      title: media3.label,
+      message: 'Media3 实时接收中'
+    });
+    function sendMedia3Frame() {
+      if (!media3.active || state.closing) return;
+      var current = tiles.get(media3.tileKey);
+      if (!current || !current.videoTrack) {
+        current = media3CandidateTile();
+        if (!current) {
+          notifyMedia3({ state: 'stopped', message: '直播画面已结束' });
+          stopMedia3Display(false);
+          return;
+        }
+        media3.tileKey = current.key;
+        media3.label = current.name.textContent || '直播画面';
+        notifyMedia3({
+          state: 'active',
+          title: media3.label,
+          message: 'Media3 实时接收中'
+        });
+      }
+      var video = current.video;
+      if (!video || video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) {
+        return;
+      }
+      var now = Date.now();
+      if (now - media3.lastSent < 80) return;
+      media3.lastSent = now;
+      var scale = Math.min(1, 960 / Math.max(video.videoWidth, video.videoHeight));
+      var width = Math.max(2, Math.round(video.videoWidth * scale));
+      var height = Math.max(2, Math.round(video.videoHeight * scale));
+      width -= width % 2;
+      height -= height % 2;
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+      }
+      try {
+        context.drawImage(video, 0, 0, width, height);
+        var dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+        var comma = dataUrl.indexOf(',');
+        if (comma <= 0) return;
+        var bridge = window.AndroidLive;
+        if (bridge && typeof bridge.media3Frame === 'function') {
+          bridge.media3Frame(dataUrl.slice(comma + 1), width, height);
+        }
+      } catch (_) {}
+    }
+    media3.timer = window.setInterval(sendMedia3Frame, 80);
+  };
   window.livePipMode = function (enabled) {
     app.classList.toggle('pip', !!enabled);
   };
@@ -1682,6 +1805,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       }
     }
     tile.root.classList.toggle('local', isLocal);
+    tile.isLocal = isLocal;
     tile.root.classList.toggle('speaking', !!participant.isSpeaking);
     tile.root.style.order = String(order);
 
@@ -1822,6 +1946,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     els.micBtn.disabled = !active || state.micBusy;
     els.camBtn.disabled = !active || state.camBusy;
     els.qualityBtn.disabled = !state.room || state.closing || state.failed;
+    els.streamInfoBtn.disabled = !state.room || state.closing || state.failed;
     els.pauseBtn.disabled = !active || !state.room;
     els.fsBtn.disabled = !active || tiles.size === 0;
     els.hangBtn.disabled = state.closing;
@@ -2008,6 +2133,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
   window.closeLiveRoom = function () {
     if (state.closing) return;
     state.closing = true;
+    stopMedia3Display(false);
     if (state.screen.active || state.screen.starting) {
       bridgeCall('stopScreenShare');
       void cleanupScreenShare();
@@ -2033,6 +2159,16 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
   els.camBtn.addEventListener('click', function () { void toggleCamera(); });
   els.pauseBtn.addEventListener('click', togglePlayback);
   els.fsBtn.addEventListener('click', toggleFullscreen);
+  els.streamInfoBtn.addEventListener('click', function () {
+    var bridge = window.AndroidLive;
+    if (bridge && typeof bridge.openStreamInfo === 'function') {
+      try {
+        bridge.openStreamInfo();
+        return;
+      } catch (_) {}
+    }
+    showToast('当前客户端不支持获取推流码');
+  });
   els.qualityBtn.addEventListener('click', function () {
     var bridge = window.AndroidLive;
     if (bridge && typeof bridge.openSettings === 'function') {

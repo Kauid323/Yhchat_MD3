@@ -44,5 +44,7 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.okhttp)
     implementation(libs.gson)
+    implementation(libs.androidx.media3.common)
+    implementation(libs.androidx.media3.ui)
 
 }
