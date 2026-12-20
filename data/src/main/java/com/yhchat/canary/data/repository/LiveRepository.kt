@@ -137,8 +137,16 @@ class LiveRepository @Inject constructor(
             require(parsed.status.code == 1) {
                 parsed.status.msg.ifBlank { "发起语音通话失败" }
             }
-            val joinToken = parsed.joinToken
-            require(joinToken.isNotBlank()) { "服务器未返回语音通话入会凭据" }
+            var joinToken = parsed.joinToken
+            if (joinToken.isBlank()) {
+                val joinResult = joinLiveRoom(msgId, groupId)
+                joinToken = joinResult.getOrNull()?.data?.joinToken.orEmpty()
+                require(joinToken.isNotBlank()) {
+                    val reason = joinResult.exceptionOrNull()?.message
+                    "语音通话消息已发送，但自动加入失败" +
+                        (reason?.takeIf { it.isNotBlank() }?.let { "：$it" } ?: "：服务器未返回入会凭据")
+                }
+            }
             GroupVoiceCallStart(roomId = msgId, joinToken = joinToken, title = displayName)
         }
     }
