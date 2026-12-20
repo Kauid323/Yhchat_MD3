@@ -5,7 +5,6 @@ import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.model.LiveRoomItem
 import com.yhchat.canary.data.model.LiveRoomLaunchPayload
 import com.yhchat.canary.data.model.LiveRoomInfo
-import com.yhchat.canary.data.repository.GroupRepository
 import com.yhchat.canary.data.repository.LiveRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -27,8 +26,7 @@ data class LiveRoomsUiState(
 
 @HiltViewModel
 class LiveRoomsViewModel @Inject constructor(
-    private val liveRepository: LiveRepository,
-    private val groupRepository: GroupRepository
+    private val liveRepository: LiveRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(LiveRoomsUiState())
@@ -111,34 +109,7 @@ class LiveRoomsViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isStartingCall = true, error = null)
             val currentUserId = liveRepository.getCurrentUserId().orEmpty()
-            val invitees = mutableListOf<String>()
-            var memberLoadError: String? = null
-            var page = 1
-            while (page <= 5) {
-                val memberResult = groupRepository.getGroupMembers(groupId, size = 100, page = page)
-                val members = memberResult.getOrNull()
-                if (members == null) {
-                    memberLoadError = memberResult.exceptionOrNull()?.message
-                    break
-                }
-                invitees += members.map { it.userId }
-                    .filter { it.isNotBlank() && it != currentUserId }
-                if (members.size < 100) break
-                page += 1
-            }
-
-            val uniqueInvitees = invitees.distinct()
-            if (uniqueInvitees.isEmpty()) {
-                _uiState.value = _uiState.value.copy(
-                    isStartingCall = false,
-                    error = memberLoadError?.takeIf { it.isNotBlank() }
-                        ?.let { "读取群成员失败，未发送通话消息：$it" }
-                        ?: "没有读取到可邀请的群成员，未发送通话消息"
-                )
-                return@launch
-            }
-
-            val started = liveRepository.startGroupVoiceCall(groupId, uniqueInvitees, roomName)
+            val started = liveRepository.startGroupVoiceCall(groupId, roomName)
             val call = started.getOrNull()
             if (call == null) {
                 _uiState.value = _uiState.value.copy(

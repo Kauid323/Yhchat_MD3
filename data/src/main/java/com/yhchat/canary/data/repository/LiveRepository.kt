@@ -108,7 +108,6 @@ class LiveRepository @Inject constructor(
      */
     suspend fun startGroupVoiceCall(
         groupId: String,
-        invitees: List<String>,
         roomName: String
     ): Result<GroupVoiceCallStart> = withContext(Dispatchers.IO) {
         runCatching {
@@ -118,7 +117,6 @@ class LiveRepository @Inject constructor(
             val msgId = UUID.randomUUID().toString().replace("-", "")
             val content = send_message_send.Content.newBuilder()
                 .setRoomName(displayName)
-                .addAllCallInvitees(invitees.map { it.trim() }.filter { it.isNotEmpty() }.distinct())
                 .build()
             val request = send_message_send.newBuilder()
                 .setMsgId(msgId)
