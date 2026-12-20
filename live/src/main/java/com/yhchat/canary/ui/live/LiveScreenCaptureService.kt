@@ -39,7 +39,81 @@ import java.io.PipedInputStream
 import java.io.PipedOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToInt
+
+private const val AUDIO_CHUNK_FRAMES = 960 // 20 ms stereo at 48 kHz
+private const val AUDIO_OUTPUT_SAMPLE_RATE = 48_000
+
+private class ScreenAudioSource(
+    val id: String,
+    val record: AudioRecord,
+    val queue: ArrayBlockingQueue<ShortArray>
+) {
+    val sampleRate: Int = record.sampleRate
+    val channelCount: Int = record.channelCount
+    @Volatile var failed: Boolean = false
+    @Volatile var announced: Boolean = false
+}
+
+/**
+ * Audio playback capture can hand back a rate or channel layout that differs from the
+ * requested AudioFormat. Normalize every source to stereo 48 kHz so the WebView mixer
+ * receives one well-defined stream and sources stay aligned.
+ */
+private class Pcm48kConverter(
+    inputRate: Int,
+    private val inputChannels: Int,
+    private val onChunk: (ShortArray) -> Unit
+) {
+    private val ratio = inputRate.toDouble() / AUDIO_OUTPUT_SAMPLE_RATE.toDouble()
+    private val pending = ShortArray(AUDIO_CHUNK_FRAMES * 2)
+    private var pendingFrames = 0
+    private var previousLeft = 0f
+    private var previousRight = 0f
+    private var phase = 0.0
+    private var hasPrevious = false
+
+    /** Feeds interleaved 16-bit frames. Returns true when this input contained audible samples. */
+    fun feed(samples: ShortArray, frames: Int): Boolean {
+        var audible = false
+        for (frame in 0 until frames) {
+            val offset = frame * inputChannels
+            val leftSample = samples[offset].toInt()
+            val rightSample = if (inputChannels >= 2) samples[offset + 1].toInt() else leftSample
+            if (leftSample > 24 || leftSample < -24 || rightSample > 24 || rightSample < -24) {
+                audible = true
+            }
+            val left = leftSample.toFloat()
+            val right = rightSample.toFloat()
+            if (!hasPrevious) {
+                previousLeft = left
+                previousRight = right
+                hasPrevious = true
+                continue
+            }
+            while (phase < 1.0) {
+                val outLeft = previousLeft + (left - previousLeft) * phase
+                val outRight = previousRight + (right - previousRight) * phase
+                pending[pendingFrames * 2] = outLeft.roundToInt()
+                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                pending[pendingFrames * 2 + 1] = outRight.roundToInt()
+                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                pendingFrames += 1
+                if (pendingFrames == AUDIO_CHUNK_FRAMES) {
+                    onChunk(pending.copyOf())
+                    pendingFrames = 0
+                }
+                phase += ratio
+            }
+            phase -= 1.0
+            previousLeft = left
+            previousRight = right
+        }
+        return audible
+    }
+}
 
 /** Options are supplied by the room page and validated again by the native service. */
 internal data class ScreenCaptureOptions(
@@ -164,6 +238,25 @@ internal object LiveScreenCaptureBus {
         val current = listener ?: return
         Handler(Looper.getMainLooper()).post { current(payload) }
     }
+
+    fun emitAudio(
+        event: String,
+        source: String,
+        message: String = "",
+        sampleRate: Int = 0,
+        channels: Int = 0
+    ) {
+        val payload = JSONObject()
+            .put("state", "audio")
+            .put("event", event)
+            .put("source", source)
+            .put("message", message)
+            .put("sampleRate", sampleRate)
+            .put("channels", channels)
+            .toString()
+        val current = listener ?: return
+        Handler(Looper.getMainLooper()).post { current(payload) }
+    }
 }
 
 class LiveScreenCaptureService : Service() {
@@ -178,7 +271,6 @@ class LiveScreenCaptureService : Service() {
         private const val CHANNEL_ID = "live_screen_capture"
         private const val NOTIFICATION_ID = 7311
         private const val SAMPLE_RATE = 48_000
-        private const val AUDIO_CHUNK_SAMPLES = 960 // 20 ms stereo at 48 kHz
         private const val VIDEO_PACKET_DELTA: Byte = 0
         private const val VIDEO_PACKET_KEY: Byte = 1
         private const val VIDEO_PACKET_CONFIG: Byte = 2
@@ -218,6 +310,7 @@ class LiveScreenCaptureService : Service() {
     private var encoderThread: Thread? = null
     private var audioThread: Thread? = null
     private val records = mutableListOf<AudioRecord>()
+    private val audioReaderThreads = mutableListOf<Thread>()
 
     override fun onCreate() {
         super.onCreate()
@@ -521,26 +614,95 @@ class LiveScreenCaptureService : Service() {
     private fun hasPps(input: ByteArray): Boolean = nalTypes(input).contains(8)
     private fun hasIdr(input: ByteArray): Boolean = nalTypes(input).contains(5)
 
+    private fun audioSourceLabel(id: String): String {
+        return when (id) {
+            "system" -> "系统音频"
+            "mic" -> "麦克风"
+            else -> "共享音频"
+        }
+    }
+
+    private fun audioFailureDetail(error: Throwable): String {
+        val detail = error.message?.takeIf { it.isNotBlank() }
+            ?.let { "${error.javaClass.simpleName}: $it" }
+            ?: error.javaClass.simpleName
+        return detail.take(160)
+    }
+
+    private fun startAudioReader(source: ScreenAudioSource) {
+        val thread = Thread({
+            val channels = source.channelCount
+            val frameCount = maxOf(1, source.sampleRate / 50)
+            val input = ShortArray(frameCount * channels)
+            val converter = Pcm48kConverter(source.sampleRate, channels) { chunk ->
+                while (!source.queue.offer(chunk)) source.queue.poll()
+            }
+            try {
+                while (running.get() && !source.failed) {
+                    val read = source.record.read(input, 0, input.size)
+                    if (read < 0) {
+                        source.failed = true
+                        if (running.get()) {
+                            LiveScreenCaptureBus.emitAudio(
+                                "failed",
+                                source.id,
+                                "${audioSourceLabel(source.id)}采集中断（read=$read）"
+                            )
+                        }
+                        break
+                    }
+                    if (read < channels) {
+                        if (read == 0) Thread.sleep(5L)
+                        continue
+                    }
+                    if (converter.feed(input, read / channels) && !source.announced) {
+                        source.announced = true
+                        LiveScreenCaptureBus.emitAudio(
+                            "audible",
+                            source.id,
+                            "${audioSourceLabel(source.id)}已收到声音"
+                        )
+                    }
+                }
+            } catch (error: Throwable) {
+                if (running.get() && !source.failed) {
+                    source.failed = true
+                    LiveScreenCaptureBus.emitAudio(
+                        "failed",
+                        source.id,
+                        "${audioSourceLabel(source.id)}采集失败：${audioFailureDetail(error)}"
+                    )
+                }
+            }
+        }, "yh-screen-audio-${source.id}").apply { isDaemon = true }
+        synchronized(audioReaderThreads) { audioReaderThreads.add(thread) }
+        thread.start()
+    }
+
     private fun audioLoop(mediaProjection: MediaProjection, mode: String) {
         val pipe = liveAudioPipe ?: return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
             (mode == "system" || mode == "mix")
         ) {
-            LiveScreenCaptureBus.emit("error", "系统音频共享需要 Android 10 及以上版本")
+            LiveScreenCaptureBus.emitAudio("failed", "system", "系统音频采集需要 Android 10 及以上版本")
             return
         }
+        val wantSystem = mode == "system" || mode == "mix"
+        val wantMic = mode == "mic" || mode == "mix"
         val minBuffer = AudioRecord.getMinBufferSize(
             SAMPLE_RATE, AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT
         )
-        val recordBuffer = maxOf(minBuffer * 2, AUDIO_CHUNK_SAMPLES * 2 * 2 * 4)
+        val recordBuffer = maxOf(minBuffer * 2, AUDIO_CHUNK_FRAMES * 2 * 2 * 4)
         val format = AudioFormat.Builder()
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
             .setSampleRate(SAMPLE_RATE)
             .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
             .build()
-        val created = mutableListOf<AudioRecord>()
-        try {
-            if (mode == "system" || mode == "mix") {
+        val errors = mutableListOf<String>()
+        val candidates = mutableListOf<ScreenAudioSource>()
+
+        if (wantSystem) {
+            try {
                 val capture = AudioPlaybackCaptureConfiguration.Builder(mediaProjection)
                     .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
                     .addMatchingUsage(AudioAttributes.USAGE_GAME)
@@ -551,61 +713,166 @@ class LiveScreenCaptureService : Service() {
                     .setBufferSizeInBytes(recordBuffer)
                     .setAudioPlaybackCaptureConfig(capture)
                     .build()
-                if (record.state != AudioRecord.STATE_INITIALIZED) throw IllegalStateException("系统音频采集不可用")
-                created.add(record)
+                if (record.state != AudioRecord.STATE_INITIALIZED) {
+                    record.release()
+                    throw IllegalStateException("系统音频 AudioRecord 未初始化")
+                }
+                if (record.sampleRate !in 8_000..192_000 ||
+                    (record.channelCount != 1 && record.channelCount != 2)
+                ) {
+                    val actual = "${record.sampleRate}Hz/${record.channelCount}声道"
+                    record.release()
+                    throw IllegalStateException("系统音频返回了不支持的格式（$actual）")
+                }
+                candidates.add(
+                    ScreenAudioSource("system", record, ArrayBlockingQueue<ShortArray>(40))
+                )
+            } catch (error: Throwable) {
+                errors.add("系统音频：${audioFailureDetail(error)}")
             }
-            if (mode == "mic" || mode == "mix") {
+        }
+        if (wantMic) {
+            try {
                 val record = AudioRecord.Builder()
                     .setAudioFormat(format)
                     .setBufferSizeInBytes(recordBuffer)
                     .setAudioSource(MediaRecorder.AudioSource.MIC)
                     .build()
-                if (record.state != AudioRecord.STATE_INITIALIZED) throw IllegalStateException("麦克风录音不可用")
-                created.add(record)
+                if (record.state != AudioRecord.STATE_INITIALIZED) {
+                    record.release()
+                    throw IllegalStateException("麦克风 AudioRecord 未初始化")
+                }
+                if (record.sampleRate !in 8_000..192_000 ||
+                    (record.channelCount != 1 && record.channelCount != 2)
+                ) {
+                    val actual = "${record.sampleRate}Hz/${record.channelCount}声道"
+                    record.release()
+                    throw IllegalStateException("麦克风返回了不支持的格式（$actual）")
+                }
+                candidates.add(
+                    ScreenAudioSource("mic", record, ArrayBlockingQueue<ShortArray>(40))
+                )
+            } catch (error: Throwable) {
+                errors.add("麦克风：${audioFailureDetail(error)}")
             }
-            synchronized(records) { records.addAll(created) }
-            created.forEach { it.startRecording() }
-            val systemRecord = if (mode == "system" || mode == "mix") created[0] else null
-            val micRecord = when (mode) {
-                "mic" -> created[0]
-                "mix" -> created[1]
-                else -> null
+        }
+
+        if (candidates.isEmpty()) {
+            LiveScreenCaptureBus.emitAudio(
+                "failed",
+                "all",
+                "共享声音采集失败：" + errors.joinToString("；")
+            )
+            return
+        }
+
+        val ready = mutableListOf<ScreenAudioSource>()
+        for (source in candidates) {
+            synchronized(records) { records.add(source.record) }
+            try {
+                source.record.startRecording()
+                if (source.record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                    throw IllegalStateException("启动后录音状态为 ${source.record.recordingState}")
+                }
+                ready.add(source)
+            } catch (error: Throwable) {
+                source.failed = true
+                synchronized(records) { records.remove(source.record) }
+                runCatching { source.record.release() }
+                val label = audioSourceLabel(source.id)
+                errors.add("$label：${audioFailureDetail(error)}")
+                LiveScreenCaptureBus.emitAudio(
+                    "failed",
+                    source.id,
+                    "${label}采集启动失败：${audioFailureDetail(error)}"
+                )
             }
-            val systemBuffer = ShortArray(AUDIO_CHUNK_SAMPLES * 2)
-            val micBuffer = ShortArray(AUDIO_CHUNK_SAMPLES * 2)
-            val mixed = ShortArray(AUDIO_CHUNK_SAMPLES * 2)
-            val pcm = ByteArray(AUDIO_CHUNK_SAMPLES * 2 * 2)
-            val order = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN)
+        }
+
+        if (ready.isEmpty()) {
+            LiveScreenCaptureBus.emitAudio(
+                "failed",
+                "all",
+                "共享声音采集失败：" + errors.joinToString("；")
+            )
+            return
+        }
+
+        if (mode == "mix" && ready.none { it.id == "system" }) {
+            LiveScreenCaptureBus.emitAudio(
+                "failed",
+                "system",
+                "系统音频不可用，已回退到仅麦克风" +
+                    (if (errors.isNotEmpty()) "（${errors.joinToString("；")}）" else "")
+            )
+        } else if (mode == "mix" && ready.none { it.id == "mic" }) {
+            LiveScreenCaptureBus.emitAudio(
+                "failed",
+                "mic",
+                "麦克风不可用，已保留系统音频" +
+                    (if (errors.isNotEmpty()) "（${errors.joinToString("；")}）" else "")
+            )
+        }
+
+        for (source in ready) {
+            LiveScreenCaptureBus.emitAudio(
+                "started",
+                source.id,
+                "${audioSourceLabel(source.id)}已启动（${source.sampleRate}Hz/${source.channelCount}声道）",
+                source.sampleRate,
+                source.channelCount
+            )
+            startAudioReader(source)
+        }
+
+        val systemQueue = ready.firstOrNull { it.id == "system" }?.queue
+        val micQueue = ready.firstOrNull { it.id == "mic" }?.queue
+        val mixed = ShortArray(AUDIO_CHUNK_FRAMES * 2)
+        val pcm = ByteArray(AUDIO_CHUNK_FRAMES * 2 * 2)
+        val order = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN)
+        try {
+            // Let both readers collect a little data before the 20 ms mixer clock starts.
+            Thread.sleep(80L)
+        } catch (_: InterruptedException) {
+            return
+        }
+        var nextDeadline = System.nanoTime()
+        try {
             while (running.get()) {
-                val systemRead = systemRecord?.read(systemBuffer, 0, systemBuffer.size) ?: 0
-                val micRead = micRecord?.read(micBuffer, 0, micBuffer.size) ?: 0
-                if (systemRead <= 0 && micRead <= 0) continue
+                if (ready.all { it.failed }) {
+                    LiveScreenCaptureBus.emitAudio("failed", "all", "共享声音采集已全部中断")
+                    break
+                }
+                nextDeadline += 20_000_000L
+                val delayNanos = nextDeadline - System.nanoTime()
+                if (delayNanos > 0) {
+                    Thread.sleep(
+                        delayNanos / 1_000_000L,
+                        (delayNanos % 1_000_000L).toInt()
+                    )
+                } else if (delayNanos < -300_000_000L) {
+                    nextDeadline = System.nanoTime()
+                }
+                val systemChunk = systemQueue?.poll()
+                val micChunk = micQueue?.poll()
+                if (systemChunk == null && micChunk == null) continue
                 order.clear()
                 for (index in mixed.indices) {
-                    val value = when (mode) {
-                        "system" -> if (index < systemRead) systemBuffer[index].toInt() else 0
-                        "mic" -> if (index < micRead) micBuffer[index].toInt() else 0
-                        else -> {
-                            val a = if (index < systemRead) systemBuffer[index].toInt() else 0
-                            val b = if (index < micRead) micBuffer[index].toInt() else 0
-                            (a + b).coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-                        }
-                    }
-                    mixed[index] = value.toShort()
-                    order.putShort(mixed[index])
+                    val systemValue = systemChunk?.get(index)?.toInt() ?: 0
+                    val micValue = micChunk?.get(index)?.toInt() ?: 0
+                    order.putShort(
+                        (systemValue + micValue).coerceIn(
+                            Short.MIN_VALUE.toInt(),
+                            Short.MAX_VALUE.toInt()
+                        ).toShort()
+                    )
                 }
                 pipe.writePcm(pcm, 0, pcm.size)
             }
-        } catch (_: Throwable) {
-            if (running.get()) LiveScreenCaptureBus.emit("error", "共享音频采集失败")
-        } finally {
-            created.forEach { record ->
-                runCatching { record.stop() }
-                runCatching { record.release() }
-            }
-            synchronized(records) {
-                records.removeAll(created.toSet())
-            }
+        } catch (_: InterruptedException) {
+            // The capture was stopped. Records are released by stopCapture().
+        } catch (_: IOException) {
+            // The WebView stopped reading or the capture was torn down.
         }
     }
 
@@ -613,6 +880,10 @@ class LiveScreenCaptureService : Service() {
         if (!running.getAndSet(false)) return
         encoderThread?.interrupt()
         audioThread?.interrupt()
+        synchronized(audioReaderThreads) {
+            audioReaderThreads.forEach { it.interrupt() }
+            audioReaderThreads.clear()
+        }
         encoderThread = null
         audioThread = null
         runCatching { virtualDisplay?.release() }
