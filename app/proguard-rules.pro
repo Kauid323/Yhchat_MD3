@@ -134,6 +134,18 @@
 -dontwarn com.google.crypto.tink.**
 
 # ---------------------------------------------------------------------------
+# 直播设置面板 <-> WebView 的 Gson 载荷
+#
+# sendNativeQualitySettings 用 Gson().toJson() 反射这些类的字段名拼 JSON，
+# 直接喂给 room.html 的 window.liveApplySettings。它们没有 @SerializedName，
+# R8 改名后 JSON 里的字段（比如 audioMode）会连同值一起消失，WebView 读到的
+# 永远是空字符串——表现成"设置怎么点都不生效"，只有对比 release 包才能看出来。
+# ---------------------------------------------------------------------------
+-keepclassmembers class com.yhchat.canary.ui.live.LiveQualityProfile { <fields>; }
+-keepclassmembers class com.yhchat.canary.ui.live.LiveScreenQualityProfile { <fields>; }
+-keepclassmembers class com.yhchat.canary.ui.live.LiveQualityPanelState { <fields>; }
+
+# ---------------------------------------------------------------------------
 # 按字符串名反射打开的类
 #
 # LiveRoomLauncher 用 Class.forName("com.yhchat.canary.ui.live.LiveRoomActivity")
