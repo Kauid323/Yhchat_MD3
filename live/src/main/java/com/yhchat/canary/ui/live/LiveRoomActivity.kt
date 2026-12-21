@@ -352,6 +352,23 @@ class LiveRoomActivity : ComponentActivity() {
                         },
                         onOpenMedia3 = { openMedia3Player() },
                         onOpenStreamInfo = { requestStreamInfo() },
+                        onApplyPush = { push ->
+                            nativeQualityState = nativeQualityState.copy(push = push)
+                            if (nativeQualityState.pushActive) {
+                                startPushStream(push)
+                            } else {
+                                sendNativeQualitySettings(
+                                    includeCamera = false,
+                                    includeScreen = false,
+                                    includePush = true
+                                )
+                            }
+                        },
+                        onStartPush = { push ->
+                            nativeQualityState = nativeQualityState.copy(push = push)
+                            startPushStream(push)
+                        },
+                        onStopPush = { stopPushStream() },
                         onMinimize = {
                             nativeSettingsOpen = false
                             miniFloatingOpen = true
@@ -396,18 +413,69 @@ class LiveRoomActivity : ComponentActivity() {
     private fun sendNativeQualitySettings(
         action: String? = null,
         includeCamera: Boolean = true,
-        includeScreen: Boolean = true
+        includeScreen: Boolean = true,
+        includePush: Boolean = false
     ) {
         val webView = roomWebView ?: return
         val payload = mutableMapOf<String, Any?>()
         if (includeCamera) payload["camera"] = nativeQualityState.camera
         if (includeScreen) payload["screen"] = nativeQualityState.screen
+        if (includePush) payload["push"] = nativeQualityState.push
         if (action != null) payload["action"] = action
         logAudioDiagnostic("设置面板-下发",
             "sendNativeQualitySettings action=" + action + " includeScreen=" + includeScreen +
                 " screen.audioMode=" + nativeQualityState.screen.audioMode)
         val script = "if (window.liveApplySettings) window.liveApplySettings(${Gson().toJson(payload)});"
         webView.evaluateJavascript(script, null)
+    }
+
+    private fun startPushStream(profile: LivePushQualityProfile) {
+        if (destroyed || leaving) return
+        if (profile.source == "screen" && !nativeQualityState.screenSharing) {
+            android.widget.Toast.makeText(
+                this, "请先开始屏幕共享，再选择屏幕来源推流", android.widget.Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        val token = roomConfig.userToken.trim()
+        val roomId = roomConfig.roomId.trim()
+        if (token.isEmpty() || roomId.isEmpty()) {
+            android.widget.Toast.makeText(
+                this, "当前房间缺少登录凭据或房间号，请重新进入房间后再试", android.widget.Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        logAudioDiagnostic("推流", "正在获取最新推流码用于应用内推流，source=" + profile.source)
+        streamInfoExecutor.execute {
+            val result = runCatching { fetchStreamInfo(token, roomId) }
+            runOnUiThread {
+                if (destroyed || leaving) return@runOnUiThread
+                result.fold(
+                    onSuccess = { info ->
+                        val payload = mapOf(
+                            "url" to info.second,
+                            "streamKey" to info.first,
+                            "profile" to profile
+                        )
+                        val script = "if (window.liveStartPushStream) window.liveStartPushStream(${Gson().toJson(payload)});"
+                        roomWebView?.evaluateJavascript(script, null)
+                    },
+                    onFailure = { error ->
+                        val message = error.message?.takeIf { it.isNotBlank() } ?: "获取推流码失败"
+                        logAudioDiagnostic("推流", "获取推流码失败：$message")
+                        android.widget.Toast.makeText(this@LiveRoomActivity, message, android.widget.Toast.LENGTH_LONG).show()
+                    }
+                )
+            }
+        }
+    }
+
+    private fun stopPushStream() {
+        if (destroyed) return
+        roomWebView?.evaluateJavascript(
+            "if (window.liveStopPushStream) window.liveStopPushStream();",
+            null
+        )
     }
 
     private fun sendNativeRoomAction(action: String) {
@@ -1080,6 +1148,27 @@ class LiveRoomActivity : ComponentActivity() {
             runOnUiThread {
                 if (destroyed || leaving) return@runOnUiThread
                 nativeQualityState = LiveQualityPanelState.parse(stateJson)
+            }
+        }
+
+        @JavascriptInterface
+        fun onPushStateChanged(stateJson: String) {
+            val obj = runCatching { JsonParser.parseString(stateJson).asJsonObject }.getOrNull()
+            val active = runCatching { obj?.get("active")?.takeIf { !it.isJsonNull }?.asBoolean }
+                .getOrNull() ?: false
+            val error = runCatching { obj?.get("error")?.takeIf { !it.isJsonNull }?.asString }
+                .getOrNull().orEmpty()
+            val message = runCatching { obj?.get("message")?.takeIf { !it.isJsonNull }?.asString }
+                .getOrNull().orEmpty()
+            runOnUiThread {
+                if (destroyed) return@runOnUiThread
+                nativeQualityState = nativeQualityState.copy(pushActive = active)
+                if (error.isNotBlank()) {
+                    android.widget.Toast.makeText(this@LiveRoomActivity, error.take(200), android.widget.Toast.LENGTH_LONG).show()
+                    logAudioDiagnostic("推流", error.take(600))
+                } else if (message.isNotBlank()) {
+                    logAudioDiagnostic("推流", message.take(600))
+                }
             }
         }
 

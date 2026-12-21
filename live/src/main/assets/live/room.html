@@ -212,11 +212,14 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
   };
   var CAMERA_PROFILE_KEY = 'yh.live.camera-profile';
   var SCREEN_PROFILE_KEY = 'yh.live.screen-profile';
+  var PUSH_PROFILE_KEY = 'yh.live.push-profile';
   var QUALITY_HEIGHTS = [720, 1080, 1440, 2160, 2880, 4320, 0];
   var QUALITY_FPS = [15, 24, 30, 60, 90, 120, 144, 165, 240, 0];
   var QUALITY_MBPS = [0, 2, 4, 6, 8, 12, 16, 24, 35, 50];
   var DEFAULT_CAMERA_PROFILE = { width: 1920, height: 1080, fps: 30, mbps: 0 };
   var DEFAULT_SCREEN_PROFILE = { width: 1280, height: 720, fps: 30, mbps: 4, audioMode: 'none', videoCodec: 'h264' };
+  var DEFAULT_PUSH_PROFILE = { width: 1280, height: 720, fps: 30, mbps: 4, videoCodec: 'h264', source: 'camera' };
+  var WHIP_CODEC_MIME = { h264: 'video/H264', vp8: 'video/VP8', vp9: 'video/VP9' };
 
   function validProfileValue(value, allowed, fallback) {
     var number = Number(value);
@@ -280,6 +283,32 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
   function saveScreenProfile(profile) {
     try { localStorage.setItem(SCREEN_PROFILE_KEY, JSON.stringify(profile)); } catch (_) {}
   }
+  function normalizePushProfile(value) {
+    var source = value && typeof value === 'object' ? value : {};
+    var videoCodec = textValue(source.videoCodec);
+    if (videoCodec !== 'vp8' && videoCodec !== 'vp9') videoCodec = 'h264';
+    var pushSource = textValue(source.source) === 'screen' ? 'screen' : 'camera';
+    var width = clampInteger(source.width, 320, 7680, DEFAULT_PUSH_PROFILE.width);
+    var height = clampInteger(source.height, 240, 4320, DEFAULT_PUSH_PROFILE.height);
+    return {
+      width: width - width % 2,
+      height: height - height % 2,
+      fps: clampInteger(source.fps, 1, 120, DEFAULT_PUSH_PROFILE.fps),
+      mbps: clampInteger(source.mbps, 0, 100, DEFAULT_PUSH_PROFILE.mbps),
+      videoCodec: videoCodec,
+      source: pushSource
+    };
+  }
+  function readPushProfile() {
+    try {
+      return normalizePushProfile(JSON.parse(localStorage.getItem(PUSH_PROFILE_KEY) || 'null'));
+    } catch (_) {
+      return normalizePushProfile(null);
+    }
+  }
+  function savePushProfile(profile) {
+    try { localStorage.setItem(PUSH_PROFILE_KEY, JSON.stringify(profile)); } catch (_) {}
+  }
   function sameCameraProfile(a, b) {
     return a.width === b.width && a.height === b.height && a.fps === b.fps && a.mbps === b.mbps;
   }
@@ -305,6 +334,11 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       audioWriteQueue: [], audioWriteActive: false, audioWriteToken: 0,
       audioTimestamp: 0, audioFramesSubmitted: 0, audioWriterFailed: false,
       audioFirstPackets: { system: false, mic: false }
+    },
+    pushProfile: readPushProfile(),
+    push: {
+      active: false, starting: false, stopping: false, pc: null, track: null,
+      ownTrack: false, resourceUrl: null, source: 'camera', watchdog: null
     },
     recordings: new Map(),
     media3: {
@@ -622,7 +656,9 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     return {
       camera: state.cameraProfile,
       screen: state.screenProfile,
-      screenSharing: !!(state.screen.active || state.screen.starting)
+      screenSharing: !!(state.screen.active || state.screen.starting),
+      push: state.pushProfile,
+      pushActive: !!(state.push.active || state.push.starting)
     };
   }
   function notifyNativeQualityState() {
@@ -705,6 +741,10 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       return;
     }
     if (payload.camera) void setCameraProfile(payload.camera);
+    if (payload.push) {
+      state.pushProfile = normalizePushProfile(payload.push);
+      savePushProfile(state.pushProfile);
+    }
     if (payload.screen) {
       var previousAudioMode = state.screenProfile.audioMode;
       notifyAudioDiagnostic('画质设置-收到',
@@ -1535,6 +1575,9 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     state.screen.active = false;
     state.screen.starting = false;
     state.screen.stopping = false;
+    if (state.push.source === 'screen' && (state.push.active || state.push.starting)) {
+      void stopPushStreamInternal('屏幕共享已停止，推流已自动停止');
+    }
   }
   async function stopScreenShare() {
     state.screen.restartRequested = false;
@@ -1572,6 +1615,201 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       state.screen.restarting = false;
     }
   }
+  function notifyPushState(active, error, message) {
+    try {
+      var bridge = window.AndroidLive;
+      if (bridge && typeof bridge.onPushStateChanged === 'function') {
+        bridge.onPushStateChanged(JSON.stringify({
+          active: !!active,
+          error: textValue(error).slice(0, 400),
+          message: textValue(message).slice(0, 400)
+        }));
+      }
+    } catch (_) {}
+  }
+  function applyPushCodecPreference(transceiver, videoCodec) {
+    try {
+      if (!window.RTCRtpSender || typeof RTCRtpSender.getCapabilities !== 'function') return;
+      if (typeof transceiver.setCodecPreferences !== 'function') return;
+      var caps = RTCRtpSender.getCapabilities('video');
+      if (!caps || !caps.codecs) return;
+      var wanted = WHIP_CODEC_MIME[videoCodec] || WHIP_CODEC_MIME.h264;
+      var matched = caps.codecs.filter(function (codec) { return codec.mimeType === wanted; });
+      if (!matched.length) return;
+      var rest = caps.codecs.filter(function (codec) { return codec.mimeType !== wanted; });
+      transceiver.setCodecPreferences(matched.concat(rest));
+    } catch (_) {}
+  }
+  function waitForIceGatheringComplete(pc, timeoutMs) {
+    if (pc.iceGatheringState === 'complete') return Promise.resolve();
+    return new Promise(function (resolve) {
+      var done = false;
+      function finish() {
+        if (done) return;
+        done = true;
+        try { pc.removeEventListener('icegatheringstatechange', onChange); } catch (_) {}
+        resolve();
+      }
+      function onChange() {
+        if (pc.iceGatheringState === 'complete') finish();
+      }
+      pc.addEventListener('icegatheringstatechange', onChange);
+      // WHIP here uses a non-trickle offer: the whole candidate set ships in
+      // one POST. Most sessions finish gathering in well under a second on a
+      // phone network, but never block the UI forever if a network interface
+      // stalls ICE gathering.
+      setTimeout(finish, timeoutMs || 4000);
+    });
+  }
+  async function acquirePushTrack(profile) {
+    if (profile.source === 'screen') {
+      if (!state.screen.active || !state.screen.videoSourceTrack) {
+        throw new Error('屏幕共享未在运行，无法以屏幕画面推流');
+      }
+      // Clone so stopping the push (or the push failing) never touches the
+      // track LiveKit itself is publishing into the room.
+      var cloned = state.screen.videoSourceTrack.clone();
+      return { track: cloned, owns: true };
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      throw new Error('当前 WebView 不支持摄像头采集');
+    }
+    var constraints = {
+      video: {
+        width: { ideal: profile.width },
+        height: { ideal: profile.height },
+        frameRate: { ideal: profile.fps }
+      },
+      audio: false
+    };
+    var stream = await navigator.mediaDevices.getUserMedia(constraints);
+    var track = stream.getVideoTracks()[0];
+    if (!track) throw new Error('无法获取摄像头视频轨道');
+    return { track: track, owns: true };
+  }
+  async function stopPushStreamInternal(message) {
+    var push = state.push;
+    if (push.watchdog) {
+      try { push.watchdog.abort(); } catch (_) {}
+      push.watchdog = null;
+    }
+    var resourceUrl = push.resourceUrl;
+    push.resourceUrl = null;
+    if (resourceUrl) {
+      try { await fetch(resourceUrl, { method: 'DELETE' }); } catch (_) {}
+    }
+    var pc = push.pc;
+    push.pc = null;
+    if (pc) {
+      try { pc.close(); } catch (_) {}
+    }
+    var track = push.track;
+    push.track = null;
+    if (track && push.ownTrack) {
+      try { track.stop(); } catch (_) {}
+    }
+    push.ownTrack = false;
+    var wasActive = push.active || push.starting;
+    push.active = false;
+    push.starting = false;
+    push.stopping = false;
+    if (wasActive) notifyPushState(false, '', message || '推流已停止');
+    notifyNativeQualityState();
+  }
+  window.liveStartPushStream = async function (raw) {
+    var payload = raw;
+    if (typeof raw === 'string') {
+      try { payload = JSON.parse(raw); } catch (_) { payload = null; }
+    }
+    if (!payload || typeof payload !== 'object' || !payload.url || !payload.streamKey) {
+      notifyPushState(false, '推流参数无效，未获取到推流地址或推流码');
+      return;
+    }
+    if (state.push.active || state.push.starting) {
+      await stopPushStreamInternal('正在按新设置重新推流…');
+    }
+    var profile = normalizePushProfile(payload.profile);
+    state.pushProfile = profile;
+    savePushProfile(profile);
+    state.push.starting = true;
+    state.push.source = profile.source;
+    notifyNativeQualityState();
+    var acquired = null;
+    var pc = null;
+    try {
+      acquired = await acquirePushTrack(profile);
+      pc = new RTCPeerConnection({
+        iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+      });
+      state.push.pc = pc;
+      state.push.track = acquired.track;
+      state.push.ownTrack = acquired.owns;
+      pc.onconnectionstatechange = function () {
+        if (!pc) return;
+        if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+          if (state.push.pc === pc && (state.push.active || state.push.starting)) {
+            void stopPushStreamInternal('推流连接已断开：' + pc.connectionState);
+          }
+        }
+      };
+      var mbps = profile.mbps > 0 ? profile.mbps : screenAutomaticMbps(profile);
+      var transceiver = pc.addTransceiver(acquired.track, {
+        direction: 'sendonly',
+        sendEncodings: [{ maxBitrate: mbps * 1000000, maxFramerate: profile.fps }]
+      });
+      applyPushCodecPreference(transceiver, profile.videoCodec);
+      var offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await waitForIceGatheringComplete(pc, 4000);
+      var finalSdp = (pc.localDescription && pc.localDescription.sdp) || offer.sdp;
+      var response = await fetch(payload.url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/sdp',
+          'Authorization': 'Bearer ' + payload.streamKey
+        },
+        body: finalSdp
+      });
+      if (!response.ok) {
+        var errText = await response.text().catch(function () { return ''; });
+        throw new Error('推流服务器返回 HTTP ' + response.status + (errText ? '：' + errText.slice(0, 200) : ''));
+      }
+      var answerSdp = await response.text();
+      var locationHeader = response.headers.get('Location');
+      if (locationHeader) {
+        try { state.push.resourceUrl = new URL(locationHeader, payload.url).toString(); }
+        catch (_) { state.push.resourceUrl = locationHeader; }
+      }
+      await pc.setRemoteDescription({ type: 'answer', sdp: answerSdp });
+      if (state.push.pc !== pc) return; // superseded by a newer start/stop call
+      state.push.starting = false;
+      state.push.active = true;
+      notifyAudioDiagnostic('推流', 'WHIP 推流已连接，来源=' + profile.source +
+        '，编码=' + profile.videoCodec + '，分辨率=' + profile.width + 'x' + profile.height);
+      notifyPushState(true, '', '推流已连接');
+      notifyNativeQualityState();
+    } catch (error) {
+      var friendly = friendlyError(error);
+      notifyAudioDiagnostic('推流', '启动推流失败：' + friendly);
+      if (state.push.pc === pc || !pc) {
+        state.push.starting = false;
+        state.push.active = false;
+        if (acquired && acquired.owns && acquired.track) {
+          try { acquired.track.stop(); } catch (_) {}
+        }
+        if (pc) { try { pc.close(); } catch (_) {} }
+        state.push.pc = null;
+        state.push.track = null;
+        state.push.ownTrack = false;
+      }
+      notifyPushState(false, '推流失败：' + friendly);
+      notifyNativeQualityState();
+    }
+  };
+  window.liveStopPushStream = async function () {
+    if (!state.push.active && !state.push.starting) return;
+    await stopPushStreamInternal('已停止推流');
+  };
   window.liveScreenShareEvent = function (raw) {
     var event = raw;
     if (typeof raw === 'string') {
@@ -2775,6 +3013,9 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     if (state.screen.active || state.screen.starting) {
       bridgeCall('stopScreenShare');
       void cleanupScreenShare();
+    }
+    if (state.push.active || state.push.starting) {
+      void stopPushStreamInternal('房间已断开，推流已自动停止');
     }
     stopAllRecordings();
     stopAllMedia();

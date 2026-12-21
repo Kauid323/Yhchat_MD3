@@ -498,7 +498,9 @@ internal data class LiveScreenQualityProfile(
 internal data class LiveQualityPanelState(
     val camera: LiveQualityProfile = LiveQualityProfile(),
     val screen: LiveScreenQualityProfile = LiveScreenQualityProfile(),
-    val screenSharing: Boolean = false
+    val screenSharing: Boolean = false,
+    val push: LivePushQualityProfile = LivePushQualityProfile(),
+    val pushActive: Boolean = false
 ) {
     companion object {
         fun parse(raw: String?): LiveQualityPanelState {
@@ -522,10 +524,23 @@ internal data class LiveQualityPanelState(
                     videoCodec = json.stringOr("videoCodec", "h264")
                 ).normalized()
             } ?: LiveScreenQualityProfile()
+            val push = root.get("push")?.takeIf { it.isJsonObject }?.asJsonObject?.let { json ->
+                LivePushQualityProfile(
+                    width = json.intOr("width", 1280),
+                    height = json.intOr("height", 720),
+                    fps = json.intOr("fps", 30),
+                    mbps = json.intOr("mbps", 4),
+                    videoCodec = json.stringOr("videoCodec", "h264"),
+                    source = json.stringOr("source", "camera")
+                ).normalized()
+            } ?: LivePushQualityProfile()
             val sharing = runCatching {
                 root.get("screenSharing")?.takeIf { !it.isJsonNull }?.asBoolean == true
             }.getOrDefault(false)
-            return LiveQualityPanelState(camera, screen, sharing)
+            val pushActive = runCatching {
+                root.get("pushActive")?.takeIf { !it.isJsonNull }?.asBoolean == true
+            }.getOrDefault(false)
+            return LiveQualityPanelState(camera, screen, sharing, push, pushActive)
         }
 
         private fun JsonObject.intOr(key: String, fallback: Int): Int {
@@ -536,6 +551,28 @@ internal data class LiveQualityPanelState(
             return runCatching { get(key)?.takeIf { !it.isJsonNull }?.asString }.getOrNull() ?: fallback
         }
     }
+}
+
+internal data class LivePushQualityProfile(
+    val width: Int = 1280,
+    val height: Int = 720,
+    val fps: Int = 30,
+    val mbps: Int = 4,
+    val videoCodec: String = "h264",
+    // "camera" pushes the local camera (independent of whether the camera is
+    // also published into the LiveKit room); "screen" reuses the active
+    // screen-share capture pipeline's video source and requires screen
+    // sharing to already be running.
+    val source: String = "camera"
+) {
+    fun normalized(): LivePushQualityProfile = copy(
+        width = width.coerceIn(320, 7680).let { it - it % 2 },
+        height = height.coerceIn(240, 4320).let { it - it % 2 },
+        fps = fps.coerceIn(1, 120),
+        mbps = mbps.coerceIn(0, 100),
+        videoCodec = if (videoCodec == "vp8" || videoCodec == "vp9") videoCodec else "h264",
+        source = if (source == "screen") "screen" else "camera"
+    )
 }
 
 private data class ProfileFields(
@@ -558,6 +595,13 @@ private data class ProfileFields(
             profile.fps.toString(),
             profile.mbps.toString()
         )
+
+        fun from(profile: LivePushQualityProfile) = ProfileFields(
+            profile.width.toString(),
+            profile.height.toString(),
+            profile.fps.toString(),
+            profile.mbps.toString()
+        )
     }
 }
 
@@ -572,6 +616,9 @@ internal fun LiveRoomSettingsSheet(
     onStopScreen: () -> Unit,
     onOpenMedia3: () -> Unit,
     onOpenStreamInfo: () -> Unit,
+    onApplyPush: (LivePushQualityProfile) -> Unit,
+    onStartPush: (LivePushQualityProfile) -> Unit,
+    onStopPush: () -> Unit,
     onMinimize: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -629,6 +676,116 @@ internal fun LiveRoomSettingsSheet(
                 onClick = onOpenStreamInfo,
                 modifier = Modifier.fillMaxWidth()
             ) { Text("获取推流码") }
+
+            HorizontalDivider()
+
+            var pushFields by remember { mutableStateOf(ProfileFields.from(state.push)) }
+            var pushVideoCodec by remember { mutableStateOf(state.push.videoCodec) }
+            var pushSource by remember { mutableStateOf(state.push.source) }
+            var pushError by remember { mutableStateOf("") }
+            Text("VIP 推流直播（应用内推流）", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "直接在本机用推流码向推流地址推流（标准 WHIP 协议），无需 OBS 等第三方软件。首次推流会自动获取最新推流码，仅 VIP 用户可用。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text("推流画面来源", style = MaterialTheme.typography.titleSmall)
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf("camera" to "摄像头", "screen" to "屏幕共享").forEach { (value, label) ->
+                    FilterChip(
+                        selected = pushSource == value,
+                        onClick = { pushSource = value },
+                        label = { Text(label, maxLines = 1) }
+                    )
+                }
+            }
+            if (pushSource == "screen") {
+                Text(
+                    if (state.screenSharing) "将推送当前共享的屏幕画面。"
+                    else "选择屏幕来源需先在上方开始屏幕共享，否则推流会失败。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (state.screenSharing) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.error
+                )
+            }
+            PresetRow(
+                presets = listOf(
+                    "720p" to LiveOpticalPreset(1280, 720, 30, 4),
+                    "1080p" to LiveOpticalPreset(1920, 1080, 30, 6),
+                    "1440p" to LiveOpticalPreset(2560, 1440, 30, 12),
+                    "2160p" to LiveOpticalPreset(3840, 2160, 30, 24)
+                ),
+                selected = pushFields,
+                onSelect = { pushFields = it }
+            )
+            QualityFields(
+                fields = pushFields,
+                onChange = { pushFields = it },
+                fpsLabel = "帧率",
+                bitrateLabel = "码率 Mbps"
+            )
+            Text(
+                "自定义分辨率（宽 320–7680、高 240–4320）、帧率和码率，和共享屏幕画质设置一致。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text("推流编码格式", style = MaterialTheme.typography.titleSmall)
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf("h264" to "H.264", "vp8" to "VP8", "vp9" to "VP9").forEach { (codec, label) ->
+                    FilterChip(
+                        selected = pushVideoCodec == codec,
+                        onClick = { pushVideoCodec = codec },
+                        label = { Text(label, maxLines = 1) }
+                    )
+                }
+            }
+            if (pushError.isNotBlank()) {
+                Text(pushError, color = MaterialTheme.colorScheme.error)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        val parsed = parsePushFields(pushFields, pushVideoCodec, pushSource)
+                        if (parsed == null) pushError = "请填写有效数值：宽 320–7680，高 240–4320，帧率 1–120，码率 0–100"
+                        else {
+                            pushError = ""
+                            onApplyPush(parsed)
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                ) { Text(if (state.pushActive) "应用并重新推流" else "应用推流画质") }
+                Button(
+                    onClick = {
+                        if (state.pushActive) {
+                            onStopPush()
+                        } else {
+                            val parsed = parsePushFields(pushFields, pushVideoCodec, pushSource)
+                            if (parsed == null) pushError = "请填写有效数值：宽 320–7680，高 240–4320，帧率 1–120，码率 0–100"
+                            else {
+                                pushError = ""
+                                onStartPush(parsed)
+                            }
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                ) { Text(if (state.pushActive) "停止推流" else "开始推流") }
+            }
+            if (state.pushActive) {
+                Text(
+                    "正在推流。修改分辨率、帧率、码率、编码或来源后点“应用并重新推流”会断开重连。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
 
             HorizontalDivider()
 
@@ -931,6 +1088,18 @@ private fun parseCameraFields(fields: ProfileFields): LiveQualityProfile? {
     if (fps != 0 && fps !in 1..120) return null
     if (mbps !in 0..100) return null
     return LiveQualityProfile(width, height, fps, mbps).normalized()
+}
+
+private fun parsePushFields(fields: ProfileFields, videoCodec: String, source: String): LivePushQualityProfile? {
+    val width = fields.width.toIntOrNull() ?: return null
+    val height = fields.height.toIntOrNull() ?: return null
+    val fps = fields.fps.toIntOrNull() ?: return null
+    val mbps = fields.mbps.toIntOrNull() ?: return null
+    if (width !in 320..7680) return null
+    if (height !in 240..4320) return null
+    if (fps !in 1..120) return null
+    if (mbps !in 0..100) return null
+    return LivePushQualityProfile(width, height, fps, mbps, videoCodec, source).normalized()
 }
 
 private fun parseScreenFields(fields: ProfileFields, audioMode: String, videoCodec: String = "h264"): LiveScreenQualityProfile? {
