@@ -293,6 +293,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
     screenProfile: readScreenProfile(), screen: {
       active: false, starting: false, stopping: false, audioContext: null, videoDecoder: null,
       videoTrack: null, audioTrack: null, canvas: null, context: null,
+      videoSourceTrack: null,
       audioLocalTrack: null, audioMicEnabled: false,
       videoObject: null, audioNode: null, audioAbort: null, videoAbort: null,
       remoteStop: false, width: 0, height: 0, ignoreStopped: false,
@@ -839,7 +840,17 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
           if (state.screen.active || state.screen.starting) {
             var context = state.screen.context;
             var canvas = state.screen.canvas;
-            if (context && canvas) context.drawImage(frame, 0, 0, canvas.width, canvas.height);
+            if (context && canvas) {
+              context.drawImage(frame, 0, 0, canvas.width, canvas.height);
+              // canvas.captureStream() 的自动定时抓帧在页面被系统判定为"不可见"
+              // （比如切到后台）时会被节流甚至停掉，导致共享画面卡住。这里改成
+              // 手动抓帧模式：每解码一帧就主动 requestFrame 一次，画面更新节奏
+              // 完全跟着原生编码器的输出走，不依赖浏览器的可见性调度。
+              var sourceTrack = state.screen.videoSourceTrack;
+              if (sourceTrack && typeof sourceTrack.requestFrame === 'function') {
+                try { sourceTrack.requestFrame(); } catch (e) { /* ignore */ }
+              }
+            }
           }
         } finally {
           frame.close();
@@ -1303,14 +1314,15 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       state.screen.context = context;
       state.screen.width = profile.width;
       state.screen.height = profile.height;
-      var capture = canvas.captureStream(profile.fps);
+      var capture = canvas.captureStream(0);
       var sourceTrack = capture.getVideoTracks()[0];
       if (!sourceTrack) throw new Error('无法创建共享视频轨道');
+      state.screen.videoSourceTrack = sourceTrack;
       var local = state.room.localParticipant;
       await local.publishTrack(new LK.LocalVideoTrack(sourceTrack, {}), {
         name: 'yh-screen-share',
         source: LK.Track.Source.ScreenShare,
-        videoCodec: 'vp8',
+        videoCodec: profile.videoCodec || 'h264',
         videoEncoding: {
           maxBitrate: (profile.mbps || screenAutomaticMbps(profile)) * 1000000,
           maxFramerate: profile.fps
@@ -1461,6 +1473,7 @@ h1 { margin: 0; font-size: 17px; line-height: 1.25; white-space: nowrap; overflo
       var videoTrack = state.screen.videoTrack;
       var audioLocalTrack = state.screen.audioLocalTrack;
       state.screen.videoTrack = null;
+      state.screen.videoSourceTrack = null;
       state.screen.audioLocalTrack = null;
       state.screen.audioMicEnabled = false;
       if (videoTrack) {

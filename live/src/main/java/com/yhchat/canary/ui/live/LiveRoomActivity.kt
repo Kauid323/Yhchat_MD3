@@ -351,6 +351,7 @@ class LiveRoomActivity : ComponentActivity() {
                             )
                         },
                         onOpenMedia3 = { openMedia3Player() },
+                        onOpenStreamInfo = { requestStreamInfo() },
                         onMinimize = {
                             nativeSettingsOpen = false
                             miniFloatingOpen = true

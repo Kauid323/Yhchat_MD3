@@ -571,6 +571,7 @@ internal fun LiveRoomSettingsSheet(
     onStartScreen: (LiveScreenQualityProfile) -> Unit,
     onStopScreen: () -> Unit,
     onOpenMedia3: () -> Unit,
+    onOpenStreamInfo: () -> Unit,
     onMinimize: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -615,6 +616,19 @@ internal fun LiveRoomSettingsSheet(
                 onClick = onOpenMedia3,
                 modifier = Modifier.fillMaxWidth()
             ) { Text("用 Media3 播放当前画面") }
+
+            HorizontalDivider()
+
+            Text("VIP 推流码", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "获取本房间的推流地址和推流码，可在 OBS 等第三方推流软件中使用（标准 WHIP 协议）。仅 VIP 用户可用，非 VIP 账号请求会失败。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlinedButton(
+                onClick = onOpenStreamInfo,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("获取推流码") }
 
             HorizontalDivider()
 
