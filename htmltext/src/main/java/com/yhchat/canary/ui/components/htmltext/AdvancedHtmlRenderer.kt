@@ -359,8 +359,15 @@ private fun HtmlFlexNode(
     onImageClick: ((String) -> Unit)?,
     onLinkClick: ((String) -> Unit)?
 ) {
-    val boxModifier = Modifier.htmlBoxModel(node.style, node.cssDeclarations, nativeHtmlNodeModifier(node))
+    // `display:flex`/`inline-flex` links do not pass through the ordinary
+    // inline-block or block-link branches below. Keep the link hit target on
+    // the flex box so a styled badge such as `<a style="display:inline-flex">`
+    // consumes the tap before the enclosing chat bubble sees it.
+    val href = node.attrs["href"]?.takeIf { node.attrs["data-native-event-href"] == null && it.isNotBlank() }
+    val boxModifier = Modifier
+        .htmlBoxModel(node.style, node.cssDeclarations, nativeHtmlNodeModifier(node))
         .then(if (node.style.width == null && node.style.widthPercent == null && node.style.display != "inline-flex") htmlFillWidth() else Modifier)
+        .then(if (node.tag == "a" && href != null) Modifier.clickable { onLinkClick?.invoke(href) } else Modifier)
     @Composable
     fun renderChild(child: HtmlNode, shrink: Boolean) {
         HtmlShrinkToFit(shrink) {
