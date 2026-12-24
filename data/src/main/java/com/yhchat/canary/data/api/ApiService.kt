@@ -166,6 +166,11 @@ interface ApiService {
     suspend fun verificationLogin(
         @Body request: LoginRequest
     ): Response<LoginResponse>
+
+    @POST("v1/user/verification-register")
+    suspend fun verificationRegister(
+        @Body request: RegisterRequest
+    ): Response<LoginResponse>
     
     @POST("v1/user/email-login")
     suspend fun emailLogin(

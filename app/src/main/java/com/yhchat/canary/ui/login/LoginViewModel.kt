@@ -145,7 +145,7 @@ class LoginViewModel @Inject constructor(
         _slideCaptcha.value = null
 
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null, smsSuccess = false)
 
             userRepository.getSmsCaptchaBySlide(mobile, slide.id, x)
                 .onSuccess {
@@ -184,19 +184,15 @@ class LoginViewModel @Inject constructor(
         }
 
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null, smsSuccess = false)
 
             userRepository.getSmsCaptcha(mobile, captchaCode, captchaData.id)
                 .onSuccess { response ->
-                    // 检查响应是否包含success字符
-                    val isSuccess = response.toString().contains("success", ignoreCase = true)
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
                         error = null,
-                        smsSuccess = isSuccess
+                        smsSuccess = response
                     )
-                    if (isSuccess) {
-                    }
                 }
                 .onFailure { error ->
                     _uiState.value = _uiState.value.copy(
@@ -230,6 +226,32 @@ class LoginViewModel @Inject constructor(
                         error = "登录失败: ${error.message}"
                     )
                 }
+        }
+    }
+
+    /** 手机号验证码注册，成功后沿用统一登录完成流程。 */
+    fun registerWithCaptcha(mobile: String, captcha: String, nickname: String, inviteCode: String) {
+        if (mobile.isBlank() || captcha.isBlank()) {
+            _uiState.value = _uiState.value.copy(error = "请输入手机号和短信验证码")
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+            userRepository.verificationRegister(
+                mobile = mobile,
+                captcha = captcha,
+                deviceId = generateDeviceId(),
+                nickname = nickname.trim(),
+                inviteCode = inviteCode.trim()
+            ).onSuccess { loginData ->
+                completeLogin(loginData.token)
+            }.onFailure { error ->
+                _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    error = "注册失败: ${error.message}"
+                )
+            }
         }
     }
     

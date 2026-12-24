@@ -68,6 +68,27 @@ data class LoginRequest(
     val platform: String = "android"
 )
 
+/** 手机号验证码注册请求 */
+data class RegisterRequest(
+    @SerializedName("mobile")
+    val mobile: String,
+
+    @SerializedName("captcha")
+    val captcha: String,
+
+    @SerializedName("deviceId")
+    val deviceId: String,
+
+    @SerializedName("platform")
+    val platform: String = "android",
+
+    @SerializedName("nickname")
+    val nickname: String = "",
+
+    @SerializedName("inviteCode")
+    val inviteCode: String = ""
+)
+
 /**
  * 基础响应
  */

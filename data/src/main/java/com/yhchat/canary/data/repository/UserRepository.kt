@@ -711,6 +711,39 @@ class UserRepository @Inject constructor(
             Result.failure(e)
         }
     }
+
+    /** 手机号验证码注册。注册成功后服务端直接返回登录 token。 */
+    suspend fun verificationRegister(
+        mobile: String,
+        captcha: String,
+        deviceId: String,
+        nickname: String,
+        inviteCode: String
+    ): Result<LoginData> {
+        return try {
+            val request = RegisterRequest(
+                mobile = mobile,
+                captcha = captcha,
+                deviceId = deviceId,
+                platform = "android",
+                nickname = nickname,
+                inviteCode = inviteCode
+            )
+            val response = apiService.verificationRegister(request)
+            if (response.isSuccessful) {
+                val registerResponse = response.body()
+                if (registerResponse?.code == 1 && registerResponse.data != null) {
+                    Result.success(registerResponse.data)
+                } else {
+                    Result.failure(Exception(registerResponse?.message ?: "注册失败"))
+                }
+            } else {
+                Result.failure(Exception("注册失败: ${response.code()} - ${response.message()}"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
     
     /**
      * 邮箱登录

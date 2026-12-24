@@ -58,6 +58,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -119,6 +120,10 @@ fun LoginScreen(
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var tokenInput by remember { mutableStateOf("") }
+    var isRegistering by rememberSaveable { mutableStateOf(false) }
+    var nickname by rememberSaveable { mutableStateOf("") }
+    var inviteCode by rememberSaveable { mutableStateOf("") }
+    var agreedToTerms by rememberSaveable { mutableStateOf(false) }
 
     // 短信倒计时
     var smsCountdown by remember { mutableIntStateOf(0) }
@@ -162,7 +167,7 @@ fun LoginScreen(
     }
 
     val isFormValid = when (selectedTab) {
-        0 -> mobile.isNotBlank() && smsCaptcha.isNotBlank()
+        0 -> mobile.isNotBlank() && smsCaptcha.isNotBlank() && (!isRegistering || agreedToTerms)
         1 -> email.isNotBlank() && password.isNotBlank()
         2 -> tokenInput.isNotBlank()
         else -> false
@@ -212,7 +217,7 @@ fun LoginScreen(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Text(
-                    text = "欢迎登录",
+                    text = if (isRegistering) "创建云湖账号" else "欢迎登录",
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground
@@ -221,7 +226,7 @@ fun LoginScreen(
                 Spacer(modifier = Modifier.height(4.dp))
 
                 Text(
-                    text = "选择适合你的方式登录云湖账号",
+                    text = if (isRegistering) "使用手机号验证并创建新账号" else "选择适合你的方式登录云湖账号",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -229,6 +234,7 @@ fun LoginScreen(
 
             Spacer(modifier = Modifier.height(28.dp))
 
+            if (!isRegistering) {
             // 现代化胶囊分段选择器（手机号 / 邮箱 / Token）
             val loginTabs = listOf(
                 Triple("短信登录", Icons.Default.Phone, 0),
@@ -318,6 +324,7 @@ fun LoginScreen(
                         }
                     }
                 }
+            }
             }
 
             Spacer(modifier = Modifier.height(20.dp))
@@ -493,7 +500,13 @@ fun LoginScreen(
                                             onDone = {
                                                 if (isFormValid) {
                                                     focusManager.clearFocus()
-                                                    viewModel.loginWithCaptcha(mobile.trim(), smsCaptcha.trim())
+                                                    if (isRegistering) {
+                                                        viewModel.registerWithCaptcha(
+                                                            mobile.trim(), smsCaptcha.trim(), nickname, inviteCode
+                                                        )
+                                                    } else {
+                                                        viewModel.loginWithCaptcha(mobile.trim(), smsCaptcha.trim())
+                                                    }
                                                 }
                                             }
                                         ),
@@ -515,6 +528,39 @@ fun LoginScreen(
                                         Text(
                                             text = if (smsCountdown > 0) "${smsCountdown}s" else "获取验证码",
                                             style = MaterialTheme.typography.labelLarge
+                                        )
+                                    }
+                                }
+
+                                if (isRegistering) {
+                                    OutlinedTextField(
+                                        value = nickname,
+                                        onValueChange = { nickname = it; viewModel.clearError() },
+                                        label = { Text("昵称（可选）") },
+                                        placeholder = { Text("请输入昵称") },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        singleLine = true
+                                    )
+                                    OutlinedTextField(
+                                        value = inviteCode,
+                                        onValueChange = { inviteCode = it; viewModel.clearError() },
+                                        label = { Text("邀请码（可选）") },
+                                        placeholder = { Text("如有邀请码，请填写") },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        singleLine = true
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Checkbox(
+                                            checked = agreedToTerms,
+                                            onCheckedChange = { agreedToTerms = it }
+                                        )
+                                        Text(
+                                            text = "我已阅读并同意用户服务协议与隐私保护指引",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
@@ -656,7 +702,11 @@ fun LoginScreen(
                     onClick = {
                         focusManager.clearFocus()
                         when (selectedTab) {
-                            0 -> viewModel.loginWithCaptcha(mobile.trim(), smsCaptcha.trim())
+                            0 -> if (isRegistering) {
+                                viewModel.registerWithCaptcha(mobile.trim(), smsCaptcha.trim(), nickname, inviteCode)
+                            } else {
+                                viewModel.loginWithCaptcha(mobile.trim(), smsCaptcha.trim())
+                            }
                             1 -> loginWithPassword()
                             2 -> viewModel.loginWithToken(tokenInput.trim())
                         }
@@ -674,12 +724,27 @@ fun LoginScreen(
                         )
                     } else {
                         Text(
-                            text = "登 录",
+                            text = if (isRegistering) "注 册" else "登 录",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
+
+                Text(
+                    text = if (isRegistering) "已有账号？返回登录" else "还没有账号？立即注册",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            isRegistering = !isRegistering
+                            if (isRegistering) selectedTab = 0
+                            viewModel.clearError()
+                        }
+                        .padding(vertical = 12.dp),
+                    textAlign = TextAlign.Center
+                )
             }
 
             Spacer(modifier = Modifier.weight(1f, fill = false))
