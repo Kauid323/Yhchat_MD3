@@ -99,6 +99,7 @@
 ### [mdx](https://github.com/mdx-js/mdx/)
 ### [VuePress](https://github.com/vuepress)
 ### [yunhu-richkobe](https://github.com/yibanm/yunhu-richkobe)
+### [Avium Screenshot Edit](https://github.com/AviumUI/android_packages_apps_ScreenshotEdit)
 
 以及项目里用到的所有库
 
