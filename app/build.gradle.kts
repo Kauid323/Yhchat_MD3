@@ -161,6 +161,7 @@ dependencies {
     implementation(project(":htmltext"))
     implementation(project(":player"))
     implementation(project(":live"))
+    implementation(project(":screenshotedit"))
     if (enableNativeJavaScript) {
         implementation(project(":javascript"))
     }

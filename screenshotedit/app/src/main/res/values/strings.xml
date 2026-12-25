@@ -1,0 +1,35 @@
+<resources>
+    <string name="app_name">Screenshot Editor</string>
+    <string name="share_image">Share image</string>
+    <string name="error_load_image">Unable to load image</string>
+    <string name="error_save_image">Unable to save image</string>
+    <string name="error_share_image">Unable to share image</string>
+    <string name="error_delete_image">Unable to delete image</string>
+    <string name="saved">Saved</string>
+    <string name="import_title">Screenshot editor</string>
+    <string name="import_subtitle">Import an image to crop and annotate</string>
+    <string name="pick_image">Choose image</string>
+    <string name="loading_image">Loading image</string>
+    <string name="add_text_title">Add text</string>
+    <string name="text_label">Text</string>
+    <string name="add">Add</string>
+    <string name="cancel">Cancel</string>
+    <string name="tool_color">Color</string>
+    <string name="tool_crop">Crop</string>
+    <string name="tool_pen">Pen</string>
+    <string name="tool_highlighter">Highlighter</string>
+    <string name="tool_mosaic">Mosaic</string>
+    <string name="tool_eraser">Eraser</string>
+    <string name="tool_text">Text</string>
+    <string name="cd_back">Back</string>
+    <string name="cd_delete">Delete</string>
+    <string name="cd_undo">Undo</string>
+    <string name="cd_redo">Redo</string>
+    <string name="cd_share">Share</string>
+    <string name="cd_done">Done</string>
+    <string name="cd_close">Close</string>
+    <string name="cd_screenshot">Screenshot</string>
+    <string name="edit_text_title">Edit text</string>
+    <string name="save">Save</string>
+    <string name="delete">Delete</string>
+</resources>

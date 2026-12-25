@@ -42,14 +42,36 @@ class ChatActivity : BaseActivity() {
     
     private var pendingImageUrisToSend by mutableStateOf<List<android.net.Uri>>(emptyList())
 
+    private val imageEditorLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val editedUri = result.data?.data
+        if (result.resultCode == RESULT_OK && editedUri != null) {
+            pendingImageUrisToSend = listOf(editedUri)
+            imageUriToSend = editedUri
+        }
+    }
+
     // 图片选择器 - 系统选择器多选
     private val imagePickerLauncher = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.GetMultipleContents()
     ) { uris ->
         val selected = uris.filterNotNull()
         if (selected.isNotEmpty()) {
-            pendingImageUrisToSend = selected
-            imageUriToSend = selected.firstOrNull()
+            if (selected.size == 1) {
+                val uri = selected.single()
+                val mimeType = contentResolver.getType(uri) ?: "image/*"
+                val editIntent = Intent(this, org.avium.screenshotedit.MainActivity::class.java).apply {
+                    action = Intent.ACTION_EDIT
+                    setDataAndType(uri, mimeType)
+                    putExtra(org.avium.screenshotedit.EXTRA_PRESERVE_SOURCE, true)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                imageEditorLauncher.launch(editIntent)
+            } else {
+                pendingImageUrisToSend = selected
+                imageUriToSend = selected.firstOrNull()
+            }
         }
     }
     

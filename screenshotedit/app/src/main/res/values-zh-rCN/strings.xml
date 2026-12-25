@@ -1,0 +1,35 @@
+<resources>
+    <string name="app_name">截图编辑</string>
+    <string name="share_image">分享图片</string>
+    <string name="error_load_image">无法读取图片</string>
+    <string name="error_save_image">无法保存图片</string>
+    <string name="error_share_image">无法分享图片</string>
+    <string name="error_delete_image">无法删除图片</string>
+    <string name="saved">已保存</string>
+    <string name="import_title">截图编辑器</string>
+    <string name="import_subtitle">导入图片开始裁剪和标注</string>
+    <string name="pick_image">选择图片</string>
+    <string name="loading_image">正在载入图片</string>
+    <string name="add_text_title">添加文字</string>
+    <string name="text_label">文字</string>
+    <string name="add">添加</string>
+    <string name="cancel">取消</string>
+    <string name="tool_color">颜色</string>
+    <string name="tool_crop">裁剪</string>
+    <string name="tool_pen">画笔</string>
+    <string name="tool_highlighter">荧光笔</string>
+    <string name="tool_mosaic">马赛克</string>
+    <string name="tool_eraser">橡皮擦</string>
+    <string name="tool_text">文字</string>
+    <string name="cd_back">返回</string>
+    <string name="cd_delete">删除</string>
+    <string name="cd_undo">撤销</string>
+    <string name="cd_redo">重做</string>
+    <string name="cd_share">分享</string>
+    <string name="cd_done">完成</string>
+    <string name="cd_close">关闭</string>
+    <string name="cd_screenshot">截图</string>
+    <string name="edit_text_title">编辑文字</string>
+    <string name="save">保存</string>
+    <string name="delete">删除</string>
+</resources>
