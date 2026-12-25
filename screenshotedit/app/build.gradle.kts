@@ -6,6 +6,7 @@ plugins {
 android {
     namespace = "org.avium.screenshotedit"
     compileSdk = 37
+    compileSdkMinor = 1
 
     defaultConfig {
         minSdk = 24
