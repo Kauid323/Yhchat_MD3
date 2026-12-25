@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Screenshot Editor</string>
+    <string name="screenshot_editor_name">Screenshot Editor</string>
     <string name="share_image">Share image</string>
     <string name="error_load_image">Unable to load image</string>
     <string name="error_save_image">Unable to save image</string>
