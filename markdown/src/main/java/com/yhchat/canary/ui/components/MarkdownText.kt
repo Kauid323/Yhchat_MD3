@@ -1686,6 +1686,7 @@ private fun MarkdownDetailsBlock(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth()
+                .heightIn(min = 56.dp)
                 .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
                 .clickable(role = Role.Button) {
                     expanded = !expanded
@@ -1708,7 +1709,10 @@ private fun MarkdownDetailsBlock(
                     modifier = Modifier.size(21.dp).rotate(arrowRotation)
                 )
             }
-            Box(modifier = Modifier.weight(1f)) {
+            Box(
+                modifier = Modifier.weight(1f).heightIn(min = 24.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
                 if (summaryMarkdown.isBlank()) {
                     Text(
                         text = "详情",
