@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">截图编辑</string>
+    <string name="screenshot_editor_name">截图编辑</string>
     <string name="share_image">分享图片</string>
     <string name="error_load_image">无法读取图片</string>
     <string name="error_save_image">无法保存图片</string>
