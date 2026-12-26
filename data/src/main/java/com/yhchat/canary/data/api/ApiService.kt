@@ -2044,7 +2044,10 @@ data class SearchData(
     val boards: List<com.yhchat.canary.data.model.CommunityBoard>? = emptyList(),
     
     @SerializedName("posts") 
-    val posts: List<com.yhchat.canary.data.model.CommunityPost>? = emptyList()
+    val posts: List<com.yhchat.canary.data.model.CommunityPost>? = emptyList(),
+
+    @SerializedName("has_more")
+    val hasMore: Boolean = false
 )
 
 /**

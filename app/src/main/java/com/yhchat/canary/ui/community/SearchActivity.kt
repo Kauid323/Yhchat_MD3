@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -42,8 +43,11 @@ import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
@@ -129,17 +133,35 @@ private fun SearchScreen(
     val focusRequester = remember { FocusRequester() }
     val searchState by viewModel.searchState.collectAsStateWithLifecycle()
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var selectedTab by rememberSaveable { mutableStateOf(0) }
+    val boardListState = rememberLazyListState()
     val query = searchQuery.trim()
-    val canSearch = query.isNotEmpty() && !(searchState.isLoading && searchState.keyword == query)
+    val isCurrentTabLoading = if (selectedTab == 0) {
+        searchState.isLoading && searchState.keyword == query
+    } else {
+        searchState.boardSearchIsLoading && searchState.boardSearchKeyword == query
+    }
+    val canSearch = query.isNotEmpty() && !isCurrentTabLoading
     val submitSearch: () -> Unit = {
         if (canSearch) {
-            viewModel.search(token, query)
+            if (selectedTab == 0) {
+                viewModel.search(token, query)
+            } else {
+                viewModel.searchBoards(token, query)
+            }
             keyboardController?.hide()
         }
     }
     val updateQuery: (String) -> Unit = { value ->
         searchQuery = value
         if (value.isBlank()) viewModel.clearResults()
+    }
+
+    val selectTab: (Int) -> Unit = { tab ->
+        selectedTab = tab
+        if (query.isNotBlank()) {
+            if (tab == 0) viewModel.search(token, query) else viewModel.searchBoards(token, query)
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -162,6 +184,18 @@ private fun SearchScreen(
                         containerColor = MaterialTheme.colorScheme.surface
                     )
                 )
+                SecondaryTabRow(selectedTabIndex = selectedTab) {
+                    Tab(
+                        selected = selectedTab == 0,
+                        onClick = { selectTab(0) },
+                        text = { Text("综合") }
+                    )
+                    Tab(
+                        selected = selectedTab == 1,
+                        onClick = { selectTab(1) },
+                        text = { Text("板块") }
+                    )
+                }
                 Row(
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -170,7 +204,9 @@ private fun SearchScreen(
                     TextField(
                         value = searchQuery,
                         onValueChange = updateQuery,
-                        placeholder = { Text("搜索文章和分区", maxLines = 1) },
+                         placeholder = {
+                             Text(if (selectedTab == 0) "搜索文章和分区" else "搜索板块", maxLines = 1)
+                         },
                         modifier = Modifier.weight(1f).focusRequester(focusRequester),
                         shape = CircleShape,
                         colors = TextFieldDefaults.colors(
@@ -211,7 +247,8 @@ private fun SearchScreen(
                 .padding(paddingValues)
         ) {
             // 错误提示
-            searchState.error?.let { error ->
+            val currentError = if (selectedTab == 0) searchState.error else searchState.boardSearchError
+            currentError?.let { error ->
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -229,12 +266,39 @@ private fun SearchScreen(
                 }
             }
             
-            // 搜索结果
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            if (selectedTab == 0) {
+                ComprehensiveSearchResults(
+                    searchState = searchState,
+                    context = context,
+                    token = token,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                BoardSearchResults(
+                    searchState = searchState,
+                    listState = boardListState,
+                    token = token,
+                    context = context,
+                    onLoadMore = { viewModel.loadMoreBoards(token) },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComprehensiveSearchResults(
+    searchState: SearchState,
+    context: android.content.Context,
+    token: String,
+    modifier: Modifier = Modifier
+) {
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
                 // 分区结果
                 if (searchState.boards.isNotEmpty()) {
                     item {
@@ -336,6 +400,89 @@ private fun SearchScreen(
                             }
                         }
                     }
+                }
+    }
+}
+
+@Composable
+private fun BoardSearchResults(
+    searchState: SearchState,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    token: String,
+    context: android.content.Context,
+    onLoadMore: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LazyColumn(
+        state = listState,
+        modifier = modifier,
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        items(
+            items = searchState.boardSearchBoards,
+            key = { board -> board.id }
+        ) { board ->
+            SearchBoardItem(
+                board = board,
+                onClick = {
+                    val intent = Intent(context, BoardDetailActivity::class.java).apply {
+                        putExtra("board_id", board.id)
+                        putExtra("board_name", board.name)
+                        putExtra("token", token)
+                    }
+                    context.startActivity(intent)
+                }
+            )
+        }
+
+        if (searchState.boardSearchIsLoading) {
+            item {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(32.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        ContainedLoadingIndicator()
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text("搜索中...", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        } else if (searchState.boardSearchHasMore) {
+            item {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    TextButton(
+                        onClick = onLoadMore,
+                        enabled = !searchState.boardSearchIsLoadingMore
+                    ) {
+                        if (searchState.boardSearchIsLoadingMore) {
+                            ContainedLoadingIndicator()
+                        } else {
+                            Text("加载更多")
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!searchState.boardSearchIsLoading &&
+            searchState.boardSearchError == null &&
+            searchState.boardSearchBoards.isEmpty()
+        ) {
+            item {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (searchState.boardSearchKeyword.isEmpty()) "输入关键词开始搜索" else "没有找到相关板块",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
