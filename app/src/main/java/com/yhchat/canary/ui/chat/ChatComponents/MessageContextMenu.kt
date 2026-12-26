@@ -87,6 +87,7 @@ fun MessageContextMenu(
     val items = buildList {
         add(MessageMenuEntry("引用", Icons.Default.FormatQuote, onQuote))
         add(MessageMenuEntry("转发", Icons.AutoMirrored.Filled.Send, onForward))
+        onSpeechToText?.let { add(MessageMenuEntry("转文字", Icons.Default.Edit, it)) }
         add(
             MessageMenuEntry(
                 label = "复制与分享",
@@ -130,7 +131,6 @@ fun MessageContextMenu(
             val audioActions = buildList {
                 onSaveAudio?.let { add(MessageMenuEntry("保存语音", Icons.Default.Download, it)) }
                 onAddToPlaylist?.let { add(MessageMenuEntry("加入播放列表", Icons.AutoMirrored.Filled.QueueMusic, it)) }
-                onSpeechToText?.let { add(MessageMenuEntry("语音转文字", Icons.Default.Edit, it)) }
             }
             if (audioActions.isNotEmpty()) {
                 add(MessageMenuEntry("语音操作", Icons.AutoMirrored.Filled.QueueMusic, children = audioActions))

@@ -221,6 +221,7 @@ fun ChatScreen(
         )
     }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val speechTranscripts by viewModel.speechTranscripts.collectAsStateWithLifecycle()
     val baseChatColorScheme = MaterialTheme.colorScheme
     val hasWallpaper = !uiState.chatBackgroundUrl.isNullOrBlank()
     val blurAllowed = chatBlurEnabled && (!blurOnlyWithWallpaper || hasWallpaper)
@@ -385,15 +386,6 @@ fun ChatScreen(
     androidx.activity.compose.BackHandler(enabled = messageToEdit != null) {
         if (!editSubmitting) finishEditing()
     }
-
-    // 语音转文字状态
-    var showSttDialog by remember { mutableStateOf(false) }
-    var sttAudioUrl by remember { mutableStateOf<String?>(null) }
-    var sttProgress by remember { mutableStateOf("") }
-    var sttResult by remember { mutableStateOf<String?>(null) }
-
-    // 注意：文件选择器已移至ChatActivity中处理，这里不再需要launcher
-    var isSttProcessing by remember { mutableStateOf(false) }
 
     // 浮动TTS窗口状态
     var showFloatingTtsWindow by remember { mutableStateOf(false) }
@@ -912,6 +904,7 @@ fun ChatScreen(
                             viewModel.isMyMessage(message)
                         }
                         val isStreaming = viewModel.isMessageStreaming(message.msgId)
+                        val speechTranscriptState = speechTranscripts[message.msgId]
                         val itemModifier = Modifier.fillMaxWidth()
 
                         AnimatedMessageItem(
@@ -926,6 +919,9 @@ fun ChatScreen(
                             isMultiSelectMode = isMultiSelectMode,
                             isSelected = selectedMessageIds.contains(message.msgId),
                             isStreaming = isStreaming,
+                            speechTranscript = speechTranscriptState?.text,
+                            isSpeechTranscriptionLoading = speechTranscriptState?.isLoading == true,
+                            speechTranscriptionError = speechTranscriptState?.error,
                             enableContextMenu = enableChatContextMenu,
                             enableSwipeToQuote = enableSwipeToQuote,
                             swipeToQuoteDirection = swipeToQuoteDirection,
@@ -1095,31 +1091,12 @@ fun ChatScreen(
                                 viewModel.blockUser(userId, userName, avatarUrl)
                                 Toast.makeText(context, "已屏蔽用户：$userName", Toast.LENGTH_SHORT).show()
                             },
-                            onSpeechToText = { audioUrl ->
-                                // 语音转文字
-                                sttAudioUrl = audioUrl
-                                sttResult = null
-                                sttProgress = "准备中..."
-                                showSttDialog = true
-                                isSttProcessing = true
-                                coroutineScope.launch {
-                                    com.yhchat.canary.utils.STTUtils.speechToText(
-                                        context = context,
-                                        audioUrl = audioUrl,
-                                        onProgress = { progress -> sttProgress = progress }
-                                    ).fold(
-                                        onSuccess = { text ->
-                                            sttResult = text
-                                            sttProgress = "识别完成"
-                                            isSttProcessing = false
-                                        },
-                                        onFailure = { error ->
-                                            sttResult = null
-                                            sttProgress = "识别失败: ${error.message}"
-                                            isSttProcessing = false
-                                        }
-                                    )
-                                }
+                            onSpeechToText = { audioMessage ->
+                                viewModel.transcribeAudioMessage(
+                                    chatId = chatId,
+                                    chatType = chatType,
+                                    msgId = audioMessage.msgId
+                                )
                             },
                             onPlusOne = { msg ->
                                 // +1 发送同样消息
@@ -1987,36 +1964,6 @@ fun ChatScreen(
                 }
             )
         }
-    }
-
-    // 语音转文字对话框
-    if (showSttDialog) {
-        SpeechToTextDialog(
-            isProcessing = isSttProcessing,
-            progress = sttProgress,
-            result = sttResult,
-            onDismiss = {
-                showSttDialog = false
-                sttAudioUrl = null
-                sttResult = null
-                sttProgress = ""
-                isSttProcessing = false
-            },
-            onCopyResult = { text ->
-                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                val clip = android.content.ClipData.newPlainText("stt_result", text)
-                clipboard.setPrimaryClip(clip)
-                Toast.makeText(context, "已复制识别结果", Toast.LENGTH_SHORT).show()
-            },
-            onInsertToInput = { text ->
-                inputText = if (inputText.isEmpty()) text else "$inputText $text"
-                showSttDialog = false
-                sttAudioUrl = null
-                sttResult = null
-                sttProgress = ""
-                isSttProcessing = false
-            }
-        )
     }
 
     // 生成图片加载中指示器

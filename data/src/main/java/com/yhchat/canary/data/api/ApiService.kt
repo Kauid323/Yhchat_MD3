@@ -10,6 +10,7 @@ import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.Headers
 import retrofit2.http.POST
+import retrofit2.http.Streaming
 
 /**
  * 云湖API服务接口
@@ -226,6 +227,15 @@ interface ApiService {
     suspend fun sendMessage(
         @Header("token") token: String,
         @Body request: okhttp3.RequestBody
+    ): Response<okhttp3.ResponseBody>
+
+    /** Server-side speech recognition stream for an audio message. */
+    @Streaming
+    @Headers("Accept: text/event-stream", "User-Agent: android 1.6.39")
+    @POST("v1/msg/audio-to-text")
+    suspend fun audioToText(
+        @Header("token") token: String,
+        @Body request: AudioToTextRequest
     ): Response<okhttp3.ResponseBody>
     
     /**
@@ -1609,6 +1619,12 @@ data class ListMessageRequest(
     
     @SerializedName("chat_id")
     val chatId: String
+)
+
+data class AudioToTextRequest(
+    @SerializedName("chatType") val chatType: Int,
+    @SerializedName("chatId") val chatId: String,
+    @SerializedName("msgId") val msgId: String
 )
 
 /**

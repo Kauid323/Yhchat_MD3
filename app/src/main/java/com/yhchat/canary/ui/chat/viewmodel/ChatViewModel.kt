@@ -74,6 +74,12 @@ data class ChatUiState(
     val splitUploadProgress: com.yhchat.canary.data.model.SplitUploadProgress? = null
 )
 
+data class SpeechTranscriptState(
+    val text: String = "",
+    val isLoading: Boolean = false,
+    val error: String? = null
+)
+
 private data class ChatPagingRequest(
     val chatId: String,
     val chatType: Int,
@@ -134,6 +140,47 @@ class ChatViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(ChatUiState())
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
+
+    private val _speechTranscripts = MutableStateFlow<Map<String, SpeechTranscriptState>>(emptyMap())
+    val speechTranscripts: StateFlow<Map<String, SpeechTranscriptState>> = _speechTranscripts.asStateFlow()
+    private val speechTranscriptJobs = mutableMapOf<String, Job>()
+
+    fun transcribeAudioMessage(chatId: String, chatType: Int, msgId: String) {
+        if (msgId.isBlank() || speechTranscriptJobs[msgId]?.isActive == true) return
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            var shown = ""
+            fun publish(loading: Boolean, error: String? = null) {
+                _speechTranscripts.value = _speechTranscripts.value +
+                    (msgId to SpeechTranscriptState(shown, loading, error))
+            }
+            publish(loading = true)
+            try {
+                messageRepository.audioToText(chatId, chatType, msgId).collect { text ->
+                    // A single SSE event can contain the entire transcript. Reveal large bursts
+                    // progressively, without splitting surrogate pairs or delaying small deltas.
+                    val step = maxOf(4, (text.length - shown.length + 39) / 40)
+                    while (shown.length < text.length) {
+                        currentCoroutineContext().ensureActive()
+                        var end = minOf(text.length, shown.length + step)
+                        if (end < text.length && text[end - 1].isHighSurrogate()) end++
+                        shown = text.substring(0, end)
+                        publish(loading = true)
+                        if (end < text.length) delay(24L)
+                    }
+                }
+                publish(loading = false)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                currentCoroutineContext().ensureActive()
+                publish(loading = false, error = (error as? IllegalStateException)?.message ?: "请稍后重试")
+            } finally {
+                speechTranscriptJobs.remove(msgId)
+            }
+        }
+        speechTranscriptJobs[msgId] = job
+        job.start()
+    }
 
     private val _messages = mutableStateListOf<ChatMessage>()
     val messages: List<ChatMessage> = _messages

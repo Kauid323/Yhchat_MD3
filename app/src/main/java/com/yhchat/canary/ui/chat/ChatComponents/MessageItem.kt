@@ -192,7 +192,10 @@ fun MessageItem(
     onRecall: (String) -> Unit = {},
     onEdit: (ChatMessage) -> Unit = {},
     onBlockUser: (String, String, String?) -> Unit = { _, _, _ -> },
-    onSpeechToText: (String) -> Unit = {},
+    onSpeechToText: (ChatMessage) -> Unit = {},
+    speechTranscript: String? = null,
+    isSpeechTranscriptionLoading: Boolean = false,
+    speechTranscriptionError: String? = null,
     onPlusOne: (ChatMessage) -> Unit = {},
     onQuoteMessageClick: (String) -> Unit = {},
     memberPermission: Int? = null,
@@ -309,12 +312,9 @@ fun MessageItem(
     } else {
         null
     }
-    val speechToTextAction: (() -> Unit)? = if (message.contentType == 11 && !message.content.audioUrl.isNullOrBlank()) {
+    val speechToTextAction: (() -> Unit)? = if (message.contentType == 11 && message.msgId.isNotBlank()) {
         {
-            val audioUrl = message.content.audioUrl
-            if (!audioUrl.isNullOrBlank()) {
-                onSpeechToText(audioUrl)
-            }
+            onSpeechToText(message)
         }
     } else {
         null
@@ -700,6 +700,41 @@ fun MessageItem(
                     onOpenInInternalBrowser = if (message.contentType == 8) openHtmlInInternalBrowser else null,
                     onExternalShare = externalShareMessage
                 )
+            }
+
+            if (speechTranscript != null || isSpeechTranscriptionLoading || speechTranscriptionError != null) {
+                Surface(
+                    modifier = Modifier.padding(top = 4.dp).widthIn(max = 320.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.82f),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                        if (!speechTranscript.isNullOrBlank()) {
+                            androidx.compose.foundation.text.selection.SelectionContainer {
+                                Text(
+                                    text = speechTranscript,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        if (speechTranscriptionError != null) {
+                            Text(
+                                text = "转文字失败：$speechTranscriptionError",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        } else if (isSpeechTranscriptionLoading) {
+                            Text(
+                                text = "正在转文字…",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+                    }
+                }
             }
 
             Row(
@@ -1106,7 +1141,10 @@ fun AnimatedMessageItem(
     onRecall: (String) -> Unit = {},
     onEdit: (ChatMessage) -> Unit = {},
     onBlockUser: (String, String, String?) -> Unit = { _, _, _ -> },
-    onSpeechToText: (String) -> Unit = {},
+    onSpeechToText: (ChatMessage) -> Unit = {},
+    speechTranscript: String? = null,
+    isSpeechTranscriptionLoading: Boolean = false,
+    speechTranscriptionError: String? = null,
     onPlusOne: (ChatMessage) -> Unit = {},
     onQuoteMessageClick: (String) -> Unit = {},
     memberPermission: Int? = null,
@@ -1178,6 +1216,9 @@ fun AnimatedMessageItem(
                     onEdit = onEdit,
                     onBlockUser = onBlockUser,
                     onSpeechToText = onSpeechToText,
+                    speechTranscript = speechTranscript,
+                    isSpeechTranscriptionLoading = isSpeechTranscriptionLoading,
+                    speechTranscriptionError = speechTranscriptionError,
                     onPlusOne = onPlusOne,
                     onQuoteMessageClick = onQuoteMessageClick,
                     memberPermission = memberPermission,

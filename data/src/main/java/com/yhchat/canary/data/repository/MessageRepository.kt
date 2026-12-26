@@ -2,11 +2,15 @@ package com.yhchat.canary.data.repository
 
 import android.util.Log
 import com.yhchat.canary.data.api.ApiService
+import com.yhchat.canary.data.api.AudioToTextRequest
 import com.yhchat.canary.data.model.*
 import com.yhchat.canary.proto.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -125,6 +129,46 @@ class MessageRepository @Inject constructor(
             Result.failure(e)
         }
     }
+
+    /** Emits the accumulated transcript as the server sends SSE data events. */
+    fun audioToText(chatId: String, chatType: Int, msgId: String): Flow<String> = flow {
+        val token = getToken()?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("用户未登录")
+        val response = apiService.audioToText(
+            token = token,
+            request = AudioToTextRequest(chatType = chatType, chatId = chatId, msgId = msgId)
+        )
+        if (!response.isSuccessful) {
+            response.errorBody()?.close()
+            throw IllegalStateException("请求失败 (${response.code()})")
+        }
+        val body = response.body() ?: throw IllegalStateException("语音转文字响应为空")
+        body.use { responseBody ->
+            val source = responseBody.source()
+            val accumulated = StringBuilder()
+            while (true) {
+                val line = source.readUtf8Line() ?: throw IllegalStateException("转写中断，请重试")
+                if (!line.startsWith("data:")) continue
+                val payload = line.substringAfter("data:").trim()
+                if (payload == "[DONE]") break
+                if (payload.isBlank()) continue
+                val event = try {
+                    org.json.JSONObject(payload)
+                } catch (_: org.json.JSONException) {
+                    throw IllegalStateException("无法解析转写结果")
+                }
+                if (event.has("error") || event.optInt("code", 1) != 1) {
+                    throw IllegalStateException(event.optString("msg").take(100).ifBlank { "服务端转写失败" })
+                }
+                val text = event.opt("text") as? String ?: continue
+                if (text.isNotEmpty()) {
+                    accumulated.append(text)
+                    emit(accumulated.toString())
+                }
+            }
+            if (accumulated.isBlank()) throw IllegalStateException("未识别到语音内容")
+        }
+    }.flowOn(Dispatchers.IO)
     
     /**
      * 获取Token的辅助方法
