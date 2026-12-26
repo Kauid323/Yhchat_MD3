@@ -17,6 +17,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.background
@@ -37,6 +38,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.InlineTextContent
@@ -130,6 +132,7 @@ import kotlinx.coroutines.delay
 val LocalMarkdownLinkColor = androidx.compose.runtime.compositionLocalOf { Color.Unspecified }
 private val LocalMarkdownBodyColor = androidx.compose.runtime.compositionLocalOf { Color.Unspecified }
 private val LocalMarkdownSearchQuery = androidx.compose.runtime.compositionLocalOf { "" }
+private val LocalMarkdownDetailsDepth = androidx.compose.runtime.compositionLocalOf { 0 }
 
 private const val MARKDOWN_SEGMENT_BATCH_SIZE = 6
 
@@ -551,11 +554,19 @@ fun MarkdownContent(
                     MarkdownDetailsBlock(
                         summary = segment.summary,
                         contentMarkdown = segment.content,
+                        initiallyExpanded = segment.initiallyExpanded,
                         textColor = textColor,
                         enableHtmlRendering = enableHtmlRendering,
                         imageReferer = imageReferer,
                         onImageClick = onImageClick,
-                        highlightKeyword = highlightKeyword
+                        highlightKeyword = highlightKeyword,
+                        persistRenderState = persistRenderState,
+                        onSummaryLinkClicked = { url ->
+                            try {
+                                openLink(url)
+                            } catch (_: Exception) {
+                            }
+                        }
                     )
                 }
             }
@@ -1353,7 +1364,11 @@ private sealed interface MarkdownSegment {
     data class Image(val url: String, val alt: String?, val link: String? = null) : MarkdownSegment
     data class Html(val content: String) : MarkdownSegment
     data class CodeBlock(val code: String, val language: String?) : MarkdownSegment
-    data class Details(val summary: String, val content: String) : MarkdownSegment
+    data class Details(
+        val summary: String,
+        val content: String,
+        val initiallyExpanded: Boolean = false
+    ) : MarkdownSegment
 }
 
 private sealed interface MarkdownInlineSegment {
@@ -1430,8 +1445,8 @@ private object MarkdownRendererCache {
         }
     }
 
-    fun getDetailsExpanded(key: String): Boolean = synchronized(detailsExpandedCache) {
-        detailsExpandedCache[key] ?: false
+    fun getDetailsExpanded(key: String, default: Boolean = false): Boolean = synchronized(detailsExpandedCache) {
+        detailsExpandedCache[key] ?: default
     }
 
     fun setDetailsExpanded(key: String, expanded: Boolean) {
@@ -1536,6 +1551,15 @@ private fun normalizeOutsideCodeFences(markdown: String, transform: (String) -> 
 private fun parseMarkdownSegments(markdown: String): List<MarkdownSegment> {
     val segments = mutableListOf<MarkdownSegment>()
     val lines = markdown.lines()
+    val lineStarts = IntArray(lines.size)
+    var sourceOffset = 0
+    lines.forEachIndexed { index, line ->
+        lineStarts[index] = sourceOffset
+        sourceOffset += line.length
+        if (sourceOffset < markdown.length) {
+            sourceOffset += if (markdown.startsWith("\r\n", sourceOffset)) 2 else 1
+        }
+    }
     var i = 0
     
     while (i < lines.size) {
@@ -1545,6 +1569,30 @@ private fun parseMarkdownSegments(markdown: String): List<MarkdownSegment> {
                 MarkdownSegment.Details(hint.title, hint.content)
             } else MarkdownSegment.Hint(hint)
             i = hint.nextLine
+            continue
+        }
+        val details = if (isMarkdownDetailsOpeningLine(lines[i])) {
+            parseMarkdownDetailsBlockAt(markdown, lineStarts[i], lineStarts[i] + lines[i].length)
+        } else null
+        if (details != null) {
+            segments += MarkdownSegment.Details(
+                summary = details.summaryMarkdown,
+                content = details.contentMarkdown,
+                initiallyExpanded = details.initiallyExpanded
+            )
+            var afterBlockLine = i
+            while (afterBlockLine < lines.size && lineStarts[afterBlockLine] < details.endExclusive) {
+                afterBlockLine++
+            }
+            val closingLineIndex = (afterBlockLine - 1).coerceAtLeast(i)
+            val closingLineStart = lineStarts[closingLineIndex]
+            val closingLineEnd = markdown.indexOf('\n', closingLineStart).let { if (it < 0) markdown.length else it }
+            val suffixStart = details.endExclusive.coerceAtLeast(closingLineStart)
+            if (suffixStart < closingLineEnd) {
+                val suffix = markdown.substring(suffixStart, closingLineEnd)
+                if (suffix.isNotBlank()) extractMarkdownEmbeds(suffix, segments)
+            }
+            i = afterBlockLine
             continue
         }
         val tabs = parseMarkdownTabs(lines, i)
@@ -1576,6 +1624,7 @@ private fun parseMarkdownSegments(markdown: String): List<MarkdownSegment> {
             while (i < lines.size &&
                    parseMarkdownHint(lines, i) == null &&
                    parseMarkdownTabs(lines, i) == null &&
+                   !isMarkdownDetailsOpeningLine(lines[i]) &&
                    markdownFence(lines[i]) == null) {
                 i++
             }
@@ -1604,18 +1653,25 @@ private fun parseMarkdownSegments(markdown: String): List<MarkdownSegment> {
 private fun MarkdownDetailsBlock(
     summary: String,
     contentMarkdown: String,
+    initiallyExpanded: Boolean,
     textColor: Color,
     enableHtmlRendering: Boolean,
     imageReferer: String?,
     onImageClick: ((String) -> Unit)?,
-    highlightKeyword: String
+    highlightKeyword: String,
+    persistRenderState: Boolean,
+    onSummaryLinkClicked: (String) -> Unit
 ) {
-    val detailsCacheKey = remember(summary, contentMarkdown) {
-        summary + "\u0000" + contentMarkdown
+    val detailsCacheKey = remember(summary, contentMarkdown, initiallyExpanded) {
+        summary + "\u0000" + contentMarkdown + "\u0000" + initiallyExpanded
     }
     var expanded by remember(detailsCacheKey) {
-        mutableStateOf(MarkdownRendererCache.getDetailsExpanded(detailsCacheKey))
+        mutableStateOf(MarkdownRendererCache.getDetailsExpanded(detailsCacheKey, initiallyExpanded))
     }
+    val depth = LocalMarkdownDetailsDepth.current
+    val colors = MaterialTheme.colorScheme
+    val cardShape = RoundedCornerShape((16 - depth * 2).coerceAtLeast(10).dp)
+    val summaryMarkdown = remember(summary) { normalizeMarkdownDetailsSummary(summary) }
 
     val arrowRotation by animateFloatAsState(
         targetValue = if (expanded) 0f else -90f,
@@ -1624,38 +1680,52 @@ private fun MarkdownDetailsBlock(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .clip(cardShape)
+            .background(if (depth % 2 == 0) colors.surfaceContainerLow else colors.surfaceContainer)
+            .border(1.dp, colors.outlineVariant.copy(alpha = 0.62f), cardShape)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth()
                 .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
-                .clickable {
+                .clickable(role = Role.Button) {
                     expanded = !expanded
                     MarkdownRendererCache.setDetailsExpanded(detailsCacheKey, expanded)
                 }
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .background(colors.primary.copy(alpha = if (expanded) 0.075f else 0.035f))
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Icon(
-                imageVector = Icons.Filled.KeyboardArrowDown,
-                contentDescription = null,
-                tint = textColor.copy(alpha = 0.75f),
-                modifier = Modifier.size(20.dp).rotate(arrowRotation)
-            )
-            val summarySearchBinding = rememberRenderedTextSearchBinding()
-            Text(
-                text = highlightRenderedText(
-                    androidx.compose.ui.text.AnnotatedString(summary), highlightKeyword,
-                    MaterialTheme.colorScheme.tertiaryContainer
-                ),
-                color = textColor,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.weight(1f).then(summarySearchBinding.modifier),
-                onTextLayout = summarySearchBinding.onTextLayout
-            )
+            Box(
+                modifier = Modifier.size(32.dp).clip(CircleShape)
+                    .background(colors.primary.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = colors.primary,
+                    modifier = Modifier.size(21.dp).rotate(arrowRotation)
+                )
+            }
+            Box(modifier = Modifier.weight(1f)) {
+                if (summaryMarkdown.isBlank()) {
+                    Text(
+                        text = "详情",
+                        color = textColor,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                } else {
+                    MikepenzMarkdownText(
+                        markdown = summaryMarkdown,
+                        baseColor = textColor,
+                        onLinkClicked = onSummaryLinkClicked,
+                        persistRenderState = persistRenderState,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
         }
 
         CapturedAnimatedVisibility(
@@ -1663,21 +1733,30 @@ private fun MarkdownDetailsBlock(
             enter = expandVertically(animationSpec = tween(220), expandFrom = Alignment.Top) + fadeIn(tween(160)),
             exit = shrinkVertically(animationSpec = tween(200), shrinkTowards = Alignment.Top) + fadeOut(tween(120))
         ) {
-            Box(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp, top = 2.dp)) {
-                MarkdownContent(
-                    markdown = contentMarkdown,
-                    enableHtmlRendering = enableHtmlRendering,
-                    // The outer document has already applied (or disabled) MDX conversion.
-                    enableMdx = false,
-                    enableVuePress = false,
-                    enableEmojiShortcodes = false,
-                    modifier = Modifier.fillMaxWidth(),
-                    textColor = textColor,
-                    backgroundColor = Color.Transparent,
-                    imageReferer = imageReferer,
-                    onImageClick = onImageClick,
-                    highlightKeyword = highlightKeyword
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().height(1.dp)
+                        .background(colors.outlineVariant.copy(alpha = 0.48f))
                 )
+                Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    CompositionLocalProvider(LocalMarkdownDetailsDepth provides depth + 1) {
+                        MarkdownContent(
+                            markdown = contentMarkdown,
+                            enableHtmlRendering = enableHtmlRendering,
+                            // The outer document has already applied (or disabled) MDX conversion.
+                            enableMdx = false,
+                            enableVuePress = false,
+                            enableEmojiShortcodes = false,
+                            modifier = Modifier.fillMaxWidth(),
+                            textColor = textColor,
+                            backgroundColor = Color.Transparent,
+                            imageReferer = imageReferer,
+                            onImageClick = onImageClick,
+                            highlightKeyword = highlightKeyword,
+                            persistRenderState = persistRenderState
+                        )
+                    }
+                }
             }
         }
     }
