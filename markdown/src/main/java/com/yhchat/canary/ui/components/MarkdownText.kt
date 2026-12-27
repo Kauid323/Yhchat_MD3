@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
@@ -75,6 +76,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
@@ -1021,7 +1023,7 @@ private fun InlineMarkdownWithLatex(
     }
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         lines.forEach { line ->
             if (line.isEmpty()) {
@@ -1143,7 +1145,7 @@ private fun LatexInlineText(
     )
 }
 
-private val markdownBodyLineHeight = 22.sp
+private val markdownBodyLineHeight = 24.sp
 
 @Composable
 private fun MarkdownTaskIcon(checked: Boolean) {
@@ -1170,6 +1172,7 @@ private fun MarkdownInlineImage(
     onClick: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val maxImageHeight = (LocalConfiguration.current.screenHeightDp.dp * 0.72f).coerceAtLeast(320.dp)
     val cleanUrl = remember(url) {
         url.trim().removeSurrounding("<", ">").trim()
     }
@@ -1194,9 +1197,10 @@ private fun MarkdownInlineImage(
         contentDescription = alt ?: "Markdown图片",
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(max = maxImageHeight)
             .clip(RoundedCornerShape(12.dp))
             .clickable { onClick(cleanUrl) },
-        contentScale = ContentScale.FillWidth
+        contentScale = ContentScale.Fit
     )
 }
 
@@ -1644,7 +1648,7 @@ private fun parseMarkdownSegments(markdown: String): List<MarkdownSegment> {
     }
     
     if (segments.isEmpty()) {
-        segments += MarkdownSegment.Text(processLineBreaks(markdown))
+        segments += MarkdownSegment.Text(normalizeMarkdownSoftLineBreaks(markdown))
     }
     
     return segments
@@ -1777,7 +1781,7 @@ private fun extractMarkdownEmbeds(content: String, segments: MutableList<Markdow
     for (embed in markdownEmbeds(content)) {
         if (embed.start < lastIndex) continue
         val before = content.substring(lastIndex, embed.start)
-        if (before.isNotBlank()) segments += MarkdownSegment.Text(processLineBreaks(before))
+        if (before.isNotBlank()) segments += MarkdownSegment.Text(normalizeMarkdownSoftLineBreaks(before))
         segments += when (embed) {
             is MarkdownEmbed.Image -> MarkdownSegment.Image(embed.url, embed.alt, embed.link)
             is MarkdownEmbed.Quote -> MarkdownSegment.Quote(embed.body)
@@ -1785,7 +1789,7 @@ private fun extractMarkdownEmbeds(content: String, segments: MutableList<Markdow
         lastIndex = embed.end
     }
     val tail = content.substring(lastIndex)
-    if (tail.isNotBlank()) segments += MarkdownSegment.Text(processLineBreaks(tail))
+    if (tail.isNotBlank()) segments += MarkdownSegment.Text(normalizeMarkdownSoftLineBreaks(tail))
 }
 
 private val latexBlockRegex = Regex("(?s)(^|\\n)\\$\\$(.+?)\\$\\$(?=\\n|$)")
@@ -1796,62 +1800,48 @@ private val latexInlineRegex = Regex("(?<!\\\\)\\$(.+?)(?<!\\\\)\\$")
  * 将单个换行符转换为 Markdown 硬换行（行尾加两个空格）
  * 这样即使不按照严格的 Markdown 格式（双换行或行尾两空格），也能正确显示换行
  */
-private fun processLineBreaks(text: String): String {
+internal fun normalizeMarkdownSoftLineBreaks(text: String): String {
     val lines = text.lines()
-    val result = mutableListOf<String>()
-    
-    var i = 0
-    while (i < lines.size) {
-        val line = lines[i]
-        val trimmedLine = line.trim()
-        
-        // 空行保持原样，作为段落分隔
-        if (trimmedLine.isEmpty()) {
-            result.add(line)
-            i++
+    if (lines.size < 2) return text
+    val result = ArrayList<String>(lines.size)
+    var fenceChar: Char? = null
+    var fenceLength = 0
+    val heading = Regex("^ {0,3}#{1,6}(?:[ \\t]+|$).*")
+    val listItem = Regex("^ {0,3}(?:[-+*][ \\t]+|[0-9]{1,9}[.)][ \\t]+).*")
+    val quote = Regex("^ {0,3}>.*")
+    val fenceOpening = Regex("^ {0,3}(`{3,}|~{3,}).*")
+    val fenceClosing = Regex("^ {0,3}(`{3,}|~{3,})[ \\t]*$")
+
+    fun isBlockLine(line: String): Boolean =
+        heading.matches(line) || listItem.matches(line) || quote.matches(line)
+
+    for (index in lines.indices) {
+        val line = lines[index]
+        val opening = fenceOpening.matchEntire(line)?.groupValues?.get(1)
+        if (fenceChar != null) {
+            result += line
+            val closing = fenceClosing.matchEntire(line)?.groupValues?.get(1)
+            if (closing != null && closing.first() == fenceChar && closing.length >= fenceLength) {
+                fenceChar = null
+                fenceLength = 0
+            }
             continue
         }
-        
-        // 检查是否是特殊 Markdown 语法行
-        val isSpecialLine = trimmedLine.startsWith("#") ||           // 标题
-                           trimmedLine.startsWith("-") ||            // 列表
-                           trimmedLine.startsWith("*") ||            // 列表或强调
-                           trimmedLine.startsWith("+") ||            // 列表
-                           trimmedLine.startsWith(">") ||            // 引用
-                           trimmedLine.startsWith("|") ||            // 表格
-                           trimmedLine.startsWith("```") ||          // 代码块
-                           trimmedLine.matches(Regex("^\\d+\\..*")) || // 有序列表
-                           line.trimEnd().endsWith("  ")             // 已有硬换行标记
-        
-        // 检查下一行是否是特殊语法行或空行
-        val nextLineIsSpecial = if (i + 1 < lines.size) {
-            val nextTrimmed = lines[i + 1].trim()
-            nextTrimmed.isEmpty() ||
-            nextTrimmed.startsWith("#") ||
-            nextTrimmed.startsWith("-") ||
-            nextTrimmed.startsWith("*") ||
-            nextTrimmed.startsWith("+") ||
-            nextTrimmed.startsWith(">") ||
-            nextTrimmed.startsWith("|") ||
-            nextTrimmed.startsWith("```") ||
-            nextTrimmed.matches(Regex("^\\d+\\..*"))
-        } else {
-            true // 最后一行
+        if (opening != null) {
+            result += line
+            fenceChar = opening.first()
+            fenceLength = opening.length
+            continue
         }
-        
-        // 如果当前行不是特殊语法，且下一行也不是特殊语法或空行，添加硬换行标记
-        if (!isSpecialLine && !nextLineIsSpecial) {
-            result.add("$line  ")
-        } else {
-            result.add(line)
-        }
-        
-        i++
+
+        val next = lines.getOrNull(index + 1)
+        val alreadyHardBreak = line.trimEnd().endsWith("  ") || line.trimEnd().endsWith('\\')
+        val appendHardBreak = line.isNotBlank() && next?.isNotBlank() == true &&
+            !isBlockLine(line) && !isBlockLine(next) && !alreadyHardBreak
+        result += if (appendHardBreak) "$line  " else line
     }
-    
     return result.joinToString("\n")
 }
-
 private fun splitInlineSegmentsByLine(
     segments: List<MarkdownInlineSegment>
 ): List<List<MarkdownInlineSegment>> {

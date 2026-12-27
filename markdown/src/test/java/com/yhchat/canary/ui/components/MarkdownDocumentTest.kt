@@ -10,6 +10,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MarkdownDocumentTest {
+    @Test fun softLineBreaksStayVisibleWithoutBreakingMarkdownBlocks() {
+        assertEquals("**粗体**  \n普通正文", normalizeMarkdownSoftLineBreaks("**粗体**\n普通正文"))
+        assertEquals("- 第一项\n- 第二项", normalizeMarkdownSoftLineBreaks("- 第一项\n- 第二项"))
+        assertEquals("```text\n原样\n保留\n```", normalizeMarkdownSoftLineBreaks("```text\n原样\n保留\n```"))
+        assertEquals("第一行  \n第二行", normalizeMarkdownSoftLineBreaks("第一行  \n第二行"))
+    }
+
     private fun nodes(source: String): List<ASTNode> {
         val root = MarkdownParser(GFMFlavourDescriptor(), cancellationToken = CancellationToken.NonCancellable)
             .buildMarkdownTreeFromString(source as CharSequence)
