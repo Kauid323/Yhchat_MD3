@@ -63,6 +63,35 @@ class HtmlFlexLayoutTest {
         assertEquals(0f to 0f, htmlFlexPacking("space-between", -20f, 2))
     }
 
+    @Test fun minContentFallbackKeepsWordsButAllowsWhitespaceAndCjkBreaks() {
+        val font = 16f
+        assertEquals(
+            estimateHtmlFlexContentWidth(HtmlNode.Text("unbreakable"), font),
+            estimateHtmlFlexMinContentWidth(HtmlNode.Text("short unbreakable"), font),
+            .01f
+        )
+        assertEquals(
+            estimateHtmlFlexContentWidth(HtmlNode.Text("群"), font),
+            estimateHtmlFlexMinContentWidth(HtmlNode.Text("群聊信息"), font),
+            .01f
+        )
+        assertEquals(0f, estimateHtmlFlexMinContentWidth(HtmlNode.Element("span", attrs = mapOf("hidden" to ""))), .01f)
+        val children = mutableListOf(
+            HtmlNode.Element("span", children = mutableListOf(HtmlNode.Text("one two"))),
+            HtmlNode.Element("span", children = mutableListOf(HtmlNode.Text("three four")))
+        )
+        val nowrap = HtmlNode.Element("div", style = CssStyle(display = "flex"), children = children)
+        val wrap = HtmlNode.Element("div", style = CssStyle(display = "flex", flexWrap = "wrap"), children = children)
+        assertEquals(
+            estimateHtmlFlexMinContentWidth(children[0]) + estimateHtmlFlexMinContentWidth(children[1]),
+            estimateHtmlFlexMinContentWidth(nowrap), .01f
+        )
+        assertEquals(
+            maxOf(estimateHtmlFlexMinContentWidth(children[0]), estimateHtmlFlexMinContentWidth(children[1])),
+            estimateHtmlFlexMinContentWidth(wrap), .01f
+        )
+    }
+
     @Test fun unsupportedIntrinsicFallbackUsesIconAttributeRatherThanEqualRowShare() {
         assertEquals(24f, estimateHtmlFlexContentWidth(HtmlNode.Element("svg", attrs = mapOf("width" to "24"))), .01f)
         assertEquals(32f, estimateHtmlFlexContentWidth(HtmlNode.Text("菜单"), 16f), .01f)

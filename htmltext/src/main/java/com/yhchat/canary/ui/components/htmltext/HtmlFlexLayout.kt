@@ -171,9 +171,62 @@ internal fun canUseHtmlFlexIntrinsic(node: HtmlNode): Boolean = when (node) {
 }
 
 /**
- * Last-resort content contribution for SubcomposeLayout-backed descendants. Prefer
- * real intrinsics; this estimate only avoids assigning every small icon an equal
- * share of the entire row when a descendant has no intrinsic measurement API.
+ * Approximate the CSS min-content contribution for complex descendants whose
+ * Compose intrinsic API is unavailable. Blink computes this from its inline
+ * layout tree; here we preserve the key invariant: break at whitespace (and
+ * between CJK characters), but never shrink an unbreakable word below its width.
+ */
+internal fun estimateHtmlFlexMinContentWidth(node: HtmlNode, inheritedFont: Float = 16f): Float {
+    if (node is HtmlNode.Text) {
+        var run = 0f
+        var widest = 0f
+        var index = 0
+        while (index < node.text.length) {
+            val codePoint = Character.codePointAt(node.text, index)
+            val charCount = Character.charCount(codePoint)
+            val glyph = node.text.substring(index, index + charCount)
+            val glyphWidth = estimateHtmlFlexContentWidth(HtmlNode.Text(glyph), inheritedFont)
+            val cjkBreak = codePoint in 0x2e80..0xa4cf || codePoint in 0xac00..0xd7af || codePoint in 0xf900..0xfaff
+            if (Character.isWhitespace(codePoint)) {
+                widest = maxOf(widest, run)
+                run = 0f
+            } else if (cjkBreak) {
+                widest = maxOf(widest, run, glyphWidth)
+                run = 0f
+            } else {
+                run += glyphWidth
+            }
+            index += charCount
+        }
+        return maxOf(widest, run)
+    }
+    node as HtmlNode.Element
+    if (node.isHiddenHtmlNode()) return 0f
+    node.style.width?.let { return it.value }
+    node.attrs["width"]?.removeSuffix("px")?.toFloatOrNull()?.let { if (it.isFinite() && it >= 0f) return it }
+    val font = node.style.fontSize?.value ?: inheritedFont
+    val children = node.children.filterNot { it is HtmlNode.Element && it.isHiddenHtmlNode() }
+    val widths = children.map { estimateHtmlFlexMinContentWidth(it, font) }
+    val row = node.style.display in setOf("flex", "inline-flex") &&
+        node.style.flexDirection !in setOf("column", "column-reverse")
+    val wraps = node.style.flexWrap in setOf("wrap", "wrap-reverse")
+    val inline = children.all { it is HtmlNode.Text || (it is HtmlNode.Element && isInlineTag(it.tag)) }
+    val content = when {
+        node.tag in setOf("svg", "img", "input") && children.isEmpty() -> font
+        row && !wraps -> widths.sum() + (node.style.columnGap ?: node.style.gap)?.value.orZero() * (widths.size - 1).coerceAtLeast(0)
+        row || !inline -> widths.maxOrNull() ?: 0f
+        else -> widths.sum()
+    }
+    val horizontal = (node.style.paddingLeft ?: node.style.padding)?.value.orZero() +
+        (node.style.paddingRight ?: node.style.padding)?.value.orZero() +
+        (node.style.marginLeft ?: node.style.margin)?.value.orZero() +
+        (node.style.marginRight ?: node.style.margin)?.value.orZero()
+    return (content + horizontal).coerceAtLeast(node.style.minWidth?.value ?: 0f)
+}
+
+/**
+ * Last-resort max-content contribution for SubcomposeLayout-backed descendants.
+ * Prefer real intrinsics; this avoids assigning every small icon an equal row share.
  */
 internal fun estimateHtmlFlexContentWidth(node: HtmlNode, inheritedFont: Float = 16f): Float {
     if (node is HtmlNode.Text) return node.text.sumOf { character ->
@@ -337,8 +390,12 @@ internal fun HtmlFlexLayout(
             val styleMinimum = stylePixels(if (row) style?.minWidth else style?.minHeight)
             // The CSS automatic minimum protects unbreakable content, unless explicitly zeroed
             // or the flex item has scrolling/clipped overflow.
+            val minContentFallback = if (contentMinimum == null) {
+                ((estimateHtmlFlexMinContentWidth(child.node, node.style.fontSize?.value ?: 16f) * density)
+                    .roundToInt().coerceIn(0, FLEX_MAX_INTRINSIC))
+            } else contentMinimum
             val automaticMinimum = if (child.declarations["overflow"] in setOf("hidden", "scroll", "auto")) 0
-                else minOf(contentMinimum ?: 0, explicit ?: Int.MAX_VALUE)
+                else minOf(minContentFallback, explicit ?: Int.MAX_VALUE)
             val minimum = dimension(minimumRaw, boundedMain) ?: styleMinimum ?: automaticMinimum
             val maximum = (dimension(child.declarations["max-$mainName"], boundedMain)
                 ?: stylePixels(if (row) style?.maxWidth else style?.maxHeight) ?: FLEX_MAX_INTRINSIC).coerceAtLeast(minimum)
