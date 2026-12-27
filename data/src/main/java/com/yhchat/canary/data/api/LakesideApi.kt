@@ -102,6 +102,7 @@ data class LakesideSource(
     @SerializedName("senderAvatar") val senderAvatar: String? = null,
     @SerializedName("senderId") val senderId: String? = null,
     @SerializedName("senderNickname") val senderNickname: String? = null,
+    @SerializedName("headcount") val headcount: Int? = null,
     @SerializedName("memberNum") val memberCount: Int? = null,
     @SerializedName("postNum") val postCount: Int? = null,
     @SerializedName("visibleRange") val visibleRange: Int? = null
