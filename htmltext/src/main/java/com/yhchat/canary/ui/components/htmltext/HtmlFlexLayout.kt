@@ -148,6 +148,26 @@ private fun flexIntrinsic(measurable: Measurable, width: Boolean, minimum: Boole
 private const val FLEX_MAX_INTRINSIC = Constraints.Infinity - 1
 
 /**
+ * Compose's default intrinsic policy walks the whole descendant tree.  That is
+ * a poor fit for an HTML flex item: a nested flex/grid or media node can start
+ * another intrinsic pass (and SubcomposeLayout-backed images reject it).  The
+ * tree estimate below is bounded and is already used as the fallback for those
+ * nodes, so only query Compose for genuinely simple text/inline subtrees.
+ */
+internal fun canUseHtmlFlexIntrinsic(node: HtmlNode): Boolean = when (node) {
+    is HtmlNode.Text -> true
+    is HtmlNode.Element -> {
+        if (node.tag in setOf("img", "picture", "object", "embed", "canvas", "video", "audio", "iframe", "details", "table")) {
+            false
+        } else if (node.style.display?.lowercase() in setOf("flex", "inline-flex", "grid", "inline-grid")) {
+            false
+        } else {
+            node.children.all(::canUseHtmlFlexIntrinsic)
+        }
+    }
+}
+
+/**
  * Last-resort content contribution for SubcomposeLayout-backed descendants. Prefer
  * real intrinsics; this estimate only avoids assigning every small icon an equal
  * share of the entire row when a descendant has no intrinsic measurement API.
@@ -295,10 +315,13 @@ internal fun HtmlFlexLayout(
                 ?: explicit?.takeUnless { basisDeclaration == "content" }
             // A resolved CSS basis/size needs no intrinsic query. These queries can recurse
             // through nested flex layouts and SubcomposeLayout-backed media.
-            val intrinsic = if (declaredBasis == null) {
+            val safeIntrinsic = canUseHtmlFlexIntrinsic(child.node)
+            val intrinsic = if (declaredBasis == null && safeIntrinsic) {
                 flexIntrinsic(measurables[index], row, false, boundedCross ?: Constraints.Infinity)
             } else null
-            val contentMinimum = flexIntrinsic(measurables[index], row, true, boundedCross ?: Constraints.Infinity)
+            val contentMinimum = if (safeIntrinsic) {
+                flexIntrinsic(measurables[index], row, true, boundedCross ?: Constraints.Infinity)
+            } else null
             val knownBasis = declaredBasis ?: intrinsic
             // Fallback tree walking is expensive for nested cards; only do it when Compose
             // cannot provide an intrinsic and CSS did not already specify the basis.
@@ -354,7 +377,9 @@ internal fun HtmlFlexLayout(
             val style = (child.node as? HtmlNode.Element)?.style
             dimension(child.declarations[if (row) "height" else "width"], boundedCross)
                 ?: stylePixels(if (row) style?.height else style?.width)
-                ?: flexIntrinsic(measurables[index], !row, false, childMain[index]) ?: 0
+                ?: if (canUseHtmlFlexIntrinsic(child.node)) {
+                    flexIntrinsic(measurables[index], !row, false, childMain[index]) ?: 0
+                } else 0
         }
         val lineCross = lines.map { indices -> indices.maxOfOrNull { crossEstimates[it] } ?: 0 }.toMutableList()
         // A single line occupies the definite cross size; align-content distributes multiline

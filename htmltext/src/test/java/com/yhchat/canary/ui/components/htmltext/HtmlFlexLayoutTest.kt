@@ -96,4 +96,13 @@ class HtmlFlexLayoutTest {
         assertTrue(estimateHtmlFlexContentHeight(HtmlNode.Text("A long heading that wraps"), 48f, 16f) > 19.2f)
         assertEquals(0f, estimateHtmlFlexContentHeight(HtmlNode.Element("div", attrs = mapOf("hidden" to "")), 240f), .01f)
     }
+
+    @Test fun complexFlexChildrenSkipRecursiveIntrinsicQueries() {
+        val nested = HtmlNode.Element("div", style = CssStyle(display = "flex"), children = mutableListOf(
+            HtmlNode.Element("img", attrs = mapOf("src" to "https://example.invalid/avatar.gif")),
+            HtmlNode.Element("details", children = mutableListOf(HtmlNode.Text("summary")))
+        ))
+        assertFalse(canUseHtmlFlexIntrinsic(nested))
+        assertTrue(canUseHtmlFlexIntrinsic(HtmlNode.Element("span", children = mutableListOf(HtmlNode.Text("name")))))
+    }
 }
