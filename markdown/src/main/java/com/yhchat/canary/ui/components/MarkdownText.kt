@@ -33,7 +33,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
@@ -1809,11 +1808,13 @@ internal fun normalizeMarkdownSoftLineBreaks(text: String): String {
     val heading = Regex("^ {0,3}#{1,6}(?:[ \\t]+|$).*")
     val listItem = Regex("^ {0,3}(?:[-+*][ \\t]+|[0-9]{1,9}[.)][ \\t]+).*")
     val quote = Regex("^ {0,3}>.*")
+    val setextOrRule = Regex("^ {0,3}(?:=+|-{3,})[ \t]*$")
     val fenceOpening = Regex("^ {0,3}(`{3,}|~{3,}).*")
     val fenceClosing = Regex("^ {0,3}(`{3,}|~{3,})[ \\t]*$")
 
     fun isBlockLine(line: String): Boolean =
-        heading.matches(line) || listItem.matches(line) || quote.matches(line)
+        heading.matches(line) || listItem.matches(line) || quote.matches(line) ||
+            setextOrRule.matches(line) || line.trimStart().startsWith("|")
 
     for (index in lines.indices) {
         val line = lines[index]
