@@ -290,13 +290,23 @@ internal fun HtmlFlexLayout(
             val mainName = if (row) "width" else "height"
             val explicit = dimension(child.declarations[mainName], boundedMain) ?: stylePixels(if (row) style?.width else style?.height)
                 ?: (if (row) style?.widthPercent else style?.heightPercent)?.let { percent -> boundedMain?.let { (it * percent).roundToInt() } }
-            val intrinsic = flexIntrinsic(measurables[index], row, false, boundedCross ?: Constraints.Infinity)
-            val contentMinimum = flexIntrinsic(measurables[index], row, true, boundedCross ?: Constraints.Infinity)
             val basisDeclaration = flexBasisDeclaration(child.declarations)
-            val knownBasis = dimension(basisDeclaration, boundedMain) ?: explicit?.takeUnless { basisDeclaration == "content" } ?: intrinsic
-            val fallbackBasis = if (row) estimateHtmlFlexContentWidth(child.node, node.style.fontSize?.value ?: 16f)
-                else estimateHtmlFlexContentHeight(child.node, boundedCross?.div(density), node.style.fontSize?.value ?: 16f)
-            val basis = knownBasis ?: (fallbackBasis * density).roundToInt()
+            val declaredBasis = dimension(basisDeclaration, boundedMain)
+                ?: explicit?.takeUnless { basisDeclaration == "content" }
+            // A resolved CSS basis/size needs no intrinsic query. These queries can recurse
+            // through nested flex layouts and SubcomposeLayout-backed media.
+            val intrinsic = if (declaredBasis == null) {
+                flexIntrinsic(measurables[index], row, false, boundedCross ?: Constraints.Infinity)
+            } else null
+            val contentMinimum = flexIntrinsic(measurables[index], row, true, boundedCross ?: Constraints.Infinity)
+            val knownBasis = declaredBasis ?: intrinsic
+            // Fallback tree walking is expensive for nested cards; only do it when Compose
+            // cannot provide an intrinsic and CSS did not already specify the basis.
+            val basis = knownBasis ?: ((if (row) {
+                estimateHtmlFlexContentWidth(child.node, node.style.fontSize?.value ?: 16f)
+            } else {
+                estimateHtmlFlexContentHeight(child.node, boundedCross?.div(density), node.style.fontSize?.value ?: 16f)
+            }) * density).roundToInt()
             val minimumRaw = child.declarations["min-$mainName"]
             val styleMinimum = stylePixels(if (row) style?.minWidth else style?.minHeight)
             // The CSS automatic minimum protects unbreakable content, unless explicitly zeroed
