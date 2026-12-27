@@ -21,13 +21,10 @@ data class LakesideUiState(
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
     val isLoadingMore: Boolean = false,
-    val error: String? = null,
-    val selectedCard: LakesideCard? = null,
-    val isDetailLoading: Boolean = false,
-    val detailError: String? = null
+    val error: String? = null
 )
 
-/** Keeps list/detail requests and paging outside of the Compose screen. */
+/** Owns the feed and paging independently of the detail activity. */
 class LakesideViewModel(
     private val repository: LakesideRepository
 ) : ViewModel() {
@@ -36,10 +33,8 @@ class LakesideViewModel(
 
     private var feedJob: Job? = null
     private var moreJob: Job? = null
-    private var detailJob: Job? = null
     private var feedRequestId = 0L
     private var moreRequestId = 0L
-    private var detailRequestId = 0L
 
     init {
         refresh()
@@ -47,23 +42,7 @@ class LakesideViewModel(
 
     fun selectTab(tab: Int) {
         if (tab !in 0..3 || _uiState.value.selectedTab == tab) return
-        moreJob?.cancel()
-        moreRequestId++
-        detailJob?.cancel()
-        _uiState.update {
-            it.copy(
-                selectedTab = tab,
-                cards = emptyList(),
-                cursor = "",
-                hasMore = false,
-                isLoading = true,
-                isLoadingMore = false,
-                error = null,
-                selectedCard = null,
-                isDetailLoading = false,
-                detailError = null
-            )
-        }
+        _uiState.value = LakesideUiState(selectedTab = tab)
         refresh()
     }
 
@@ -142,36 +121,39 @@ class LakesideViewModel(
             }
         }
     }
+}
 
-    fun openDetail(card: LakesideCard) {
-        detailJob?.cancel()
-        val requestId = ++detailRequestId
-        _uiState.update { it.copy(selectedCard = card, isDetailLoading = true, detailError = null) }
-        detailJob = viewModelScope.launch {
-            try {
-                val detail = repository.detail(card.id)
-                if (requestId == detailRequestId) {
-                    _uiState.update { it.copy(selectedCard = detail, isDetailLoading = false, detailError = null) }
-                }
+internal sealed interface LakesideDetailState {
+    data object Loading : LakesideDetailState
+    data class Ready(val card: LakesideCard) : LakesideDetailState
+    data class Error(val message: String) : LakesideDetailState
+}
+
+internal class LakesideDetailViewModel(
+    private val cardId: String,
+    private val repository: LakesideRepository
+) : ViewModel() {
+    private val _uiState = MutableStateFlow<LakesideDetailState>(LakesideDetailState.Loading)
+    val uiState = _uiState.asStateFlow()
+
+    init {
+        load()
+    }
+
+    fun retry() {
+        if (_uiState.value is LakesideDetailState.Error) load()
+    }
+
+    private fun load() {
+        _uiState.value = LakesideDetailState.Loading
+        viewModelScope.launch {
+            _uiState.value = try {
+                LakesideDetailState.Ready(repository.detail(cardId))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (exception: Exception) {
-                if (requestId == detailRequestId) {
-                    _uiState.update {
-                        it.copy(isDetailLoading = false, detailError = exception.message ?: "详情加载失败")
-                    }
-                }
+                LakesideDetailState.Error(exception.message ?: "湖畔详情加载失败")
             }
         }
-    }
-
-    fun retryDetail() {
-        _uiState.value.selectedCard?.let(::openDetail)
-    }
-
-    fun closeDetail() {
-        detailRequestId++
-        detailJob?.cancel()
-        _uiState.update { it.copy(selectedCard = null, isDetailLoading = false, detailError = null) }
     }
 }

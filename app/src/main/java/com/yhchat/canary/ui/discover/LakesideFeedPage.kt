@@ -5,8 +5,6 @@
 
 package com.yhchat.canary.ui.discover
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +14,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,14 +21,11 @@ import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.WaterDrop
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
@@ -48,6 +42,7 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -65,9 +60,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.yhchat.canary.data.api.LakesideCard
 import com.yhchat.canary.data.di.RepositoryFactory
-import com.yhchat.canary.ui.chat.rememberChatWallpaperAppearance
-import com.yhchat.canary.ui.chat.wallpaperMonetColorScheme
-import com.yhchat.canary.ui.components.MarkdownText
 import com.yhchat.canary.ui.components.ScrollAwareNavigationState
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
@@ -75,8 +67,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 
 private val LAKESIDE_FEED_TABS = listOf("推荐", "群聊", "社区", "产品")
-private val MARKDOWN_IMAGE = Regex("""!\[[^]]*]\((https?://[^)\s]+)""")
-private val HTML_IMAGE = Regex("""<img\b[^>]*?src=["'](https?://[^"']+)["']""", RegexOption.IGNORE_CASE)
 
 @Composable
 fun LakesideFeedPage(
@@ -88,7 +78,7 @@ fun LakesideFeedPage(
         LakesideViewModel(RepositoryFactory.getLakesideRepository(context.applicationContext))
     }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val listState = rememberLazyStaggeredGridState()
+    val listState = key(uiState.selectedTab) { rememberLazyStaggeredGridState() }
 
     if (navigationState != null) {
         var previousIndex by remember(listState) { mutableIntStateOf(listState.firstVisibleItemIndex) }
@@ -117,9 +107,6 @@ fun LakesideFeedPage(
         }
     }
 
-    LaunchedEffect(uiState.selectedTab) {
-        listState.scrollToItem(0)
-    }
     LaunchedEffect(listState, uiState.cards.size, uiState.hasMore, uiState.isLoading, uiState.isLoadingMore) {
         snapshotFlow {
             val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
@@ -198,7 +185,7 @@ fun LakesideFeedPage(
                         items = uiState.cards,
                         key = { index, card -> card.id.ifBlank { "lakeside-$index" } }
                     ) { _, card ->
-                        LakesideFeedCard(card = card, onClick = { viewModel.openDetail(card) })
+                        LakesideFeedCard(card) { LakesideDetailActivity.start(context, card.id) }
                     }
                     if (uiState.error != null) {
                         item(key = "lakeside-more-error") {
@@ -219,20 +206,10 @@ fun LakesideFeedPage(
             }
         }
     }
-
-    uiState.selectedCard?.let { card ->
-        LakesideCardDialog(
-            card = card,
-            isLoading = uiState.isDetailLoading,
-            error = uiState.detailError,
-            onRetry = viewModel::retryDetail,
-            onDismiss = viewModel::closeDetail
-        )
-    }
 }
 
 @Composable
-private fun CenteredFeedState(label: String, loading: Boolean = false, onRetry: (() -> Unit)? = null) {
+internal fun CenteredFeedState(label: String, loading: Boolean = false, onRetry: (() -> Unit)? = null) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(
             modifier = Modifier.padding(32.dp),
@@ -257,33 +234,16 @@ private fun LakesideFeedCard(card: LakesideCard, onClick: () -> Unit) {
     val content = card.content
     val source = card.source
     val title = cardTitle(card)
-    val postImage = firstInlineImage(source?.content)
-    val banner = content?.banner?.takeIf(String::isNotBlank) ?: postImage
-    val icon = content?.icon?.takeIf(String::isNotBlank)
-        ?: card.group?.avatarUrl?.takeIf(String::isNotBlank)
-        ?: source?.avatarUrl?.takeIf(String::isNotBlank)
-        ?: source?.avatar?.takeIf(String::isNotBlank)
-        ?: source?.senderAvatar?.takeIf(String::isNotBlank)
-        ?: card.board?.avatar?.takeIf(String::isNotBlank)
-    val imageForPalette = banner ?: icon
-    val baseScheme = MaterialTheme.colorScheme
-    val imageAppearance = rememberChatWallpaperAppearance(
-        wallpaperUrl = imageForPalette,
-        monetEnabled = true,
-        backdrop = baseScheme.surface
-    ).value
-    val imageScheme = remember(baseScheme, imageAppearance?.seed) {
-        imageAppearance?.seed?.let { wallpaperMonetColorScheme(baseScheme, it) }
-    }
-    val cardForeground = imageScheme?.onPrimaryContainer ?: baseScheme.onSurface
-    val cardMutedForeground = cardForeground.copy(alpha = 0.78f)
+    val (banner, icon, paletteUrl) = rememberLakesideArtwork(card)
+    val cardForeground = MaterialTheme.colorScheme.onSurface
+    val cardMutedForeground = cardForeground.copy(alpha = 0.86f)
 
     ElevatedCard(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.elevatedCardColors(
-            containerColor = imageScheme?.primaryContainer ?: baseScheme.surfaceContainerLow,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             contentColor = cardForeground
         ),
         elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.dp, pressedElevation = 3.dp)
@@ -299,7 +259,7 @@ private fun LakesideFeedCard(card: LakesideCard, onClick: () -> Unit) {
                 )
             }
             Column(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                modifier = Modifier.fillMaxWidth().lakesideGradient(paletteUrl).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -369,123 +329,4 @@ private fun LakesideFeedCard(card: LakesideCard, onClick: () -> Unit) {
             }
         }
     }
-}
-
-@Composable
-private fun LakesideCardDialog(
-    card: LakesideCard,
-    isLoading: Boolean,
-    error: String?,
-    onRetry: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val context = LocalContext.current
-    val content = card.content
-    val source = card.source
-    val title = cardTitle(card)
-    val description = content?.description?.takeIf(String::isNotBlank)
-        ?: content?.introduction?.takeIf(String::isNotBlank)
-        ?: card.group?.introduction?.takeIf(String::isNotBlank)
-        ?: source?.introduction?.takeIf(String::isNotBlank)
-    val url = content?.url?.trim()?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(title)
-                Text(lakesideTypeLabel(card.type), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (isLoading) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                        Text("正在加载湖畔详情…", style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-                error?.let { message ->
-                    Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = onRetry) { Text("重新加载详情") }
-                }
-                description?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                source?.content?.takeIf(String::isNotBlank)?.let { article ->
-                    MarkdownText(
-                        markdown = article,
-                        modifier = Modifier.fillMaxWidth(),
-                        textColor = MaterialTheme.colorScheme.onSurface,
-                        linkColor = MaterialTheme.colorScheme.primary
-                    )
-                }
-                card.group?.let { group ->
-                    Text(group.nickname?.takeIf(String::isNotBlank) ?: "关联群聊", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    group.chatId?.let { Text("群 ID：$it", style = MaterialTheme.typography.bodySmall) }
-                    group.headcount?.let { Text("群成员：$it", style = MaterialTheme.typography.bodySmall) }
-                }
-                source?.let { related ->
-                    when (card.type) {
-                        1 -> {
-                            Text(related.nickname ?: "关联群聊", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            related.chatId?.let { Text("群 ID：$it", style = MaterialTheme.typography.bodySmall) }
-                            related.headcount?.let { Text("群成员：$it", style = MaterialTheme.typography.bodySmall) }
-                        }
-                        2 -> {
-                            Text("所属社区：${related.name ?: "未知社区"}", style = MaterialTheme.typography.bodyMedium)
-                            related.memberCount?.let { Text("社区成员：$it", style = MaterialTheme.typography.bodySmall) }
-                            related.postCount?.let { Text("帖子：$it", style = MaterialTheme.typography.bodySmall) }
-                        }
-                        3 -> {
-                            related.senderNickname?.let { Text("发布者：$it", style = MaterialTheme.typography.bodySmall) }
-                            related.likeCount?.let { Text("点赞：$it", style = MaterialTheme.typography.bodySmall) }
-                            related.commentCount?.let { Text("评论：$it", style = MaterialTheme.typography.bodySmall) }
-                        }
-                    }
-                }
-                card.board?.name?.let { Text("所属社区：$it", style = MaterialTheme.typography.bodySmall) }
-                card.publisher?.nickname?.takeIf(String::isNotBlank)?.let { Text("发布者：$it", style = MaterialTheme.typography.bodySmall) }
-                content?.screenshots?.filter(String::isNotBlank)?.forEach { image ->
-                    AsyncImage(
-                        model = image,
-                        contentDescription = "$title 截图",
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp).clip(MaterialTheme.shapes.large),
-                        contentScale = ContentScale.FillWidth
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            if (url != null) {
-                TextButton(onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }) {
-                    Text("打开链接")
-                }
-            }
-            TextButton(onClick = onDismiss) { Text("关闭") }
-        }
-    )
-}
-
-private fun firstInlineImage(markdown: String?): String? {
-    if (markdown.isNullOrBlank()) return null
-    return MARKDOWN_IMAGE.find(markdown)?.groupValues?.getOrNull(1)
-        ?: HTML_IMAGE.find(markdown)?.groupValues?.getOrNull(1)
-}
-
-private fun cardTitle(card: LakesideCard): String = when (card.type) {
-    1 -> card.group?.nickname ?: card.source?.nickname ?: card.content?.name
-    2 -> card.board?.name ?: card.source?.name ?: card.content?.name
-    3 -> card.source?.title ?: card.content?.caption ?: card.content?.name
-    4 -> card.content?.name
-    else -> card.content?.name ?: card.content?.caption ?: card.source?.title
-}?.takeIf(String::isNotBlank) ?: "湖畔分享"
-
-private fun lakesideTypeLabel(type: Int): String = when (type) {
-    1 -> "群聊"
-    2 -> "社区"
-    3 -> "帖子"
-    4 -> "产品"
-    else -> "湖畔分享"
 }

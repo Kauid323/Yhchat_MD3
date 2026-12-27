@@ -601,6 +601,12 @@
             android:exported="false"
             android:label="发现群聊"
             android:theme="@style/Theme.YhchatCanary" />
+
+        <activity
+            android:name=".ui.discover.LakesideDetailActivity"
+            android:exported="false"
+            android:label="湖畔详情"
+            android:theme="@style/Theme.YhchatCanary" />
             
         <activity
             android:name=".ui.discover.BotListActivity"
