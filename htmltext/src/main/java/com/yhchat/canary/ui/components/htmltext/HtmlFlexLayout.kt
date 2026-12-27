@@ -137,7 +137,7 @@ private fun flexIntrinsic(measurable: Measurable, width: Boolean, minimum: Boole
         if (minimum) measurable.minIntrinsicWidth(other) else measurable.maxIntrinsicWidth(other)
     } else {
         if (minimum) measurable.minIntrinsicHeight(other) else measurable.maxIntrinsicHeight(other)
-    }).takeIf { it > 0 }?.coerceAtMost(FLEX_MAX_INTRINSIC)
+    }).takeIf { it in 1 until FLEX_MAX_INTRINSIC && it <= MAX_REASONABLE_INTRINSIC }
 } catch (_: IllegalStateException) {
     // Existing media/Grid content uses SubcomposeLayout, whose intrinsic API is unsupported.
     null
@@ -146,6 +146,9 @@ private fun flexIntrinsic(measurable: Measurable, width: Boolean, minimum: Boole
 }
 
 private const val FLEX_MAX_INTRINSIC = Constraints.Infinity - 1
+// A real phone layout cannot use a multi-million-pixel flex item. Values this
+// large are Compose's unbounded-intrinsic sentinel leaking through a wrapper.
+private const val MAX_REASONABLE_INTRINSIC = 1_000_000
 
 /**
  * Compose's default intrinsic policy walks the whole descendant tree.  That is
