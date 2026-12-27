@@ -274,6 +274,7 @@ fun MarkdownContent(
     val context = LocalContext.current
     val host = LocalMarkdownHost.current
     var previewImageUrl by remember { mutableStateOf<String?>(null) }
+    var footnotePopup by remember { mutableStateOf<Pair<String, String>?>(null) }
     val latexEnabled = remember { Build.VERSION.SDK_INT >= Build.VERSION_CODES.M }
     val applicationContext = context.applicationContext
     val displayMarkdown = if (persistRenderState) {
@@ -339,7 +340,10 @@ fun MarkdownContent(
     val anchors = inheritedAnchors ?: instanceAnchors ?: remember { MarkdownAnchorRegistry("") }
     val anchorScope = rememberCoroutineScope()
     val openLink: (String) -> Unit = { url ->
-        if (url.startsWith('#')) anchorScope.launch {
+        val footnote = markdownFootnotePopup(url)
+        if (footnote != null) {
+            footnotePopup = footnote
+        } else if (url.startsWith('#')) anchorScope.launch {
             if (!anchors.scrollTo(url)) Toast.makeText(context, "未找到标题，或目标位于尚未展开的内容中", Toast.LENGTH_SHORT).show()
         }
         else host.openLink(context, url)
@@ -580,6 +584,22 @@ fun MarkdownContent(
         LocalMarkdownHost.current.ImagePreview(
             imageUrl = imageUrl,
             onDismiss = { previewImageUrl = null }
+        )
+    }
+    footnotePopup?.let { (number, content) ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { footnotePopup = null },
+            title = { Text("脚注 $number") },
+            text = {
+                SelectionContainer {
+                    Text(content, color = textColor, style = MaterialTheme.typography.bodyMedium)
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { footnotePopup = null }) {
+                    Text("关闭")
+                }
+            }
         )
     }
 }

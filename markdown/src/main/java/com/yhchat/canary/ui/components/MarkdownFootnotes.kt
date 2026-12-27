@@ -6,16 +6,31 @@ import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
 import org.intellij.markdown.parser.CancellationToken
 import org.intellij.markdown.parser.MarkdownParser
+import java.util.concurrent.ConcurrentHashMap
 
 private const val FOOTNOTE_INPUT_LIMIT = 256 * 1024
 private const val FOOTNOTE_COUNT_LIMIT = 256
 private val footnoteDefinition = Regex("^ {0,3}\\[\\^([^\\]\\s]+)](?:：|:)[ \\t]*(.*)$")
-private val footnoteMarker = Regex("""\[([1-9][0-9]{0,2})]\(#fn-\1\)""")
+private val footnoteMarker = Regex("""\[([1-9][0-9]{0,2})]\(footnote://([a-z0-9_-]+)\)""")
+
+private val footnotePopupContents = ConcurrentHashMap<String, String>()
 
 /** Recognize only the exact links emitted by the normalizer, never ordinary numeric links. */
 internal fun markdownFootnoteNumber(source: String, node: ASTNode): String? {
-    if (node.type != E.INLINE_LINK || node.endOffset - node.startOffset !in 10..14) return null
+    if (node.type != E.INLINE_LINK) return null
     return footnoteMarker.matchEntire(source.substring(node.startOffset, node.endOffset))?.groupValues?.get(1)
+}
+
+internal fun markdownFootnotePopup(url: String): Pair<String, String>? {
+    val key = url.removePrefix("footnote://").takeIf { it != url && it.isNotBlank() } ?: return null
+    val number = key.substringBefore('_').removePrefix("n").takeIf { it.isNotBlank() } ?: return null
+    return number to (footnotePopupContents[key] ?: return null)
+}
+
+private fun registerFootnotePopup(number: Int, content: String): String {
+    val key = "n${number}_${content.hashCode().toUInt().toString(36)}"
+    footnotePopupContents.putIfAbsent(key, content)
+    return key
 }
 
 /** Static @mdit/plugin-footnote-compatible references, without interpreting JavaScript. */
@@ -95,7 +110,8 @@ internal fun normalizeMarkdownFootnotes(source: String): String {
                         if (notes.size < FOOTNOTE_COUNT_LIMIT) { numbers[id] = it; notes.add(Note(it, definition)) }
                     }
                     if (id in numbers) {
-                        result.append("[$number](#fn-$number)")
+                        val popupKey = registerFootnotePopup(number, definition)
+                        result.append("[$number](footnote://$popupKey)")
                         index = end + 1
                         continue
                     }
@@ -115,23 +131,17 @@ internal fun normalizeMarkdownFootnotes(source: String): String {
             if (end < input.length && depth == 0) {
                 val number = notes.size + 1
                 notes.add(Note(number, input.substring(index + 2, end)))
-                result.append("[$number](#fn-$number)")
+                val popupKey = registerFootnotePopup(number, input.substring(index + 2, end))
+                result.append("[$number](footnote://$popupKey)")
                 index = end + 1
                 continue
             }
         }
         result.append(input[index++])
     }
-    // Keep definitions visible even while an article is being edited or streamed without references.
-    definitions.forEach { (id, definition) ->
-        if (id !in numbers && notes.size < FOOTNOTE_COUNT_LIMIT) notes.add(Note(notes.size + 1, definition))
-    }
-    if (notes.isEmpty()) return source
-    if (result.isNotBlank()) result.append("\n\n---\n\n")
-    notes.forEach { note ->
-        result.append("###### 脚注 ").append(note.number).append(" {#fn-").append(note.number).append("}\n\n")
-        result.append(note.content).append("\n\n")
-    }
+    // Definitions are intentionally not appended to the article. They are shown in a popup
+    // when the corresponding superscript reference is tapped.
+    if (notes.isEmpty()) return body.joinToString("\n").trimEnd()
     return result.toString().trimEnd()
 }
 
