@@ -19,11 +19,16 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -31,6 +36,8 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.yhchat.canary.data.api.ApiClient
 import com.yhchat.canary.data.di.RepositoryFactory
@@ -49,6 +57,7 @@ import com.yhchat.canary.data.model.RecommendBot
 import com.yhchat.canary.data.model.RecommendGroup
 import com.yhchat.canary.ui.chat.ChatActivity
 import com.yhchat.canary.ui.components.ImageUtils
+import com.yhchat.canary.ui.components.ScrollAwareNavigationState
 import com.yhchat.canary.ui.components.rememberBooleanPreference
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -59,18 +68,61 @@ import kotlinx.coroutines.launch
 /**
  * 发现界面
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun DiscoverScreen(
     modifier: Modifier = Modifier,
-    navigationState: com.yhchat.canary.ui.components.ScrollAwareNavigationState? = null
+    navigationState: ScrollAwareNavigationState? = null
 ) {
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    val tabState = rememberSaveableStateHolder()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    MaterialExpressiveTheme(
+        colorScheme = MaterialTheme.colorScheme,
+        typography = MaterialTheme.typography,
+        motionScheme = MotionScheme.expressive()
+    ) {
+        Scaffold(
+            modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+            topBar = {
+                Column {
+                    TopAppBar(
+                        title = { Text("发现", fontWeight = FontWeight.SemiBold) },
+                        scrollBehavior = scrollBehavior,
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.background,
+                            scrolledContainerColor = MaterialTheme.colorScheme.background
+                        )
+                    )
+                    PrimaryTabRow(selectedTabIndex = selectedTab) {
+                        Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("群机发现") })
+                        Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("湖畔") })
+                    }
+                }
+            }
+        ) { padding ->
+            Box(Modifier.fillMaxSize().padding(padding)) {
+                tabState.SaveableStateProvider(selectedTab) {
+                    if (selectedTab == 0) {
+                        DiscoverRecommendations(navigationState)
+                    } else {
+                        LakesideFeedPage(navigationState)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DiscoverRecommendations(navigationState: ScrollAwareNavigationState?) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val discoverRepo = remember { RepositoryFactory.getDiscoverRepository(context) }
     val friendRepository = remember { RepositoryFactory.getFriendRepository(context) }
-    val viewModel = remember { DiscoverViewModel(discoverRepo) }
+    val viewModel: DiscoverViewModel = viewModel {
+        DiscoverViewModel(RepositoryFactory.getDiscoverRepository(context.applicationContext))
+    }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     
@@ -118,38 +170,18 @@ fun DiscoverScreen(
             }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = "发现",
-                        fontWeight = FontWeight.SemiBold
-                    )
-                },
-                scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    scrolledContainerColor = MaterialTheme.colorScheme.background
-                )
-            )
-        }
-    ) { padding ->
-        PullToRefreshBox(
-            isRefreshing = refreshing,
-            onRefresh = {
-                refreshing = true
-                viewModel.refreshAll()
-            },
-            state = rememberPullToRefreshState(),
-            modifier = Modifier.fillMaxSize()
-        ) {
+    PullToRefreshBox(
+        isRefreshing = refreshing,
+        onRefresh = {
+            refreshing = true
+            viewModel.refreshAll()
+        },
+        state = rememberPullToRefreshState(),
+        modifier = Modifier.fillMaxSize()
+    ) {
         LazyColumn(
             state = listState,
-            modifier = modifier
-                .fillMaxSize()
-                .padding(padding)
-                .nestedScroll(scrollBehavior.nestedScrollConnection),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -286,7 +318,6 @@ fun DiscoverScreen(
                 }
             }
         }
-        } // PullToRefreshBox
     }
 
     // 群聊详情弹窗

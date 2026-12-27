@@ -16,6 +16,7 @@ import com.yhchat.canary.data.repository.DraftRepository
 import com.yhchat.canary.data.repository.ExpressionRepository
 import com.yhchat.canary.data.repository.FriendRepository
 import com.yhchat.canary.data.repository.GroupRepository
+import com.yhchat.canary.data.repository.LakesideRepository
 import com.yhchat.canary.data.repository.NavigationRepository
 import com.yhchat.canary.data.repository.ReportRepository
 import com.yhchat.canary.data.repository.ShareRepository
@@ -86,6 +87,9 @@ object RepositoryFactory {
         val database = AppDatabase.getDatabase(context)
         return TokenRepository(database.userTokenDao(), context)
     }
+
+    fun getLakesideRepository(context: Context): LakesideRepository =
+        LakesideRepository(getTokenRepository(context))
     
     /**
      * 获取会话仓库实例

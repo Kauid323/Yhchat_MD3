@@ -26,6 +26,12 @@ data class LakesideListResponse(
     @SerializedName("msg") val message: String? = null
 )
 
+data class LakesideDetailResponse(
+    @SerializedName("code") val code: Int = 0,
+    @SerializedName("data") val data: LakesideCard? = null,
+    @SerializedName("msg") val message: String? = null
+)
+
 data class LakesidePage(
     @SerializedName("hasMore") val hasMore: Boolean = false,
     @SerializedName("list") val list: List<LakesideCard> = emptyList(),
@@ -80,13 +86,25 @@ data class LakesideBoard(
 
 data class LakesideSource(
     @SerializedName("id") val id: String? = null,
+    @SerializedName("baId") val boardId: Long? = null,
     @SerializedName("chatId") val chatId: String? = null,
     @SerializedName("nickname") val nickname: String? = null,
     @SerializedName("name") val name: String? = null,
     @SerializedName("title") val title: String? = null,
+    @SerializedName("content") val content: String? = null,
+    @SerializedName("contentType") val contentType: Int? = null,
+    @SerializedName("createBy") val creatorId: String? = null,
     @SerializedName("avatarUrl") val avatarUrl: String? = null,
     @SerializedName("avatar") val avatar: String? = null,
-    @SerializedName("introduction") val introduction: String? = null
+    @SerializedName("introduction") val introduction: String? = null,
+    @SerializedName("commentNum") val commentCount: Int? = null,
+    @SerializedName("likeNum") val likeCount: Int? = null,
+    @SerializedName("senderAvatar") val senderAvatar: String? = null,
+    @SerializedName("senderId") val senderId: String? = null,
+    @SerializedName("senderNickname") val senderNickname: String? = null,
+    @SerializedName("memberNum") val memberCount: Int? = null,
+    @SerializedName("postNum") val postCount: Int? = null,
+    @SerializedName("visibleRange") val visibleRange: Int? = null
 )
 
 data class LakesidePublisher(
@@ -101,12 +119,27 @@ interface LakesideApiService {
         @Header("token") token: String,
         @Body request: LakesideListRequest
     ): Response<LakesideListResponse>
+
+    @POST("v1/lakeside/detail")
+    suspend fun detail(
+        @Header("token") token: String,
+        @Body request: LakesideDetailRequest
+    ): Response<LakesideDetailResponse>
 }
+
+data class LakesideDetailRequest(@SerializedName("id") val id: String)
 
 /** Separate Retrofit endpoint so the existing API interface can stay untouched. */
 object LakesideApiClient {
     private val service: LakesideApiService by lazy {
         val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                chain.proceed(
+                    chain.request().newBuilder()
+                        .header("User-Agent", "android 1.6.41")
+                        .build()
+                )
+            }
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
@@ -125,5 +158,13 @@ object LakesideApiClient {
         val body = response.body() ?: throw IOException("湖畔返回了空响应")
         if (body.code != 1) throw IOException(body.message?.takeIf(String::isNotBlank) ?: "湖畔请求失败")
         return body.data ?: LakesidePage()
+    }
+
+    suspend fun detail(token: String, id: String): LakesideCard {
+        val response = service.detail(token, LakesideDetailRequest(id))
+        if (!response.isSuccessful) throw IOException("湖畔详情请求失败（HTTP ${response.code()}）")
+        val body = response.body() ?: throw IOException("湖畔详情返回了空响应")
+        if (body.code != 1) throw IOException(body.message?.takeIf(String::isNotBlank) ?: "湖畔详情请求失败")
+        return body.data ?: throw IOException("湖畔详情内容为空")
     }
 }
