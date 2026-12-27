@@ -772,7 +772,7 @@ fun MessageItem(
 
                     if (showEditHistory) {
                         EditHistoryDialog(
-                            msgId = message.msgId,
+                            message = message,
                             onDismiss = { showEditHistory = false }
                         )
                     }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -30,6 +31,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -53,137 +57,186 @@ import com.yhchat.canary.ui.chat.ChatViewModel
 import com.yhchat.canary.ui.components.MessageTypeSelector
 
 /**
- * 编辑历史弹窗
+ * 消息编辑历史：使用 ModalBottomSheet 展示每次编辑的类型和文本差异。
+ * API 返回的是每次编辑前的旧内容，因此按时间排序后，用下一版内容作为比较目标。
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditHistoryDialog(
-    msgId: String,
+    message: ChatMessage,
     onDismiss: () -> Unit
 ) {
     val viewModel: ChatViewModel = viewModel()
-    var editRecords by remember { mutableStateOf<List<com.yhchat.canary.data.model.MessageEditRecord>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    
-    LaunchedEffect(msgId) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    var editRecords by remember(message.msgId) { mutableStateOf<List<com.yhchat.canary.data.model.MessageEditRecord>>(emptyList()) }
+    var isLoading by remember(message.msgId) { mutableStateOf(true) }
+    var errorMessage by remember(message.msgId) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(message.msgId) {
         isLoading = true
-        val result = viewModel.getMessageEditHistory(msgId)
-        result.fold(
+        errorMessage = null
+        viewModel.getMessageEditHistory(message.msgId).fold(
             onSuccess = { records ->
-                editRecords = records
+                editRecords = records.sortedBy { it.msgTime }
                 isLoading = false
             },
             onFailure = { error ->
-                errorMessage = error.message
+                errorMessage = error.message ?: "加载编辑历史失败"
                 isLoading = false
             }
         )
     }
-    
-    AlertDialog(
+
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = "编辑历史",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 400.dp)
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 220.dp, max = 720.dp)
+                .padding(horizontal = 16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
+                Column {
+                    Text("编辑历史", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(
+                        "${editMessageTypeLabel(message.contentType)} · ${message.msgId.takeLast(8)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                TextButton(onClick = onDismiss) { Text("关闭") }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 when {
-                    isLoading -> {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator()
-                        }
+                    isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
                     }
-                    errorMessage != null -> {
-                        Text(
-                            text = errorMessage ?: "加载失败",
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.padding(16.dp)
-                        )
+                    errorMessage != null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(errorMessage.orEmpty(), color = MaterialTheme.colorScheme.error)
                     }
-                    editRecords.isEmpty() -> {
-                        Text(
-                            text = "暂无编辑历史",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(16.dp)
-                        )
+                    editRecords.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("暂无编辑历史", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     else -> {
                         LazyColumn(
                             modifier = Modifier.fillMaxWidth(),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             items(
                                 items = editRecords,
-                                key = { record ->
-                                    "edit_${record.id}_${record.msgId}_${record.msgTime}_${record.createTime}_${record.contentOld.hashCode()}"
-                                }
+                                key = { record -> "edit_${record.id}_${record.msgId}_${record.msgTime}_${record.contentOld.hashCode()}" }
                             ) { record ->
-                                EditRecordItem(record)
+                                val index = editRecords.indexOf(record)
+                                val next = editRecords.getOrNull(index + 1)
+                                EditRecordItem(
+                                    record = record,
+                                    newContent = next?.contentOld ?: com.google.gson.Gson().toJson(message.content),
+                                    newType = next?.contentType ?: message.contentType
+                                )
                             }
                         }
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("关闭")
-            }
         }
-    )
+    }
 }
 
-/**
- * 编辑记录项
- */
-@Composable
-private fun EditRecordItem(record: com.yhchat.canary.data.model.MessageEditRecord) {
-    val parsedText = remember(record) {
-        runCatching {
-            val json = org.json.JSONObject(record.contentOld)
-            json.optString("text").takeIf { it.isNotEmpty() }
-        }.getOrNull()
-    }
+private data class EditDiff(val deleted: String, val added: String)
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp)
-    ) {
+private fun editMessageTypeLabel(type: Int): String = when (type) {
+    1 -> "文本消息"
+    2 -> "图片消息"
+    3 -> "Markdown消息"
+    4 -> "文件消息"
+    5 -> "表单消息"
+    6 -> "文章消息"
+    7 -> "表情消息"
+    8 -> "HTML消息"
+    10 -> "视频消息"
+    11 -> "语音消息"
+    13 -> "语音通话"
+    14 -> "A2UI消息"
+    else -> "消息类型 $type"
+}
+
+private fun editContentText(raw: String): String {
+    val json = runCatching { org.json.JSONObject(raw) }.getOrNull() ?: return raw
+    val keys = listOf("text", "title", "postTitle", "fileName", "url", "audioUrl", "imageUrl", "videoUrl", "content")
+    return keys.firstNotNullOfOrNull { key -> json.optString(key).takeIf { it.isNotBlank() } }
+        ?: raw.takeIf { it.isNotBlank() }.orEmpty()
+}
+
+private fun editDiff(old: String, new: String): EditDiff {
+    if (old == new) return EditDiff("", "")
+    var prefix = 0
+    val limit = minOf(old.length, new.length)
+    while (prefix < limit && old[prefix] == new[prefix]) prefix++
+    var suffix = 0
+    while (suffix < old.length - prefix && suffix < new.length - prefix &&
+        old[old.length - 1 - suffix] == new[new.length - 1 - suffix]) suffix++
+    val oldEnd = old.length - suffix
+    val newEnd = new.length - suffix
+    return EditDiff(old.substring(prefix, oldEnd), new.substring(prefix, newEnd))
+}
+
+/** One edit card with explicit deletion/addition sections instead of an opaque old-content dump. */
+@Composable
+private fun EditRecordItem(
+    record: com.yhchat.canary.data.model.MessageEditRecord,
+    newContent: String,
+    newType: Int
+) {
+    val oldText = remember(record) { editContentText(record.contentOld) }
+    val newText = remember(newContent) { editContentText(newContent) }
+    val diff = remember(oldText, newText) { editDiff(oldText, newText) }
+    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
-            // 编辑时间
-            Text(
-                text = "编辑于 ${formatTimestamp(record.msgTime)}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary
-            )
-            
-            // 旧内容 - 支持文本选择
-            val displayText = parsedText ?: record.contentOld
-            if (displayText.isNotEmpty()) {
-                SelectionContainer {
-                    Text(
-                        text = displayText,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("编辑于 ${formatTimestamp(record.msgTime)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                Text(
+                    if (record.contentType == newType) editMessageTypeLabel(newType)
+                    else "${editMessageTypeLabel(record.contentType)} → ${editMessageTypeLabel(newType)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (diff.deleted.isBlank() && diff.added.isBlank() && record.contentType == newType) {
+                Text("内容没有文本变化", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                if (diff.deleted.isNotBlank()) {
+                    DiffBlock("删除", diff.deleted, MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
+                }
+                if (diff.added.isNotBlank()) {
+                    DiffBlock("新增", diff.added, MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+                }
+                if (diff.deleted.isBlank() && diff.added.isBlank()) {
+                    Text("消息类型发生变化", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DiffBlock(label: String, text: String, background: androidx.compose.ui.graphics.Color, foreground: androidx.compose.ui.graphics.Color) {
+    Surface(color = background, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = foreground)
+            SelectionContainer { Text(text, style = MaterialTheme.typography.bodyMedium, color = foreground) }
         }
     }
 }
