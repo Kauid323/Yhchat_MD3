@@ -26,8 +26,12 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Tab
@@ -37,6 +41,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,15 +78,19 @@ class DiscoverGroupsActivity : TransitionActivity() {
         com.yhchat.canary.ui.base.SystemBarUtils.setupTransparentSystemBars(this)
         setContent {
             YhchatCanaryTheme {
-                DiscoverGroupsScreen(
-                    onBackClick = { finish() }
-                )
+                MaterialExpressiveTheme(
+                    colorScheme = MaterialTheme.colorScheme,
+                    typography = MaterialTheme.typography,
+                    motionScheme = MotionScheme.expressive()
+                ) {
+                    DiscoverGroupsScreen(onBackClick = { finish() })
+                }
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun DiscoverGroupsScreen(onBackClick: () -> Unit) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
@@ -96,6 +105,7 @@ fun DiscoverGroupsScreen(onBackClick: () -> Unit) {
     
     // 搜索状态
     var isSearching by remember { mutableStateOf(false) }
+    var selectedDiscoverTab by rememberSaveable { mutableIntStateOf(0) }
     var searchKeyword by remember { mutableStateOf("") }
     var searchResults by remember { mutableStateOf<List<RecommendGroup>>(emptyList()) }
     var isSearchLoading by remember { mutableStateOf(false) }
@@ -179,7 +189,11 @@ fun DiscoverGroupsScreen(onBackClick: () -> Unit) {
             TopAppBar(
                 title = {
                     Text(
-                        text = if (isSearching) "搜索群聊" else "发现群聊",
+                        text = when {
+                            isSearching -> "搜索群聊"
+                            selectedDiscoverTab == 0 -> "发现"
+                            else -> "湖畔"
+                        },
                         fontWeight = FontWeight.SemiBold
                     )
                 },
@@ -202,13 +216,13 @@ fun DiscoverGroupsScreen(onBackClick: () -> Unit) {
                 },
                 actions = {
                     // 顶栏主操作（搜索）：MD3 Expressive 的填充按钮
-                    if (!isSearching) {
+                    if (!isSearching && selectedDiscoverTab == 0) {
                         TopBarActionButton(
                             icon = Icons.Default.Search,
                             contentDescription = "搜索",
                             onClick = { isSearching = true }
                         )
-                    } else {
+                    } else if (isSearching) {
                         TopBarActionButton(
                             icon = Icons.Default.Search,
                             contentDescription = "执行搜索",
@@ -230,7 +244,33 @@ fun DiscoverGroupsScreen(onBackClick: () -> Unit) {
                 .padding(padding)
                 .nestedScroll(scrollBehavior.nestedScrollConnection)
         ) {
-            if (isSearching) {
+            PrimaryTabRow(
+                selectedTabIndex = selectedDiscoverTab,
+                containerColor = MaterialTheme.colorScheme.background
+            ) {
+                Tab(
+                    selected = selectedDiscoverTab == 0,
+                    onClick = { selectedDiscoverTab = 0 },
+                    text = { Text("群机发现", maxLines = 1) }
+                )
+                Tab(
+                    selected = selectedDiscoverTab == 1,
+                    onClick = {
+                        selectedDiscoverTab = 1
+                        if (isSearching) {
+                            isSearching = false
+                            searchKeyword = ""
+                            searchResults = emptyList()
+                            searchError = null
+                        }
+                    },
+                    text = { Text("湖畔", maxLines = 1) }
+                )
+            }
+
+            if (selectedDiscoverTab == 1) {
+                LakesideFeedPage(modifier = Modifier.weight(1f))
+            } else if (isSearching) {
                 OutlinedTextField(
                     value = searchKeyword,
                     onValueChange = { searchKeyword = it },
@@ -243,7 +283,7 @@ fun DiscoverGroupsScreen(onBackClick: () -> Unit) {
             }
 
             // 如果正在搜索，显示搜索结果
-            if (isSearching) {
+            if (selectedDiscoverTab == 0 && isSearching) {
                 when {
                     isSearchLoading -> {
                         Box(
@@ -372,14 +412,14 @@ fun DiscoverGroupsScreen(onBackClick: () -> Unit) {
                         }
                     }
                 }
-            } else if (isLoadingCategories) {
+            } else if (selectedDiscoverTab == 0 && isLoadingCategories) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
                     CircularProgressIndicator()
                 }
-            } else {
+            } else if (selectedDiscoverTab == 0) {
                 // 分类选项：可横向滚动的标签栏，分类多时不会被挤在一起
                 SecondaryScrollableTabRow(
                     selectedTabIndex = pagerState.currentPage,
@@ -412,7 +452,7 @@ fun DiscoverGroupsScreen(onBackClick: () -> Unit) {
                 }
             }
 
-            error?.let {
+            if (selectedDiscoverTab == 0) error?.let {
                 Text(
                     text = it,
                     color = MaterialTheme.colorScheme.error,
