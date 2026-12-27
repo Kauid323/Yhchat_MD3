@@ -137,7 +137,7 @@ private fun flexIntrinsic(measurable: Measurable, width: Boolean, minimum: Boole
         if (minimum) measurable.minIntrinsicWidth(other) else measurable.maxIntrinsicWidth(other)
     } else {
         if (minimum) measurable.minIntrinsicHeight(other) else measurable.maxIntrinsicHeight(other)
-    }).coerceIn(0, FLEX_MAX_INTRINSIC)
+    }).takeIf { it > 0 }?.coerceAtMost(FLEX_MAX_INTRINSIC)
 } catch (_: IllegalStateException) {
     // Existing media/Grid content uses SubcomposeLayout, whose intrinsic API is unsupported.
     null
