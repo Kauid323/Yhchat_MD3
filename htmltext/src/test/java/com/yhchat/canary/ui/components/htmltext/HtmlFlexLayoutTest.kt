@@ -76,7 +76,7 @@ class HtmlFlexLayoutTest {
             .01f
         )
         assertEquals(0f, estimateHtmlFlexMinContentWidth(HtmlNode.Element("span", attrs = mapOf("hidden" to ""))), .01f)
-        val children = mutableListOf(
+        val children: MutableList<HtmlNode> = mutableListOf(
             HtmlNode.Element("span", children = mutableListOf(HtmlNode.Text("one two"))),
             HtmlNode.Element("span", children = mutableListOf(HtmlNode.Text("three four")))
         )
