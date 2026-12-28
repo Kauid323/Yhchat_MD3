@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.model.Conversation
 import com.yhchat.canary.data.model.StickyData
+import com.yhchat.canary.data.repository.AccountRepository
 import com.yhchat.canary.data.repository.CacheRepository
 import com.yhchat.canary.data.repository.ConversationRepository
 import com.yhchat.canary.data.repository.TokenRepository
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -34,6 +36,7 @@ import javax.inject.Inject
 @HiltViewModel
 class ConversationViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
+    private val accountRepository: AccountRepository,
     private val conversationRepository: ConversationRepository,
     private val cacheRepository: CacheRepository,
     private val webSocketManager: WebSocketManager,
@@ -76,6 +79,10 @@ class ConversationViewModel @Inject constructor(
         userRepository.setTokenRepository(tokenRepository)
     }
 
+    fun savedAvatarUrl(userId: String) = accountRepository.getAllAccounts().map { accounts ->
+        accounts.firstOrNull { it.userId == userId }?.avatarUrl
+    }
+
     // UI状态
     private val _uiState = MutableStateFlow(ConversationUiState())
     val uiState: StateFlow<ConversationUiState> = _uiState.asStateFlow()
@@ -85,12 +92,18 @@ class ConversationViewModel @Inject constructor(
     val connectionState = webSocketManager.getConnectionState()
     private val localUnread = MutableStateFlow<Set<String>>(emptySet())
     val manualUnread = localUnread.asStateFlow()
+    // 请求期间只隐藏松手时已存在的未读，保留原始数据以便失败时恢复。
+    private val pendingReads = MutableStateFlow<Map<String, Long>>(emptyMap())
     private val localOrder = MutableStateFlow<List<String>>(emptyList())
     private val localPrefs get() = context.getSharedPreferences("conversation_local_$currentActiveUserId", Context.MODE_PRIVATE)
     // Keep local reminders out of the Room and server message counts.
-    val conversations = combine(_conversations, localUnread) { rows, reminders ->
-        if (reminders.isEmpty()) rows else rows.map {
-            if (it.chatId in reminders && it.unreadMessage == 0) it.copy(unreadMessage = 1) else it
+    val conversations = combine(_conversations, localUnread, pendingReads) { rows, reminders, pending ->
+        if (reminders.isEmpty() && pending.isEmpty()) rows else rows.map { row ->
+            val through = pending[row.chatId]
+            val visible = if (through != null && row.timestampMs <= through) {
+                row.copy(unreadMessage = 0, at = 0)
+            } else row
+            if (row.chatId in reminders && visible.unreadMessage == 0) visible.copy(unreadMessage = 1) else visible
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -138,6 +151,7 @@ class ConversationViewModel @Inject constructor(
         val generation = ++accountGeneration
         currentActiveUserId = userId
         currentToken = token
+        pendingReads.value = emptyMap()
         cacheCollectionJob?.cancel()
         pinJob?.cancel()
         stickyLoadJob?.cancel()
@@ -550,39 +564,38 @@ class ConversationViewModel @Inject constructor(
     }
     
     fun markConversationAsRead(chatId: String) {
+        val userId = currentActiveUserId ?: return
+        val row = _conversations.value.firstOrNull { it.chatId == chatId }
         if (chatId in localUnread.value) {
             forgetReminder(chatId)
-            if (_conversations.value.none { it.chatId == chatId && (it.unreadMessage > 0 || it.at > 0) }) return
+            if (row == null || (row.unreadMessage == 0 && row.at == 0)) return
         }
+        val through = row?.timestampMs ?: 0L
+        if (pendingReads.value[chatId] == through) return
+        pendingReads.value = pendingReads.value + (chatId to through)
         val generation = accountGeneration
+        fun isCurrent() = generation == accountGeneration && pendingReads.value[chatId] == through
         viewModelScope.launch {
-            conversationRepository.dismissNotification(chatId)
-                .onSuccess {
-                    if (generation == accountGeneration) clearConversationUnreadState(chatId)
+            try {
+                val result = conversationRepository.dismissNotification(chatId)
+                if (!isCurrent()) return@launch
+                if (result.getOrNull() != true) {
+                    _uiState.value = _uiState.value.copy(error = result.exceptionOrNull()?.message ?: "设置已读失败")
+                    return@launch
                 }
-                .onFailure { error ->
-                    if (generation != accountGeneration) return@launch
-                    _uiState.value = _uiState.value.copy(error = error.message)
-                    Log.e("ConversationViewModel", "Failed to dismiss notification: chatId=$chatId, error=${error.message}")
+                try {
+                    cacheRepository.markConversationAsRead(chatId, userId, through)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Log.e(TAG, "Failed to clear cached unread state: chatId=$chatId", error)
                 }
-        }
-    }
-
-    private fun clearConversationUnreadState(chatId: String) {
-        val updatedConversations = _conversations.value.map { conversation ->
-            if (conversation.chatId == chatId) {
-                conversation.copy(unreadMessage = 0, at = 0)
-            } else {
-                conversation
-            }
-        }
-
-        _conversations.value = updatedConversations
-        viewModelScope.launch {
-            runCatching {
-                cacheRepository.markConversationAsRead(chatId)
-            }.onFailure { error ->
-                Log.e("ConversationViewModel", "Failed to clear cached unread state: chatId=$chatId", error)
+                if (!isCurrent()) return@launch
+                _conversations.value = _conversations.value.map {
+                    if (it.chatId == chatId && it.timestampMs <= through) it.copy(unreadMessage = 0, at = 0) else it
+                }
+            } finally {
+                if (isCurrent()) pendingReads.value = pendingReads.value - chatId
             }
         }
     }

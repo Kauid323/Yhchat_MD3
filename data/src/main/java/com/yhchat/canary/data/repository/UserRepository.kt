@@ -436,6 +436,15 @@ class UserRepository @Inject constructor(
         }
     }
 
+    // Gson 将 Map<String, Any> 中的 JSON 数字读成 Double，1.0 与装箱的 Int 1 不相等。
+    private fun stickyResult(body: Map<String, Any>?, fallback: String): Result<Boolean> {
+        if (body?.get("code")?.toString()?.toDoubleOrNull() == 1.0) return Result.success(true)
+        val reason = body?.get("msg")?.toString()?.trim()?.takeUnless {
+            it.isEmpty() || it.equals("success", ignoreCase = true)
+        }
+        return Result.failure(Exception(reason ?: fallback))
+    }
+
     /**
      * 添加置顶会话
      */
@@ -445,12 +454,7 @@ class UserRepository @Inject constructor(
             val request = StickyOperationRequest(chatId = chatId, chatType = chatType)
             val response = apiService.addSticky(token, request)
             if (response.isSuccessful) {
-                val apiResponse = response.body()
-                if (apiResponse?.get("code") == 1) {
-                    Result.success(true)
-                } else {
-                    Result.failure(Exception(apiResponse?.get("msg")?.toString() ?: "添加置顶会话失败"))
-                }
+                stickyResult(response.body(), "添加置顶会话失败")
             } else {
                 Result.failure(Exception("添加置顶会话失败: ${response.code()} - ${response.message()}"))
             }
@@ -468,12 +472,7 @@ class UserRepository @Inject constructor(
             val request = StickyOperationRequest(chatId = chatId, chatType = chatType)
             val response = apiService.deleteSticky(token, request)
             if (response.isSuccessful) {
-                val apiResponse = response.body()
-                if (apiResponse?.get("code") == 1) {
-                    Result.success(true)
-                } else {
-                    Result.failure(Exception(apiResponse?.get("msg")?.toString() ?: "删除置顶会话失败"))
-                }
+                stickyResult(response.body(), "删除置顶会话失败")
             } else {
                 Result.failure(Exception("删除置顶会话失败: ${response.code()} - ${response.message()}"))
             }
@@ -491,12 +490,7 @@ class UserRepository @Inject constructor(
             val request = StickyTopRequest(id = id)
             val response = apiService.topSticky(token, request)
             if (response.isSuccessful) {
-                val apiResponse = response.body()
-                if (apiResponse?.get("code") == 1) {
-                    Result.success(true)
-                } else {
-                    Result.failure(Exception(apiResponse?.get("msg")?.toString() ?: "置顶会话失败"))
-                }
+                stickyResult(response.body(), "置顶会话失败")
             } else {
                 Result.failure(Exception("置顶会话失败: ${response.code()} - ${response.message()}"))
             }

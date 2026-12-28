@@ -168,8 +168,9 @@ class CacheRepository @Inject constructor(
     /**
      * 标记会话为已读
      */
-    suspend fun markConversationAsRead(chatId: String) {
-        conversationDao.markAsRead(chatId, System.currentTimeMillis())
+    suspend fun markConversationAsRead(chatId: String, userId: String, throughMs: Long) {
+        AppDatabase.getDatabase(context, userId).cachedConversationDao()
+            .markAsRead(chatId, throughMs, System.currentTimeMillis())
     }
     
     /**

@@ -274,6 +274,10 @@ fun ChatInputBar(
                 next.selection.collapsed && at >= 0 && (at == mentionStart || inserted) &&
                     next.text.substring(at + 1, end).none { ch -> ch.isWhitespace() }
             }
+            if (mentionStart != null) {
+                showExpressionPicker = false
+                showInstructionPicker = false
+            }
         }
         if (next.text != previous.text) {
             onTextChange(next.text)
@@ -367,6 +371,8 @@ fun ChatInputBar(
                 groupId = groupId,
                 keyword = text.substring(start + 1, cursor),
                 selectedIds = selectedIds,
+                // 先测量输入框、引用和指令栏，成员面板只使用剩余高度。
+                modifier = Modifier.weight(1f, fill = false).padding(horizontal = 8.dp),
                 onMemberSelected = { member ->
                     if (mentionStart != start || editor != fieldValue || member.userId in selectedIds) return@GroupMemberMentionPicker
                     val replacement = "@${member.name} "
@@ -744,6 +750,7 @@ fun ChatInputBar(
                         IconButton(
                             onClick = { 
                                 showInstructionPicker = !showInstructionPicker
+                                mentionStart = null
                                 showAttachMenu = false
                                 showExpressionPicker = false
                                 if (showInstructionPicker) {
@@ -769,6 +776,7 @@ fun ChatInputBar(
                         IconButton(
                             onClick = { 
                                 showExpressionPicker = !showExpressionPicker
+                                mentionStart = null
                                 showAttachMenu = false
                                 showInstructionPicker = false
                                 if (showExpressionPicker) {

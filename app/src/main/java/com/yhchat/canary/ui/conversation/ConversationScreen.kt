@@ -60,6 +60,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.QrCodeScanner
@@ -114,10 +115,12 @@ import androidx.compose.runtime.SideEffect
 import com.yhchat.canary.ui.settings.ConversationSortSettings
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -127,22 +130,25 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanIntentResult
 import com.journeyapps.barcodescanner.ScanOptions
 import com.yhchat.canary.R
-import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.model.ChatType
 import com.yhchat.canary.data.model.Conversation
 import com.yhchat.canary.data.model.StickyItem
 import com.yhchat.canary.data.repository.TokenRepository
 import com.yhchat.canary.data.websocket.ConnectionState
+import com.yhchat.canary.ui.components.ImageLoadPolicy
+import com.yhchat.canary.ui.components.ImageUtils
 import com.yhchat.canary.ui.components.observeScrollForNavigation
 import com.yhchat.canary.ui.components.rememberBooleanPreference
 import com.yhchat.canary.ui.components.rememberScrollAwareNavigationState
 import com.yhchat.canary.ui.components.rememberSharedPreferences
 import com.yhchat.canary.ui.components.rememberStringPreference
+import com.yhchat.canary.ui.profile.ProfileViewModel
 import com.yhchat.canary.ui.search.ComprehensiveSearchActivity
 import com.yhchat.canary.ui.search.SearchViewModel
 import com.yhchat.canary.utils.QRCodeUtil
@@ -152,6 +158,53 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+
+@Composable
+private fun ConversationProfileAvatar(userId: String, model: ConversationViewModel) {
+    val context = LocalContext.current
+    // 与 MainActivity 中的「我的」使用同一份分账号资料，侧栏刷新/换头像后同步更新。
+    val profileModel = viewModel<ProfileViewModel>(key = "profile:$userId")
+    val state by profileModel.uiState.collectAsStateWithLifecycle()
+    val sidebar = LocalConversationOverlay.current.profileHidden
+    val connection by ImageLoadPolicy.get(context).current.collectAsStateWithLifecycle()
+    val online = connection.network != null
+    LaunchedEffect(profileModel, sidebar, online) {
+        // 侧栏首次加载由 ProfileScreen 负责；断网失败后恢复连接再重试。
+        val current = profileModel.uiState.value
+        if (current.userProfile == null && !current.isLoading &&
+            (!sidebar || (online && current.error != null))) {
+            profileModel.loadUserProfile()
+        }
+    }
+    val profile = state.userProfile?.takeIf { it.userId == userId }
+    val url = if (profile != null) profile.avatarUrl else {
+        val saved by remember(model, userId) { model.savedAvatarUrl(userId) }
+            .collectAsStateWithLifecycle(initialValue = null)
+        saved
+    }
+    val request = remember(context, url) {
+        url?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            ImageUtils.createAvatarImageRequest(context, it).newBuilder().crossfade(false).build()
+        }
+    }
+    Box(
+        Modifier.size(32.dp).clip(CircleShape)
+            .background(MaterialTheme.colorScheme.primaryContainer)
+            .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        val fallback: @Composable () -> Unit = {
+            Icon(Icons.Default.Person, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+        }
+        androidx.compose.runtime.key(online) {
+            SubcomposeAsyncImage(
+                model = request, contentDescription = "我的头像",
+                modifier = Modifier.size(28.dp).clip(CircleShape), contentScale = ContentScale.Crop,
+                loading = { fallback() }, error = { fallback() }
+            )
+        }
+    }
+}
 
 /**
  * 会话列表界面
@@ -176,7 +229,11 @@ fun ConversationScreen(
     val manualUnread by viewModel.manualUnread.collectAsStateWithLifecycle()
     val connection by viewModel.connectionState.collectAsStateWithLifecycle(initialValue = ConnectionState.Disconnected)
     val overlay = LocalConversationOverlay.current
-    val gestures = remember(overlay, viewModel) { ConversationGestures(overlay, viewModel) }
+    val pinRowState = rememberLazyListState()
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val gestures = remember(overlay, viewModel, pinRowState, rtl) {
+        ConversationGestures(overlay, viewModel, pinRowState, rtl)
+    }
     val pinDragEnabled by rememberBooleanPreference("display_settings", "pin_drag_enabled", true)
     val stickyData by (if (pinDragEnabled) viewModel.stickyData else viewModel.serverStickyData).collectAsStateWithLifecycle()
     var showSorting by rememberSaveable { mutableStateOf(false) }
@@ -193,7 +250,6 @@ fun ConversationScreen(
 
     // 列表状态
     val listState = rememberLazyListState()
-    val pinRowState = rememberLazyListState()
     val searchListState = rememberLazyListState()
     
     // 监听滚动状态，自动隐藏/显示导航栏
@@ -215,11 +271,9 @@ fun ConversationScreen(
     val stickyList = remember(savedPins, moving, gestures.slot) {
         previewPins(savedPins, moving?.chat, gestures.slot)
     }
-    SideEffect {
-        gestures.pinOrder = stickyList.map { it.chatId }
-        gestures.pinLayout = stickyLayoutMode
-    }
-    PinDragScroll(gestures, listState, pinRowState, stickyLayoutMode, moving)
+    val pinOrder = remember(stickyList) { stickyList.map { it.chatId } }
+    SideEffect { gestures.syncPins(pinOrder, stickyLayoutMode, moving != null) }
+    PinDragScroll(gestures, listState, stickyLayoutMode, moving)
     val pins = remember(stickyList, conversations, manualUnread) {
         val byId = conversations.associateBy { it.chatId }
         stickyList.map { item ->
@@ -260,18 +314,6 @@ fun ConversationScreen(
     // 整段过渡（高度、图标、列表切换）都只由这一个值驱动，避免出现
     // "框先凭空出现、框里内容再自己动一下"的割裂感。
     val searchReveal = remember { Animatable(if (isSearchActive) 1f else 0f) }
-
-    // 顶栏左侧自己的头像（来自 UserRepository.getUserProfile）
-    var myAvatarUrl by rememberSaveable(userId) { mutableStateOf<String?>(null) }
-    LaunchedEffect(token) {
-        if (token.isBlank()) return@LaunchedEffect
-        runCatching {
-            val userRepo = RepositoryFactory.getUserRepository(context)
-            userRepo.getUserProfile().onSuccess { profile ->
-                myAvatarUrl = profile.avatarUrl
-            }
-        }
-    }
 
     // 监听搜索状态变化：先把搜索栏展开到位，再请求焦点弹键盘。
     // 以前是固定 delay(100) 后抢焦点，键盘会在框还没长出来的时候就先弹起来，看着很假。
@@ -423,42 +465,7 @@ fun ConversationScreen(
                         Icon(Icons.Default.KeyboardArrowDown, "会话排序", Modifier.size(20.dp))
                     }
                 },
-                avatar = {
-                    val avatarOuterSize = 32.dp
-                    val avatarRingWidth = 2.dp
-                    Box(
-                        modifier = Modifier
-                            .size(avatarOuterSize)
-                            .clip(CircleShape)
-                            .border(avatarRingWidth, MaterialTheme.colorScheme.primary, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        val avatarUrl72 = remember(myAvatarUrl) {
-                            val url = myAvatarUrl
-                            if (url.isNullOrBlank()) url
-                            else if (url.contains("?")) url
-                            else url + "?imageView2/2/w/150/h/150"
-                        }
-                        val avatarRequest = remember(avatarUrl72) {
-                            avatarUrl72?.let { url ->
-                                ImageRequest.Builder(context).imageKind(ImageKind.AVATAR)
-                                    .data(url)
-                                    .addHeader("Referer", "https://myapp.jwznb.com")
-                                    .crossfade(true)
-                                    .build()
-                            }
-                        }
-                        AsyncImage(
-                            model = avatarRequest,
-                            contentDescription = "我的头像",
-                            modifier = Modifier
-                                .size(avatarOuterSize - avatarRingWidth * 2)
-                                .clip(CircleShape),
-                            contentScale = ContentScale.Crop,
-                            error = painterResource(id = com.yhchat.canary.R.drawable.ic_person)
-                        )
-                    }
-                },
+                avatar = { androidx.compose.runtime.key(userId) { ConversationProfileAvatar(userId, viewModel) } },
                 actions = {
                     // 搜索栏展开时，顶栏这两个按钮跟着一起淡出（同一个 progress 驱动），
                     // 不会出现"搜索框已经打开、搜索图标还杵在那儿"的重复感
@@ -848,7 +855,9 @@ fun ConversationScreen(
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 itemsIndexed(stickyList, key = { _, item -> "sticky_${item.chatId}" }) { index, item ->
-                                                    PinCard(item, pins[index], stickyDisplayMode, gestures, openChat, Modifier.animateItem())
+                                                    val placement = if (moving?.chat?.chatId == item.chatId) Modifier
+                                                        else Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
+                                                    PinCard(item, pins[index], stickyDisplayMode, gestures, openChat, placement)
                                                 }
                                             }
                                         }

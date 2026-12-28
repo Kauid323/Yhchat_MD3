@@ -55,8 +55,8 @@ interface CachedConversationDao {
         }
     }
 
-    @Query("UPDATE cached_conversations SET unreadMessage = 0, at = 0, lastUpdateTime = :updatedAt WHERE chatId = :chatId")
-    suspend fun markAsRead(chatId: String, updatedAt: Long)
+    @Query("UPDATE cached_conversations SET unreadMessage = 0, at = 0, lastUpdateTime = :updatedAt WHERE chatId = :chatId AND timestampMs <= :throughMs")
+    suspend fun markAsRead(chatId: String, throughMs: Long, updatedAt: Long)
 
     @Query("UPDATE cached_conversations SET unreadMessage = unreadMessage + 1, chatContent = :lastMessage, timestampMs = :timestamp, lastUpdateTime = :updatedAt WHERE chatId = :chatId")
     suspend fun updateLastMessage(chatId: String, lastMessage: String, timestamp: Long, updatedAt: Long)
