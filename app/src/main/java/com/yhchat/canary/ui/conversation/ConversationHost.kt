@@ -1,8 +1,5 @@
 package com.yhchat.canary.ui.conversation
 
-import com.yhchat.canary.ui.components.ImageKind
-import com.yhchat.canary.ui.components.imageKind
-
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -26,7 +23,9 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import com.yhchat.canary.data.model.StickyItem
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.yhchat.canary.data.model.Conversation
@@ -38,7 +37,10 @@ internal class ConversationOverlay(val profileHidden: Boolean, val openProfile: 
     var point by mutableStateOf(Offset.Zero)
 }
 
-internal data class FloatingChat(val chat: Conversation, val badge: Boolean, val origin: String)
+internal data class FloatingChat(
+    val chat: Conversation, val badge: Boolean, val origin: String,
+    val grab: Offset, val width: Float, val card: StickyItem?, val displayMode: String
+)
 internal val LocalConversationOverlay = staticCompositionLocalOf<ConversationOverlay> { error("Missing conversation host") }
 
 /** One overlay above the navigation bar and both panes; no LazyList clipping or popup touch window. */
@@ -50,6 +52,8 @@ internal fun ConversationHost(
     content: @Composable () -> Unit
 ) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
+    // Keep the same anchors and measured content through the entire opening/closing animation.
+    val sheetWidth = (LocalConfiguration.current.screenWidthDp.dp - 56.dp).coerceIn(224.dp, 360.dp)
     val scope = rememberCoroutineScope()
     val overlay = remember(userId, profileHidden) {
         ConversationOverlay(profileHidden) { scope.launch { drawer.open() } }
@@ -59,10 +63,8 @@ internal fun ConversationHost(
         drawerState = drawer,
         gesturesEnabled = profileHidden && drawer.isOpen,
         drawerContent = {
-            ModalDrawerSheet(windowInsets = WindowInsets(0, 0, 0, 0)) {
-                if (profileHidden && (drawer.isOpen || drawer.isAnimationRunning || drawer.targetValue == DrawerValue.Open)) {
-                    profile()
-                }
+            ModalDrawerSheet(modifier = Modifier.width(sheetWidth).fillMaxHeight(), windowInsets = WindowInsets(0, 0, 0, 0)) {
+                if (profileHidden) key(userId) { profile() }
             }
         }
     ) {
@@ -83,28 +85,20 @@ private fun ConversationGhost(overlay: ConversationOverlay) {
     Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }) {
         Box(Modifier.graphicsLayer {
             val point = overlay.point - origin
-            translationX = point.x - size.width / 2
-            translationY = point.y - size.height / 2
+            translationX = point.x - if (drag.badge) size.width / 2 else drag.grab.x
+            translationY = point.y - if (drag.badge) size.height / 2 else drag.grab.y
+            alpha = if (drag.badge) 1f else .86f
         }) {
             if (drag.badge) {
                 UnreadBadge(drag.chat.unreadMessage)
+            } else if (drag.card != null) {
+                Surface(shape = MaterialTheme.shapes.medium, shadowElevation = 8.dp, tonalElevation = 6.dp) {
+                    StickyConversationCard(drag.card, drag.displayMode, onClick = {})
+                }
             } else {
-                Surface(shape = MaterialTheme.shapes.large, shadowElevation = 10.dp, tonalElevation = 6.dp) {
-                    Row(Modifier.widthIn(max = 260.dp).padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        val context = LocalContext.current
-                        val request = remember(drag.chat.avatarUrl) {
-                            coil.request.ImageRequest.Builder(context).imageKind(ImageKind.AVATAR).data(drag.chat.avatarUrl)
-                                .addHeader("Referer", "https://myapp.jwznb.com").build()
-                        }
-                        coil.compose.AsyncImage(
-                            model = request, contentDescription = null,
-                            modifier = Modifier.size(40.dp).graphicsLayer { clip = true; shape = CircleShape },
-                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                            error = androidx.compose.ui.res.painterResource(com.yhchat.canary.R.drawable.ic_person)
-                        )
-                        Text(drag.chat.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                    }
+                Surface(Modifier.width(with(LocalDensity.current) { drag.width.toDp() }),
+                    shape = MaterialTheme.shapes.large, shadowElevation = 10.dp, tonalElevation = 6.dp) {
+                    ConversationItem(drag.chat, isSticky = drag.origin.startsWith("pin:"), onClick = {})
                 }
             }
         }

@@ -1,20 +1,16 @@
 package com.yhchat.canary.ui.conversation
 
-import com.yhchat.canary.ui.components.ImageKind
-import com.yhchat.canary.ui.components.imageKind
-
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.*
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -30,16 +26,17 @@ import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.unit.round
+import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import com.yhchat.canary.data.model.Conversation
 import com.yhchat.canary.data.model.StickyItem
 import kotlin.math.roundToInt
@@ -48,6 +45,16 @@ internal class ChatHit(val key: String) {
     lateinit var chat: Conversation
     var row = Rect.Zero
     var badge = Rect.Zero
+    var card: StickyItem? = null
+    var display = "no_name"
+    var grabOrigin = Offset.Zero
+    var width = 0f
+
+    fun measure(coords: androidx.compose.ui.layout.LayoutCoordinates) {
+        row = coords.boundsInRoot()
+        grabOrigin = coords.positionInRoot()
+        width = coords.size.width.toFloat()
+    }
 }
 
 /** The list owns the pointer stream, not a recycled row or a moving badge. Coordinates are root pixels. */
@@ -56,38 +63,67 @@ internal class ConversationGestures(val overlay: ConversationOverlay, val model:
     var openRow by mutableStateOf<String?>(null)
     var deleting by mutableStateOf<Conversation?>(null)
     var origin = Offset.Zero
-    var tray by mutableStateOf(Rect.Zero)
-    var unpin by mutableStateOf(Rect.Zero)
+    var viewport = Rect.Zero
+    var tray = Rect.Zero
+    var unpin = Rect.Zero
     var slot by mutableStateOf<Int?>(null)
-    var scrollPx = 0
-    var cellPx = 1f
-    var pinCount = 0
-    var moved by mutableStateOf(false)
+    var pinOrder = emptyList<String>()
+    var pinLayout = "single_line"
+    var moved = false
 
     fun updateDrop() {
+        val drag = overlay.floating ?: return
         val point = overlay.point
-        slot = if (moved && tray.contains(point)) {
-            ((point.x - tray.left + scrollPx) / cellPx).toInt().coerceIn(0, pinCount)
-        } else null
+        if (!moved || !viewport.contains(point) || unpin.contains(point)) {
+            slot = null
+            return
+        }
+        val vertical = pinLayout == "list"
+        val prefix = if (vertical) "pin:" else "card:"
+        val cells = pinOrder.mapIndexedNotNull { i, id ->
+            hits[prefix + id]?.row?.takeUnless { it.isEmpty }?.let { i to it }
+        }
+        val inPins = if (vertical && cells.isNotEmpty()) {
+            point.y in cells.minOf { it.second.top }..cells.maxOf { it.second.bottom }
+        } else tray.contains(point)
+        if (!inPins) {
+            slot = null
+            return
+        }
+        val nearest = cells.minByOrNull { (_, rect) ->
+            val dy = (point.y - rect.center.y).let { it * it }
+            val dx = (point.x - rect.center.x).let { it * it }
+            if (vertical) dy else if (pinLayout == "grid") dy * 4 + dx else dx
+        }
+        if (nearest == null) {
+            slot = 0
+            return
+        }
+        val (index, rect) = nearest
+        val gap = pinOrder.indexOf(drag.chat.chatId)
+        val after = if (vertical) point.y > rect.center.y else point.x > rect.center.x
+        // Once a gap exists, crossing into a neighbour moves that neighbour into the gap.
+        // Comparing to the neighbour's NEW midpoint again would oscillate at each boundary.
+        slot = if (gap >= 0 || !after) index else index + 1
     }
 
     fun reset() {
         overlay.floating = null
         slot = null
         moved = false
-        tray = Rect.Zero
         unpin = Rect.Zero
-        scrollPx = 0
     }
 }
 
 @Composable
-internal fun Modifier.conversationDrags(state: ConversationGestures): Modifier {
+internal fun Modifier.conversationDrags(state: ConversationGestures, canPin: Boolean): Modifier {
     val haptic = LocalHapticFeedback.current
-    return onGloballyPositioned { state.origin = it.positionInRoot() }.pointerInput(state) {
+    return onGloballyPositioned { state.origin = it.positionInRoot() }.pointerInput(state, canPin) {
         val overlay = state.overlay
         awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            // Finish the down pass first. Otherwise the child's normal click consumes the very
+            // event awaitLongPressOrCancellation is about to inspect, cancelling the drag.
+            val down = awaitFirstDown(requireUnconsumed = false)
             val start = state.origin + down.position
             val hit = state.hits.values.firstOrNull { it.row.contains(start) }
             if (state.openRow != null) {
@@ -110,13 +146,14 @@ internal fun Modifier.conversationDrags(state: ConversationGestures): Modifier {
                 change.consume()
                 change
             } else {
+                if (!canPin) return@awaitEachGesture
                 awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
             }
             if (state.hits[hit.key] !== hit) return@awaitEachGesture
             try {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 overlay.point = state.origin + first.position
-                overlay.floating = FloatingChat(chat, badge, hit.key)
+                overlay.floating = FloatingChat(chat, badge, hit.key, start - hit.grabOrigin, hit.width, hit.card, hit.display)
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     val change = event.changes.singleOrNull() ?: break
@@ -193,7 +230,9 @@ internal fun SwipeConversation(
     val settled by animateFloatAsState(if (dragging) distance else if (open) width else 0f,
         animationSpec = tween(if (dragging) 0 else 180), label = "conversationActions")
     val offset = if (dragging) distance else settled
-    Box(modifier.fillMaxWidth().clipToBounds().onGloballyPositioned { hit.row = it.boundsInRoot() }
+    val space = pinRow && state.overlay.floating?.let { !it.badge && it.chat.chatId == chat.chatId } == true
+    Box(modifier.fillMaxWidth().clipToBounds().onGloballyPositioned(hit::measure)
+        .then(if (space) Modifier.pinSpace() else Modifier)
         .semantics {
             customActions = listOf(CustomAccessibilityAction(pinText) { pin(); true },
                 CustomAccessibilityAction(markText) { mark(); true }, CustomAccessibilityAction("删除") { delete(); true })
@@ -220,7 +259,7 @@ internal fun SwipeConversation(
         ConversationItem(
             conversation = chat, isSticky = pinRow,
             onClick = { if (open) state.openRow = null else onOpen(chat) },
-            modifier = Modifier.offset { IntOffset(-offset.roundToInt(), 0) }.alpha(if (drag?.badge == false) .18f else 1f),
+            modifier = Modifier.offset { IntOffset(-offset.roundToInt(), 0) }.alpha(if (space || drag?.badge == false) 0f else 1f),
             showBadge = showBadge,
             badgeModifier = Modifier.onGloballyPositioned { hit.badge = it.boundsInRoot() }
                 .alpha(if (drag?.badge == true) 0f else 1f)
@@ -241,87 +280,83 @@ internal fun PinCard(item: StickyItem, chat: Conversation, display: String, stat
                      onOpen: (Conversation) -> Unit, modifier: Modifier = Modifier) {
     val key = "card:${item.chatId}"
     val hit = rememberHit(state, key, chat)
-    StickyConversationCard(item, display, onClick = { onOpen(chat) },
-        modifier = modifier.onGloballyPositioned { hit.row = it.boundsInRoot() }
-            .alpha(if (state.overlay.floating?.origin == key) 0f else 1f))
+    SideEffect { hit.card = item; hit.display = display }
+    val space = state.overlay.floating?.let { !it.badge && it.chat.chatId == chat.chatId } == true
+    Box(modifier.onGloballyPositioned(hit::measure).then(if (space) Modifier.pinSpace() else Modifier)) {
+        StickyConversationCard(item, display, onClick = { onOpen(chat) },
+            modifier = Modifier.alpha(if (space) 0f else 1f))
+    }
 }
 
-/** A fixed editing strip works even if the normal pins are collapsed, wrapped or scrolled off screen. */
 @Composable
-internal fun PinDropStrip(state: ConversationGestures, pins: List<Conversation>, modifier: Modifier = Modifier) {
-    val drag = state.overlay.floating?.takeUnless { it.badge } ?: return
-    val id = drag.chat.chatId
-    val remaining = remember(pins, id) { pins.filterNot { it.chatId == id } }
-    val pinned = remaining.size < pins.size
-    val cell = 68.dp
-    val cellPx = with(LocalDensity.current) { cell.toPx() }
-    val scroll = rememberScrollState()
-    val context = LocalContext.current
-    val slot = state.slot
-    SideEffect {
-        state.pinCount = remaining.size
-        state.cellPx = cellPx
+private fun Modifier.pinSpace(): Modifier = background(
+    MaterialTheme.colorScheme.primaryContainer.copy(alpha = .55f), MaterialTheme.shapes.medium
+).border(2.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.medium)
+
+/** FlowRow has no animateItem. Animate the displacement from the previous slot, including row wraps. */
+@Composable
+internal fun Modifier.animateGridPin(): Modifier {
+    val scope = rememberCoroutineScope()
+    val delta = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+    val last = remember { arrayOfNulls<Offset>(1) }
+    return onPlaced { coordinates ->
+        val target = coordinates.positionInParent()
+        val old = last[0]
+        last[0] = target
+        if (old != null && old != target) scope.launch {
+            delta.snapTo(delta.value + old - target)
+            delta.animateTo(Offset.Zero, tween(175))
+        }
+    }.offset { delta.value.round() }
+}
+
+/** Render the insertion space using the item's real measurements. Never persist a hover. */
+internal fun previewPins(pins: List<StickyItem>, moving: Conversation?, slot: Int?): List<StickyItem> {
+    if (moving == null || slot == null) return pins
+    val item = pins.firstOrNull { it.chatId == moving.chatId } ?: StickyItem(
+        id = 0, chatType = moving.chatType, chatId = moving.chatId, chatName = moving.name,
+        sort = 0L, avatarUrl = moving.avatarUrl.orEmpty(), createTime = 0L, delFlag = 0,
+        userId = "", certificationLevel = moving.certificationLevel ?: 0
+    )
+    return pins.filterNot { it.chatId == moving.chatId }.toMutableList().apply {
+        add(slot.coerceIn(0, size), item)
     }
-    LaunchedEffect(id, remaining, cellPx) {
-        val original = pins.indexOfFirst { it.chatId == id }
-        if (original > 1) scroll.scrollTo(((original - 1) * cellPx).roundToInt())
-        // Auto-scroll at the edges, updating the slot even while the finger is stationary.
+}
+
+@Composable
+internal fun PinDragScroll(
+    state: ConversationGestures, list: LazyListState, row: LazyListState, layout: String, moving: FloatingChat?
+) {
+    val density = LocalDensity.current
+    LaunchedEffect(moving, layout) {
+        if (moving == null) return@LaunchedEffect
+        // A distant normal row must be able to reach the actual pins, not a second editing bar.
+        if (moving.origin.startsWith("chat:") && (list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0)) {
+            list.scrollToItem(0)
+        }
+        val edge = with(density) { 32.dp.toPx() }
+        fun velocity(value: Float, begin: Float, end: Float): Float = when {
+            value < begin + edge -> -((begin + edge - value) / edge).coerceIn(0f, 1f)
+            value > end - edge -> ((value - end + edge) / edge).coerceIn(0f, 1f)
+            else -> 0f
+        }
         var previous = withFrameNanos { it }
         while (true) {
             val now = withFrameNanos { it }
-            val dt = ((now - previous) / 1_000_000_000f).coerceAtMost(.05f)
+            val step = ((now - previous) / 1_000_000_000f).coerceIn(0f, .05f) * edge * 12
             previous = now
             val point = state.overlay.point
-            val bounds = state.tray
-            if (state.moved && bounds.contains(point)) {
-                val edge = cellPx * .48f
-                val speed = when {
-                    point.x < bounds.left + edge -> -1f
-                    point.x > bounds.right - edge -> 1f
-                    else -> 0f
-                }
-                if (speed != 0f) scroll.scrollBy(speed * dt * cellPx * 5)
+            val bounds = state.viewport
+            if (!state.moved || bounds.isEmpty || point.x !in bounds.left..bounds.right) continue
+            val tray = state.tray
+            val scrolled = if (layout == "single_line" && tray.contains(point)) {
+                val dx = velocity(point.x, tray.left, tray.right)
+                dx != 0f && row.scrollBy(dx * step) != 0f
+            } else {
+                val dy = velocity(point.y, bounds.top, bounds.bottom)
+                dy != 0f && (dy < 0 || layout != "single_line") && list.scrollBy(dy * step) != 0f
             }
-            state.scrollPx = scroll.value
-            state.updateDrop()
-        }
-    }
-    Surface(modifier.fillMaxWidth().padding(horizontal = 6.dp), shape = MaterialTheme.shapes.large,
-        tonalElevation = 6.dp, shadowElevation = 5.dp) {
-        Column {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically) {
-                Text(if (slot == null) "拖至此处置顶排序" else "松开置顶到第 ${slot + 1} 位",
-                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                if (pinned) {
-                    Text("取消置顶", Modifier.onGloballyPositioned { state.unpin = it.boundsInRoot() }
-                        .padding(vertical = 10.dp, horizontal = 8.dp), color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.labelMedium)
-                }
-            }
-            Box(Modifier.fillMaxWidth().onGloballyPositioned { state.tray = it.boundsInRoot() }.horizontalScroll(scroll)) {
-                Box(Modifier.width(cell * (remaining.size + 1)).height(76.dp)) {
-                    Box(Modifier.offset(x = cell * (slot ?: remaining.size)).size(cell).padding(4.dp)
-                        .border(2.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.medium),
-                        contentAlignment = Alignment.Center) { Text("＋", color = MaterialTheme.colorScheme.primary) }
-                    remaining.forEachIndexed { index, chat ->
-                        key(chat.chatId) {
-                            val x by animateDpAsState(cell * (if (slot != null && index >= slot) index + 1 else index),
-                                tween(160), label = "makeRoomForPin")
-                            Column(Modifier.offset(x = x).width(cell).padding(horizontal = 4.dp, vertical = 3.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally) {
-                                val request = remember(chat.avatarUrl) { coil.request.ImageRequest.Builder(context).imageKind(ImageKind.AVATAR)
-                                    .data(chat.avatarUrl).addHeader("Referer", "https://myapp.jwznb.com").build() }
-                                AsyncImage(request, null, Modifier.size(44.dp).clip(CircleShape),
-                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                    error = androidx.compose.ui.res.painterResource(com.yhchat.canary.R.drawable.ic_person))
-                                Text(chat.name, style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                }
-            }
+            if (scrolled) state.updateDrop()
         }
     }
 }

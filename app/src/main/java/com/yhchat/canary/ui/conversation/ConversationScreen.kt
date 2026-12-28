@@ -108,6 +108,11 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.SideEffect
+import com.yhchat.canary.ui.settings.ConversationSortSettings
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
@@ -173,7 +178,9 @@ fun ConversationScreen(
     val connection by viewModel.connectionState.collectAsStateWithLifecycle(initialValue = ConnectionState.Disconnected)
     val overlay = LocalConversationOverlay.current
     val gestures = remember(overlay, viewModel) { ConversationGestures(overlay, viewModel) }
-    val stickyData by viewModel.stickyData.collectAsStateWithLifecycle()
+    val pinDragEnabled by rememberBooleanPreference("display_settings", "pin_drag_enabled", true)
+    val stickyData by (if (pinDragEnabled) viewModel.stickyData else viewModel.serverStickyData).collectAsStateWithLifecycle()
+    var showSorting by rememberSaveable { mutableStateOf(false) }
     val stickyLoading by viewModel.stickyLoading.collectAsStateWithLifecycle()
     
     // 读取显示置顶会话的设置
@@ -187,6 +194,7 @@ fun ConversationScreen(
 
     // 列表状态
     val listState = rememberLazyListState()
+    val pinRowState = rememberLazyListState()
     val searchListState = rememberLazyListState()
     
     // 监听滚动状态，自动隐藏/显示导航栏
@@ -202,8 +210,17 @@ fun ConversationScreen(
     val coroutineScope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     
-    val stickyList = stickyData?.sticky.orEmpty()
-    val stickyChatIds = remember(stickyList) { stickyList.map { it.chatId }.toSet() }
+    val savedPins = stickyData?.sticky.orEmpty()
+    val stickyChatIds = remember(savedPins) { savedPins.map { it.chatId }.toSet() }
+    val moving = overlay.floating?.takeUnless { it.badge }
+    val stickyList = remember(savedPins, moving, gestures.slot) {
+        previewPins(savedPins, moving?.chat, gestures.slot)
+    }
+    SideEffect {
+        gestures.pinOrder = stickyList.map { it.chatId }
+        gestures.pinLayout = stickyLayoutMode
+    }
+    PinDragScroll(gestures, listState, pinRowState, stickyLayoutMode, moving)
     val pins = remember(stickyList, conversations, manualUnread) {
         val byId = conversations.associateBy { it.chatId }
         stickyList.map { item ->
@@ -392,10 +409,12 @@ fun ConversationScreen(
         topBar = {
             LargeTopAppBar(
                 title = {
-                    Text(
-                        text = "消息",
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Row(Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = "会话排序") {
+                        showSorting = true
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                        Text("消息", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Icon(Icons.Default.KeyboardArrowDown, "会话排序", Modifier.size(20.dp))
+                    }
                 },
                 navigationIcon = {
                     if (layoutShowAvatar || overlay.profileHidden) {
@@ -480,7 +499,7 @@ fun ConversationScreen(
             )
         }
     ) { innerPadding ->
-        Box(Modifier.fillMaxSize().conversationDrags(gestures)) {
+        Box(Modifier.fillMaxSize().conversationDrags(gestures, pinDragEnabled && showStickyConversations && !isSearchActive)) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -725,10 +744,20 @@ fun ConversationScreen(
 
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().onGloballyPositioned { gestures.viewport = it.boundsInRoot() },
                         contentPadding = PaddingValues(vertical = 8.dp)
                     ) {
                         // 置顶会话列表
+                        if (moving != null && savedPins.isEmpty() && stickyList.isEmpty()) {
+                            item(key = "pin_empty") {
+                                Box(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 8.dp)
+                                    .onGloballyPositioned { gestures.tray = it.boundsInRoot() }
+                                    .border(1.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.medium),
+                                    contentAlignment = Alignment.Center) {
+                                    Text("拖到这里置顶", color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
                         if (showStickyConversations && stickyList.isNotEmpty()) {
                             if (isListLayout) {
                                 if (showStickyCollapseToggle) {
@@ -766,7 +795,7 @@ fun ConversationScreen(
                                     }
                                 }
 
-                                if (!showStickyCollapseToggle || isStickyExpanded) {
+                                if (!showStickyCollapseToggle || isStickyExpanded || moving != null) {
                                     items(
                                         items = pins,
                                         key = { conv -> "sticky_list_${conv.chatId}" },
@@ -791,7 +820,7 @@ fun ConversationScreen(
                             } else {
                                 // 模式1与模式2：单行横滑或平铺展示
                                 item(key = "sticky_conversations_section") {
-                                    Column {
+                                    Column(Modifier.onGloballyPositioned { gestures.tray = it.boundsInRoot() }) {
                                         if (stickyLayoutMode == "grid") {
                                             val flowArrangement = when (stickyAlignment) {
                                                 "start" -> Alignment.Start
@@ -807,13 +836,14 @@ fun ConversationScreen(
                                             ) {
                                                 stickyList.forEachIndexed { index, item ->
                                                     androidx.compose.runtime.key(item.chatId) {
-                                                        PinCard(item, pins[index], stickyDisplayMode, gestures, openChat)
+                                                        PinCard(item, pins[index], stickyDisplayMode, gestures, openChat, Modifier.animateGridPin())
                                                     }
                                                 }
                                             }
                                         } else {
                                             // 单行展示
                                             LazyRow(
+                                                state = pinRowState,
                                                 contentPadding = PaddingValues(horizontal = 8.dp),
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                                 modifier = Modifier.fillMaxWidth()
@@ -896,10 +926,24 @@ fun ConversationScreen(
             }
         } // end if isSearchActive / else
         } // end Column
-            PinDropStrip(gestures, pins, Modifier.padding(innerPadding).align(Alignment.TopCenter))
+            if (moving != null && moving.chat.chatId in stickyChatIds) {
+                Surface(Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp)
+                    .onGloballyPositioned { gestures.unpin = it.boundsInRoot() },
+                    shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer, shadowElevation = 5.dp) {
+                    Text("拖到这里取消置顶", Modifier.padding(horizontal = 20.dp, vertical = 14.dp))
+                }
+            }
         }
     } // end Scaffold
     ConversationActions(gestures)
+    if (showSorting) {
+        ModalBottomSheet(onDismissRequest = { showSorting = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+                ConversationSortSettings(quickAccess = true)
+            }
+        }
+    }
 
     // 扫描方式选择弹窗
     if (showScanMethodDialog) {

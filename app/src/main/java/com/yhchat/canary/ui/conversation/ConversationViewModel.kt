@@ -108,6 +108,7 @@ class ConversationViewModel @Inject constructor(
     
     // 置顶会话数据
     private val _stickyData = MutableStateFlow<StickyData?>(null)
+    val serverStickyData = _stickyData.asStateFlow()
     val stickyData = combine(_stickyData, localOrder) { data, order ->
         val ranks = order.withIndex().associate { it.value to it.index }
         data?.copy(sticky = data.sticky.distinctBy { it.chatId }.sortedBy { ranks[it.chatId] ?: Int.MAX_VALUE })
@@ -486,7 +487,7 @@ class ConversationViewModel @Inject constructor(
                 coroutineContext.ensureActive()
                 if (accountGeneration != generation) return@launch
                 _stickyData.value = result.let { stickyData ->
-                    stickyData.copy(sticky = stickyData.sticky.filterNot { it.chatType == 1 && it.chatId in blockedSet })
+                    stickyData.copy(sticky = stickyData.sticky.filterNot { it.chatType == 1 && it.chatId in blockedSet }.distinctBy { it.chatId })
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
