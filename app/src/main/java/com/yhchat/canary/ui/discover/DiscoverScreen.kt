@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -77,17 +78,35 @@ fun DiscoverScreen(
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val tabState = rememberSaveableStateHolder()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    val lakesideModel = if (selectedTab == 1) {
+        val appContext = LocalContext.current.applicationContext
+        viewModel<LakesideViewModel> {
+            LakesideViewModel(RepositoryFactory.getLakesideRepository(appContext))
+        }
+    } else null
     MaterialExpressiveTheme(
         colorScheme = MaterialTheme.colorScheme,
         typography = MaterialTheme.typography,
         motionScheme = MotionScheme.expressive()
     ) {
         Scaffold(
-            modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+            // Lakeside attaches this connection inside its refresh container instead.
+            modifier = if (lakesideModel == null) modifier.nestedScroll(scrollBehavior.nestedScrollConnection) else modifier,
             topBar = {
                 Column {
                     TopAppBar(
                         title = { Text("发现", fontWeight = FontWeight.SemiBold) },
+                        actions = {
+                            if (lakesideModel != null) {
+                                val feed by lakesideModel.uiState.collectAsStateWithLifecycle()
+                                IconButton(
+                                    onClick = lakesideModel::refresh,
+                                    enabled = !feed.isLoading && !feed.isRefreshing
+                                ) {
+                                    Icon(Icons.Default.Refresh, contentDescription = "刷新湖畔")
+                                }
+                            }
+                        },
                         scrollBehavior = scrollBehavior,
                         colors = TopAppBarDefaults.topAppBarColors(
                             containerColor = MaterialTheme.colorScheme.background,
@@ -103,10 +122,14 @@ fun DiscoverScreen(
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
                 tabState.SaveableStateProvider(selectedTab) {
-                    if (selectedTab == 0) {
+                    if (lakesideModel == null) {
                         DiscoverRecommendations(navigationState)
                     } else {
-                        LakesideFeedPage(navigationState)
+                        LakesideFeedPage(
+                            viewModel = lakesideModel,
+                            topBarConnection = scrollBehavior.nestedScrollConnection,
+                            navigationState = navigationState
+                        )
                     }
                 }
             }

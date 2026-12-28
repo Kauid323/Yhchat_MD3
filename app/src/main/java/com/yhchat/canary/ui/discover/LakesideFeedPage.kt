@@ -5,6 +5,9 @@
 
 package com.yhchat.canary.ui.discover
 
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.rememberScrollableState
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,19 +24,15 @@ import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SecondaryScrollableTabRow
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -50,16 +49,16 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.yhchat.canary.data.api.LakesideCard
-import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.ui.components.ScrollAwareNavigationState
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
@@ -70,13 +69,12 @@ private val LAKESIDE_FEED_TABS = listOf("推荐", "群聊", "社区", "产品")
 
 @Composable
 fun LakesideFeedPage(
+    viewModel: LakesideViewModel,
+    topBarConnection: NestedScrollConnection,
     navigationState: ScrollAwareNavigationState? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val viewModel: LakesideViewModel = viewModel {
-        LakesideViewModel(RepositoryFactory.getLakesideRepository(context.applicationContext))
-    }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val listState = key(uiState.selectedTab) { rememberLazyStaggeredGridState() }
 
@@ -129,54 +127,32 @@ fun LakesideFeedPage(
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                modifier = Modifier.size(42.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Default.WaterDrop,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer
-                    )
-                }
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text("湖畔", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text(
-                    "发现群聊、社区与好产品",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            IconButton(onClick = viewModel::refresh) {
-                Icon(Icons.Default.Refresh, contentDescription = "刷新湖畔")
-            }
-        }
-
         PullToRefreshBox(
             isRefreshing = uiState.isRefreshing,
             onRefresh = viewModel::refresh,
             state = rememberPullToRefreshState(),
             modifier = Modifier.weight(1f)
         ) {
-            when {
-                uiState.isLoading && uiState.cards.isEmpty() -> CenteredFeedState("正在打捞湖畔内容…", loading = true)
-                uiState.error != null && uiState.cards.isEmpty() -> CenteredFeedState(
-                    uiState.error ?: "湖畔内容加载失败",
-                    onRetry = viewModel::refresh
-                )
-                uiState.cards.isEmpty() -> CenteredFeedState("这里还没有内容，稍后再来看看")
-                else -> LazyVerticalStaggeredGrid(
+            // Post-scroll travels from the grid to the app bar first. Only the distance
+            // left after the bar fully expands reaches the pull-to-refresh parent.
+            val scrollArea = Modifier.fillMaxSize().nestedScroll(topBarConnection)
+            if (uiState.cards.isEmpty()) {
+                // Keep the same drag path even when there is no scrollable grid.
+                Box(scrollArea.scrollable(rememberScrollableState { 0f }, Orientation.Vertical)) {
+                    when {
+                        uiState.isLoading -> CenteredFeedState("正在打捞湖畔内容…", loading = true)
+                        uiState.error != null -> CenteredFeedState(
+                            uiState.error ?: "湖畔内容加载失败",
+                            onRetry = viewModel::refresh
+                        )
+                        else -> CenteredFeedState("这里还没有内容，稍后再来看看")
+                    }
+                }
+            } else {
+                LazyVerticalStaggeredGrid(
                     columns = StaggeredGridCells.Adaptive(minSize = 144.dp),
                     state = listState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = scrollArea,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalItemSpacing = 12.dp

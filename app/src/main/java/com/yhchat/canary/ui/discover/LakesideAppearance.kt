@@ -1,11 +1,15 @@
 package com.yhchat.canary.ui.discover
 
+import android.content.Context
+import android.content.SharedPreferences
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -14,9 +18,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import com.yhchat.canary.data.api.LakesideCard
 import com.yhchat.canary.thirdparty.materialcolor.hct.Hct
 import com.yhchat.canary.ui.chat.rememberChatWallpaperAppearance
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.UUID
 
 private val MARKDOWN_IMAGE = Regex("""!\[[^]]*]\((https?://[^)\s]+)""")
 private val HTML_IMAGE = Regex("""<img\b[^>]*?src=["'](https?://[^"']+)["']""", RegexOption.IGNORE_CASE)
@@ -41,11 +49,59 @@ internal fun rememberLakesideArtwork(card: LakesideCard): LakesideArtwork = reme
     LakesideArtwork(cover, icon ?: publisher, paletteUrl)
 }
 
+/** Share seeds across the grid and detail activity. Store neither image URLs nor theme-specific colors. */
+private class LakesideSeedCache(private val prefs: SharedPreferences) {
+    private val seeds = LinkedHashMap<String, Int>(256, 0.75f, true)
+
+    init {
+        prefs.all.forEach { (key, value) -> if (value is Int) seeds[key] = value }
+    }
+
+    fun get(key: String): Int? = seeds[key]
+
+    fun put(key: String, seed: Int) {
+        if (seeds.put(key, seed) == seed) return
+        val editor = prefs.edit().putInt(key, seed)
+        while (seeds.size > 256) {
+            val oldest = seeds.keys.first()
+            seeds.remove(oldest)
+            editor.remove(oldest)
+        }
+        editor.apply()
+    }
+
+    companion object {
+        @Volatile var current: LakesideSeedCache? = null
+            private set
+
+        // Only the initial preferences read needs disk access. Subsequent lookups are in memory.
+        fun load(context: Context): LakesideSeedCache = synchronized(this) {
+            current ?: LakesideSeedCache(context.getSharedPreferences("lakeside_seeds_v1", Context.MODE_PRIVATE))
+                .also { current = it }
+        }
+    }
+}
+
+@Composable
+private fun rememberLakesideSeed(imageUrl: String?, backdrop: Color): Color? {
+    if (imageUrl.isNullOrBlank()) return null
+    val context = LocalContext.current.applicationContext
+    val cache by produceState(initialValue = LakesideSeedCache.current) {
+        if (value == null) value = withContext(Dispatchers.IO) { LakesideSeedCache.load(context) }
+    }
+    val ready = cache ?: return null
+    val imageKey = remember(imageUrl) { UUID.nameUUIDFromBytes(imageUrl.toByteArray()).toString() }
+    ready.get(imageKey)?.let { return Color(it) }
+    val seed = rememberChatWallpaperAppearance(imageUrl, monetEnabled = true, backdrop = backdrop).value?.seed
+    if (seed != null) SideEffect { ready.put(imageKey, seed.toArgb()) }
+    return seed
+}
+
 @Composable
 internal fun Modifier.lakesideGradient(imageUrl: String?): Modifier {
     val colors = MaterialTheme.colorScheme
     val dark = colors.surface.luminance() < 0.5f
-    val seed = rememberChatWallpaperAppearance(imageUrl, monetEnabled = true, backdrop = colors.surface).value?.seed
+    val seed = rememberLakesideSeed(imageUrl, colors.surface)
     val targets = remember(seed, colors, dark) {
         if (seed == null) {
             lerp(colors.surfaceContainerLow, colors.primary, 0.18f) to colors.surfaceContainerLow
