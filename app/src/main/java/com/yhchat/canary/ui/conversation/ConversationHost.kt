@@ -117,15 +117,19 @@ internal fun ConnectionLights(connection: ConnectionState, busy: Boolean, disabl
         else -> 2 to "WebSocket 已连接"
     }
     val context = LocalContext.current
+    val activeColor = when (active) {
+        1 -> Color(0xffffb020)
+        2 -> Color(0xff21ac72)
+        else -> Color(0xffe64a50)
+    }
+    val animatedColor by animateColorAsState(activeColor, tween(280), label = "signal")
+    val scale by animateFloatAsState(if (busy || connection is ConnectionState.Connecting) 1.16f else 1f,
+        tween(260), label = "signalScale")
     Row(Modifier.height(44.dp).semantics { contentDescription = label }
         .clickable { android.widget.Toast.makeText(context, label, android.widget.Toast.LENGTH_SHORT).show() }
-        .padding(horizontal = 5.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        listOf(Color(0xffe64a50), Color(0xffffb020), Color(0xff21ac72)).forEachIndexed { index, light ->
-            val color by animateColorAsState(if (index == active) light else light.copy(alpha = .22f), tween(280), label = "signal")
-            val scale by animateFloatAsState(if (index == active) 1.14f else .82f, tween(260), label = "signalScale")
-            Box(Modifier.size(8.dp).graphicsLayer { scaleX = scale; scaleY = scale }.background(color, CircleShape))
-        }
+        .padding(horizontal = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(9.dp).graphicsLayer { scaleX = scale; scaleY = scale }
+            .background(animatedColor, CircleShape))
     }
 }
 

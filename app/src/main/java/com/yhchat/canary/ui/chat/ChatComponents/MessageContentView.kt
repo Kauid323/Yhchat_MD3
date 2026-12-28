@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -258,7 +259,14 @@ fun MessageContentView(
                 // 文件消息
                 content.fileName?.let { fileName ->
                     content.fileUrl?.let { fileUrl ->
-                        val downloadState = DownloadManager.getDownloadState(fileUrl)
+                        val isSplitFile = com.yhchat.canary.utils.splitfile.SplitFileUploader.isSplitFile(fileName)
+                        val fileSize = content.fileSize ?: 0L
+                        val downloadState = if (isSplitFile) DownloadState.Idle else {
+                            LaunchedEffect(message.msgId, fileUrl, fileName, fileSize) {
+                                DownloadManager.restoreDownloadState(context, fileUrl, fileName, fileSize, message.msgId)
+                            }
+                            DownloadManager.getDownloadState(fileUrl)
+                        }
                         
                         Surface(
                             modifier = Modifier
@@ -266,35 +274,16 @@ fun MessageContentView(
                                 .combinedClickable(
                                     onClick = {
                                         // `.splitfiles` 不是普通文件，点了要走"解析清单 → 询问 → 下载还原"
-                                        if (com.yhchat.canary.utils.splitfile.SplitFileUploader
-                                                .isSplitFile(fileName)
-                                        ) {
+                                        if (isSplitFile) {
                                             onSplitFileClick(fileUrl, fileName)
                                         } else {
-                                            when (downloadState) {
-                                                is DownloadState.Idle, is DownloadState.Error, is DownloadState.Cancelled -> {
-                                                    DownloadManager.startDownload(
-                                                        context = context,
-                                                        fileUrl = fileUrl,
-                                                        fileName = fileName,
-                                                        fileSize = content.fileSize ?: 0L,
-                                                        msgId = message.msgId
-                                                    )
-                                                }
-                                                is DownloadState.Completed -> {
-                                                    // 文件已下载完成，可以打开文件
-                                                    handleFileDownload(
-                                                        context = context,
-                                                        fileUrl = fileUrl,
-                                                        fileName = fileName,
-                                                        fileSize = content.fileSize ?: 0L,
-                                                        msgId = message.msgId
-                                                    )
-                                                }
-                                                else -> {
-                                                    // 正在下载中，不做任何操作
-                                                }
-                                            }
+                                            DownloadManager.openOrDownload(
+                                                context = context,
+                                                fileUrl = fileUrl,
+                                                fileName = fileName,
+                                                fileSize = fileSize,
+                                                msgId = message.msgId
+                                            )
                                         }
                                     },
                                     onLongClick = onLongClick

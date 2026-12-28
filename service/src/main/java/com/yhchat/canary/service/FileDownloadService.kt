@@ -4,6 +4,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.ContentValues
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -20,9 +21,12 @@ import androidx.core.content.FileProvider
 import com.yhchat.canary.data.local.AppDatabase
 import com.yhchat.canary.data.local.DownloadedFileRecord
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -54,6 +58,8 @@ class FileDownloadService : Service() {
         const val EXTRA_AUTO_OPEN = "extra_auto_open"
         const val EXTRA_DOWNLOAD_ID = "extra_download_id"
         const val EXTRA_MSG_ID = "extra_msg_id"
+        const val EXTRA_FILE_PATH = "extra_file_path"
+        private const val ACTION_OPEN_FILE = "action_open_file"
         
         // 下载进度回调接口
         interface DownloadProgressCallback {
@@ -105,6 +111,59 @@ class FileDownloadService : Service() {
             }
             context.startService(intent)
         }
+
+        fun openDownloadedFile(context: Context, filePath: String) {
+            val intent = Intent(context, FileDownloadService::class.java).apply {
+                action = ACTION_OPEN_FILE
+                putExtra(EXTRA_FILE_PATH, filePath)
+            }
+            context.startService(intent)
+        }
+
+        /** Resolve a successful message download across process/UI re-entry. */
+        suspend fun findDownloadedFile(
+            context: Context,
+            msgId: String,
+            fallbackFileName: String,
+            fallbackFileSize: Long
+        ): String? {
+            val record = runCatching {
+                AppDatabase.getDatabase(context.applicationContext)
+                    .downloadedFileRecordDao()
+                    .getByMsgId(msgId)
+            }.getOrNull() ?: return null
+            val expectedName = record.fileName.takeIf { it.isNotBlank() } ?: fallbackFileName
+            if (expectedName != fallbackFileName) return null
+            val expectedSize = record.fileSize.takeIf { it > 0L } ?: fallbackFileSize
+
+            val legacyFile = File("/storage/emulated/0/Download/yhchat/", expectedName)
+            if (legacyFile.isFile && (expectedSize <= 0L || legacyFile.length() == expectedSize)) {
+                return legacyFile.absolutePath
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+                val projection = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.SIZE)
+                val selection = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} = ?"
+                context.contentResolver.query(
+                    collection,
+                    projection,
+                    selection,
+                    arrayOf(expectedName, "Download/yhchat/"),
+                    "${MediaStore.MediaColumns.DATE_ADDED} DESC"
+                )?.use { cursor ->
+                    val idIndex = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                    val sizeIndex = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+                    while (cursor.moveToNext()) {
+                        val actualSize = cursor.getLong(sizeIndex)
+                        if (expectedSize <= 0L || actualSize == expectedSize) {
+                            return ContentUris.withAppendedId(collection, cursor.getLong(idIndex)).toString()
+                        }
+                    }
+                }
+            }
+            return null
+        }
     }
     
     private val binder = FileDownloadBinder()
@@ -137,6 +196,14 @@ class FileDownloadService : Service() {
     
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
+            ACTION_OPEN_FILE -> {
+                val path = intent.getStringExtra(EXTRA_FILE_PATH)
+                if (!path.isNullOrBlank()) {
+                    if (path.startsWith("content://")) openFileUri(Uri.parse(path))
+                    else openFile(File(path))
+                }
+                if (activeDownloads.isEmpty()) stopSelf(startId)
+            }
             ACTION_DOWNLOAD -> {
                 val fileUrl = intent.getStringExtra(EXTRA_FILE_URL)
                 val fileName = intent.getStringExtra(EXTRA_FILE_NAME)
@@ -196,32 +263,29 @@ class FileDownloadService : Service() {
         autoOpen: Boolean,
         downloadId: String
     ) {
-
-        val downloadTarget = createDownloadTarget(fileName)
-        if (downloadTarget == null) {
-            updateNotification(fileName, "下载失败: 无法创建下载目录", 0, 0, true)
-            stopSelf()
-            return
-        }
-        
         // 开始前台服务
         startForeground(NOTIFICATION_ID, createNotification(fileName, "准备下载...", 0, 0))
         
         // 在后台线程下载文件
-        val downloadJob = serviceScope.launch(Dispatchers.IO) {
+        val downloadJob = serviceScope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+            var targetUri: Uri? = null
             try {
                 if (!msgId.isNullOrBlank()) {
-                    val existingFile = resolveExistingFileByMsgId(
+                    val existingPath = findDownloadedFile(
+                        context = this@FileDownloadService,
                         msgId = msgId,
                         fallbackFileName = fileName,
-                        expectedFileSize = fileSize
+                        fallbackFileSize = fileSize
                     )
-                    if (existingFile != null) {
-                        serviceScope.launch(Dispatchers.Main) {
+                    if (existingPath != null) {
+                        withContext(Dispatchers.Main.immediate) {
                             updateNotification(fileName, "文件已存在，直接打开", 100, 100, true)
-                            progressCallbacks[downloadId]?.onCompleted(downloadId, existingFile.absolutePath)
-                            openFile(existingFile)
+                            progressCallbacks[downloadId]?.onCompleted(downloadId, existingPath)
                         }
+                        if (autoOpen) {
+                            serviceScope.launch(Dispatchers.Main) { openDownloadedPath(existingPath) }
+                        }
+                        stopAfterDownload()
                         return@launch
                     }
                 }
@@ -229,6 +293,19 @@ class FileDownloadService : Service() {
                 // 检查是否已取消
                 if (cancelledDownloads.contains(downloadId)) {
                     return@launch
+                }
+
+                val downloadTarget = createDownloadTarget(fileName)
+                if (downloadTarget == null) {
+                    withContext(Dispatchers.Main.immediate) {
+                        updateNotification(fileName, "下载失败: 无法创建下载目录", 0, 0, true)
+                        progressCallbacks[downloadId]?.onError(downloadId, "无法创建下载目录")
+                    }
+                    stopAfterDownload()
+                    return@launch
+                }
+                if (downloadTarget is DownloadTarget.MediaStore) {
+                    targetUri = downloadTarget.uri
                 }
                 
                 val completedPath = when (downloadTarget) {
@@ -245,13 +322,16 @@ class FileDownloadService : Service() {
                         serviceScope.launch(Dispatchers.Main) {
                             updateNotification(fileName, "下载完成 - ${targetFile.name}", 100, 100, true)
                             Toast.makeText(this@FileDownloadService, "文件下载完成: ${targetFile.name}", Toast.LENGTH_LONG).show()
-                            progressCallbacks[downloadId]?.onCompleted(downloadId, targetFile.absolutePath)
                         }
                         targetFile.absolutePath
                     }
                 }
 
                 if (!msgId.isNullOrBlank()) {
+                    val downloadedSize = when (downloadTarget) {
+                        is DownloadTarget.FileTarget -> downloadTarget.file.length()
+                        is DownloadTarget.MediaStore -> queryDownloadedSize(downloadTarget.uri) ?: fileSize
+                    }
                     runCatching {
                         AppDatabase.getDatabase(this@FileDownloadService)
                             .downloadedFileRecordDao()
@@ -259,13 +339,13 @@ class FileDownloadService : Service() {
                                 DownloadedFileRecord(
                                     msgId = msgId,
                                     fileName = fileName,
-                                    fileSize = fileSize
+                                    fileSize = downloadedSize
                                 )
                             )
                     }
                 }
 
-                serviceScope.launch(Dispatchers.Main) {
+                withContext(Dispatchers.Main.immediate) {
                     updateNotification(
                         fileName,
                         "下载完成",
@@ -277,27 +357,21 @@ class FileDownloadService : Service() {
                 }
 
                 // 如果需要自动打开文件
-                if (autoOpen) {
+                if (autoOpen && !completedPath.startsWith("content://")) {
                     serviceScope.launch(Dispatchers.Main) {
-                        when (downloadTarget) {
-                            is DownloadTarget.MediaStore -> openFileUri(downloadTarget.uri)
-                            is DownloadTarget.FileTarget -> openFile(File(completedPath))
-                        }
+                        openDownloadedPath(completedPath)
                     }
+                } else if (autoOpen && completedPath.startsWith("content://")) {
+                    serviceScope.launch(Dispatchers.Main) { openDownloadedPath(completedPath) }
                 }
                 
                 // 延迟一段时间后停止服务
-                serviceScope.launch(Dispatchers.Main) {
-                    kotlinx.coroutines.delay(3000)
-                    stopSelf()
-                }
+                stopAfterDownload()
                 
             } catch (e: Exception) {
                 Log.e(TAG, "Download failed", e)
-                if (downloadTarget is DownloadTarget.MediaStore) {
-                    runCatching { contentResolver.delete(downloadTarget.uri, null, null) }
-                }
-                launch(Dispatchers.Main) {
+                targetUri?.let { uri -> runCatching { contentResolver.delete(uri, null, null) } }
+                withContext(Dispatchers.Main.immediate) {
                     if (!cancelledDownloads.contains(downloadId)) {
                         updateNotification(fileName, "下载失败: ${e.message}", 0, 0, true)
                         Toast.makeText(this@FileDownloadService, "下载失败: ${e.message}", Toast.LENGTH_LONG).show()
@@ -312,11 +386,29 @@ class FileDownloadService : Service() {
         }
         
         activeDownloads[downloadId] = downloadJob
+        downloadJob.start()
+    }
+
+    private fun stopAfterDownload() {
+        serviceScope.launch(Dispatchers.Main) {
+            kotlinx.coroutines.delay(3000)
+            if (activeDownloads.isEmpty()) stopSelf()
+        }
     }
 
     private sealed class DownloadTarget {
         data class FileTarget(val file: File) : DownloadTarget()
         data class MediaStore(val uri: Uri) : DownloadTarget()
+    }
+
+    private fun openDownloadedPath(path: String) {
+        if (path.startsWith("content://")) openFileUri(Uri.parse(path)) else openFile(File(path))
+    }
+
+    private fun queryDownloadedSize(uri: Uri): Long? {
+        return contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.SIZE), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getLong(0) else null
+        }
     }
 
     private fun createDownloadTarget(fileName: String): DownloadTarget? {
@@ -385,7 +477,7 @@ class FileDownloadService : Service() {
         }
     }
 
-    private fun writeStreamWithProgress(
+    private suspend fun writeStreamWithProgress(
         outputStream: OutputStream,
         inputStream: java.io.InputStream,
         fileName: String,
@@ -396,7 +488,7 @@ class FileDownloadService : Service() {
         var downloadedBytes = 0L
         var lastProgressUpdate = 0L
 
-        serviceScope.launch(Dispatchers.Main) {
+        withContext(Dispatchers.Main.immediate) {
             updateNotification(fileName, "下载中...", 0, if (totalBytes > 0) 100 else 0)
         }
 
@@ -419,7 +511,7 @@ class FileDownloadService : Service() {
                 } else {
                     0
                 }
-                serviceScope.launch(Dispatchers.Main) {
+                withContext(Dispatchers.Main.immediate) {
                     val progressText = if (totalBytes > 0) {
                         "下载中... $percentage% (${formatFileSize(downloadedBytes)}/${formatFileSize(totalBytes)})"
                     } else {
@@ -486,7 +578,7 @@ class FileDownloadService : Service() {
                                 0
                             }
                             
-                            serviceScope.launch(Dispatchers.Main) {
+                            withContext(Dispatchers.Main.immediate) {
                                 val progressText = if (totalBytes > 0) {
                                     "下载中... $percentage% (${formatFileSize(downloadedBytes)}/${formatFileSize(totalBytes)})"
                                 } else {
@@ -503,27 +595,6 @@ class FileDownloadService : Service() {
             
             Log.d(TAG, "Download to temp file completed: ${targetFile.absolutePath}")
         }
-    }
-    
-    private suspend fun resolveExistingFileByMsgId(
-        msgId: String,
-        fallbackFileName: String,
-        expectedFileSize: Long
-    ): File? {
-        val dao = AppDatabase.getDatabase(this).downloadedFileRecordDao()
-        val record = dao.getByMsgId(msgId) ?: return null
-        val expectedName = record.fileName.takeIf { it.isNotBlank() } ?: fallbackFileName
-        val expectedSize = record.fileSize.takeIf { it > 0L } ?: return null
-        val dir = File("/storage/emulated/0/Download/yhchat/")
-        if (!dir.exists() || !dir.isDirectory) return null
-        val direct = File(dir, expectedName)
-        if (direct.exists() && direct.isFile) {
-            if (direct.name == expectedName && direct.length() == expectedSize) {
-                return direct
-            }
-            return null
-        }
-        return null
     }
     
     /**
@@ -677,6 +748,13 @@ class FileDownloadService : Service() {
     }
     
     override fun onDestroy() {
+        activeDownloads.toMap().forEach { (downloadId, job) ->
+            job.cancel()
+            progressCallbacks[downloadId]?.onError(downloadId, "下载服务已停止，可重新下载")
+            progressCallbacks.remove(downloadId)
+        }
+        activeDownloads.clear()
+        serviceScope.cancel()
         super.onDestroy()
     }
 }

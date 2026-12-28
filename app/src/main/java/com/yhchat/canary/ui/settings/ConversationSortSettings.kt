@@ -2,16 +2,19 @@ package com.yhchat.canary.ui.settings
 
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.graphicsLayer
 import com.yhchat.canary.ui.components.rememberBooleanPreference
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -23,6 +26,9 @@ import androidx.compose.ui.unit.dp
 import com.yhchat.canary.ui.components.rememberSharedPreferences
 import com.yhchat.canary.ui.conversation.ConversationSort
 import com.yhchat.canary.ui.conversation.rememberConversationSort
+import sh.calvin.reorderable.ReorderableCollectionItemScope
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 
 @Composable
 internal fun ConversationSortSettings(quickAccess: Boolean = false) {
@@ -34,6 +40,10 @@ internal fun ConversationSortSettings(quickAccess: Boolean = false) {
     fun move(from: Int, to: Int) {
         val updated = order.toMutableList().apply { add(to, removeAt(from)) }
         prefs.edit().putString(ConversationSort.ORDER, updated.joinToString(",") { it.id }).apply()
+    }
+    val ruleListState = rememberLazyListState()
+    val reorderState = rememberReorderableLazyListState(ruleListState) { from, to ->
+        move(from.index, to.index)
     }
 
     SettingsGroup(title = "会话列表 - 排序", items = buildList {
@@ -58,29 +68,26 @@ internal fun ConversationSortSettings(quickAccess: Boolean = false) {
             SettingsSwitchItem(
                 icon = Icons.AutoMirrored.Filled.List,
                 title = "会话排序",
-                subtitle = if (settings.enabled) "用上下箭头调整非置顶会话的优先级，关闭单项会跳过该规则。" else "关闭时沿用原有顺序，仅在本机生效。",
+                subtitle = if (settings.enabled) "拖动规则左侧把手调整优先级；关闭单项会跳过该规则。" else "关闭时沿用原有顺序，仅在本机生效。",
                 checked = settings.enabled,
                 onCheckedChange = { prefs.edit().putBoolean(ConversationSort.ENABLED, it).apply() }
             )
         }
         if (settings.enabled) {
-            order.forEachIndexed { index, rule ->
-                add {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(rule.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                        IconButton(enabled = index > 0, onClick = { move(index, index - 1) }) {
-                            Icon(Icons.Default.KeyboardArrowUp, "上移${rule.label}")
+            add {
+                LazyColumn(state = ruleListState, modifier = Modifier.fillMaxWidth().height(order.size * 64.dp)) {
+                    itemsIndexed(order, key = { _, rule -> rule.id }) { _, rule ->
+                        ReorderableItem(reorderState, key = rule.id) { isDragging ->
+                            ConversationRuleRow(
+                                rule = rule,
+                                checked = rule.id !in settings.disabled,
+                                dragging = isDragging,
+                                onCheckedChange = { checked ->
+                                    val disabled = if (checked) settings.disabled - rule.id else settings.disabled + rule.id
+                                    prefs.edit().putString(ConversationSort.DISABLED, disabled.joinToString(",")).apply()
+                                }
+                            )
                         }
-                        IconButton(enabled = index < order.lastIndex, onClick = { move(index, index + 1) }) {
-                            Icon(Icons.Default.KeyboardArrowDown, "下移${rule.label}")
-                        }
-                        Switch(checked = rule.id !in settings.disabled, onCheckedChange = { checked ->
-                            val disabled = if (checked) settings.disabled - rule.id else settings.disabled + rule.id
-                            prefs.edit().putString(ConversationSort.DISABLED, disabled.joinToString(",")).apply()
-                        })
                     }
                 }
             }
@@ -97,4 +104,28 @@ internal fun ConversationSortSettings(quickAccess: Boolean = false) {
             }
         }
     })
+}
+
+@Composable
+private fun ReorderableCollectionItemScope.ConversationRuleRow(
+    rule: com.yhchat.canary.ui.conversation.ConversationRule,
+    checked: Boolean,
+    dragging: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().height(64.dp)
+            .graphicsLayer { alpha = if (dragging) .82f else 1f }
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            Icons.Default.DragHandle,
+            contentDescription = "拖动排序${rule.label}",
+            modifier = Modifier.draggableHandle().padding(end = 10.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(rule.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
 }

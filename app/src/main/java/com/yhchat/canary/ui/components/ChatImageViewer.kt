@@ -10,11 +10,25 @@ import kotlinx.coroutines.launch
 
 internal data class GalleryPicture(val id: String, val url: String, val seq: Long)
 
+/** Chat APIs may return a bare key or a host without its URL scheme. */
+internal fun normalizeChatImageViewerUrl(value: String): String {
+    val raw = value.trim()
+    if (raw.isEmpty()) return raw
+    if (raw.startsWith("//")) return "https:$raw"
+    if (Regex("^[a-z][a-z0-9+.-]*:", RegexOption.IGNORE_CASE).containsMatchIn(raw)) return raw
+    val imageHost = "chat-img.jwznb.com"
+    if (raw.startsWith(imageHost, ignoreCase = true) &&
+        raw.getOrNull(imageHost.length)?.let { it == '/' || it == '?' || it == '#' } != false) {
+        return "https://$raw"
+    }
+    return "https://$imageHost/${raw.trimStart('/')}"
+}
+
 internal fun ChatMessage.galleryPicture(): GalleryPicture? {
     if (msgDeleteTime != null || contentType !in setOf(2, 7)) return null
-    val url = content.imageUrl?.takeIf { it.isNotBlank() }
+    val url = content.imageUrl?.takeIf { it.isNotBlank() }?.let(::normalizeChatImageViewerUrl)
         ?: content.stickerUrl?.takeIf { it.isNotBlank() }?.let {
-            if (it.startsWith("http://") || it.startsWith("https://")) it else "https://chat-img.jwznb.com/$it"
+            normalizeChatImageViewerUrl(it)
         } ?: return null
     val seq = msgSeq ?: 0L
     val id = msgId.takeIf { it.isNotBlank() }?.let { "msg:$it" } ?: "seq:$seq:$url"
@@ -34,15 +48,16 @@ fun ChatImageViewer(
     val context = LocalContext.current.applicationContext
     val repository = remember(context) { RepositoryFactory.getMessageRepository(context) }
     val scope = rememberCoroutineScope()
-    val seeds = remember(chatId, chatType, initialMessageId) {
+    val normalizedFallbackUrl = remember(fallbackUrl) { normalizeChatImageViewerUrl(fallbackUrl) }
+    val seeds = remember(chatId, chatType, initialMessageId, normalizedFallbackUrl) {
         val available = initialMessages.mapNotNull { it.galleryPicture() }.distinctBy { it.id }
             .sortedWith(compareBy<GalleryPicture> { it.seq }.thenBy { it.id })
-        if (available.any { it.id == "msg:$initialMessageId" || it.url == fallbackUrl }) available
+        if (available.any { it.id == "msg:$initialMessageId" || it.url == normalizedFallbackUrl }) available
         else emptyList()
     }
-    val initialIndex = remember(seeds, initialMessageId, fallbackUrl) {
+    val initialIndex = remember(seeds, initialMessageId, normalizedFallbackUrl) {
         seeds.indexOfFirst { it.id == "msg:$initialMessageId" }.takeIf { it >= 0 }
-            ?: seeds.indexOfFirst { it.url == fallbackUrl }.coerceAtLeast(0)
+            ?: seeds.indexOfFirst { it.url == normalizedFallbackUrl }.coerceAtLeast(0)
     }
     var pictures by remember(seeds) { mutableStateOf(seeds) }
     var olderCursor by remember(seeds) { mutableStateOf(seeds.map { it.seq }.filter { it > 0 }.minOrNull()) }
@@ -104,7 +119,7 @@ fun ChatImageViewer(
     }
 
     if (pictures.isEmpty()) {
-        ImageViewer(fallbackUrl, onDismiss)
+        ImageViewer(normalizedFallbackUrl, onDismiss)
         return
     }
     // Stable message IDs retain the viewed picture when older pictures are inserted at the front.

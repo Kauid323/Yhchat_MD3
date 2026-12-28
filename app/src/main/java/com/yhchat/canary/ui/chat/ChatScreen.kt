@@ -1024,7 +1024,9 @@ fun ChatScreen(
                                 if (messageToEdit != null) finishEditing()
                                 // 设置引用消息，格式：发送者名称 : 内容
                                 val senderName = message.sender.name
-                                val content = message.content.text ?: ""
+                                val content = message.content.text?.takeIf { it.isNotBlank() }
+                                    ?: message.content.fileName?.takeIf { it.isNotBlank() }
+                                    ?: ""
                                 val quotedText = "$senderName：$content"
                                 quotedMessageId = msgId
                                 quotedMessageText = quotedText
@@ -1931,7 +1933,8 @@ fun ChatScreen(
             )
         } else {
             ImageViewer(
-                imageUrls = currentImageGallery.ifEmpty { listOf(currentImageUrl!!) },
+                imageUrls = currentImageGallery.ifEmpty { listOf(currentImageUrl!!) }
+                    .map { com.yhchat.canary.ui.components.normalizeChatImageViewerUrl(it) },
                 initialIndex = currentImageIndex,
                 onDismiss = dismissViewer
             )

@@ -4,11 +4,8 @@ import android.content.Context
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import com.yhchat.canary.service.FileDownloadService
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 下载状态
@@ -27,8 +24,6 @@ sealed class DownloadState {
 object DownloadManager {
     private val _downloadStates: SnapshotStateMap<String, DownloadState> = mutableStateMapOf()
     val downloadStates: SnapshotStateMap<String, DownloadState> = _downloadStates
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    
     private val downloadIds = mutableMapOf<String, String>() // fileUrl -> downloadId
     
     /**
@@ -46,52 +41,78 @@ object DownloadManager {
             return
         }
         
-        val downloadId = FileDownloadService.startDownload(
-            context = context,
-            fileUrl = fileUrl,
-            fileName = fileName,
-            fileSize = fileSize,
-            msgId = msgId,
-            autoOpen = true,
-            progressCallback = object : FileDownloadService.Companion.DownloadProgressCallback {
-                override fun onProgress(downloadId: String, progress: Int, total: Int) {
-                    _downloadStates[fileUrl] = DownloadState.Downloading(progress, total)
-                }
-                
-                override fun onCompleted(downloadId: String, filePath: String) {
-                    _downloadStates[fileUrl] = DownloadState.Completed(filePath)
-                    downloadIds.remove(fileUrl)
-                    
-                    // 下载完成后保持状态，不自动清除
-                    // 用户可以通过点击已完成的文件来打开文件
-                }
-                
-                override fun onError(downloadId: String, error: String) {
-                    _downloadStates[fileUrl] = DownloadState.Error(error)
-                    downloadIds.remove(fileUrl)
-                    
-                    // 5秒后自动清除错误状态
-                    scope.launch {
-                        delay(5000)
-                        _downloadStates.remove(fileUrl)
-                    }
-                }
-                
-                override fun onCancelled(downloadId: String) {
-                    _downloadStates[fileUrl] = DownloadState.Cancelled
-                    downloadIds.remove(fileUrl)
-                    
-                    // 3秒后自动清除取消状态
-                    scope.launch {
-                        delay(3000)
-                        _downloadStates.remove(fileUrl)
-                    }
-                }
-            }
-        )
-        
-        downloadIds[fileUrl] = downloadId
         _downloadStates[fileUrl] = DownloadState.Downloading(0, 0)
+        try {
+            val downloadId = FileDownloadService.startDownload(
+                context = context,
+                fileUrl = fileUrl,
+                fileName = fileName,
+                fileSize = fileSize,
+                msgId = msgId,
+                autoOpen = false,
+                progressCallback = object : FileDownloadService.Companion.DownloadProgressCallback {
+                    override fun onProgress(downloadId: String, progress: Int, total: Int) {
+                        _downloadStates[fileUrl] = DownloadState.Downloading(progress, total)
+                    }
+
+                    override fun onCompleted(downloadId: String, filePath: String) {
+                        _downloadStates[fileUrl] = DownloadState.Completed(filePath)
+                        downloadIds.remove(fileUrl)
+                    }
+
+                    override fun onError(downloadId: String, error: String) {
+                        _downloadStates[fileUrl] = DownloadState.Error(error)
+                        downloadIds.remove(fileUrl)
+                    }
+
+                    override fun onCancelled(downloadId: String) {
+                        _downloadStates[fileUrl] = DownloadState.Cancelled
+                        downloadIds.remove(fileUrl)
+                    }
+                }
+            )
+            downloadIds[fileUrl] = downloadId
+        } catch (error: Exception) {
+            downloadIds.remove(fileUrl)
+            _downloadStates[fileUrl] = DownloadState.Error(error.message ?: "无法启动下载")
+        }
+    }
+
+    /** Restore a completed download when the chat row is composed again or the app is reopened. */
+    suspend fun restoreDownloadState(
+        context: Context,
+        fileUrl: String,
+        fileName: String,
+        fileSize: Long,
+        msgId: String?
+    ) {
+        if (msgId.isNullOrBlank()) return
+        val current = _downloadStates[fileUrl]
+        if (current is DownloadState.Downloading || current is DownloadState.Completed) return
+
+        val filePath = withContext(Dispatchers.IO) {
+            FileDownloadService.findDownloadedFile(context.applicationContext, msgId, fileName, fileSize)
+        } ?: return
+
+        // A download may have started while the database/filesystem lookup was running.
+        if (_downloadStates[fileUrl] !is DownloadState.Downloading) {
+            _downloadStates[fileUrl] = DownloadState.Completed(filePath)
+        }
+    }
+
+    /** Open a completed file, otherwise start a fresh download. */
+    fun openOrDownload(
+        context: Context,
+        fileUrl: String,
+        fileName: String,
+        fileSize: Long,
+        msgId: String?
+    ) {
+        when (val state = getDownloadState(fileUrl)) {
+            is DownloadState.Completed -> FileDownloadService.openDownloadedFile(context, state.filePath)
+            is DownloadState.Downloading -> Unit
+            else -> startDownload(context, fileUrl, fileName, fileSize, msgId)
+        }
     }
     
     /**

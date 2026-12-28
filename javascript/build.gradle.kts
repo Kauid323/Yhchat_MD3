@@ -1,5 +1,7 @@
 plugins {
     alias(libs.plugins.android.library)
+    // This module is opt-in with native JavaScript; when enabled, compile its non-Compose Kotlin with Krusty.
+    id("dev.krustythecompiler") version "2.4.21-build.2589"
 }
 
 val enableNativeJavaScript = providers.gradleProperty("enableNativeJavaScript")

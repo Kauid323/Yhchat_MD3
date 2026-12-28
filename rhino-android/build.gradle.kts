@@ -1,8 +1,6 @@
 plugins {
     `java-library`
     alias(libs.plugins.kotlin.jvm)
-    // Only this non-Compose module opts in; Java sources continue through javac.
-    id("dev.krustythecompiler") version "2.4.21-build.2589"
 }
 
 val enableNativeJavaScript = providers.gradleProperty("enableNativeJavaScript")

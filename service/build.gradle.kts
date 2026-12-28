@@ -2,6 +2,8 @@ plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
+    // Non-Compose service sources are eligible for the native Kotlin compiler.
+    id("dev.krustythecompiler") version "2.4.21-build.2589"
 }
 
 android {
