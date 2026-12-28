@@ -6,30 +6,40 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import com.yhchat.canary.data.model.StickyItem
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.yhchat.canary.data.model.Conversation
+import com.yhchat.canary.data.model.StickyItem
 import com.yhchat.canary.data.websocket.ConnectionState
+import com.yhchat.canary.ui.components.rememberBooleanPreference
+import com.yhchat.canary.ui.components.rememberSharedPreferences
 import kotlinx.coroutines.launch
 
 internal class ConversationOverlay(val profileHidden: Boolean, val openProfile: () -> Unit) {
@@ -133,42 +143,113 @@ internal fun ConnectionLights(connection: ConnectionState, busy: Boolean, disabl
     }
 }
 
+private const val PROFILE_HINT_PREFS = "profile_drawer_hint"
+
+/** 仅在需要引导时提供确认操作；离开页面不等于确认。 */
 @Composable
-internal fun ProfileAvatarTarget(userId: String, onProfileClick: () -> Unit, avatar: @Composable () -> Unit) {
+internal fun rememberProfileHintAction(userId: String): (() -> Unit)? {
+    if (!LocalConversationOverlay.current.profileHidden || userId.isBlank()) return null
+    // 旧版直接用 userId 存超时标记，不能视为用户主动确认。
+    val key = "acknowledged:$userId"
+    val acknowledged by rememberBooleanPreference(PROFILE_HINT_PREFS, key, false)
+    if (acknowledged) return null
+    val prefs = rememberSharedPreferences(PROFILE_HINT_PREFS)
+    return { prefs.edit().putBoolean(key, true).apply() }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ConversationTopBar(
+    onAcknowledgeHint: (() -> Unit)?,
+    showAvatar: Boolean,
+    onProfileClick: () -> Unit,
+    title: @Composable () -> Unit,
+    avatar: @Composable () -> Unit,
+    actions: @Composable RowScope.() -> Unit,
+    scrollBehavior: TopAppBarScrollBehavior
+) {
     val overlay = LocalConversationOverlay.current
-    val context = LocalContext.current
-    val prefs = remember(context) { context.getSharedPreferences("profile_drawer_hint", android.content.Context.MODE_PRIVATE) }
-    var hint by remember(overlay, userId) { mutableStateOf(overlay.profileHidden && !prefs.getBoolean(userId, false)) }
-    val pulse = remember { Animatable(0f) }
-    LaunchedEffect(hint) {
-        if (hint) {
-            repeat(4) {
-                pulse.snapTo(0f)
-                pulse.animateTo(1f, tween(1050))
+    val colors = TopAppBarDefaults.topAppBarColors(
+        containerColor = MaterialTheme.colorScheme.background,
+        scrolledContainerColor = MaterialTheme.colorScheme.background
+    )
+    val navigationIcon: @Composable () -> Unit = {
+        if (showAvatar || overlay.profileHidden) {
+            Box(
+                Modifier.size(48.dp).clip(CircleShape).clickable(
+                    role = Role.Button,
+                    onClickLabel = if (overlay.profileHidden) "打开我的侧栏" else "我的"
+                ) {
+                    if (overlay.profileHidden) {
+                        onAcknowledgeHint?.invoke()
+                        overlay.openProfile()
+                    } else onProfileClick()
+                },
+                contentAlignment = Alignment.Center
+            ) {
+                if (onAcknowledgeHint != null) {
+                    Box(Modifier.size(44.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape)
+                        .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape))
+                }
+                avatar()
             }
-            hint = false
-            prefs.edit().putBoolean(userId, true).apply()
         }
     }
-    val tint = MaterialTheme.colorScheme.primary
-    Box(Modifier.size(48.dp).drawBehind {
-        if (hint) drawCircle(tint.copy(alpha = .8f * (1f - pulse.value)),
-            (17 + 6 * pulse.value).dp.toPx(), style = Stroke(2.dp.toPx()))
-    }.clickable(onClickLabel = if (overlay.profileHidden) "打开我的侧栏" else "我的") {
-        if (overlay.profileHidden) {
-            hint = false
-            prefs.edit().putBoolean(userId, true).apply()
-            overlay.openProfile()
-        } else onProfileClick()
-    }, contentAlignment = Alignment.Center) {
-        avatar()
-        if (hint) {
-            androidx.compose.ui.window.Popup(alignment = Alignment.BottomStart,
-                offset = IntOffset(0, with(androidx.compose.ui.platform.LocalDensity.current) { 38.dp.roundToPx() }),
-                onDismissRequest = { hint = false }) {
-                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.inverseSurface,
-                    contentColor = MaterialTheme.colorScheme.inverseOnSurface) {
-                    Text("点头像打开「我的」", Modifier.padding(horizontal = 14.dp, vertical = 8.dp), style = MaterialTheme.typography.labelLarge)
+    if (onAcknowledgeHint != null) {
+        // 让引导占用大标题的空间，而不是用独立窗口遮住会话或搜索层。
+        Column {
+            TopAppBar(title = title, navigationIcon = navigationIcon, actions = actions,
+                colors = colors, scrollBehavior = scrollBehavior)
+            ProfileDrawerHint(onAcknowledge = onAcknowledgeHint)
+        }
+    } else {
+        LargeTopAppBar(title = title, navigationIcon = navigationIcon, actions = actions,
+            colors = colors, scrollBehavior = scrollBehavior)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ProfileDrawerHint(onAcknowledge: () -> Unit) {
+    MaterialExpressiveTheme(
+        colorScheme = MaterialTheme.colorScheme,
+        typography = MaterialTheme.typography,
+        motionScheme = MotionScheme.expressive()
+    ) {
+        val colors = MaterialTheme.colorScheme
+        val motion = MaterialTheme.motionScheme
+        val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+        val entrance = remember { Animatable(0f) }
+        LaunchedEffect(Unit) { entrance.animateTo(1f, motion.defaultSpatialSpec()) }
+        Box(Modifier.windowInsetsPadding(TopAppBarDefaults.windowInsets.only(WindowInsetsSides.Horizontal))
+            .padding(horizontal = 8.dp).padding(bottom = 8.dp)
+            .graphicsLayer {
+                val pivot = 20.dp.toPx() / size.width.coerceAtLeast(1f)
+                transformOrigin = TransformOrigin(if (isRtl) 1f - pivot else pivot, 0f)
+                scaleX = .85f + .15f * entrance.value
+                scaleY = scaleX
+                alpha = entrance.value.coerceIn(0f, 1f)
+            }) {
+            // 尖角中心和导航图标中心均距顶栏起始边 28dp。
+            Box(Modifier.padding(start = 12.dp, top = 2.dp).size(16.dp).rotate(45f)
+                .background(colors.primary, RoundedCornerShape(3.dp)))
+            Surface(
+                modifier = Modifier.padding(top = 10.dp),
+                shape = RoundedCornerShape(topStart = 12.dp, topEnd = 28.dp, bottomEnd = 28.dp, bottomStart = 28.dp),
+                color = colors.primary,
+                contentColor = colors.onPrimary
+            ) {
+                Row(Modifier.padding(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("点头像打开「我的」", Modifier.weight(1f, fill = false)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Button(onClick = onAcknowledge,
+                        colors = ButtonDefaults.buttonColors(containerColor = colors.onPrimary, contentColor = colors.primary),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+                        Text("知道了")
+                    }
                 }
             }
         }

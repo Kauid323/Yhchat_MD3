@@ -70,7 +70,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -402,12 +401,20 @@ fun ConversationScreen(
         }
     }
     
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    val acknowledgeHint = rememberProfileHintAction(userId)
+    val scrollBehavior = if (acknowledgeHint != null) {
+        TopAppBarDefaults.pinnedScrollBehavior()
+    } else {
+        TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    }
 
     Scaffold(
         modifier = modifier,
         topBar = {
-            LargeTopAppBar(
+            ConversationTopBar(
+                onAcknowledgeHint = acknowledgeHint,
+                showAvatar = layoutShowAvatar,
+                onProfileClick = onProfileClick,
                 title = {
                     Row(Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = "会话排序") {
                         showSorting = true
@@ -416,44 +423,40 @@ fun ConversationScreen(
                         Icon(Icons.Default.KeyboardArrowDown, "会话排序", Modifier.size(20.dp))
                     }
                 },
-                navigationIcon = {
-                    if (layoutShowAvatar || overlay.profileHidden) {
-                        ProfileAvatarTarget(userId, onProfileClick) {
-                            val avatarOuterSize = 32.dp
-                            val avatarRingWidth = 2.dp
-                            Box(
-                                modifier = Modifier
-                                    .size(avatarOuterSize)
-                                    .clip(CircleShape)
-                                    .border(avatarRingWidth, MaterialTheme.colorScheme.primary, CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                val avatarUrl72 = remember(myAvatarUrl) {
-                                    val url = myAvatarUrl
-                                    if (url.isNullOrBlank()) url
-                                    else if (url.contains("?")) url
-                                    else url + "?imageView2/2/w/150/h/150"
-                                }
-                                val avatarRequest = remember(avatarUrl72) {
-                                    avatarUrl72?.let { url ->
-                                        ImageRequest.Builder(context).imageKind(ImageKind.AVATAR)
-                                            .data(url)
-                                            .addHeader("Referer", "https://myapp.jwznb.com")
-                                            .crossfade(true)
-                                            .build()
-                                    }
-                                }
-                                AsyncImage(
-                                    model = avatarRequest,
-                                    contentDescription = "我的头像",
-                                    modifier = Modifier
-                                        .size(avatarOuterSize - avatarRingWidth * 2)
-                                        .clip(CircleShape),
-                                    contentScale = ContentScale.Crop,
-                                    error = painterResource(id = com.yhchat.canary.R.drawable.ic_person)
-                                )
+                avatar = {
+                    val avatarOuterSize = 32.dp
+                    val avatarRingWidth = 2.dp
+                    Box(
+                        modifier = Modifier
+                            .size(avatarOuterSize)
+                            .clip(CircleShape)
+                            .border(avatarRingWidth, MaterialTheme.colorScheme.primary, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val avatarUrl72 = remember(myAvatarUrl) {
+                            val url = myAvatarUrl
+                            if (url.isNullOrBlank()) url
+                            else if (url.contains("?")) url
+                            else url + "?imageView2/2/w/150/h/150"
+                        }
+                        val avatarRequest = remember(avatarUrl72) {
+                            avatarUrl72?.let { url ->
+                                ImageRequest.Builder(context).imageKind(ImageKind.AVATAR)
+                                    .data(url)
+                                    .addHeader("Referer", "https://myapp.jwznb.com")
+                                    .crossfade(true)
+                                    .build()
                             }
                         }
+                        AsyncImage(
+                            model = avatarRequest,
+                            contentDescription = "我的头像",
+                            modifier = Modifier
+                                .size(avatarOuterSize - avatarRingWidth * 2)
+                                .clip(CircleShape),
+                            contentScale = ContentScale.Crop,
+                            error = painterResource(id = com.yhchat.canary.R.drawable.ic_person)
+                        )
                     }
                 },
                 actions = {
@@ -491,10 +494,6 @@ fun ConversationScreen(
                         }
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    scrolledContainerColor = MaterialTheme.colorScheme.background
-                ),
                 scrollBehavior = scrollBehavior
             )
         }
