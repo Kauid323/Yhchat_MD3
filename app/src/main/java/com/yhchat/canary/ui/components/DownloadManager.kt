@@ -49,7 +49,7 @@ object DownloadManager {
                 fileName = fileName,
                 fileSize = fileSize,
                 msgId = msgId,
-                autoOpen = false,
+                autoOpen = true,
                 progressCallback = object : FileDownloadService.Companion.DownloadProgressCallback {
                     override fun onProgress(downloadId: String, progress: Int, total: Int) {
                         _downloadStates[fileUrl] = DownloadState.Downloading(progress, total)

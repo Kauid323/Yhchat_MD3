@@ -965,16 +965,17 @@ fun ChatScreen(
                                 )
                             },
                             onImageClick = { imageUrl ->
+                                val viewerUrl = com.yhchat.canary.ui.components.normalizeChatImageViewerUrl(imageUrl)
                                 val picture = message.galleryPicture()
-                                galleryMessageId = message.msgId.takeIf { picture?.url == imageUrl }
-                                val gallery = if (chatImageGallery.isNotEmpty() && chatImageGallery.contains(imageUrl)) {
+                                galleryMessageId = message.msgId.takeIf { picture?.url == viewerUrl }
+                                val gallery = if (chatImageGallery.isNotEmpty() && chatImageGallery.contains(viewerUrl)) {
                                     chatImageGallery
                                 } else {
-                                    listOf(imageUrl)
+                                    listOf(viewerUrl)
                                 }
-                                currentImageUrl = imageUrl
+                                currentImageUrl = viewerUrl
                                 currentImageGallery = gallery
-                                currentImageIndex = gallery.indexOf(imageUrl).takeIf { it >= 0 } ?: 0
+                                currentImageIndex = gallery.indexOf(viewerUrl).takeIf { it >= 0 } ?: 0
                                 showImageViewer = true
                             },
                             onAvatarClick = { senderId, name, senderChatType ->
@@ -2109,10 +2110,12 @@ private fun buildChatImageGallery(messages: List<ChatMessage>): List<String> {
         .mapNotNull { message ->
             when (message.contentType) {
                 2 -> message.content.imageUrl?.takeIf { it.isNotBlank() }
+                    ?.let { com.yhchat.canary.ui.components.normalizeChatImageViewerUrl(it) }
                 7 -> message.content.imageUrl?.takeIf { it.isNotBlank() }
+                    ?.let { com.yhchat.canary.ui.components.normalizeChatImageViewerUrl(it) }
                     ?: message.content.stickerUrl
                         ?.takeIf { it.isNotBlank() }
-                        ?.let { if (it.startsWith("http")) it else "https://chat-img.jwznb.com/$it" }
+                        ?.let { com.yhchat.canary.ui.components.normalizeChatImageViewerUrl(it) }
                 else -> null
             }
         }

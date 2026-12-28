@@ -75,7 +75,7 @@ internal fun ConversationSortSettings(quickAccess: Boolean = false) {
         }
         if (settings.enabled) {
             add {
-                LazyColumn(state = ruleListState, modifier = Modifier.fillMaxWidth().height(order.size * 64.dp)) {
+                LazyColumn(state = ruleListState, modifier = Modifier.fillMaxWidth().height(64.dp * order.size)) {
                     itemsIndexed(order, key = { _, rule -> rule.id }) { _, rule ->
                         ReorderableItem(reorderState, key = rule.id) { isDragging ->
                             ConversationRuleRow(
