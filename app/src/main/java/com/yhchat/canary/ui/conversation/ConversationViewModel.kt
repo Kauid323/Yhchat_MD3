@@ -22,6 +22,9 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -79,11 +82,44 @@ class ConversationViewModel @Inject constructor(
 
     // 会话列表
     private val _conversations = MutableStateFlow<List<Conversation>>(emptyList())
-    val conversations: StateFlow<List<Conversation>> = _conversations.asStateFlow()
+    val connectionState = webSocketManager.getConnectionState()
+    private val localUnread = MutableStateFlow<Set<String>>(emptySet())
+    val manualUnread = localUnread.asStateFlow()
+    private val localOrder = MutableStateFlow<List<String>>(emptyList())
+    private val localPrefs get() = context.getSharedPreferences("conversation_local_$currentActiveUserId", Context.MODE_PRIVATE)
+    // Keep local reminders out of the Room and server message counts.
+    val conversations = combine(_conversations, localUnread) { rows, reminders ->
+        if (reminders.isEmpty()) rows else rows.map {
+            if (it.chatId in reminders && it.unreadMessage == 0) it.copy(unreadMessage = 1) else it
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    fun markLocalUnread(chatId: String) {
+        if (currentActiveUserId == null) return
+        localUnread.value = localUnread.value + chatId
+        localPrefs.edit().putStringSet("unread", localUnread.value).apply()
+    }
+
+    private fun forgetReminder(chatId: String) {
+        if (chatId !in localUnread.value) return
+        localUnread.value = localUnread.value - chatId
+        localPrefs.edit().putStringSet("unread", localUnread.value).apply()
+    }
     
     // 置顶会话数据
     private val _stickyData = MutableStateFlow<StickyData?>(null)
-    val stickyData: StateFlow<StickyData?> = _stickyData.asStateFlow()
+    val stickyData = combine(_stickyData, localOrder) { data, order ->
+        val ranks = order.withIndex().associate { it.value to it.index }
+        data?.copy(sticky = data.sticky.distinctBy { it.chatId }.sortedBy { ranks[it.chatId] ?: Int.MAX_VALUE })
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private fun savePinOrder(ids: List<String>) {
+        localOrder.value = ids.distinct()
+        localPrefs.edit().putString("pin_order", org.json.JSONArray(localOrder.value).toString()).apply()
+    }
+
+    private var pinJob: Job? = null
+    private var stickyLoadJob: Job? = null
     
     // 置顶会话加载状态（独立于普通会话）
     private val _stickyLoading = MutableStateFlow(false)
@@ -102,6 +138,8 @@ class ConversationViewModel @Inject constructor(
         currentActiveUserId = userId
         currentToken = token
         cacheCollectionJob?.cancel()
+        pinJob?.cancel()
+        stickyLoadJob?.cancel()
         conversationLoadJob?.cancel()
         conversationLoadJob = null
         conversationRefreshPending = false
@@ -112,6 +150,9 @@ class ConversationViewModel @Inject constructor(
         if (accountChanged) {
             _conversations.value = emptyList()
             _stickyData.value = null
+            localUnread.value = localPrefs.getStringSet("unread", null).orEmpty().toSet()
+            val saved = runCatching { org.json.JSONArray(localPrefs.getString("pin_order", "[]")) }.getOrNull()
+            localOrder.value = if (saved == null) emptyList() else List(saved.length()) { saved.optString(it) }
         }
 
         // 绑定新账号对应数据库的 Flow
@@ -195,6 +236,7 @@ class ConversationViewModel @Inject constructor(
 
         val generation = accountGeneration
         lastConversationsLoadStartedAtMs = System.currentTimeMillis()
+        _uiState.value = _uiState.value.copy(syncing = true)
         conversationLoadJob = viewModelScope.launch {
             if (showLoading) {
                 _uiState.value = _uiState.value.copy(isLoading = true, error = null)
@@ -208,6 +250,7 @@ class ConversationViewModel @Inject constructor(
                 coroutineContext.ensureActive()
                 if (accountGeneration != generation) return@launch
 
+                _uiState.value = _uiState.value.copy(syncFailed = remote == null)
                 if (remote != null || conversations.isNotEmpty()) {
                     _conversations.value = if (blockedSet.isEmpty()) {
                         conversations
@@ -228,7 +271,7 @@ class ConversationViewModel @Inject constructor(
             } catch (e: Exception) {
                 if (accountGeneration == generation) {
                     Log.e(TAG, "Failed to load conversations", e)
-                    _uiState.value = _uiState.value.copy(error = e.message)
+                    _uiState.value = _uiState.value.copy(error = e.message, syncFailed = true)
                 }
             } finally {
                 if (accountGeneration == generation) {
@@ -238,7 +281,7 @@ class ConversationViewModel @Inject constructor(
                     if (refreshPending) {
                         loadConversations(currentToken, isForceOrPullRefresh = true)
                     } else {
-                        _uiState.value = _uiState.value.copy(isLoading = false)
+                        _uiState.value = _uiState.value.copy(isLoading = false, syncing = false)
                     }
                 }
             }
@@ -271,8 +314,8 @@ class ConversationViewModel @Inject constructor(
      * 用新消息更新会话列表
      */
     private fun updateConversationWithNewMessage(message: com.yhchat.canary.data.model.ChatMessage) {
+        val generation = accountGeneration
         viewModelScope.launch {
-            val currentConversations = _conversations.value.toMutableList()
             
             // 根据文档说明，只有当recvId和chatId相等时，才创建/更新与发送者的私聊会话
             // 否则，应该更新chatId对应的群聊会话
@@ -285,6 +328,8 @@ class ConversationViewModel @Inject constructor(
                 return@launch
             }
             
+            if (generation != accountGeneration) return@launch
+            val currentConversations = _conversations.value.toMutableList()
             val conversationIndex = currentConversations.indexOfFirst { it.chatId == targetChatId }
             
             if (conversationIndex >= 0) {
@@ -295,11 +340,8 @@ class ConversationViewModel @Inject constructor(
                 val updatedConversation = conversation.copy(
                     chatContent = messagePreview,
                     timestampMs = message.sendTime,
-                    unreadMessage = if (conversation.doNotDisturb == 1) {
-                        0
-                    } else {
-                        conversation.unreadMessage + 1
-                    }
+                    // 免打扰只隐藏提醒，不丢失用于本地排序的未读状态。
+                    unreadMessage = conversation.unreadMessage + 1
                 )
                 currentConversations[conversationIndex] = updatedConversation
                 
@@ -332,6 +374,7 @@ class ConversationViewModel @Inject constructor(
             }
             
             // 按时间排序
+            if (generation != accountGeneration) return@launch
             currentConversations.sortByDescending { it.timestampMs }
             _conversations.value = currentConversations
             
@@ -431,25 +474,26 @@ class ConversationViewModel @Inject constructor(
      */
     fun loadStickyConversations() {
         val generation = accountGeneration
-        viewModelScope.launch {
+        stickyLoadJob?.cancel()
+        stickyLoadJob = viewModelScope.launch {
             if (accountGeneration != generation) return@launch
             _stickyLoading.value = true
             try {
-                val result = userRepository.getStickyList().getOrNull()
+                val result = userRepository.getStickyList().getOrThrow()
                 coroutineContext.ensureActive()
                 if (accountGeneration != generation) return@launch
-                val blockedSet = if (result == null) emptySet() else blocklistRepository.getBlockedUserIdsSet()
+                val blockedSet = blocklistRepository.getBlockedUserIdsSet()
                 coroutineContext.ensureActive()
                 if (accountGeneration != generation) return@launch
-                _stickyData.value = result?.let { stickyData ->
+                _stickyData.value = result.let { stickyData ->
                     stickyData.copy(sticky = stickyData.sticky.filterNot { it.chatType == 1 && it.chatId in blockedSet })
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
-                if (accountGeneration == generation) _stickyData.value = null
+            } catch (error: Exception) {
+                if (accountGeneration == generation) _uiState.value = _uiState.value.copy(error = error.message ?: "置顶加载失败")
             } finally {
-                if (accountGeneration == generation) _stickyLoading.value = false
+                if (accountGeneration == generation && coroutineContext[Job]?.isActive == true) _stickyLoading.value = false
             }
         }
     }
@@ -458,13 +502,17 @@ class ConversationViewModel @Inject constructor(
      * 删除会话
      */
     fun deleteConversation(chatId: String) {
+        val generation = accountGeneration
         viewModelScope.launch {
             conversationRepository.removeConversation(chatId)
                 .onSuccess {
+                    if (generation != accountGeneration) return@launch
+                    forgetReminder(chatId)
                     // 从本地列表中移除会话
                     _conversations.value = _conversations.value.filter { it.chatId != chatId }
                 }
                 .onFailure { error ->
+                    if (generation != accountGeneration) return@launch
                     _uiState.value = _uiState.value.copy(error = error.message)
                 }
         }
@@ -473,53 +521,46 @@ class ConversationViewModel @Inject constructor(
     /**
      * 置顶会话
      */
-    fun toggleStickyConversation(conversation: Conversation) {
-        viewModelScope.launch {
-            // 检查是否已经置顶
-            userRepository.getStickyList()
-                .onSuccess { stickyData ->
-                    val isSticky = stickyData.sticky?.any { it.chatId == conversation.chatId } == true
-                    if (isSticky) {
-                        // 取消置顶
-                        userRepository.deleteSticky(conversation.chatId, conversation.chatType)
-                            .onSuccess {
-                                // 重新加载置顶列表
-                                loadStickyConversations()
-                            }
-                    } else {
-                        // 添加置顶
-                        userRepository.addSticky(conversation.chatId, conversation.chatType)
-                            .onSuccess {
-                                // 重新加载置顶列表
-                                loadStickyConversations()
-                            }
-                    }
-                }
-                .onFailure { error ->
-                    _uiState.value = _uiState.value.copy(error = error.message)
-                }
+    fun setPinPosition(conversation: Conversation, index: Int?) {
+        if (currentActiveUserId == null || pinJob?.isActive == true) return
+        val generation = accountGeneration
+        val id = conversation.chatId
+        val ids = stickyData.value?.sticky.orEmpty().map { it.chatId }
+        val updated = ids.filterNot { it == id }.toMutableList()
+        if (index != null) updated.add(index.coerceIn(0, updated.size), id)
+        if ((id in ids) == (index != null)) {
+            if (index != null) savePinOrder(updated)
+            return
         }
-    }
-    
-    /**
-     * 检查会话是否已置顶
-     */
-    suspend fun isConversationSticky(chatId: String): Boolean {
-        return try {
-            userRepository.getStickyList()
-                .getOrNull()?.sticky?.any { it.chatId == chatId } == true
-        } catch (e: Exception) {
-            false
+        pinJob = viewModelScope.launch {
+            try {
+                val result = if (index == null) userRepository.deleteSticky(id, conversation.chatType)
+                    else userRepository.addSticky(id, conversation.chatType)
+                if (generation != accountGeneration) return@launch
+                check(result.getOrThrow()) { "置顶操作未成功" }
+                savePinOrder(updated)
+                loadStickyConversations()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (generation == accountGeneration) _uiState.value = _uiState.value.copy(error = error.message ?: "置顶操作失败")
+            }
         }
     }
     
     fun markConversationAsRead(chatId: String) {
+        if (chatId in localUnread.value) {
+            forgetReminder(chatId)
+            if (_conversations.value.none { it.chatId == chatId && (it.unreadMessage > 0 || it.at > 0) }) return
+        }
+        val generation = accountGeneration
         viewModelScope.launch {
             conversationRepository.dismissNotification(chatId)
                 .onSuccess {
-                    clearConversationUnreadState(chatId)
+                    if (generation == accountGeneration) clearConversationUnreadState(chatId)
                 }
                 .onFailure { error ->
+                    if (generation != accountGeneration) return@launch
                     _uiState.value = _uiState.value.copy(error = error.message)
                     Log.e("ConversationViewModel", "Failed to dismiss notification: chatId=$chatId, error=${error.message}")
                 }
@@ -550,6 +591,8 @@ class ConversationViewModel @Inject constructor(
  */
 data class ConversationUiState(
     val isLoading: Boolean = false,
+    val syncing: Boolean = false,
+    val syncFailed: Boolean = false,
     val error: String? = null
 )
 

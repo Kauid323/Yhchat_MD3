@@ -23,7 +23,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -131,7 +130,7 @@ import com.yhchat.canary.data.model.ChatType
 import com.yhchat.canary.data.model.Conversation
 import com.yhchat.canary.data.model.StickyItem
 import com.yhchat.canary.data.repository.TokenRepository
-import com.yhchat.canary.ui.components.ConversationMenuDialog
+import com.yhchat.canary.data.websocket.ConnectionState
 import com.yhchat.canary.ui.components.observeScrollForNavigation
 import com.yhchat.canary.ui.components.rememberBooleanPreference
 import com.yhchat.canary.ui.components.rememberScrollAwareNavigationState
@@ -165,7 +164,12 @@ fun ConversationScreen(
     navigationState: com.yhchat.canary.ui.components.ScrollAwareNavigationState? = null
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val conversations by viewModel.conversations.collectAsStateWithLifecycle()
+    val rawConversations by viewModel.conversations.collectAsStateWithLifecycle()
+    val conversations = rememberSortedConversations(rawConversations)
+    val manualUnread by viewModel.manualUnread.collectAsStateWithLifecycle()
+    val connection by viewModel.connectionState.collectAsStateWithLifecycle(initialValue = ConnectionState.Disconnected)
+    val overlay = LocalConversationOverlay.current
+    val gestures = remember(overlay, viewModel) { ConversationGestures(overlay, viewModel) }
     val stickyData by viewModel.stickyData.collectAsStateWithLifecycle()
     val stickyLoading by viewModel.stickyLoading.collectAsStateWithLifecycle()
     
@@ -187,18 +191,35 @@ fun ConversationScreen(
         observeScrollForNavigation(listState, navigationState)
     }
 
-    // 刷新状态 - 使用key保持状态
-    var refreshing by rememberSaveable { mutableStateOf(false) }
+    val syncing = uiState.syncing || stickyLoading
+    var refreshing by remember(userId) { mutableStateOf(false) }
+    LaunchedEffect(syncing, refreshing) { if (!syncing) refreshing = false }
 
     // 协程作用域
     val coroutineScope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     
-    // 长按菜单状态
-    var showConversationMenu by remember(userId) { mutableStateOf(false) }
-    var selectedConversation by remember(userId) { mutableStateOf<Conversation?>(null) }
-    var isSelectedConversationSticky by remember { mutableStateOf(false) }
-    
+    val stickyList = stickyData?.sticky.orEmpty()
+    val stickyChatIds = remember(stickyList) { stickyList.map { it.chatId }.toSet() }
+    val pins = remember(stickyList, conversations, manualUnread) {
+        val byId = conversations.associateBy { it.chatId }
+        stickyList.map { item ->
+            byId[item.chatId] ?: Conversation(
+                chatId = item.chatId, chatType = item.chatType, name = item.chatName,
+                chatContent = "", timestampMs = 0L, timestamp = 0L, at = 0,
+                unreadMessage = if (item.chatId in manualUnread) 1 else 0,
+                avatarUrl = item.avatarUrl, certificationLevel = item.certificationLevel
+            )
+        }
+    }
+    val openChat: (Conversation) -> Unit = { chat ->
+        viewModel.markConversationAsRead(chat.chatId)
+        onConversationClick(chat.chatId, chat.chatType, chat.name, chat.avatarUrl)
+    }
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) gestures.openRow = null
+    }
+
     // 添加菜单 BottomSheet 状态
     var showAddMenuBottomSheet by rememberSaveable { mutableStateOf(false) }
     
@@ -222,7 +243,7 @@ fun ConversationScreen(
     val searchReveal = remember { Animatable(if (isSearchActive) 1f else 0f) }
 
     // 顶栏左侧自己的头像（来自 UserRepository.getUserProfile）
-    var myAvatarUrl by rememberSaveable { mutableStateOf<String?>(null) }
+    var myAvatarUrl by rememberSaveable(userId) { mutableStateOf<String?>(null) }
     LaunchedEffect(token) {
         if (token.isBlank()) return@LaunchedEffect
         runCatching {
@@ -374,42 +395,42 @@ fun ConversationScreen(
                     )
                 },
                 navigationIcon = {
-                    if (layoutShowAvatar) {
-                        val avatarOuterSize = 32.dp
-                        val avatarRingWidth = 2.dp
-                        Box(
-                            modifier = Modifier
-                                .padding(start = 8.dp)
-                                .size(avatarOuterSize)
-                                .clip(CircleShape)
-                                .border(avatarRingWidth, MaterialTheme.colorScheme.primary, CircleShape)
-                                .clickable(onClick = onProfileClick),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            val avatarUrl72 = remember(myAvatarUrl) {
-                                val url = myAvatarUrl
-                                if (url.isNullOrBlank()) url
-                                else if (url.contains("?")) url
-                                else url + "?imageView2/2/w/150/h/150"
-                            }
-                            val avatarRequest = remember(avatarUrl72) {
-                                avatarUrl72?.let { url ->
-                                    ImageRequest.Builder(context)
-                                        .data(url)
-                                        .addHeader("Referer", "https://myapp.jwznb.com")
-                                        .crossfade(true)
-                                        .build()
-                                }
-                            }
-                            AsyncImage(
-                                model = avatarRequest,
-                                contentDescription = "我的头像",
+                    if (layoutShowAvatar || overlay.profileHidden) {
+                        ProfileAvatarTarget(userId, onProfileClick) {
+                            val avatarOuterSize = 32.dp
+                            val avatarRingWidth = 2.dp
+                            Box(
                                 modifier = Modifier
-                                    .size(avatarOuterSize - avatarRingWidth * 2)
-                                    .clip(CircleShape),
-                                contentScale = ContentScale.Crop,
-                                error = painterResource(id = com.yhchat.canary.R.drawable.ic_person)
-                            )
+                                    .size(avatarOuterSize)
+                                    .clip(CircleShape)
+                                    .border(avatarRingWidth, MaterialTheme.colorScheme.primary, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                val avatarUrl72 = remember(myAvatarUrl) {
+                                    val url = myAvatarUrl
+                                    if (url.isNullOrBlank()) url
+                                    else if (url.contains("?")) url
+                                    else url + "?imageView2/2/w/150/h/150"
+                                }
+                                val avatarRequest = remember(avatarUrl72) {
+                                    avatarUrl72?.let { url ->
+                                        ImageRequest.Builder(context)
+                                            .data(url)
+                                            .addHeader("Referer", "https://myapp.jwznb.com")
+                                            .crossfade(true)
+                                            .build()
+                                    }
+                                }
+                                AsyncImage(
+                                    model = avatarRequest,
+                                    contentDescription = "我的头像",
+                                    modifier = Modifier
+                                        .size(avatarOuterSize - avatarRingWidth * 2)
+                                        .clip(CircleShape),
+                                    contentScale = ContentScale.Crop,
+                                    error = painterResource(id = com.yhchat.canary.R.drawable.ic_person)
+                                )
+                            }
                         }
                     }
                 },
@@ -421,6 +442,7 @@ fun ConversationScreen(
                         modifier = Modifier.alpha(actionsAlpha),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        ConnectionLights(connection, syncing, isWebSocketDisabledValue, uiState.syncFailed)
                         if (layoutShowSearch) {
                             IconButton(
                                 onClick = onSearchClick,
@@ -455,6 +477,7 @@ fun ConversationScreen(
             )
         }
     ) { innerPadding ->
+        Box(Modifier.fillMaxSize().conversationDrags(gestures)) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -536,29 +559,8 @@ fun ConversationScreen(
                         key = { "local_${it.chatId}" },
                         contentType = { "conversation" }
                     ) { conversation ->
-                        ConversationItem(
-                            conversation = conversation,
-                            onClick = {
-                                viewModel.markConversationAsRead(conversation.chatId)
-                                onConversationClick(
-                                    conversation.chatId,
-                                    conversation.chatType,
-                                    conversation.name,
-                                    conversation.avatarUrl
-                                )
-                            },
-                            onLongClick = {
-                                selectedConversation = conversation
-                                coroutineScope.launch {
-                                    isSelectedConversationSticky = viewModel.isConversationSticky(conversation.chatId)
-                                    showConversationMenu = true
-                                }
-                            },
-                            // 收到新消息时这条会话可能从列表任意位置挪到顶部
-                            // （按最后消息时间排序），animateItem 让它滑上去而不是瞬移。
-                            // 置顶/删除同理。
-                            modifier = Modifier.animateItem()
-                        )
+                        SwipeConversation(conversation, gestures, conversation.chatId in stickyChatIds,
+                            conversation.chatId in manualUnread, layoutShowUnreadBadge, openChat, Modifier.animateItem())
                     }
                 }
 
@@ -595,6 +597,7 @@ fun ConversationScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clickable {
+                                                viewModel.markConversationAsRead(searchItem.friendId)
                                                 onConversationClick(
                                                     searchItem.friendId,
                                                     searchItem.friendType,
@@ -700,10 +703,6 @@ fun ConversationScreen(
                     refreshing = true
                     viewModel.loadConversations(token, isForceOrPullRefresh = true)
                     viewModel.loadStickyConversations()
-                    coroutineScope.launch {
-                        kotlinx.coroutines.delay(600)
-                        refreshing = false
-                    }
                 },
                 state = rememberPullToRefreshState(),
                 modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection)
@@ -716,35 +715,9 @@ fun ConversationScreen(
                         CircularProgressIndicator()
                     }
                 } else {
-                    val stickyList = stickyData?.sticky ?: emptyList()
-                    val stickyChatIds = remember(stickyList) { stickyList.map { it.chatId }.toSet() }
-                    val isListLayout = stickyLayoutMode == "list"
-
-                    // 优先去重：列表展示模式下去除普通会话列表中与置顶重复的会话
+                    val isListLayout = showStickyConversations && stickyLayoutMode == "list"
                     val displayConversations = remember(conversations, stickyChatIds, isListLayout) {
-                        if (isListLayout) {
-                            conversations.filter { it.chatId !in stickyChatIds }
-                        } else {
-                            conversations
-                        }
-                    }
-
-                    // 模式3：列表展示（类似微信/QQ），置顶项以深色背景会话条目显示在最顶端
-                    val stickyConversations = remember(stickyList, conversations) {
-                        stickyList.map { stickyItem ->
-                            conversations.find { it.chatId == stickyItem.chatId } ?: Conversation(
-                                chatId = stickyItem.chatId,
-                                chatType = stickyItem.chatType,
-                                name = stickyItem.chatName,
-                                chatContent = "",
-                                timestampMs = 0L,
-                                unreadMessage = 0,
-                                at = 0,
-                                avatarUrl = stickyItem.avatarUrl,
-                                timestamp = 0L,
-                                certificationLevel = stickyItem.certificationLevel
-                            )
-                        }
+                        if (isListLayout) conversations.filterNot { it.chatId in stickyChatIds } else conversations
                     }
 
                     LazyColumn(
@@ -774,7 +747,7 @@ fun ConversationScreen(
                                                 )
                                                 Spacer(modifier = Modifier.width(6.dp))
                                                 Text(
-                                                    text = "置顶会话 (${stickyConversations.size})",
+                                                    text = "置顶会话 (${pins.size})",
                                                     style = MaterialTheme.typography.labelLarge,
                                                     fontWeight = FontWeight.SemiBold,
                                                     color = MaterialTheme.colorScheme.primary
@@ -792,32 +765,12 @@ fun ConversationScreen(
 
                                 if (!showStickyCollapseToggle || isStickyExpanded) {
                                     items(
-                                        items = stickyConversations,
+                                        items = pins,
                                         key = { conv -> "sticky_list_${conv.chatId}" },
                                         contentType = { "sticky_conversation" }
                                     ) { conversation ->
-                                        val chatId = conversation.chatId
-                                        val chatType = conversation.chatType
-                                        val chatName = conversation.name
-                                        
-                                        ConversationItem(
-                                            conversation = conversation,
-                                            isSticky = true,
-                                            onClick = {
-                                                viewModel.markConversationAsRead(chatId)
-                                                onConversationClick(chatId, chatType, chatName, conversation.avatarUrl)
-                                            },
-                                            onLongClick = {
-                                                selectedConversation = conversation
-                                                coroutineScope.launch {
-                                                    isSelectedConversationSticky = true
-                                                    showConversationMenu = true
-                                                }
-                                            },
-                                            // 取消置顶时这条会话要滑到下面的普通列表里，
-                                            // 有位移过程才看得出「它去哪了」
-                                            modifier = Modifier.animateItem()
-                                        )
+                                        SwipeConversation(conversation, gestures, true, conversation.chatId in manualUnread,
+                                            layoutShowUnreadBadge, openChat, Modifier.animateItem(), pinRow = true)
                                     }
 
                                     if (displayConversations.isNotEmpty()) {
@@ -849,39 +802,10 @@ fun ConversationScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp, flowArrangement),
                                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
-                                                stickyList.forEach { stickyItem ->
-                                                    StickyConversationCard(
-                                                        stickyItem = stickyItem,
-                                                        displayMode = stickyDisplayMode,
-                                                        onClick = {
-                                                            viewModel.markConversationAsRead(stickyItem.chatId)
-                                                            onConversationClick(
-                                                                stickyItem.chatId,
-                                                                stickyItem.chatType,
-                                                                stickyItem.chatName,
-                                                                stickyItem.avatarUrl
-                                                            )
-                                                        },
-                                                        onLongClick = {
-                                                            val stickyConversation = Conversation(
-                                                                chatId = stickyItem.chatId,
-                                                                chatType = stickyItem.chatType,
-                                                                name = stickyItem.chatName,
-                                                                chatContent = "",
-                                                                timestampMs = 0L,
-                                                                unreadMessage = 0,
-                                                                at = 0,
-                                                                avatarUrl = stickyItem.avatarUrl,
-                                                                timestamp = 0L,
-                                                                certificationLevel = stickyItem.certificationLevel
-                                                            )
-                                                            selectedConversation = stickyConversation
-                                                            coroutineScope.launch {
-                                                                isSelectedConversationSticky = true
-                                                                showConversationMenu = true
-                                                            }
-                                                        }
-                                                    )
+                                                stickyList.forEachIndexed { index, item ->
+                                                    androidx.compose.runtime.key(item.chatId) {
+                                                        PinCard(item, pins[index], stickyDisplayMode, gestures, openChat)
+                                                    }
                                                 }
                                             }
                                         } else {
@@ -891,43 +815,8 @@ fun ConversationScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
-                                                items(
-                                                    items = stickyList,
-                                                    key = { stickyItem -> "sticky_${stickyItem.chatId}_${stickyItem.id}" },
-                                                    contentType = { "sticky" }
-                                                ) { stickyItem ->
-                                                    StickyConversationCard(
-                                                        stickyItem = stickyItem,
-                                                        displayMode = stickyDisplayMode,
-                                                        onClick = {
-                                                            viewModel.markConversationAsRead(stickyItem.chatId)
-                                                            onConversationClick(
-                                                                stickyItem.chatId,
-                                                                stickyItem.chatType,
-                                                                stickyItem.chatName,
-                                                                stickyItem.avatarUrl
-                                                            )
-                                                        },
-                                                        onLongClick = {
-                                                            val stickyConversation = Conversation(
-                                                                chatId = stickyItem.chatId,
-                                                                chatType = stickyItem.chatType,
-                                                                name = stickyItem.chatName,
-                                                                chatContent = "",
-                                                                timestampMs = 0L,
-                                                                unreadMessage = 0,
-                                                                at = 0,
-                                                                avatarUrl = stickyItem.avatarUrl,
-                                                                timestamp = 0L,
-                                                                certificationLevel = stickyItem.certificationLevel
-                                                            )
-                                                            selectedConversation = stickyConversation
-                                                            coroutineScope.launch {
-                                                                isSelectedConversationSticky = true
-                                                                showConversationMenu = true
-                                                            }
-                                                        }
-                                                    )
+                                                itemsIndexed(stickyList, key = { _, item -> "sticky_${item.chatId}" }) { index, item ->
+                                                    PinCard(item, pins[index], stickyDisplayMode, gestures, openChat, Modifier.animateItem())
                                                 }
                                             }
                                         }
@@ -952,28 +841,8 @@ fun ConversationScreen(
                                 key = { conversation -> "conversation_${conversation.chatId}" },
                                 contentType = { "conversation" }
                             ) { conversation ->
-                                val chatId = conversation.chatId
-                                val chatType = conversation.chatType
-                                val chatName = conversation.name
-                                
-                                ConversationItem(
-                                    conversation = conversation,
-                                    isSticky = false,
-                                    onClick = {
-                                        viewModel.markConversationAsRead(chatId)
-                                        onConversationClick(chatId, chatType, chatName, conversation.avatarUrl)
-                                    },
-                                    onLongClick = {
-                                        selectedConversation = conversation
-                                        coroutineScope.launch {
-                                            isSelectedConversationSticky = viewModel.isConversationSticky(conversation.chatId)
-                                            showConversationMenu = true
-                                        }
-                                    },
-                                    // 这条是新消息来之后要往顶部挪的主力，
-                                    // 没有动画的话每次收消息列表都在跳
-                                    modifier = Modifier.animateItem()
-                                )
+                                SwipeConversation(conversation, gestures, conversation.chatId in stickyChatIds,
+                                    conversation.chatId in manualUnread, layoutShowUnreadBadge, openChat, Modifier.animateItem())
                             }
                             if (displayConversations.isEmpty() && (!isListLayout || stickyList.isEmpty())) {
                                 item {
@@ -1024,22 +893,10 @@ fun ConversationScreen(
             }
         } // end if isSearchActive / else
         } // end Column
+            PinDropStrip(gestures, pins, Modifier.padding(innerPadding).align(Alignment.TopCenter))
+        }
     } // end Scaffold
-    
-    // 长按菜单弹窗
-    val menuConversation = selectedConversation
-    if (showConversationMenu && menuConversation != null) {
-        ConversationMenuDialog(
-            conversation = menuConversation,
-            isSticky = isSelectedConversationSticky,
-            onDismiss = {
-                showConversationMenu = false
-                selectedConversation = null
-            },
-            onToggleSticky = { viewModel.toggleStickyConversation(menuConversation) },
-            onDelete = { viewModel.deleteConversation(menuConversation.chatId) }
-        )
-    }
+    ConversationActions(gestures)
 
     // 扫描方式选择弹窗
     if (showScanMethodDialog) {
@@ -1380,8 +1237,9 @@ fun ConversationItem(
     conversation: Conversation,
     isSticky: Boolean = false,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showBadge: Boolean = conversation.doNotDisturb != 1,
+    badgeModifier: Modifier = Modifier
 ) {
     val previewLines by com.yhchat.canary.ui.components.rememberIntPreference(
         "display_settings", "conversation_preview_lines", 1
@@ -1441,10 +1299,7 @@ fun ConversationItem(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .combinedClickable(
-                    onClick = onClick,
-                    onLongClick = onLongClick
-                )
+                .clickable(onClick = onClick)
         ) {
             Row(
                 modifier = Modifier
@@ -1477,10 +1332,9 @@ fun ConversationItem(
                     )
                     
                     // 未读消息徽章
-                    UnreadBadge(
+                    if (showBadge) UnreadBadge(
                         count = conversation.unreadMessage,
-                        isDoNotDisturb = conversation.doNotDisturb == 1,
-                        modifier = Modifier.align(Alignment.TopEnd)
+                        modifier = Modifier.align(Alignment.TopEnd).then(badgeModifier)
                     )
                 }
                 
@@ -1672,7 +1526,6 @@ fun StickyConversationCard(
     stickyItem: StickyItem,
     displayMode: String = "no_name",
     onClick: () -> Unit,
-    onLongClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1687,10 +1540,7 @@ fun StickyConversationCard(
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                         shape = RoundedCornerShape(16.dp)
                     )
-                    .combinedClickable(
-                        onClick = onClick,
-                        onLongClick = onLongClick
-                    ),
+                    .clickable(onClick = onClick),
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant
             ) {
@@ -1721,10 +1571,7 @@ fun StickyConversationCard(
             Column(
                 modifier = modifier
                     .width(56.dp)
-                    .combinedClickable(
-                        onClick = onClick,
-                        onLongClick = onLongClick
-                    )
+                    .clickable(onClick = onClick)
                     .padding(4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -1777,10 +1624,7 @@ fun StickyConversationCard(
             // 默认不显示会话名称：纯头像（带认证角标）
             Box(
                 modifier = modifier
-                    .combinedClickable(
-                        onClick = onClick,
-                        onLongClick = onLongClick
-                    )
+                    .clickable(onClick = onClick)
                     .padding(4.dp),
                 contentAlignment = Alignment.Center
             ) {

@@ -121,7 +121,7 @@ fun ConversationSearchOverlay(
                 val filtered = conversations.filter { query.isBlank() || it.name.contains(query, true) || it.chatId.contains(query, true) }
                 LazyColumn(Modifier.weight(1f)) {
                     items(filtered, key = { "${it.chatType}:${it.chatId}" }) { conversation ->
-                        ConversationItem(conversation, onClick = { onConversationClick(conversation) }, onLongClick = {})
+                        ConversationItem(conversation, onClick = { onConversationClick(conversation) })
                     }
                     if (filtered.isEmpty()) item { Text("没有匹配的会话", Modifier.padding(24.dp)) }
                 }

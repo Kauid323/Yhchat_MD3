@@ -391,6 +391,8 @@ private fun ConversationLayoutSettingsGroup(context: Context) {
         }
     )
 
+    ConversationSortSettings()
+
     SettingsGroup(
         title = "会话列表 - 显示项",
         items = listOf(

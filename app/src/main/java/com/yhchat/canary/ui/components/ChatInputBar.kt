@@ -51,7 +51,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,7 +71,9 @@ import com.yhchat.canary.ui.chat.chatEffectFraction
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.compose.material3.AlertDialog
@@ -144,20 +146,6 @@ fun ChatInputBar(
 
     // 读取内容设置：是否允许发送空文本消息设置
     val isSendTextAllowEmptySetting by rememberBooleanPreference("send_text_settings", "send_text_allow_empty", false)
-
-    fun insertMentionPlaceholder(text: String, userName: String): String {
-        val lastAtIndex = text.lastIndexOf('@')
-        if (lastAtIndex == -1) {
-            val prefix = if (text.isEmpty() || text.endsWith(" ")) text else "$text "
-            return "${prefix}@${userName} "
-        }
-
-        val beforeAt = text.substring(0, lastAtIndex + 1)
-        val afterAt = text.substring(lastAtIndex + 1)
-        val firstWhitespaceIndex = afterAt.indexOfFirst { it.isWhitespace() }
-        val tail = if (firstWhitespaceIndex >= 0) afterAt.substring(firstWhitespaceIndex) else ""
-        return "${beforeAt}${userName} ${tail}".replace("  ", " ")
-    }
 
     var showExpressionPicker by remember { mutableStateOf(false) }
     var showInstructionPicker by remember { mutableStateOf(false) }
@@ -263,44 +251,35 @@ fun ChatInputBar(
     }
     val coroutineScope = rememberCoroutineScope()
 
-    data class MentionContext(val startIndex: Int, val keyword: String)
-    val mentionContext by remember(text) {
-        derivedStateOf {
-            val lastAtIndex = text.lastIndexOf('@')
-            if (lastAtIndex == -1) {
-                null
-            } else {
-                val afterAt = text.substring(lastAtIndex + 1)
-                if (afterAt.any { it.isWhitespace() }) {
-                    null
-                } else {
-                    MentionContext(lastAtIndex, afterAt)
-                }
+    // Only an @ typed into this editor opens the picker. Cursor/composition updates
+    // stay local; external changes (drafts, send, edit) must not reopen it.
+    var editor by remember(chatId, groupId, isEditing) { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
+    var mentionStart by remember(chatId, groupId, isEditing) { mutableStateOf<Int?>(null) }
+    val fieldValue = if (editor.text == text) editor else TextFieldValue(text, TextRange(text.length))
+    if (editor.text != text) {
+        SideEffect {
+            editor = fieldValue
+            mentionStart = null
+        }
+    }
+
+    fun updateInput(next: TextFieldValue) {
+        val previous = editor
+        editor = next
+        if (groupId != null) {
+            val end = next.selection.start
+            val at = next.text.lastIndexOf('@', startIndex = end - 1)
+            val inserted = next.text != previous.text && at >= previous.selection.min
+            mentionStart = at.takeIf {
+                next.selection.collapsed && at >= 0 && (at == mentionStart || inserted) &&
+                    next.text.substring(at + 1, end).none { ch -> ch.isWhitespace() }
             }
         }
-    }
-    var lastDismissedMentionIndex by remember { mutableStateOf(-1) }
-    var lastMentionTriggerIndex by remember { mutableStateOf(-1) }
-    var mentionPickerKeyword by remember { mutableStateOf("") }
-    var keepMentionPickerVisible by remember { mutableStateOf(false) }
-
-    LaunchedEffect(mentionContext?.startIndex) {
-        mentionContext?.let { context ->
-            lastMentionTriggerIndex = context.startIndex
-            mentionPickerKeyword = context.keyword
-            keepMentionPickerVisible = true
+        if (next.text != previous.text) {
+            onTextChange(next.text)
+            onDraftChange?.invoke(next.text)
         }
     }
-
-    LaunchedEffect(text) {
-        if (!text.contains('@')) {
-            keepMentionPickerVisible = false
-            lastDismissedMentionIndex = -1
-        }
-    }
-
-    val showMentionPicker = groupId != null && keepMentionPickerVisible &&
-        (mentionContext?.startIndex != lastDismissedMentionIndex || mentionContext == null)
 
     val chatPrefs = remember {
         ctx.getSharedPreferences("chat_settings", android.content.Context.MODE_PRIVATE)
@@ -380,29 +359,25 @@ fun ChatInputBar(
                 }
             }
         }
-        if (showMentionPicker) {
-            val currentMentionContext = mentionContext
-            val resolvedKeyword = currentMentionContext?.keyword ?: mentionPickerKeyword
+        val start = mentionStart
+        if (groupId != null && start != null && editor.text == text && !editSubmitting && !isVoiceMode && !showExpandedEditor) {
+            val cursor = fieldValue.selection.start
+            val selectedIds = mentionedUsers.filterValues { name -> text.contains("@$name ") }.keys
             GroupMemberMentionPicker(
-                groupId = groupId.orEmpty(),
-                keyword = resolvedKeyword,
-                selectedIds = mentionedUsers.keys,
+                groupId = groupId,
+                keyword = text.substring(start + 1, cursor),
+                selectedIds = selectedIds,
                 onMemberSelected = { member ->
-                    if (mentionedUsers.containsKey(member.userId)) return@GroupMemberMentionPicker
+                    if (mentionStart != start || editor != fieldValue || member.userId in selectedIds) return@GroupMemberMentionPicker
+                    val replacement = "@${member.name} "
+                    val newText = text.replaceRange(start, cursor, replacement)
+                    mentionStart = null
+                    editor = TextFieldValue(newText, TextRange(start + replacement.length))
                     onAddMentionUser?.invoke(member.userId, member.name)
-                    val newText = insertMentionPlaceholder(text, member.name)
                     onTextChange(newText)
+                    onDraftChange?.invoke(newText)
                 },
-                onDismiss = {
-                    keepMentionPickerVisible = false
-                    val dismissIndex = currentMentionContext?.startIndex ?: lastMentionTriggerIndex
-                    if (dismissIndex >= 0) {
-                        lastDismissedMentionIndex = dismissIndex
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                onDismiss = { mentionStart = null }
             )
         }
 
@@ -686,11 +661,8 @@ fun ChatInputBar(
                         BasicTextField(
                             cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
                             readOnly = editSubmitting,
-                            value = text,
-                            onValueChange = { newText: String ->
-                                onTextChange(newText)
-                                onDraftChange?.invoke(newText)
-                            },
+                            value = fieldValue,
+                            onValueChange = ::updateInput,
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 36.dp, max = 90.dp)

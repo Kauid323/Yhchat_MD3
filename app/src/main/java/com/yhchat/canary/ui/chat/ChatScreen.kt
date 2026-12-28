@@ -1556,9 +1556,10 @@ fun ChatScreen(
                         val messageText = inputText
 
                         // 解析@用户，提取用户ID列表
-                        val mentionedIdsList = Regex("@([^\\s@]+)").findAll(messageText).mapNotNull { match ->
-                            mentionedUsers.entries.find { it.value == match.groupValues[1] }?.key
-                        }.toList()
+                        val mentionedIdsList = mentionedUsers.filterValues { name ->
+                            name.isNotBlank() && Regex("@${Regex.escape(name)}(?=\\s|$|[，。！？,.!?])")
+                                .containsMatchIn(messageText)
+                        }.keys.toList()
 
                         // 根据选择的消息类型发送消息，带上引用信息、指令ID和@用户列表
                         viewModel.sendMessage(
@@ -1746,6 +1747,8 @@ fun ChatScreen(
                 },
                 focusRequester = inputFocusRequester,  // 传递焦点请求器
                 shouldShowKeyboard = shouldShowKeyboard,  // 传递键盘显示状态
+                mentionedUsers = mentionedUsers,
+                onAddMentionUser = { id, name -> mentionedUsers = mentionedUsers + (id to name) },
                 chatId = chatId,
                 chatType = chatType.toLong(),
                 voiceViewModel = voiceMessageViewModel,

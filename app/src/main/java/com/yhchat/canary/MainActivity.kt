@@ -354,6 +354,17 @@ class MainActivity : BaseActivity() {
                 var searchOverlayVisible by remember { mutableStateOf(false) }
                 var searchButtonBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
                 val searchConversations by conversationViewModel.conversations.collectAsStateWithLifecycle()
+                com.yhchat.canary.ui.conversation.ConversationHost(
+                    userId = userId,
+                    profileHidden = visibleNavItems.none { it.id == "profile" },
+                    profile = {
+                        ProfileScreen(
+                            viewModel = viewModel(key = "profile:$userId"),
+                            tokenRepository = tokenRepository,
+                            navigationRepository = navigationRepository
+                        )
+                    }
+                ) {
                 Box(Modifier.fillMaxSize()) {
                 if (isLargeScreen) {
                     // 大屏设备：使用Row布局，侧边栏在左边
@@ -941,9 +952,11 @@ class MainActivity : BaseActivity() {
                         conversations = searchConversations,
                         onDismiss = { searchOverlayVisible = false },
                         onConversationClick = { conversation ->
+                            conversationViewModel.markConversationAsRead(conversation.chatId)
                             launchChatActivity(conversation.chatId, conversation.chatType, conversation.name, conversation.avatarUrl, userId)
                         }
                     )
+                }
                 }
                 }
             }

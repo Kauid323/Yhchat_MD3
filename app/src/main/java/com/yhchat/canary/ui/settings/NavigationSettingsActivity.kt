@@ -186,7 +186,7 @@ fun NavigationSettingsScreen(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "点击开关显示或隐藏导航项，拖拽项目调整显示顺序，修改后需要重启应用才能生效。",
+                    text = "拖拽调整顺序，重启后生效。「会话」和「我的」至少保留一项。隐藏「我的」后，点会话页左上角头像打开侧栏。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -240,6 +240,7 @@ fun NavigationSettingsScreen(
                         item = item,
                         index = index,
                         totalItems = uiState.items.size,
+                        canToggle = !item.isVisible || uiState.canHide(item.id),
                         elevation = elevation,
                         onVisibilityChange = { isVisible ->
                             viewModel.updateVisibility(item.id, isVisible)
@@ -288,6 +289,7 @@ private fun ReorderableCollectionItemScope.NavigationItemCard(
     item: NavigationItem,
     index: Int,
     totalItems: Int,
+    canToggle: Boolean,
     elevation: Dp,
     onVisibilityChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier
@@ -358,6 +360,7 @@ private fun ReorderableCollectionItemScope.NavigationItemCard(
                 )
                 Switch(
                     checked = item.isVisible,
+                    enabled = canToggle,
                     onCheckedChange = onVisibilityChange
                 )
             }

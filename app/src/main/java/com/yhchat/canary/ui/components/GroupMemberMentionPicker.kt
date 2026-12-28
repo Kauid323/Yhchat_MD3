@@ -1,25 +1,34 @@
 package com.yhchat.canary.ui.components
 
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,21 +39,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogWindowProvider
 import coil.compose.AsyncImage
 import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.model.GroupMemberInfo
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GroupMemberMentionPicker(
     groupId: String,
@@ -56,42 +68,50 @@ fun GroupMemberMentionPicker(
 ) {
     val context = LocalContext.current
     val groupRepository = remember { RepositoryFactory.getGroupRepository(context) }
-    var searchText by remember(keyword) { mutableStateOf(keyword) }
-    var members by remember { mutableStateOf<List<GroupMemberInfo>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(false) }
-    var errorText by remember { mutableStateOf<String?>(null) }
-    var currentPage by remember { mutableStateOf(1) }
-    var hasMore by remember { mutableStateOf(true) }
-    var isLoadingMore by remember { mutableStateOf(false) }
+    var members by remember(groupId, keyword) { mutableStateOf<List<GroupMemberInfo>>(emptyList()) }
+    var isLoading by remember(groupId, keyword) { mutableStateOf(true) }
+    var errorText by remember(groupId, keyword) { mutableStateOf<String?>(null) }
+    // Capture the chat window's insets; a non-focusable dialog has no IME target of its own.
+    val inputInsets = WindowInsets.ime.union(WindowInsets.navigationBars)
 
     BackHandler { onDismiss() }
 
-    LaunchedEffect(groupId, searchText) {
-        isLoading = true
-        errorText = null
-        currentPage = 1
-        delay(200)
-        groupRepository.getGroupMembers(groupId = groupId, keywords = searchText, page = 1).fold(
+    LaunchedEffect(groupId, keyword) {
+        if (keyword.isNotEmpty()) delay(200)
+        val result = groupRepository.getGroupMembers(groupId = groupId, keywords = keyword, page = 1)
+        currentCoroutineContext().ensureActive()
+        result.fold(
             onSuccess = { list ->
-                members = list
-                hasMore = list.size >= 50
-                isLoading = false
+                members = list.distinctBy { it.userId }
             },
             onFailure = { error ->
                 errorText = error.message ?: "加载失败"
-                members = emptyList()
-                isLoading = false
             }
         )
+        isLoading = false
     }
 
-    Surface(
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 2.dp
+        sheetState = rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+        ),
+        contentWindowInsets = { inputInsets }
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        // Material3 1.5 ignores isFocusable. Keep the IME attached to the original
+        // BasicTextField and place this touchable window behind the keyboard.
+        val sheetView = LocalView.current
+        DisposableEffect(sheetView) {
+            val window = (sheetView.parent as? DialogWindowProvider)?.window
+            window?.addFlags(
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+            )
+            // The window belongs to this sheet. Don't take focus again during disposal.
+            onDispose { }
+        }
+        Column(modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -99,33 +119,20 @@ fun GroupMemberMentionPicker(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, contentDescription = "关闭")
+                Column(Modifier.weight(1f)) {
+                    Text("选择群成员", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = if (keyword.isEmpty()) "继续输入群成员名称以筛选" else "@$keyword",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-                Text("选择群成员", style = MaterialTheme.typography.titleSmall)
-                Button(onClick = onDismiss) {
-                    Text("确定")
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Default.Close, contentDescription = "取消选择群成员")
                 }
             }
-
-            HorizontalDivider()
-
-            OutlinedTextField(
-                value = searchText,
-                onValueChange = { searchText = it },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                },
-                placeholder = { Text("搜索群成员") },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(12.dp),
-                singleLine = true
-            )
 
             HorizontalDivider()
 
@@ -155,11 +162,7 @@ fun GroupMemberMentionPicker(
                     )
                 }
                 else -> {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 360.dp)
-                    ) {
+                    LazyColumn(modifier = Modifier.fillMaxWidth()) {
                         items(members, key = { member -> member.userId }) { member ->
                             GroupMemberMentionRow(
                                 member = member,
@@ -201,11 +204,7 @@ private fun GroupMemberMentionRow(
     ) {
         Checkbox(
             checked = isSelected,
-            onCheckedChange = { checked ->
-                if (checked && !isSelected) {
-                    onSelected(member)
-                }
-            }
+            onCheckedChange = null
         )
 
         AsyncImage(

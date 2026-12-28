@@ -13,7 +13,13 @@ data class NavigationSettingsUiState(
     val items: List<NavigationItem> = emptyList(),
     val hasChanges: Boolean = false,
     val showRestartDialog: Boolean = false
-)
+) {
+    fun canHide(id: String): Boolean = when (id) {
+        "profile" -> items.any { it.id == "conversation" && it.isVisible }
+        "conversation" -> items.any { it.id == "profile" && it.isVisible }
+        else -> true
+    }
+}
 
 class NavigationSettingsViewModel(
     private val navigationRepository: NavigationRepository
@@ -56,6 +62,7 @@ class NavigationSettingsViewModel(
 
     fun updateVisibility(itemId: String, isVisible: Boolean) {
         _uiState.update { current ->
+            if (!isVisible && !current.canHide(itemId)) return@update current
             current.copy(
                 items = current.items.map { item ->
                     if (item.id == itemId) item.copy(isVisible = isVisible) else item
