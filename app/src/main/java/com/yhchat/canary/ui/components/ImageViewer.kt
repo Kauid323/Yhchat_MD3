@@ -145,6 +145,7 @@ fun ImageViewer(
     if (sanitizedUrls.isEmpty()) return
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val saver by rememberBooleanPreference("display_settings", "data_saver", false)
     val latestDismiss by rememberUpdatedState(onDismiss)
     val openingIndex = remember(imageUrls, initialIndex) {
         imageUrls.take(initialIndex.coerceAtLeast(0)).count { it.isNotBlank() }.coerceIn(0, sanitizedUrls.lastIndex)
@@ -285,6 +286,8 @@ fun ImageViewer(
                     key = { page -> currentPages.getOrNull(page)?.first ?: "viewer-pending-page:$page" }
                 ) { page ->
                     val picture = currentPages.getOrNull(page) ?: return@HorizontalPager
+                    // Do not prefetch the next original or its Live Photo video on a restricted connection.
+                    if (saver && page != pagerState.settledPage && picture.first !in displayedRects) return@HorizontalPager
                     val pageKey = picture.first
                     ZoomableImagePage(
                         imageUrl = picture.second,
@@ -874,6 +877,7 @@ private fun createViewerImageRequest(
 ): ImageRequest {
     return ImageRequest.Builder(context)
         .data(imageUrl)
+        .imageKind(ImageKind.MANUAL)
         .apply {
             if (imageUrl.contains(".jwznb.com")) {
                 setHeader("Referer", "https://myapp.jwznb.com")

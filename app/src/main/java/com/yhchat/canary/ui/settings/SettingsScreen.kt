@@ -1403,8 +1403,9 @@ private fun DisplaySettingsGroup(
             { LongMessageAutoCollapseSettingItem(context = context) }
         )
         SettingsCategory.Network -> listOfNotNull<@Composable () -> Unit>(
+            { CacheCleanupSettings() },
             { MemoryAutoCleanSettingItem(context = context) },
-            { DataSaverSettingItem(context = context) },
+            { ImageLoadingSettings() },
             { WebSocketSettingItem(context = context) }
         )
         else -> emptyList()
@@ -2052,7 +2053,7 @@ private fun MemoryAutoCleanSettingItem(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = if (enabled) "达到阈值时自动清理缓存" else "关闭时不自动清理",
+                        text = if (enabled) "进程内存达到阈值时释放图片内存，不删除磁盘文件" else "关闭时不自动清理图片内存",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -2126,35 +2127,6 @@ private fun MemoryAutoCleanSettingItem(
             }
         }
     }
-}
-
-/**
- * 省流量模式（不加载全局任何图片）
- */
-@Composable
-private fun DataSaverSettingItem(
-    context: Context,
-    modifier: Modifier = Modifier
-) {
-    val prefs = remember {
-        context.getSharedPreferences("display_settings", Context.MODE_PRIVATE)
-    }
-
-    var dataSaver by remember {
-        mutableStateOf(prefs.getBoolean("data_saver", false))
-    }
-
-    SettingsSwitchItem(
-        icon = Icons.Default.DataSaverOn,
-        title = "省流量模式",
-        subtitle = if (dataSaver) "不加载全局图片（头像/消息图片/背景等）" else "默认关闭",
-        checked = dataSaver,
-        onCheckedChange = { checked ->
-            dataSaver = checked
-            prefs.edit().putBoolean("data_saver", checked).apply()
-        },
-        isError = dataSaver
-    )
 }
 
 /**

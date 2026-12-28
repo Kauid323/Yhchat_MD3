@@ -20,6 +20,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import coil.compose.AsyncImage
 import com.yhchat.canary.ui.components.rememberStringPreference
+import com.yhchat.canary.ui.components.ImageKind
+import com.yhchat.canary.ui.components.imageKind
 import java.security.MessageDigest
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -99,6 +101,7 @@ internal fun WallpaperImageContent(
     val model = remember(context, wallpaperUrl) {
         coil.request.ImageRequest.Builder(context)
             .data(wallpaperUrl)
+            .imageKind(ImageKind.WALLPAPER)
             // Custom ContentScale is not recognized as Crop by Coil's scale inference.
             .scale(coil.size.Scale.FILL)
             // CrossfadePainter applies contentScale again, including our zoom, even

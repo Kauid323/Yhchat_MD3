@@ -70,6 +70,9 @@ import com.yhchat.canary.ui.components.DownloadManager
 import com.yhchat.canary.ui.components.DownloadState
 import com.yhchat.canary.ui.components.ExpressionText
 import com.yhchat.canary.ui.components.ImageUtils
+import com.yhchat.canary.ui.components.ImageKind
+import com.yhchat.canary.ui.components.imageKind
+import com.yhchat.canary.ui.components.canAutoLoadImage
 import com.yhchat.canary.ui.components.imageViewerThumbnail
 import com.yhchat.canary.ui.components.LinkDetector
 import com.yhchat.canary.ui.components.LinkText
@@ -135,6 +138,11 @@ fun MessageContentView(
 ) {
     val textColor = com.yhchat.canary.ui.chat.chatBubbleContentColor(isMyMessage)
     val context = androidx.compose.ui.platform.LocalContext.current
+    val photoKind = when (conversationChatType) {
+        2 -> ImageKind.GROUP
+        3 -> ImageKind.BOT
+        else -> ImageKind.DIRECT
+    }
 
     val splitEnvelope = remember(contentType, content.text) {
         if (contentType == 1) com.yhchat.canary.utils.splitfile.RickkobeSplitProtocol.parse(content.text) else null
@@ -228,41 +236,12 @@ fun MessageContentView(
             2 -> {
                 // 图片消息
                 content.imageUrl?.let { imageUrl ->
-                    if (isTgsUrl(imageUrl)) {
-                        TgsPreviewMessage(
-                            url = imageUrl,
-                            modifier = Modifier
-                                // 缩略图固定 70x50：图片消息在气泡里只当一条预览，
-                                // 原先 120~280dp 的尺寸会撑满一大块，把同一屏的
-                                // 其它消息挤出去。点开才是看原图的地方。
-                                .size(ImageThumbWidth, ImageThumbHeight)
-                                .imageViewerThumbnail(imageUrl)
-                                .clip(RoundedCornerShape(8.dp))
-                                .combinedClickable(
-                                    onClick = { onImageClick(imageUrl) },
-                                    onLongClick = onLongClick
-                                )
-                        )
-                    } else {
-                        AsyncImage(
-                            model = ImageUtils.createImageRequest(
-                                context = androidx.compose.ui.platform.LocalContext.current,
-                                url = imageUrl,
-                                enableHardware = enableHardware
-                            ),
-                            contentDescription = "图片",
-                            modifier = Modifier
-                                // 跟上面的 TGS 分支保持同一个缩略图尺寸
-                                .size(ImageThumbWidth, ImageThumbHeight)
-                                .imageViewerThumbnail(imageUrl)
-                                .clip(RoundedCornerShape(8.dp))
-                                .combinedClickable(
-                                    onClick = { onImageClick(imageUrl) },
-                                    onLongClick = onLongClick
-                                ),
-                            contentScale = androidx.compose.ui.layout.ContentScale.Crop
-                        )
-                    }
+                    MessageThumbnail(
+                        url = imageUrl, kind = photoKind, bytes = content.fileSize,
+                        modifier = Modifier.size(ImageThumbWidth, ImageThumbHeight).imageViewerThumbnail(imageUrl),
+                        description = "图片", enableHardware = enableHardware,
+                        onOpen = { onImageClick(imageUrl) }, onLongClick = onLongClick
+                    )
                 }
                 content.text?.let { text ->
                     if (text.isNotBlank()) {
@@ -647,134 +626,23 @@ fun MessageContentView(
                 )
             }
             7 -> {
-                // 表情消息 (包括表情包和个人收藏表情)
-                val stickerPackId = content.stickerPackId
-                val expressionId = content.expressionId
-
-                // 判断是个人表情还是表情包
-                val isPersonalExpression = expressionId != null && expressionId != "0"
-                val isStickerPack = stickerPackId != null && stickerPackId != 0L
-
-                content.imageUrl?.let { imageUrl ->
-                    if (isTgsUrl(imageUrl)) {
-                        TgsPreviewMessage(
-                            url = imageUrl,
-                            modifier = Modifier
-                                .size(120.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .combinedClickable(
-                                    onClick = {
-                                        if (isPersonalExpression) {
-                                            onImageClick(imageUrl)
-                                        } else if (isStickerPack) {
-                                            com.yhchat.canary.ui.sticker.StickerPackDetailActivity.start(
-                                                context = context,
-                                                stickerPackId = stickerPackId?.toString() ?: ""
-                                            )
-                                        } else {
-                                            onImageClick(imageUrl)
-                                        }
-                                    },
-                                    onLongClick = onLongClick
-                                )
-                        )
-                    } else {
-                        AsyncImage(
-                            model = ImageUtils.createStickerImageRequest(
-                                context = context,
-                                url = imageUrl,
-                                enableHardware = enableHardware
-                            ),
-                            contentDescription = when {
-                                isPersonalExpression -> "个人收藏表情"
-                                isStickerPack -> "表情包"
-                                else -> "表情"
-                            },
-                            modifier = Modifier
-                                .size(120.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .combinedClickable(
-                                    onClick = {
-                                        if (isPersonalExpression) {
-                                            // 个人表情：打开图片预览
-                                            onImageClick(imageUrl)
-                                        } else if (isStickerPack) {
-                                            // 表情包：跳转到表情包详情
-                                            com.yhchat.canary.ui.sticker.StickerPackDetailActivity.start(
-                                                context = context,
-                                                stickerPackId = stickerPackId?.toString() ?: ""
-                                            )
-                                        } else {
-                                            // 默认：图片预览
-                                            onImageClick(imageUrl)
-                                        }
-                                    },
-                                    onLongClick = onLongClick
-                                ),
-                            contentScale = androidx.compose.ui.layout.ContentScale.Fit
-                        )
-                    }
-                } ?: run {
-                    // 如果没有 imageUrl，尝试使用 stickerUrl 拼接完整URL
-                    content.stickerUrl?.let { stickerUrl ->
-                        val fullUrl = if (stickerUrl.startsWith("http")) {
-                            stickerUrl
-                        } else {
-                            "https://chat-img.jwznb.com/$stickerUrl"
-                        }
-
-                        if (isTgsUrl(fullUrl)) {
-                            TgsPreviewMessage(
-                                url = fullUrl,
-                                modifier = Modifier
-                                    .size(120.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .combinedClickable(
-                                        onClick = {
-                                            if (isPersonalExpression) {
-                                                onImageClick(fullUrl)
-                                            } else if (isStickerPack) {
-                                                com.yhchat.canary.ui.sticker.StickerPackDetailActivity.start(
-                                                    context = context,
-                                                    stickerPackId = stickerPackId?.toString() ?: ""
-                                                )
-                                            } else {
-                                                onImageClick(fullUrl)
-                                            }
-                                        },
-                                        onLongClick = onLongClick
-                                    )
-                            )
-                        } else {
-                            AsyncImage(
-                                model = ImageUtils.createStickerImageRequest(
-                                    context = context,
-                                    url = fullUrl,
-                                    enableHardware = enableHardware
-                                ),
-                                contentDescription = "表情",
-                                modifier = Modifier
-                                    .size(120.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .combinedClickable(
-                                        onClick = {
-                                            if (isPersonalExpression) {
-                                                onImageClick(fullUrl)
-                                            } else if (isStickerPack) {
-                                                com.yhchat.canary.ui.sticker.StickerPackDetailActivity.start(
-                                                    context = context,
-                                                    stickerPackId = stickerPackId?.toString() ?: ""
-                                                )
-                                            } else {
-                                                onImageClick(fullUrl)
-                                            }
-                                        },
-                                        onLongClick = onLongClick
-                                    ),
-                                contentScale = androidx.compose.ui.layout.ContentScale.Fit
+                val pack = content.stickerPackId?.takeIf { it != 0L }
+                val personal = content.expressionId?.let { it != "0" } == true
+                val url = content.imageUrl?.takeIf { it.isNotBlank() } ?: content.stickerUrl?.let {
+                    if (it.startsWith("http")) it else "https://chat-img.jwznb.com/$it"
+                }
+                if (url != null) {
+                    MessageThumbnail(
+                        url = url, kind = ImageKind.STICKER, bytes = content.fileSize,
+                        modifier = Modifier.size(120.dp), description = if (personal) "个人收藏表情" else "表情",
+                        enableHardware = enableHardware, onLongClick = onLongClick,
+                        onOpen = {
+                            if (personal || pack == null) onImageClick(url)
+                            else com.yhchat.canary.ui.sticker.StickerPackDetailActivity.start(
+                                context = context, stickerPackId = pack.toString()
                             )
                         }
-                    }
+                    )
                 }
             }
             10 -> {
@@ -946,17 +814,9 @@ fun MessageContentView(
                                 }
                                 // 引用的图片
                                 content.quoteImageUrl != null -> {
-                                    AsyncImage(
-                                        model = ImageUtils.createImageRequest(
-                                            context = androidx.compose.ui.platform.LocalContext.current,
-                                            url = content.quoteImageUrl.orEmpty()
-                                        ),
-                                        contentDescription = "引用图片",
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .clickable { onImageClick(content.quoteImageUrl.orEmpty()) },
-                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop
-                                    )
+                                    val quote = content.quoteImageUrl.orEmpty()
+                                    MessageThumbnail(quote, photoKind, null, Modifier.fillMaxSize(), "引用图片",
+                                        enableHardware, { onImageClick(quote) }, onLongClick)
                                 }
                             }
                         }
@@ -1588,6 +1448,56 @@ private fun resolveA2UiSurfaceId(messages: List<String>): String? {
         }
     }
     return null
+}
+
+/** A denied download still lets Coil read cached pixels. The override lives only on this thumbnail. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MessageThumbnail(
+    url: String, kind: ImageKind, bytes: Long?, modifier: Modifier, description: String,
+    enableHardware: Boolean, onOpen: () -> Unit, onLongClick: () -> Unit
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val automatic = canAutoLoadImage(kind, url, bytes)
+    var manual by remember(url, kind) { mutableStateOf(false) }
+    val allowed = automatic || manual
+    val tgs = isTgsUrl(url)
+    var failed by remember(url, allowed, manual) { mutableStateOf(false) }
+    val prompt = if (tgs) !allowed else failed && !manual
+    val shape = RoundedCornerShape(8.dp)
+    Box(modifier.clip(shape).combinedClickable(
+        onClick = { if (prompt) manual = true else onOpen() },
+        onLongClick = onLongClick
+    ), contentAlignment = Alignment.Center) {
+        if (tgs) {
+            if (allowed) TgsPreviewMessage(url, Modifier.fillMaxSize())
+        } else {
+            val request = remember(url, context, enableHardware, manual, automatic, kind, bytes) {
+                ImageUtils.createImageRequest(context, url, enableHardware).newBuilder()
+                    .imageKind(if (manual) ImageKind.MANUAL else kind, bytes)
+                    .apply { if (!allowed) networkCachePolicy(coil.request.CachePolicy.DISABLED) }
+                    .build()
+            }
+            androidx.compose.runtime.key(url, allowed, manual) {
+                AsyncImage(model = request, contentDescription = description, modifier = Modifier.fillMaxSize(),
+                    onError = { failed = true }, onSuccess = { failed = false },
+                    contentScale = if (kind == ImageKind.STICKER) androidx.compose.ui.layout.ContentScale.Fit
+                        else androidx.compose.ui.layout.ContentScale.Crop)
+            }
+        }
+        if (prompt || failed) {
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Default.Download, description, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                    Text(if (manual) "加载失败" else if (!automatic) "点击加载" else "点击重试",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (bytes != null && bytes > 0L) Text("${(bytes / 1024L).coerceAtLeast(1L)} KB",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
 }
 
 private fun isTgsUrl(url: String): Boolean {

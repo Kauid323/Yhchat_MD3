@@ -17,12 +17,6 @@ object ImageUtils {
         val imageExportListener: ImageRequest.Listener
     }
 
-    private fun isDataSaverEnabled(context: Context): Boolean {
-        if (context is ImageExportContext) return false
-        val prefs = context.getSharedPreferences("display_settings", Context.MODE_PRIVATE)
-        return prefs.getBoolean("data_saver", false)
-    }
-
     /**
      * 这个 URL 是不是本站图床的、需要带 Referer 才能取到图。
      *
@@ -45,6 +39,7 @@ object ImageUtils {
     fun createImageLoader(context: Context): ImageLoader {
         return ImageLoader.Builder(context)
             .components {
+                add(ImageLoadPolicy.get(context))
                 if (android.os.Build.VERSION.SDK_INT >= 28) {
                     add(ImageDecoderDecoder.Factory())
                 } else {
@@ -80,12 +75,8 @@ object ImageUtils {
         url: String,
         enableHardware: Boolean = true
     ): ImageRequest {
-        if (isDataSaverEnabled(context)) {
-            return ImageRequest.Builder(context)
-                .data(null)
-                .build()
-        }
         val builder = ImageRequest.Builder(context)
+            .imageKind(ImageKind.STICKER)
             .data(url)
             .allowHardware(enableHardware && context !is ImageExportContext)
             .crossfade(context !is ImageExportContext)
@@ -109,12 +100,8 @@ object ImageUtils {
         url: String,
         enableHardware: Boolean = true
     ): ImageRequest {
-        if (isDataSaverEnabled(context)) {
-            return ImageRequest.Builder(context)
-                .data(null)
-                .build()
-        }
         val builder = ImageRequest.Builder(context)
+            .imageKind(ImageKind.OTHER)
             .data(url)
             .allowHardware(enableHardware && context !is ImageExportContext)
             .crossfade(context !is ImageExportContext)
@@ -138,12 +125,8 @@ object ImageUtils {
         url: String,
         enableHardware: Boolean = true
     ): ImageRequest {
-        if (isDataSaverEnabled(context)) {
-            return ImageRequest.Builder(context)
-                .data(null)
-                .build()
-        }
         val builder = ImageRequest.Builder(context)
+            .imageKind(ImageKind.AVATAR)
             .data(url)
             .allowHardware(enableHardware && context !is ImageExportContext)
             .crossfade(context !is ImageExportContext)
@@ -167,12 +150,8 @@ object ImageUtils {
         url: String,
         enableHardware: Boolean = true
     ): ImageRequest {
-        if (isDataSaverEnabled(context)) {
-            return ImageRequest.Builder(context)
-                .data(null)
-                .build()
-        }
         return ImageRequest.Builder(context)
+            .imageKind(ImageKind.BOT)
             .data(url)
             .setHeader("Referer", "https://myapp.jwznb.com")
             .setHeader("User-Agent", "Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36")
@@ -191,12 +170,8 @@ object ImageUtils {
         url: String,
         enableHardware: Boolean = true
     ): ImageRequest {
-        if (isDataSaverEnabled(context)) {
-            return ImageRequest.Builder(context)
-                .data(null)
-                .build()
-        }
         return ImageRequest.Builder(context)
+            .imageKind(ImageKind.BOARD)
             .data(url)
             .setHeader("Referer", "https://myapp.jwznb.com")
             .setHeader("User-Agent", "Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36")

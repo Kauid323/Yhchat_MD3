@@ -7,6 +7,8 @@ import android.os.Process
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import coil.imageLoader
+import com.yhchat.canary.cache.CacheCleanup
 import com.yhchat.canary.crash.CrashHandler
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
@@ -15,7 +17,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.io.File
 
 @HiltAndroidApp
 class CanaryApplication : Application(), com.yhchat.canary.ui.components.htmltext.HtmlImageRequestFactory {
@@ -48,8 +49,9 @@ class CanaryApplication : Application(), com.yhchat.canary.ui.components.htmltex
         }
         if (processName == packageName) {
             com.yhchat.canary.plugin.PluginSystem.start(this, pluginWebSocketService)
+            startMemoryAutoCleanLoop()
+            appScope.launch(Dispatchers.IO) { CacheCleanup.restore(this@CanaryApplication) }
         }
-        startMemoryAutoCleanLoop()
 
         // 上次开着本地 API 的话，重启后自动恢复。
         // 放到后台线程做：绑定端口是阻塞操作，不能在 onCreate 里卡主线程。
@@ -78,7 +80,7 @@ class CanaryApplication : Application(), com.yhchat.canary.ui.components.htmltex
 
                     val currentBytes = getCurrentProcessPssBytes()
                     if (currentBytes > thresholdBytes) {
-                        clearAppCacheDir(cacheDir)
+                        imageLoader.memoryCache?.clear()
                     }
                 }
 
@@ -95,13 +97,6 @@ class CanaryApplication : Application(), com.yhchat.canary.ui.components.htmltex
         return pssKb * 1024L
     }
 
-    private fun clearAppCacheDir(dir: File) {
-        dir.listFiles()?.forEach { file ->
-            runCatching {
-                file.deleteRecursively()
-            }
-        }
-    }
 }
 
 object AppForegroundTracker {

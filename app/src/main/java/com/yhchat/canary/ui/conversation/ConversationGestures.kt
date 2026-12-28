@@ -1,5 +1,8 @@
 package com.yhchat.canary.ui.conversation
 
+import com.yhchat.canary.ui.components.ImageKind
+import com.yhchat.canary.ui.components.imageKind
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -307,7 +310,7 @@ internal fun PinDropStrip(state: ConversationGestures, pins: List<Conversation>,
                                 tween(160), label = "makeRoomForPin")
                             Column(Modifier.offset(x = x).width(cell).padding(horizontal = 4.dp, vertical = 3.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally) {
-                                val request = remember(chat.avatarUrl) { coil.request.ImageRequest.Builder(context)
+                                val request = remember(chat.avatarUrl) { coil.request.ImageRequest.Builder(context).imageKind(ImageKind.AVATAR)
                                     .data(chat.avatarUrl).addHeader("Referer", "https://myapp.jwznb.com").build() }
                                 AsyncImage(request, null, Modifier.size(44.dp).clip(CircleShape),
                                     contentScale = androidx.compose.ui.layout.ContentScale.Crop,

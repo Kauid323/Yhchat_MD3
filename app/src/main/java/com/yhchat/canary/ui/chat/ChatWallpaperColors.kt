@@ -17,6 +17,8 @@ import coil.imageLoader
 import coil.request.ImageRequest
 import coil.size.Precision
 import coil.size.Scale
+import com.yhchat.canary.ui.components.ImageKind
+import com.yhchat.canary.ui.components.imageKind
 import com.yhchat.canary.thirdparty.materialcolor.hct.Hct
 import com.yhchat.canary.thirdparty.materialcolor.quantize.QuantizerCelebi
 import com.yhchat.canary.thirdparty.materialcolor.scheme.SchemeContent
@@ -47,6 +49,7 @@ fun rememberChatWallpaperAppearance(
                 try {
                     val request = ImageRequest.Builder(context)
                         .data(wallpaperUrl)
+                        .imageKind(ImageKind.WALLPAPER)
                         .size(WALLPAPER_SAMPLE_SIZE)
                         .scale(Scale.FIT)
                         .precision(Precision.EXACT)

@@ -1,5 +1,8 @@
 package com.yhchat.canary.ui.conversation
 
+import com.yhchat.canary.ui.components.ImageKind
+import com.yhchat.canary.ui.components.imageKind
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -91,7 +94,7 @@ private fun ConversationGhost(overlay: ConversationOverlay) {
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         val context = LocalContext.current
                         val request = remember(drag.chat.avatarUrl) {
-                            coil.request.ImageRequest.Builder(context).data(drag.chat.avatarUrl)
+                            coil.request.ImageRequest.Builder(context).imageKind(ImageKind.AVATAR).data(drag.chat.avatarUrl)
                                 .addHeader("Referer", "https://myapp.jwznb.com").build()
                         }
                         coil.compose.AsyncImage(

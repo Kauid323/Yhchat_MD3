@@ -1,6 +1,9 @@
 @file:OptIn(ExperimentalMaterial3Api::class)
 package com.yhchat.canary.ui.conversation
 
+import com.yhchat.canary.ui.components.ImageKind
+import com.yhchat.canary.ui.components.imageKind
+
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -414,7 +417,7 @@ fun ConversationScreen(
                                 }
                                 val avatarRequest = remember(avatarUrl72) {
                                     avatarUrl72?.let { url ->
-                                        ImageRequest.Builder(context)
+                                        ImageRequest.Builder(context).imageKind(ImageKind.AVATAR)
                                             .data(url)
                                             .addHeader("Referer", "https://myapp.jwznb.com")
                                             .crossfade(true)
@@ -614,7 +617,7 @@ fun ConversationScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             val avatarRequest = remember(searchItem.avatarUrl) {
-                                                ImageRequest.Builder(context)
+                                                ImageRequest.Builder(context).imageKind(ImageKind.AVATAR)
                                                     .data(searchItem.avatarUrl)
                                                     .addHeader("Referer", "https://myapp.jwznb.com")
                                                     .crossfade(true)
@@ -1312,7 +1315,7 @@ fun ConversationItem(
                     val context = LocalContext.current
                     val avatarModel = remember(avatarUrl72) {
                         if (avatarUrl72 != null) {
-                            ImageRequest.Builder(context)
+                            ImageRequest.Builder(context).imageKind(ImageKind.AVATAR)
                                 .data(avatarUrl72)
                                 .addHeader("Referer", "https://myapp.jwznb.com")
                                 .crossfade(true)
@@ -1579,7 +1582,7 @@ fun StickyConversationCard(
                     modifier = Modifier.size(48.dp)
                 ) {
                     val avatarRequest = remember(stickyItem.avatarUrl) {
-                        ImageRequest.Builder(context)
+                        ImageRequest.Builder(context).imageKind(ImageKind.AVATAR)
                             .data(stickyItem.avatarUrl)
                             .addHeader("Referer", "https://myapp.jwznb.com")
                             .crossfade(true)
@@ -1632,7 +1635,7 @@ fun StickyConversationCard(
                     modifier = Modifier.size(48.dp)
                 ) {
                     val avatarRequest = remember(stickyItem.avatarUrl) {
-                        ImageRequest.Builder(context)
+                        ImageRequest.Builder(context).imageKind(ImageKind.AVATAR)
                             .data(stickyItem.avatarUrl)
                             .addHeader("Referer", "https://myapp.jwznb.com")
                             .crossfade(true)

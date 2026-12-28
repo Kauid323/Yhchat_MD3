@@ -107,7 +107,7 @@ private fun defaultSettingsHighlightSection(title: String, page: SettingsPage?):
         "ntfy 通知", "获取 ntfy 密钥", "自定义 ntfy 服务器", "发送测试通知" -> "外部推送 (ntfy)"
         "显示内联表情", "选择表情后自动收回", "长按发送自动发 Markdown" -> "输入与表情"
         "字体大小", "组件大小", "显示头像框", "头像框设置", "底部导航栏自动收起", "预见性返回动画", "动画反转", "会话消息预览行数" -> "显示与动画"
-        "内存阈值自动清理", "省流量模式", "禁用 WebSocket" -> "网络与性能"
+        "内存阈值自动清理", "缓存自动清理", "省流量模式", "禁用 WebSocket" -> "网络与性能"
         "WebP压缩质量", "HTML消息显示原文", "Markdown消息显示原文", "A2UI消息显示原文", "长文自动折叠" -> "消息渲染与图片"
         "主题模式" -> "主题设置"
         "聊天背景", "主题颜色" -> "个性化"
@@ -455,11 +455,20 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
     )
     add(
         SettingsEntry(
+            title = "缓存自动清理",
+            section = SettingsCategory.Network.title,
+            category = SettingsCategory.Network,
+            page = null,
+            keywords = listOf("定时", "定量", "容量", "间隔", "磁盘", "清理记录", "清除缓存", "cache"),
+        )
+    )
+    add(
+        SettingsEntry(
             title = "省流量模式",
             section = SettingsCategory.Network.title,
             category = SettingsCategory.Network,
             page = null,
-            keywords = listOf("省流量", "流量", "data saver", "图片压缩"),
+            keywords = listOf("省流量", "流量", "data saver", "图片自动加载", "Wi-Fi", "移动数据", "漫游", "原图", "动图", "图片大小"),
         )
     )
     add(
