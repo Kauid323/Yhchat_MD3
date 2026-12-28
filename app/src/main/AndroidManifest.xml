@@ -607,6 +607,18 @@
             android:exported="false"
             android:label="湖畔详情"
             android:theme="@style/Theme.YhchatCanary" />
+
+        <activity
+            android:name=".ui.discover.LakesidePublishActivity"
+            android:exported="false"
+            android:label="发布到湖畔"
+            android:theme="@style/Theme.YhchatCanary" />
+
+        <activity
+            android:name=".ui.discover.LakesideMineActivity"
+            android:exported="false"
+            android:label="我发布的"
+            android:theme="@style/Theme.YhchatCanary" />
             
         <activity
             android:name=".ui.discover.BotListActivity"

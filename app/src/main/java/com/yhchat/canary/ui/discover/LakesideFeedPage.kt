@@ -206,7 +206,7 @@ internal fun CenteredFeedState(label: String, loading: Boolean = false, onRetry:
 }
 
 @Composable
-private fun LakesideFeedCard(card: LakesideCard, onClick: () -> Unit) {
+internal fun LakesideFeedCard(card: LakesideCard, onClick: () -> Unit) {
     val content = card.content
     val source = card.source
     val title = cardTitle(card)

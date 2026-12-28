@@ -2,6 +2,8 @@ package com.yhchat.canary.ui.discover
 
 import android.content.Context
 import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -12,6 +14,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Article
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SmartToy
@@ -84,6 +88,10 @@ fun DiscoverScreen(
             LakesideViewModel(RepositoryFactory.getLakesideRepository(appContext))
         }
     } else null
+    val context = LocalContext.current
+    val publish = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) lakesideModel?.refresh()
+    }
     MaterialExpressiveTheme(
         colorScheme = MaterialTheme.colorScheme,
         typography = MaterialTheme.typography,
@@ -99,6 +107,12 @@ fun DiscoverScreen(
                         actions = {
                             if (lakesideModel != null) {
                                 val feed by lakesideModel.uiState.collectAsStateWithLifecycle()
+                                IconButton(onClick = {
+                                    publish.launch(Intent(context, LakesidePublishActivity::class.java))
+                                }) { Icon(Icons.Default.Edit, contentDescription = "发布到湖畔") }
+                                IconButton(onClick = {
+                                    context.startActivity(Intent(context, LakesideMineActivity::class.java))
+                                }) { Icon(Icons.Default.Article, contentDescription = "我发布的") }
                                 IconButton(
                                     onClick = lakesideModel::refresh,
                                     enabled = !feed.isLoading && !feed.isRefreshing

@@ -11,7 +11,7 @@ import retrofit2.http.POST
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-/** Request shape used by the read-only Lakeside discovery feed. */
+/** Request shape used by the Lakeside discovery feed. */
 data class LakesideListRequest(
     @SerializedName("tab") val tab: Int = 0,
     @SerializedName("cursor") val cursor: String = "",
@@ -114,6 +114,67 @@ data class LakesidePublisher(
     @SerializedName("avatarUrl") val avatarUrl: String? = null
 )
 
+data class LakesidePageRequest(
+    @SerializedName("page") val page: Int,
+    @SerializedName("size") val size: Int,
+    @SerializedName("tab") val tab: Int? = null,
+    @SerializedName("typ") val typ: Int? = null
+)
+
+data class LakesideSourceResponse(
+    @SerializedName("code") val code: Int = 0,
+    @SerializedName("msg") val message: String? = null,
+    @SerializedName("data") val data: LakesideSources? = null
+)
+
+data class LakesideSources(
+    @SerializedName(value = "list", alternate = ["ba", "posts"])
+    val list: List<LakesideOrigin>? = null,
+    @SerializedName("hasMore") val hasMore: Boolean? = null,
+    @SerializedName("total") val total: Int? = null
+)
+
+data class LakesideOrigin(
+    @SerializedName("id") val id: String? = null,
+    @SerializedName("chatId") val chatId: String? = null,
+    @SerializedName("nickname") val nickname: String? = null,
+    @SerializedName("name") val name: String? = null,
+    @SerializedName("title") val title: String? = null,
+    @SerializedName("auditStatus") val auditStatus: Int? = null,
+    @SerializedName("visibleRange") val visibleRange: Int? = null,
+    @SerializedName("isDraft") val isDraft: Int? = null
+)
+
+// Write DTOs deliberately omit all read-only metadata and unrelated fields.
+data class LakesidePublishRequest(
+    @SerializedName("type") val type: Int,
+    @SerializedName("content") val content: LakesidePublishContent,
+    @SerializedName("sourceId") val sourceId: String? = null
+)
+
+data class LakesidePublishContent(
+    @SerializedName("caption") val caption: String? = null,
+    @SerializedName("coverMode") val coverMode: Int? = null,
+    @SerializedName("name") val name: String? = null,
+    @SerializedName("introduction") val introduction: String? = null,
+    @SerializedName("description") val description: String? = null,
+    @SerializedName("url") val url: String? = null,
+    @SerializedName("intent") val intent: Int? = null,
+    @SerializedName("icon") val icon: String? = null,
+    @SerializedName("banner") val banner: String? = null,
+    @SerializedName("screenshots") val screenshots: List<String>? = null,
+    @SerializedName("groupId") val groupId: String? = null,
+    @SerializedName("baId") val boardId: Long? = null
+)
+
+data class LakesidePublishResponse(
+    @SerializedName("code") val code: Int = 0,
+    @SerializedName("msg") val message: String? = null,
+    @SerializedName("data") val data: LakesidePublishResult? = null
+)
+
+data class LakesidePublishResult(@SerializedName("id") val id: String? = null)
+
 interface LakesideApiService {
     @POST("v1/lakeside/list")
     suspend fun list(
@@ -126,6 +187,21 @@ interface LakesideApiService {
         @Header("token") token: String,
         @Body request: LakesideDetailRequest
     ): Response<LakesideDetailResponse>
+
+    @POST("v1/lakeside/mine")
+    suspend fun mine(@Header("token") token: String, @Body request: LakesidePageRequest): Response<LakesideListResponse>
+
+    @POST("v1/lakeside/owned-groups")
+    suspend fun groups(@Header("token") token: String, @Body request: LakesidePageRequest): Response<LakesideSourceResponse>
+
+    @POST("v1/community/ba/following-ba-list")
+    suspend fun boards(@Header("token") token: String, @Body request: LakesidePageRequest): Response<LakesideSourceResponse>
+
+    @POST("v1/community/posts/my-post-list")
+    suspend fun posts(@Header("token") token: String, @Body request: LakesidePageRequest): Response<LakesideSourceResponse>
+
+    @POST("v1/lakeside/publish")
+    suspend fun publish(@Header("token") token: String, @Body request: LakesidePublishRequest): Response<LakesidePublishResponse>
 }
 
 data class LakesideDetailRequest(@SerializedName("id") val id: String)
@@ -134,6 +210,8 @@ data class LakesideDetailRequest(@SerializedName("id") val id: String)
 object LakesideApiClient {
     private val service: LakesideApiService by lazy {
         val client = OkHttpClient.Builder()
+            .retryOnConnectionFailure(false)
+            .followRedirects(false)
             .addInterceptor { chain ->
                 chain.proceed(
                     chain.request().newBuilder()
@@ -167,5 +245,30 @@ object LakesideApiClient {
         val body = response.body() ?: throw IOException("湖畔详情返回了空响应")
         if (body.code != 1) throw IOException(body.message?.takeIf(String::isNotBlank) ?: "湖畔详情请求失败")
         return body.data ?: throw IOException("湖畔详情内容为空")
+    }
+
+    suspend fun mine(token: String, page: Int): LakesidePage {
+        val response = service.mine(token, LakesidePageRequest(page, size = 50, tab = 1))
+        val body = response.body() ?: throw IOException("加载我的发布失败（HTTP ${response.code()}）")
+        if (body.code != 1) throw IOException(body.message ?: "加载我的发布失败")
+        return body.data ?: throw IOException("我的发布未返回列表")
+    }
+
+    suspend fun sources(token: String, type: Int, page: Int): LakesideSources {
+        val response = when (type) {
+            1 -> service.groups(token, LakesidePageRequest(page, 20))
+            2 -> service.boards(token, LakesidePageRequest(page, 12, typ = 3))
+            3 -> service.posts(token, LakesidePageRequest(page, 12))
+            else -> error("不支持的来源类型")
+        }
+        val body = response.body() ?: throw IOException("来源加载失败（HTTP ${response.code()}）")
+        if (body.code != 1) throw IOException(body.message ?: "来源加载失败")
+        return body.data ?: throw IOException("未返回来源列表")
+    }
+
+    suspend fun publish(token: String, request: LakesidePublishRequest): String? {
+        val body = service.publish(token, request).body() ?: throw IOException("未收到发布结果")
+        if (body.code != 1) throw IllegalStateException(body.message?.takeIf(String::isNotBlank) ?: "发布失败")
+        return body.data?.id?.takeIf(String::isNotBlank)
     }
 }
