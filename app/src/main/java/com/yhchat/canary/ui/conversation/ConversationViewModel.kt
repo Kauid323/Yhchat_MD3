@@ -10,7 +10,6 @@ import com.yhchat.canary.data.model.StickyData
 import com.yhchat.canary.data.repository.AccountRepository
 import com.yhchat.canary.data.store.ConversationStore
 import com.yhchat.canary.data.sync.ConversationSync
-import com.yhchat.canary.data.repository.UserRepository
 import com.yhchat.canary.data.websocket.WebSocketManager
 import com.yhchat.canary.utils.NetworkUtils
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -37,8 +36,7 @@ class ConversationViewModel @Inject constructor(
     private val accountRepository: AccountRepository,
     private val store: ConversationStore,
     private val sync: ConversationSync,
-    private val webSocketManager: WebSocketManager,
-    private val userRepository: UserRepository
+    private val webSocketManager: WebSocketManager
 ) : ViewModel() {
 
     companion object {
@@ -51,7 +49,6 @@ class ConversationViewModel @Inject constructor(
         private const val TAG = "ConversationViewModel"
     }
 
-    private val blocklistRepository by lazy { com.yhchat.canary.data.repository.BlocklistRepository(context) }
     private var currentActiveUserId: String? = null
     private var cacheCollectionJob: Job? = null
     private var conversationLoadJob: Job? = null
@@ -84,7 +81,6 @@ class ConversationViewModel @Inject constructor(
     // 请求期间只隐藏松手时已存在的未读，保留原始数据以便失败时恢复。
     private val pendingReads = MutableStateFlow<Map<String, Long>>(emptyMap())
     private val localOrder = MutableStateFlow<List<String>>(emptyList())
-    private val localPrefs get() = context.getSharedPreferences("conversation_local_$currentActiveUserId", Context.MODE_PRIVATE)
     // Keep local reminders out of the Room and server message counts.
     val conversations = combine(_conversations, localUnread, pendingReads) { rows, reminders, pending ->
         if (reminders.isEmpty() && pending.isEmpty()) rows else rows.map { row ->
@@ -99,13 +95,13 @@ class ConversationViewModel @Inject constructor(
     fun markLocalUnread(chatId: String) {
         if (currentActiveUserId == null) return
         localUnread.value = localUnread.value + chatId
-        localPrefs.edit().putStringSet("unread", localUnread.value).apply()
+        currentActiveUserId?.let { store.saveReminders(it, localUnread.value) }
     }
 
     private fun forgetReminder(chatId: String) {
         if (chatId !in localUnread.value) return
         localUnread.value = localUnread.value - chatId
-        localPrefs.edit().putStringSet("unread", localUnread.value).apply()
+        currentActiveUserId?.let { store.saveReminders(it, localUnread.value) }
     }
     
     // 置顶会话数据
@@ -118,7 +114,7 @@ class ConversationViewModel @Inject constructor(
 
     private fun savePinOrder(ids: List<String>) {
         localOrder.value = ids.distinct()
-        localPrefs.edit().putString("pin_order", org.json.JSONArray(localOrder.value).toString()).apply()
+        currentActiveUserId?.let { store.savePinOrder(it, localOrder.value) }
     }
 
     private var pinJob: Job? = null
@@ -154,9 +150,8 @@ class ConversationViewModel @Inject constructor(
         if (accountChanged) {
             _conversations.value = emptyList()
             _stickyData.value = null
-            localUnread.value = localPrefs.getStringSet("unread", null).orEmpty().toSet()
-            val saved = runCatching { org.json.JSONArray(localPrefs.getString("pin_order", "[]")) }.getOrNull()
-            localOrder.value = if (saved == null) emptyList() else List(saved.length()) { saved.optString(it) }
+            localUnread.value = store.reminders(userId)
+            localOrder.value = store.readPinOrder(userId)
         }
 
         // 绑定新账号对应数据库的 Flow
@@ -290,21 +285,16 @@ class ConversationViewModel @Inject constructor(
      * 加载置顶会话列表（独立加载，不影响普通会话）
      */
     fun loadStickyConversations() {
+        val userId = currentActiveUserId ?: return
         val generation = accountGeneration
         stickyLoadJob?.cancel()
         stickyLoadJob = viewModelScope.launch {
             if (accountGeneration != generation) return@launch
             _stickyLoading.value = true
             try {
-                val result = userRepository.getStickyList().getOrThrow()
+                val result = sync.pins(userId)
                 coroutineContext.ensureActive()
-                if (accountGeneration != generation) return@launch
-                val blockedSet = blocklistRepository.getBlockedUserIdsSet()
-                coroutineContext.ensureActive()
-                if (accountGeneration != generation) return@launch
-                _stickyData.value = result.let { stickyData ->
-                    stickyData.copy(sticky = stickyData.sticky.filterNot { it.chatType == 1 && it.chatId in blockedSet }.distinctBy { it.chatId })
-                }
+                if (accountGeneration == generation) _stickyData.value = result
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -337,7 +327,8 @@ class ConversationViewModel @Inject constructor(
      * 置顶会话
      */
     fun setPinPosition(conversation: Conversation, index: Int?) {
-        if (currentActiveUserId == null || pinJob?.isActive == true) return
+        val userId = currentActiveUserId ?: return
+        if (pinJob?.isActive == true) return
         val generation = accountGeneration
         val id = conversation.chatId
         val ids = stickyData.value?.sticky.orEmpty().map { it.chatId }
@@ -349,10 +340,8 @@ class ConversationViewModel @Inject constructor(
         }
         pinJob = viewModelScope.launch {
             try {
-                val result = if (index == null) userRepository.deleteSticky(id, conversation.chatType)
-                    else userRepository.addSticky(id, conversation.chatType)
+                sync.setPinned(userId, id, conversation.chatType, pinned = index != null)
                 if (generation != accountGeneration) return@launch
-                check(result.getOrThrow()) { "置顶操作未成功" }
                 savePinOrder(updated)
                 loadStickyConversations()
             } catch (cancelled: CancellationException) {

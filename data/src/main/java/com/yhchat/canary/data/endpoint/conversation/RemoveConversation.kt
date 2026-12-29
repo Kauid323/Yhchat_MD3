@@ -18,9 +18,8 @@ internal class RemoveConversation(private val client: YhClient) {
 
     private val api = client.endpoint(Api::class.java)
 
-    suspend operator fun invoke(chatId: String, userId: String): Result<Boolean> =
-        client.authenticated(userId, { api.call(it, RemoveConversationRequest(chatId = chatId)) }) { response ->
-            check(response.code == 1) { response.message ?: "删除会话失败" }
-            true
+    suspend operator fun invoke(chatId: String, userId: String): Result<Unit> =
+        client.command(userId, "删除会话失败") { session ->
+            api.call(session, RemoveConversationRequest(chatId = chatId))
         }
 }

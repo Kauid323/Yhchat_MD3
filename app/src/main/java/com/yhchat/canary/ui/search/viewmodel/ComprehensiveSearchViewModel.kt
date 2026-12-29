@@ -3,6 +3,7 @@ package com.yhchat.canary.ui.search
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.yhchat.canary.data.di.EndpointAccess
 import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.model.BotInfo
 import com.yhchat.canary.data.model.GroupDetail
@@ -17,7 +18,7 @@ class ComprehensiveSearchViewModel(application: Application) : AndroidViewModel(
     private val webApiService = RepositoryFactory.webApiService
     private val friendRepository = RepositoryFactory.getFriendRepository(application)
     private val tokenRepository = RepositoryFactory.getTokenRepository(application)
-    private val groupRepository = RepositoryFactory.getGroupRepository(application)
+    private val findGroup = EndpointAccess.from(application).findGroupByKeyword()
     
     private val _uiState = MutableStateFlow(ComprehensiveSearchUiState())
     val uiState: StateFlow<ComprehensiveSearchUiState> = _uiState.asStateFlow()
@@ -39,7 +40,7 @@ class ComprehensiveSearchViewModel(application: Application) : AndroidViewModel(
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
 
-            groupRepository.getGroupByKeyword(keyword).fold(
+            findGroup(keyword).fold(
                 onSuccess = { group ->
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,

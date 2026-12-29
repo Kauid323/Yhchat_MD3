@@ -6,7 +6,8 @@ import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.model.ChatAddInfo
 import com.yhchat.canary.data.model.ChatAddType
 import com.yhchat.canary.data.model.UserHomepageInfo
-import com.yhchat.canary.data.repository.TokenRepository
+import com.yhchat.canary.data.endpoint.share.GetShareInfo
+import kotlinx.coroutines.CancellationException
 import com.yhchat.canary.data.repository.UserRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,7 +22,7 @@ import javax.inject.Inject
 @HiltViewModel
 class ChatAddViewModel @Inject constructor(
     private val userRepository: UserRepository,
-    private val tokenRepository: TokenRepository
+    private val getShareInfo: GetShareInfo
 ) : ViewModel() {
     
     private val _uiState = MutableStateFlow(ChatAddUiState())
@@ -39,7 +40,7 @@ class ChatAddViewModel @Inject constructor(
                 )
                 
                 
-                userRepository.getShareInfo(key, ts).fold(
+                getShareInfo(key, ts).fold(
                     onSuccess = { shareInfo ->
                         // 根据分享信息构建 ChatAddInfo
                         val chatAddType = when (shareInfo.chatType) {
@@ -79,6 +80,8 @@ class ChatAddViewModel @Inject constructor(
                         )
                     }
                 )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 Log.e("ChatAddViewModel", "加载分享信息异常", e)
                 _uiState.value = _uiState.value.copy(

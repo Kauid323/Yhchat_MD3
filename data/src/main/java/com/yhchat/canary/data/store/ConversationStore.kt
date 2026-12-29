@@ -6,6 +6,8 @@ import com.yhchat.canary.data.local.AppDatabase
 import com.yhchat.canary.data.local.CachedConversation
 import com.yhchat.canary.data.model.AtData
 import com.yhchat.canary.data.model.Conversation
+import com.yhchat.canary.data.model.StickyData
+import org.json.JSONArray
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,17 +22,48 @@ class ConversationStore @Inject constructor(@ApplicationContext private val cont
         return AppDatabase.getDatabase(context, userId)
     }
 
+    private fun preferences(userId: String) =
+        context.getSharedPreferences("conversation_local_$userId", Context.MODE_PRIVATE)
+
+    fun readPinOrder(userId: String): List<String> {
+        val raw = preferences(userId).getString("pin_order", null) ?: return emptyList()
+        val order = try { JSONArray(raw) } catch (_: org.json.JSONException) { return emptyList() }
+        return List(order.length()) { order.optString(it) }.distinct()
+    }
+
+    fun savePinOrder(userId: String, ids: List<String>) {
+        preferences(userId).edit().putString("pin_order", JSONArray(ids.distinct()).toString()).apply()
+    }
+
+    fun reminders(userId: String): Set<String> =
+        preferences(userId).getStringSet("unread", null).orEmpty().toSet()
+
+    fun saveReminders(userId: String, ids: Set<String>) {
+        preferences(userId).edit().putStringSet("unread", ids.toSet()).apply()
+    }
+
+    private fun blockingEnabled(userId: String) =
+        context.getSharedPreferences("blocklist_settings_$userId", Context.MODE_PRIVATE)
+            .getBoolean("blocklist_enabled", false)
+
+    internal suspend fun visiblePins(userId: String, data: StickyData): StickyData {
+        val blocked = if (blockingEnabled(userId)) {
+            database(userId).blockedUserDao().getAllBlockedUsersSync().mapTo(hashSetOf()) { it.userId }
+        } else emptySet<String>()
+        return data.copy(sticky = data.sticky.orEmpty()
+            .filterNot { it.chatType == 1 && it.chatId in blocked }.distinctBy { it.chatId })
+    }
+
     // Preserve optional wire-only fields without changing existing Room databases.
     private data class Details(val time: Long, val avatarId: Long?, val mention: AtData?)
     private val details = MutableStateFlow<Pair<String, Map<String, Details>>?>(null)
 
     fun observe(userId: String): Flow<List<Conversation>> {
         val db = database(userId)
-        val prefs = context.getSharedPreferences("blocklist_settings_$userId", Context.MODE_PRIVATE)
         return combine(
             db.cachedConversationDao().getAllConversations(), db.blockedUserDao().getAllBlockedUsers(), details
         ) { rows, blockedUsers, snapshot ->
-            val blocked = if (prefs.getBoolean("blocklist_enabled", false)) {
+            val blocked = if (blockingEnabled(userId)) {
                 blockedUsers.mapTo(hashSetOf()) { it.userId }
             } else emptySet<String>()
             val extras = snapshot?.takeIf { it.first == userId }?.second

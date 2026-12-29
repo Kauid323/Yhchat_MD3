@@ -2,6 +2,8 @@ package com.yhchat.canary.data.di
 
 import android.content.Context
 import com.yhchat.canary.data.endpoint.conversation.ListConversations
+import com.yhchat.canary.data.endpoint.group.FindGroupByKeyword
+import com.yhchat.canary.data.endpoint.share.CreateShare
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -12,6 +14,8 @@ import dagger.hilt.components.SingletonComponent
 @InstallIn(SingletonComponent::class)
 interface EndpointAccess {
     fun listConversations(): ListConversations
+    fun findGroupByKeyword(): FindGroupByKeyword
+    fun createShare(): CreateShare
 
     companion object {
         fun from(context: Context): EndpointAccess =

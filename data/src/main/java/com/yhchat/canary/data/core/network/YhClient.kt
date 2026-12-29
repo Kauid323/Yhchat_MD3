@@ -6,11 +6,15 @@ import com.google.protobuf.Parser
 import com.yhchat.canary.data.api.ApiClient
 import com.yhchat.canary.data.core.session.AccountSession
 import com.yhchat.canary.data.local.SecureTokenStorage
+import com.yhchat.canary.data.model.ApiStatus
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.ResponseBody
 import retrofit2.Response
 import javax.inject.Inject
@@ -25,6 +29,14 @@ class YhClient @Inject constructor(
     private val retrofit by lazy { ApiClient.authenticatedRetrofit { storage.isCurrent(it) } }
 
     internal fun <T : Any> endpoint(type: Class<T>): T = retrofit.create(type)
+
+    internal suspend fun command(
+        expectedUserId: String?,
+        failure: String,
+        request: suspend (AccountSession) -> Response<ApiStatus>
+    ): Result<Unit> = authenticated(expectedUserId, request) { body ->
+        requireSuccess(body.code, body.message, failure)
+    }
 
     internal suspend fun <Wire : MessageLite, T> protobuf(
         expectedUserId: String?,
@@ -66,3 +78,12 @@ class YhClient @Inject constructor(
         Result.failure(failure)
     }
 }
+
+internal fun requireSuccess(code: Int, message: String?, fallback: String) {
+    check(code == 1) {
+        message?.trim()?.takeUnless { it.isEmpty() || it.equals("success", ignoreCase = true) } ?: fallback
+    }
+}
+
+internal fun MessageLite.protobufBody(): RequestBody =
+    toByteArray().toRequestBody("application/x-protobuf".toMediaType())

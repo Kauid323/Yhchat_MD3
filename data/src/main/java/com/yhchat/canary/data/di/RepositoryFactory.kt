@@ -18,11 +18,9 @@ import com.yhchat.canary.data.repository.GroupRepository
 import com.yhchat.canary.data.repository.LakesideRepository
 import com.yhchat.canary.data.repository.NavigationRepository
 import com.yhchat.canary.data.repository.ReportRepository
-import com.yhchat.canary.data.repository.ShareRepository
 import com.yhchat.canary.data.repository.StickerRepository
 import com.yhchat.canary.data.repository.TokenRepository
 import com.yhchat.canary.data.repository.UserRepository
-import com.yhchat.canary.data.repository.VipRepository
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 
@@ -172,16 +170,6 @@ object RepositoryFactory {
     }
     
     /**
-     * 获取分享仓库实例
-     */
-    fun getShareRepository(context: Context): ShareRepository {
-        return ShareRepository(
-            apiService = apiService,
-            tokenRepository = getTokenRepository(context)
-        )
-    }
-    
-    /**
      * 获取聊天背景仓库实例
      */
     fun getChatBackgroundRepository(context: Context): ChatBackgroundRepository {
@@ -221,15 +209,6 @@ object RepositoryFactory {
         )
     }
     
-    /**
-     * 获取VIP仓库实例
-     */
-    fun getVipRepository(context: Context): VipRepository {
-        return VipRepository(
-            apiService = apiService,
-            tokenRepository = getTokenRepository(context)
-        )
-    }
     /**
      * 获取更新仓库实例
      */

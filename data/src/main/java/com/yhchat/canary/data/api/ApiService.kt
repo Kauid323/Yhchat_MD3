@@ -134,35 +134,6 @@ interface ApiService {
         @Body request: ChangePasswordRequest
     ): Response<Map<String, Any>>
 
-    @POST("v1/search/home-search")
-    suspend fun homeSearch(
-        @Header("token") token: String,
-        @Body request: com.yhchat.canary.data.model.SearchRequest
-    ): Response<com.yhchat.canary.data.model.SearchResponse>
-
-    @POST("v1/sticky/list")
-    suspend fun getStickyList(
-        @Header("token") token: String
-    ): Response<StickyResponse>
-
-    @POST("v1/sticky/add")
-    suspend fun addSticky(
-        @Header("token") token: String,
-        @Body request: StickyOperationRequest
-    ): Response<Map<String, Any>>
-
-    @POST("v1/sticky/delete")
-    suspend fun deleteSticky(
-        @Header("token") token: String,
-        @Body request: StickyOperationRequest
-    ): Response<Map<String, Any>>
-
-    @POST("v1/sticky/topping")
-    suspend fun topSticky(
-        @Header("token") token: String,
-        @Body request: StickyTopRequest
-    ): Response<Map<String, Any>>
-
     @POST("v1/user/verification-login")
     suspend fun verificationLogin(
         @Body request: LoginRequest
@@ -613,16 +584,6 @@ interface ApiService {
         @Body request: ReportRequest
     ): Response<com.yhchat.canary.data.model.BaseResponse>
     
-    // ==================== 分享相关API ====================
-    /**
-     * 创建分享链接
-     */
-    @POST("v1/share/create")
-    suspend fun createShareLink(
-        @Header("token") token: String,
-        @Body request: CreateShareRequest
-    ): Response<CreateShareResponse>
-    
     // ==================== 聊天背景相关API ====================
     /**
      * 设置聊天背景
@@ -852,24 +813,6 @@ interface ApiService {
         @Header("token") token: String,
         @Body request: RewardRecordRequest
     ): Response<RewardRecordResponse>
-    
-    // ==================== VIP会员相关API ====================
-    /**
-     * VIP价格获取
-     */
-    @POST("v1/vip/vip-product-list")
-    suspend fun getVipProductList(
-        @Header("token") token: String,
-        @Body request: VipProductListRequest
-    ): Response<VipProductListResponse>
-    
-    /**
-     * VIP特权获取
-     */
-    @GET("v1/vip/vip-benefits-list")
-    suspend fun getVipBenefitsList(
-        @Header("token") token: String
-    ): Response<VipBenefitsListResponse>
     
     // 社区相关API
     @POST("v1/community/ba/following-ba-list")
@@ -1236,13 +1179,6 @@ interface ApiService {
         @Header("token") token: String,
         @Body request: AddExpressionRequest
     ): Response<ApiStatus>
-    
-    // 分享链接相关API
-    @POST("v1/share/info")
-    suspend fun getShareInfo(
-        @Header("token") token: String,
-        @Body request: ShareInfoRequest
-    ): Response<ShareInfoResponse>
     
     @POST("v1/friend/apply")
     suspend fun applyFriend(

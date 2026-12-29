@@ -60,8 +60,8 @@ import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
-import com.yhchat.canary.data.di.RepositoryFactory
-import com.yhchat.canary.data.repository.ShareRepository
+import com.yhchat.canary.data.di.EndpointAccess
+import com.yhchat.canary.data.endpoint.share.CreateShare
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -82,10 +82,11 @@ fun ShareDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val viewModel = remember { ShareViewModel() }
-    
-    LaunchedEffect(Unit) {
-        viewModel.init(context)
+    val viewModel = remember(context, chatId, chatType, chatName) {
+        ShareViewModel(EndpointAccess.from(context).createShare())
+    }
+
+    LaunchedEffect(viewModel) {
         viewModel.createShareLink(chatId, chatType, chatName)
     }
     
@@ -422,21 +423,15 @@ private suspend fun saveShareImage(context: Context, imageUrl: String): Boolean 
 /**
  * 分享ViewModel
  */
-class ShareViewModel : ViewModel() {
-    private lateinit var shareRepository: ShareRepository
-    
+class ShareViewModel(private val createShare: CreateShare) : ViewModel() {
     private val _uiState = MutableStateFlow(ShareUiState())
     val uiState: StateFlow<ShareUiState> = _uiState.asStateFlow()
-    
-    fun init(context: Context) {
-        shareRepository = RepositoryFactory.getShareRepository(context)
-    }
     
     fun createShareLink(chatId: String, chatType: Int, chatName: String) {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
             
-            shareRepository.createShareLink(chatId, chatType, chatName).fold(
+            createShare(chatId, chatType, chatName).fold(
                 onSuccess = { shareResponse ->
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,

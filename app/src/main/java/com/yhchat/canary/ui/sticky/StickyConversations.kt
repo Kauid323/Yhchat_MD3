@@ -18,9 +18,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,7 +29,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.yhchat.canary.R
@@ -45,31 +41,10 @@ import com.yhchat.canary.data.model.StickyItem
 @Composable
 fun StickyConversations(
     onConversationClick: (String, Int, String) -> Unit, // chatId, chatType, chatName
-    tokenRepository: com.yhchat.canary.data.repository.TokenRepository? = null,
-    viewModel: StickyViewModel = viewModel(),
+    stickyList: List<StickyItem>,
     modifier: Modifier = Modifier
 ) {
-    val stickyData by viewModel.stickyData.collectAsState()
-    val uiState by viewModel.uiState.collectAsState()
-
-    // 设置tokenRepository
-    LaunchedEffect(tokenRepository) {
-        if (tokenRepository != null) {
-            viewModel.setTokenRepository(tokenRepository)
-        }
-    }
-
-    // 加载置顶会话数据
-    LaunchedEffect(Unit) {
-        if (tokenRepository != null) {
-            viewModel.loadStickyList()
-        }
-    }
-
-    // 如果没有置顶会话，不显示组件
-    if (stickyData?.sticky.isNullOrEmpty()) {
-        return
-    }
+    if (stickyList.isEmpty()) return
 
     Column(modifier = modifier) {
         // 置顶会话标题
@@ -86,19 +61,11 @@ fun StickyConversations(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            stickyData?.sticky?.let { stickyList ->
-                items(stickyList, key = { it.id }) { stickyItem ->
-                    StickyConversationItem(
-                        stickyItem = stickyItem,
-                        onClick = {
-                            onConversationClick(
-                                stickyItem.chatId,
-                                stickyItem.chatType,
-                                stickyItem.chatName
-                            )
-                        }
-                    )
-                }
+            items(stickyList, key = { it.id }) { item ->
+                StickyConversationItem(
+                    stickyItem = item,
+                    onClick = { onConversationClick(item.chatId, item.chatType, item.chatName) }
+                )
             }
         }
 
