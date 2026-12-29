@@ -41,9 +41,9 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -61,7 +61,6 @@ import coil.compose.AsyncImage
 import com.yhchat.canary.data.api.LakesideCard
 import com.yhchat.canary.ui.components.ScrollAwareNavigationState
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 
@@ -74,9 +73,34 @@ fun LakesideFeedPage(
     navigationState: ScrollAwareNavigationState? = null,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val listState = key(uiState.selectedTab) { rememberLazyStaggeredGridState() }
+    val grids = rememberSaveableStateHolder()
+    Column(modifier = modifier.fillMaxSize()) {
+        SecondaryScrollableTabRow(selectedTabIndex = uiState.selectedTab, edgePadding = 16.dp) {
+            LAKESIDE_FEED_TABS.forEachIndexed { index, title ->
+                Tab(
+                    selected = uiState.selectedTab == index,
+                    onClick = { viewModel.selectTab(index) },
+                    text = { Text(title, maxLines = 1) }
+                )
+            }
+        }
+        grids.SaveableStateProvider(uiState.selectedTab) {
+            LakesideGrid(uiState, viewModel, topBarConnection, navigationState, Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun LakesideGrid(
+    uiState: LakesideUiState,
+    viewModel: LakesideViewModel,
+    topBarConnection: NestedScrollConnection,
+    navigationState: ScrollAwareNavigationState?,
+    modifier: Modifier
+) {
+    val context = LocalContext.current
+    val listState = rememberLazyStaggeredGridState()
 
     if (navigationState != null) {
         var previousIndex by remember(listState) { mutableIntStateOf(listState.firstVisibleItemIndex) }
@@ -105,33 +129,26 @@ fun LakesideFeedPage(
         }
     }
 
-    LaunchedEffect(listState, uiState.cards.size, uiState.hasMore, uiState.isLoading, uiState.isLoadingMore) {
-        snapshotFlow {
-            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-            val total = listState.layoutInfo.totalItemsCount
-            total > 0 && lastVisible >= total - 3
+    val tab = uiState.selectedTab
+    val cursor = uiState.cursor
+    if (uiState.hasMore && !uiState.isRefreshing && !uiState.isLoadingMore && uiState.error == null) {
+        LaunchedEffect(listState, tab, cursor, uiState.cards.size) {
+            // Merely restoring a near-end position must not request a page. The footer also
+            // allows manual pagination when the first page fits entirely on a large screen.
+            snapshotFlow {
+                listState.isScrollInProgress && listState.layoutInfo.visibleItemsInfo.any {
+                    it.index >= uiState.cards.size - 3
+                }
+            }.filter { it }.collect { viewModel.loadMore(tab, cursor) }
         }
-            .distinctUntilChanged()
-            .filter { it }
-            .collectLatest { viewModel.loadMore() }
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        SecondaryScrollableTabRow(selectedTabIndex = uiState.selectedTab, edgePadding = 16.dp) {
-            LAKESIDE_FEED_TABS.forEachIndexed { index, title ->
-                Tab(
-                    selected = uiState.selectedTab == index,
-                    onClick = { viewModel.selectTab(index) },
-                    text = { Text(title, maxLines = 1) }
-                )
-            }
-        }
-
+    Box(modifier) {
         PullToRefreshBox(
             isRefreshing = uiState.isRefreshing,
             onRefresh = viewModel::refresh,
             state = rememberPullToRefreshState(),
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.fillMaxSize()
         ) {
             // Post-scroll travels from the grid to the app bar first. Only the distance
             // left after the bar fully expands reaches the pull-to-refresh parent.
@@ -166,9 +183,12 @@ fun LakesideFeedPage(
                     if (uiState.error != null) {
                         item(key = "lakeside-more-error") {
                             TextButton(
-                                onClick = if (uiState.hasMore) viewModel::loadMore else viewModel::refresh
+                                onClick = {
+                                    if (uiState.loadMoreFailed) viewModel.loadMore(tab, cursor, retry = true)
+                                    else viewModel.refresh()
+                                }
                             ) {
-                                Text(if (uiState.hasMore) "加载失败，点此重试" else "刷新失败，点此重试")
+                                Text(if (uiState.loadMoreFailed) "加载失败，点此重试" else "刷新失败，点此重试")
                             }
                         }
                     } else if (uiState.isLoadingMore) {
@@ -176,6 +196,10 @@ fun LakesideFeedPage(
                             Box(Modifier.fillMaxWidth().padding(18.dp), contentAlignment = Alignment.Center) {
                                 CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp)
                             }
+                        }
+                    } else if (uiState.hasMore && !uiState.isRefreshing) {
+                        item(key = "lakeside-next-page") {
+                            TextButton(onClick = { viewModel.loadMore(tab, cursor) }) { Text("加载更多") }
                         }
                     }
                 }

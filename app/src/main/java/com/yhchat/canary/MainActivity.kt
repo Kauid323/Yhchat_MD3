@@ -303,6 +303,15 @@ class MainActivity : BaseActivity() {
                 
                 // 滚动感知导航栏状态
                 val navigationState = rememberScrollAwareNavigationState()
+                // 底部导航会移除整个发现页；只保存选中栏目和滚动位置，卡片留在账号级 ViewModel。
+                val discoverState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+                val discoverPage: @Composable () -> Unit = {
+                    if (userId.isNotBlank()) {
+                        discoverState.SaveableStateProvider("discover:$userId") {
+                            DiscoverScreen(userId = userId, navigationState = navigationState)
+                        }
+                    }
+                }
 
                 // 确保当前页面项始终可用
                 LaunchedEffect(visibleNavItems) {
@@ -765,9 +774,7 @@ class MainActivity : BaseActivity() {
                                             )
                                         }
                                         "discover" -> {
-                                            DiscoverScreen(
-                                                navigationState = navigationState
-                                            )
+                                            discoverPage()
                                         }
                                         "profile" -> {
                                             ProfileScreen(
@@ -881,9 +888,7 @@ class MainActivity : BaseActivity() {
                                                 )
                                             }
                                             "discover" -> {
-                                                DiscoverScreen(
-                                                    navigationState = navigationState
-                                                )
+                                                discoverPage()
                                             }
                                             "profile" -> {
                                                 ProfileScreen(

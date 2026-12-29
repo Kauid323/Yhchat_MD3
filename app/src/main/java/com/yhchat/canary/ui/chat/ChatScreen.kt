@@ -239,12 +239,12 @@ fun ChatScreen(
     val chromeBackdropEnabled = inputBackdropEnabled || inputInnerBackdropEnabled || topBlurEnabled || groupBoardBlurEnabled
     val wallpaperAppearance by rememberChatWallpaperAppearance(
         wallpaperUrl = uiState.chatBackgroundUrl,
-        monetEnabled = wallpaperMonetEnabled,
+        monetEnabled = wallpaperMonetEnabled && com.yhchat.canary.ui.theme.LocalCustomThemeColor.current == null,
         backdrop = baseChatColorScheme.background
     )
     val wallpaperMonetSeed = wallpaperAppearance?.seed
     val chatColorScheme = remember(baseChatColorScheme, wallpaperMonetSeed) {
-        wallpaperMonetSeed?.let { wallpaperMonetColorScheme(baseChatColorScheme, it) }
+        wallpaperMonetSeed?.let { com.yhchat.canary.ui.theme.seededColorScheme(baseChatColorScheme, it) }
             ?: baseChatColorScheme
     }
     val liveRoomsState by liveRoomsViewModel.uiState.collectAsStateWithLifecycle()

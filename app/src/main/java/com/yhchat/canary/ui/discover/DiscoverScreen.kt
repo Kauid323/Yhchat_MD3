@@ -76,6 +76,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun DiscoverScreen(
+    userId: String,
     modifier: Modifier = Modifier,
     navigationState: ScrollAwareNavigationState? = null
 ) {
@@ -84,13 +85,13 @@ fun DiscoverScreen(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     val lakesideModel = if (selectedTab == 1) {
         val appContext = LocalContext.current.applicationContext
-        viewModel<LakesideViewModel> {
+        viewModel<LakesideViewModel>(key = "lakeside:$userId") {
             LakesideViewModel(RepositoryFactory.getLakesideRepository(appContext))
         }
     } else null
     val context = LocalContext.current
     val publish = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == android.app.Activity.RESULT_OK) lakesideModel?.refresh()
+        if (result.resultCode == android.app.Activity.RESULT_OK) lakesideModel?.onPublished()
     }
     MaterialExpressiveTheme(
         colorScheme = MaterialTheme.colorScheme,
@@ -137,7 +138,7 @@ fun DiscoverScreen(
             Box(Modifier.fillMaxSize().padding(padding)) {
                 tabState.SaveableStateProvider(selectedTab) {
                     if (lakesideModel == null) {
-                        DiscoverRecommendations(navigationState)
+                        DiscoverRecommendations(userId, navigationState)
                     } else {
                         LakesideFeedPage(
                             viewModel = lakesideModel,
@@ -153,11 +154,11 @@ fun DiscoverScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DiscoverRecommendations(navigationState: ScrollAwareNavigationState?) {
+private fun DiscoverRecommendations(userId: String, navigationState: ScrollAwareNavigationState?) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val friendRepository = remember { RepositoryFactory.getFriendRepository(context) }
-    val viewModel: DiscoverViewModel = viewModel {
+    val viewModel: DiscoverViewModel = viewModel(key = "discover:$userId") {
         DiscoverViewModel(RepositoryFactory.getDiscoverRepository(context.applicationContext))
     }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()

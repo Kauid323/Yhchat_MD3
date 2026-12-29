@@ -10,7 +10,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 data class LakesideUiState(
@@ -21,7 +21,8 @@ data class LakesideUiState(
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
     val isLoadingMore: Boolean = false,
-    val error: String? = null
+    val error: String? = null,
+    val loadMoreFailed: Boolean = false
 )
 
 /** Owns the feed and paging independently of the detail activity. */
@@ -31,93 +32,88 @@ class LakesideViewModel(
     private val _uiState = MutableStateFlow(LakesideUiState())
     val uiState: StateFlow<LakesideUiState> = _uiState.asStateFlow()
 
-    private var feedJob: Job? = null
-    private var moreJob: Job? = null
-    private var feedRequestId = 0L
-    private var moreRequestId = 0L
+    // A page exists even after a successful empty response. Returning to it is not a refresh.
+    private class Page(tab: Int) {
+        var state = LakesideUiState(selectedTab = tab)
+        var job: Job? = null
+        var generation = 0L
+        var stale = false
+    }
+
+    private val pages = arrayOfNulls<Page>(4)
 
     init {
-        refresh()
+        selectTab(0)
     }
 
     fun selectTab(tab: Int) {
-        if (tab !in 0..3 || _uiState.value.selectedTab == tab) return
-        _uiState.value = LakesideUiState(selectedTab = tab)
-        refresh()
+        if (tab !in pages.indices) return
+        val cached = pages[tab]
+        val page = cached ?: Page(tab).also { pages[tab] = it }
+        _uiState.value = page.state
+        if (cached == null || page.stale) request(page, append = false)
     }
 
     fun refresh() {
-        val tab = _uiState.value.selectedTab
-        val requestId = ++feedRequestId
-        feedJob?.cancel()
-        moreJob?.cancel()
-        moreRequestId++
-        _uiState.update {
-            it.copy(
-                isLoading = it.cards.isEmpty(),
-                isRefreshing = true,
-                isLoadingMore = false,
-                cursor = "",
-                hasMore = false,
-                error = null
-            )
-        }
-        feedJob = viewModelScope.launch {
-            try {
-                val page = repository.list(LakesideListRequest(tab = tab, size = 20))
-                if (requestId != feedRequestId) return@launch
-                _uiState.update {
-                    it.copy(
-                        cards = page.list.distinctBy(LakesideCard::id),
-                        cursor = page.nextCursor,
-                        hasMore = page.hasMore && page.nextCursor.isNotBlank()
-                    )
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (exception: Exception) {
-                if (requestId == feedRequestId) {
-                    _uiState.update { it.copy(error = exception.message ?: "湖畔内容加载失败") }
-                }
-            } finally {
-                if (requestId == feedRequestId) {
-                    _uiState.update { it.copy(isLoading = false, isRefreshing = false) }
-                }
-            }
-        }
+        val page = pages[_uiState.value.selectedTab] ?: return
+        if (!page.state.isRefreshing) request(page, append = false)
     }
 
-    fun loadMore() {
-        val current = _uiState.value
-        if (current.isLoading || current.isLoadingMore || !current.hasMore || current.cursor.isBlank()) return
-        val tab = current.selectedTab
-        val cursor = current.cursor
-        val requestId = ++moreRequestId
-        _uiState.update { it.copy(isLoadingMore = true, error = null) }
-        moreJob = viewModelScope.launch {
+    fun onPublished() {
+        // A request started before publishing cannot satisfy this refresh. Other visited pages
+        // refresh lazily, keeping their last successful content available in case of failure.
+        pages.filterNotNull().forEach { it.stale = true }
+        selectTab(_uiState.value.selectedTab)
+    }
+
+    fun loadMore(tab: Int, cursor: String, retry: Boolean = false) {
+        if (tab != _uiState.value.selectedTab) return
+        val page = pages[tab] ?: return
+        val state = page.state
+        if (state.isRefreshing || state.isLoadingMore || !state.hasMore ||
+            cursor.isBlank() || cursor != state.cursor ||
+            (state.error != null && !(retry && state.loadMoreFailed))) return
+        request(page, append = true)
+    }
+
+    private fun Page.show(value: LakesideUiState) {
+        state = value
+        if (_uiState.value.selectedTab == value.selectedTab) _uiState.value = value
+    }
+
+    private fun request(page: Page, append: Boolean) {
+        val previous = page.state
+        val tab = previous.selectedTab
+        val cursor = if (append) previous.cursor else ""
+        val generation = ++page.generation
+        page.job?.cancel()
+        page.stale = false
+        // Do not discard cards or the old pagination cursor until a refresh succeeds.
+        page.show(previous.copy(
+            isLoading = !append && previous.cards.isEmpty(), isRefreshing = !append,
+            isLoadingMore = append, error = null, loadMoreFailed = false
+        ))
+        page.job = viewModelScope.launch {
             try {
-                val page = repository.list(LakesideListRequest(tab = tab, cursor = cursor, size = 20))
-                val latest = _uiState.value
-                if (latest.selectedTab != tab || latest.cursor != cursor) return@launch
-                val knownIds = latest.cards.mapTo(mutableSetOf(), LakesideCard::id)
-                val merged = latest.cards + page.list.filter { knownIds.add(it.id) }
-                _uiState.update {
-                    it.copy(
-                        cards = merged,
-                        cursor = page.nextCursor,
-                        hasMore = page.hasMore && page.nextCursor.isNotBlank() && page.nextCursor != cursor
-                    )
-                }
+                val result = repository.list(LakesideListRequest(tab = tab, cursor = cursor, size = 20))
+                ensureActive()
+                if (generation != page.generation) return@launch
+                val cards = if (append) previous.cards + result.list else result.list
+                page.show(LakesideUiState(
+                    selectedTab = tab, cards = cards.distinctBy(LakesideCard::id),
+                    cursor = result.nextCursor, isLoading = false,
+                    hasMore = result.hasMore && result.nextCursor.isNotBlank() && result.nextCursor != cursor
+                ))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (exception: Exception) {
-                if (_uiState.value.selectedTab == tab) {
-                    _uiState.update { it.copy(error = exception.message ?: "加载更多失败") }
-                }
-            } finally {
-                if (requestId == moreRequestId && _uiState.value.selectedTab == tab) {
-                    _uiState.update { it.copy(isLoadingMore = false) }
-                }
+                ensureActive()
+                if (generation != page.generation) return@launch
+                page.show(previous.copy(
+                    isLoading = false, isRefreshing = false, isLoadingMore = false,
+                    error = exception.message ?: if (append) "加载更多失败" else "湖畔内容加载失败",
+                    loadMoreFailed = append
+                ))
             }
         }
     }

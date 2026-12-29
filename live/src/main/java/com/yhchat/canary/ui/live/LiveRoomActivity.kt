@@ -245,7 +245,10 @@ class LiveRoomActivity : ComponentActivity() {
         setContent {
             val systemDark = isSystemInDarkTheme()
             val appContext = androidx.compose.ui.platform.LocalContext.current
-            val colors = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val host = appContext.applicationContext as? LiveThemeHost
+            val colors = if (host != null) {
+                host.appColorScheme()
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 if (systemDark) androidx.compose.material3.dynamicDarkColorScheme(appContext)
                 else androidx.compose.material3.dynamicLightColorScheme(appContext)
             } else if (systemDark) {

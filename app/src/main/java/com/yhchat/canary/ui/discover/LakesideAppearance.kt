@@ -101,7 +101,9 @@ private fun rememberLakesideSeed(imageUrl: String?, backdrop: Color): Color? {
 internal fun Modifier.lakesideGradient(imageUrl: String?): Modifier {
     val colors = MaterialTheme.colorScheme
     val dark = colors.surface.luminance() < 0.5f
-    val seed = rememberLakesideSeed(imageUrl, colors.surface)
+    val seed = if (com.yhchat.canary.ui.theme.LocalCustomThemeColor.current == null) {
+        rememberLakesideSeed(imageUrl, colors.surface)
+    } else null
     val targets = remember(seed, colors, dark) {
         if (seed == null) {
             lerp(colors.surfaceContainerLow, colors.primary, 0.18f) to colors.surfaceContainerLow

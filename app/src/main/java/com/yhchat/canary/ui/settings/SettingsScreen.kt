@@ -2267,11 +2267,9 @@ private fun ThemeColorSettingItem(
     onColorPickerClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val currentColorInt by com.yhchat.canary.ui.components.rememberIntPreference(
-        "theme_settings", "custom_primary_color", -1
-    )
-    val isCustomColor = currentColorInt != -1 && currentColorInt != 0xFF6200EE.toInt()
-    val currentColor = if (isCustomColor) Color(currentColorInt) else MaterialTheme.colorScheme.primary
+    val customColor = com.yhchat.canary.ui.theme.LocalCustomThemeColor.current
+    val isCustomColor = customColor != null
+    val currentColor = customColor ?: MaterialTheme.colorScheme.primary
     
     SettingsCustomItem(onClick = onColorPickerClick, title = "主题颜色") {
         Row(
@@ -2299,7 +2297,7 @@ private fun ThemeColorSettingItem(
                 )
                 Text(
                     text = if (isCustomColor) {
-                        "已自定义（覆盖莫奈取色，立即生效）"
+                        "已自定义，深浅模式自动调整明度，优先于系统和壁纸取色"
                     } else {
                         "使用默认配色或莫奈取色（Android 12+）"
                     },
@@ -2344,7 +2342,8 @@ private fun ColorPickerDialog(
         context.getSharedPreferences("theme_settings", Context.MODE_PRIVATE) 
     }
     
-    val currentColorInt = prefs.getInt("custom_primary_color", 0xFF6200EE.toInt())
+    val currentColorInt = (com.yhchat.canary.ui.theme.LocalCustomThemeColor.current
+        ?: MaterialTheme.colorScheme.primary).toArgb()
     var selectedColor by remember { mutableStateOf(Color(currentColorInt)) }
     var colorInput by remember { 
         mutableStateOf(String.format("#%06X", currentColorInt and 0xFFFFFF)) 
@@ -2353,7 +2352,7 @@ private fun ColorPickerDialog(
     
     // 预设颜色
     val presetColors = listOf(
-        Color(0xFF6200EE), // 默认紫色
+        Color(0xFF6200EE), // 亮紫色
         Color(0xFFFF5722), // 橙红色
         Color(0xFFF44336), // 红色
         Color(0xFFE91E63), // 粉色
@@ -2510,9 +2509,8 @@ private fun ColorPickerDialog(
                 // 重置按钮
                 TextButton(
                     onClick = {
-                        selectedColor = Color(0xFF6200EE)
-                        colorInput = "#6200EE"
-                        errorMessage = ""
+                        prefs.edit().remove("custom_primary_color").apply()
+                        onDismiss()
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {

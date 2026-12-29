@@ -19,7 +19,13 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 @HiltAndroidApp
-class CanaryApplication : Application(), com.yhchat.canary.ui.components.htmltext.HtmlImageRequestFactory {
+class CanaryApplication : Application(),
+    com.yhchat.canary.ui.components.htmltext.HtmlImageRequestFactory,
+    com.yhchat.canary.ui.live.LiveThemeHost,
+    org.avium.screenshotedit.ui.theme.ScreenshotThemeHost {
+
+    @androidx.compose.runtime.Composable
+    override fun appColorScheme() = com.yhchat.canary.ui.theme.rememberAppColorScheme()
 
     override fun createHtmlImageRequest(context: Context, url: String) =
         com.yhchat.canary.ui.components.ImageUtils.createImageRequest(context, url)
