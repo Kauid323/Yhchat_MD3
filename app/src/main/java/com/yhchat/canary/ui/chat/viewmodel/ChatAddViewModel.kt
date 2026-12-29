@@ -8,7 +8,10 @@ import com.yhchat.canary.data.model.ChatAddType
 import com.yhchat.canary.data.model.UserHomepageInfo
 import com.yhchat.canary.data.endpoint.share.GetShareInfo
 import kotlinx.coroutines.CancellationException
-import com.yhchat.canary.data.repository.UserRepository
+import com.yhchat.canary.data.endpoint.bot.GetPublicBotInfo
+import com.yhchat.canary.data.endpoint.friend.ApplyFriend
+import com.yhchat.canary.data.endpoint.group.GetPublicGroupInfo
+import com.yhchat.canary.data.endpoint.user.GetUserHomepage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,7 +24,10 @@ import javax.inject.Inject
  */
 @HiltViewModel
 class ChatAddViewModel @Inject constructor(
-    private val userRepository: UserRepository,
+    private val getUserHomepage: GetUserHomepage,
+    private val getPublicGroupInfo: GetPublicGroupInfo,
+    private val getPublicBotInfo: GetPublicBotInfo,
+    private val applyFriend: ApplyFriend,
     private val getShareInfo: GetShareInfo
 ) : ViewModel() {
     
@@ -110,6 +116,8 @@ class ChatAddViewModel @Inject constructor(
                     ChatAddType.GROUP -> loadGroupInfo(chatAddInfo)
                     ChatAddType.BOT -> loadBotInfo(chatAddInfo)
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 Log.e("ChatAddViewModel", "加载聊天信息异常", e)
                 _uiState.value = _uiState.value.copy(
@@ -124,7 +132,7 @@ class ChatAddViewModel @Inject constructor(
      * 加载用户信息
      */
     private suspend fun loadUserInfo(chatAddInfo: ChatAddInfo) {
-        userRepository.getUserHomepage(chatAddInfo.id).fold(
+        getUserHomepage(chatAddInfo.id).fold(
             onSuccess = { userInfo ->
                 val updatedChatInfo = chatAddInfo.copy(
                     displayName = userInfo.nickname,
@@ -152,13 +160,13 @@ class ChatAddViewModel @Inject constructor(
      * 加载群聊信息
      */
     private suspend fun loadGroupInfo(chatAddInfo: ChatAddInfo) {
-        userRepository.getGroupInfo(chatAddInfo.id).fold(
+        getPublicGroupInfo(chatAddInfo.id).fold(
             onSuccess = { groupInfo ->
                 val updatedChatInfo = chatAddInfo.copy(
                     displayName = groupInfo.name,
                     avatarUrl = groupInfo.avatarUrl,
                     description = groupInfo.introduction,
-                    additionalInfo = "${groupInfo.memberCount} 人"
+                    additionalInfo = "${groupInfo.headcount} 人"
                 )
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
@@ -180,7 +188,7 @@ class ChatAddViewModel @Inject constructor(
      * 加载机器人信息
      */
     private suspend fun loadBotInfo(chatAddInfo: ChatAddInfo) {
-        userRepository.getBotInfo(chatAddInfo.id).fold(
+        getPublicBotInfo(chatAddInfo.id).fold(
             onSuccess = { botInfo ->
                 val updatedChatInfo = chatAddInfo.copy(
                     displayName = botInfo.nickname,
@@ -209,43 +217,15 @@ class ChatAddViewModel @Inject constructor(
      */
     fun addChat() {
         viewModelScope.launch {
-            try {
-                val chatInfo = _uiState.value.chatInfo ?: return@launch
-                
-                
-                _uiState.value = _uiState.value.copy(
-                    isAdding = true,
-                    addError = null
-                )
-                
-                // 严格遵守Deep Link类型映射规范：user对应1，group对应2，bot对应3
-                userRepository.addFriend(
-                    chatId = chatInfo.id,
-                    chatType = chatInfo.type.chatType, // 使用正确的chatType映射
-                    remark = "通过分享链接添加"
-                ).fold(
-                    onSuccess = {
-                        _uiState.value = _uiState.value.copy(
-                            isAdding = false,
-                            isAddSuccess = true,
-                            addError = null
-                        )
-                    },
-                    onFailure = { exception ->
-                        Log.e("ChatAddViewModel", "添加聊天对象失败", exception)
-                        _uiState.value = _uiState.value.copy(
-                            isAdding = false,
-                            addError = exception.message ?: "添加失败"
-                        )
-                    }
-                )
-            } catch (e: Exception) {
-                Log.e("ChatAddViewModel", "添加聊天对象异常", e)
-                _uiState.value = _uiState.value.copy(
-                    isAdding = false,
-                    addError = e.message ?: "添加失败"
-                )
-            }
+            val chatInfo = _uiState.value.chatInfo ?: return@launch
+            if (_uiState.value.isAdding) return@launch
+            _uiState.value = _uiState.value.copy(isAdding = true, addError = null, isAddSuccess = false)
+            val result = applyFriend(chatInfo.id, chatInfo.type.chatType, "通过分享链接添加")
+            _uiState.value = _uiState.value.copy(
+                isAdding = false,
+                isAddSuccess = result.isSuccess,
+                addError = result.exceptionOrNull()?.let { it.message ?: "添加失败" }
+            )
         }
     }
     

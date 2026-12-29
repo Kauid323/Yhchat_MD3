@@ -280,7 +280,6 @@ fun BoardDetailScreen(
                                 val intent = Intent(context, GroupListActivity::class.java).apply {
                                     putExtra("board_id", boardId)
                                     putExtra("board_name", b.name)
-                                    putExtra("token", token)
                                 }
                                 context.startActivity(intent)
                             }

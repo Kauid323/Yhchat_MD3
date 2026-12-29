@@ -4,6 +4,7 @@ import android.app.Application
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.yhchat.canary.data.di.EndpointAccess
 import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.repository.BotRepository
 import com.yhchat.canary.data.repository.CacheRepository
@@ -38,9 +39,7 @@ class BotDetailViewModel(application: Application) : AndroidViewModel(applicatio
     private val cacheRepository: CacheRepository by lazy {
         CacheRepository(application)
     }
-    private val tokenRepository by lazy {
-        RepositoryFactory.getTokenRepository(application)
-    }
+    private val applyFriend = EndpointAccess.from(application).applyFriend()
     
     private val _uiState = MutableStateFlow(BotDetailUiState())
     val uiState: StateFlow<BotDetailUiState> = _uiState.asStateFlow()
@@ -151,15 +150,8 @@ class BotDetailViewModel(application: Application) : AndroidViewModel(applicatio
             if (_uiState.value.isAddingBot) return@launch
             _uiState.update { it.copy(isAddingBot = true) }
 
-            val localToken = tokenRepository.getTokenSync() ?: ""
-            val result = friendRepository.applyFriend(
-                token = localToken,
-                chatId = botId,
-                chatType = 3,
-                remark = "添加机器人"
-            )
-
-            if (result.code == 1) {
+            val result = applyFriend(botId, 3, "添加机器人")
+            if (result.isSuccess) {
                 _uiState.update {
                     it.copy(
                         isAddingBot = false,
@@ -171,7 +163,7 @@ class BotDetailViewModel(application: Application) : AndroidViewModel(applicatio
                 _uiState.update {
                     it.copy(
                         isAddingBot = false,
-                        actionMessage = "添加机器人失败: ${result.message}"
+                        actionMessage = result.exceptionOrNull()?.message ?: "添加机器人失败"
                     )
                 }
             }

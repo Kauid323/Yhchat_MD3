@@ -53,6 +53,8 @@ object ApiClient {
             .build()
     }
 
+    internal fun <T : Any> publicWebEndpoint(type: Class<T>): T = webRetrofit.create(type)
+
     // Public and third-party requests never use this client. A redirect must not forward
     // the custom token header to another host, nor replay a write after a lost response.
     internal fun authenticatedRetrofit(isCurrent: (AccountSession) -> Boolean): Retrofit {

@@ -1001,12 +1001,6 @@ interface ApiService {
         @Body request: SearchRequest
     ): SearchResponse
     
-    @POST("v1/community/ba/group-list")
-    suspend fun getBoardGroupList(
-        @Header("token") token: String,
-        @Body request: GroupListRequest
-    ): GroupListResponse
-    
     /**
      * 创建分区
      */
@@ -1114,16 +1108,6 @@ interface ApiService {
         @Header("token") token: String
     ): Response<com.yhchat.canary.data.model.RecommendBotListResponse>
 
-
-    /**
-     * 添加好友/加入群聊/机器人
-     */
-    @POST("v1/friend/apply")
-    suspend fun addFriend(
-        @Header("token") token: String,
-        @Body request: AddFriendRequest
-    ): Response<ApiStatus>
-    
     /**
      * 删除好友/群聊/机器人
      */
@@ -1178,12 +1162,6 @@ interface ApiService {
     suspend fun addExpression(
         @Header("token") token: String,
         @Body request: AddExpressionRequest
-    ): Response<ApiStatus>
-    
-    @POST("v1/friend/apply")
-    suspend fun applyFriend(
-        @Header("token") token: String,
-        @Body request: FriendApplyRequest
     ): Response<ApiStatus>
     
     // ========== 表情包相关API ==========
@@ -1985,34 +1963,6 @@ data class SearchData(
 )
 
 /**
- * 群聊列表请求
- */
-data class GroupListRequest(
-    @SerializedName("baId")
-    val baId: Int,
-    
-    @SerializedName("size")
-    val size: Int = 20,
-    
-    @SerializedName("page")
-    val page: Int = 1
-)
-
-/**
- * 群聊列表响应
- */
-data class GroupListResponse(
-    @SerializedName("code")
-    val code: Int,
-    
-    @SerializedName("data")
-    val data: GroupListData,
-    
-    @SerializedName("msg")
-    val msg: String
-)
-
-/**
  * 我的文章列表请求
  */
 data class MyPostListRequest(
@@ -2021,17 +1971,6 @@ data class MyPostListRequest(
     
     @SerializedName("page")
     val page: Int = 1
-)
-
-/**
- * 群聊列表数据
- */
-data class GroupListData(
-    @SerializedName("groups")
-    val groups: List<com.yhchat.canary.data.model.CommunityGroup>,
-    
-    @SerializedName("total")
-    val total: Int
 )
 
 /**

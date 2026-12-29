@@ -3,6 +3,7 @@ package com.yhchat.canary.ui.bot
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.yhchat.canary.data.di.EndpointAccess
 import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.model.BotInfo
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -13,8 +14,7 @@ import kotlinx.coroutines.launch
 class BotInfoViewModel(application: Application) : AndroidViewModel(application) {
     
     private val botRepository = RepositoryFactory.getBotRepository(application)
-    private val friendRepository = RepositoryFactory.getFriendRepository(application)
-    private val tokenRepository = RepositoryFactory.getTokenRepository(application)
+    private val applyFriend = EndpointAccess.from(application).applyFriend()
     
     private val _uiState = MutableStateFlow(BotInfoUiState())
     val uiState: StateFlow<BotInfoUiState> = _uiState.asStateFlow()
@@ -45,29 +45,10 @@ class BotInfoViewModel(application: Application) : AndroidViewModel(application)
     
     fun addBot(botId: String) {
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isAdding = true)
-            
-            try {
-                val token = tokenRepository.getTokenSync() ?: ""
-                val result = friendRepository.applyFriend(token, botId, 3, "添加机器人")
-                
-                if (result.code == 1) {
-                    _uiState.value = _uiState.value.copy(
-                        isAdding = false,
-                        addResult = Result.success(Unit)
-                    )
-                } else {
-                    _uiState.value = _uiState.value.copy(
-                        isAdding = false,
-                        addResult = Result.failure(Exception(result.message))
-                    )
-                }
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    isAdding = false,
-                    addResult = Result.failure(e)
-                )
-            }
+            if (_uiState.value.isAdding) return@launch
+            _uiState.value = _uiState.value.copy(isAdding = true, addResult = null)
+            val result = applyFriend(botId, 3, "添加机器人")
+            _uiState.value = _uiState.value.copy(isAdding = false, addResult = result)
         }
     }
     

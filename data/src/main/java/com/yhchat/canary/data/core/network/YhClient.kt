@@ -30,6 +30,14 @@ class YhClient @Inject constructor(
 
     internal fun <T : Any> endpoint(type: Class<T>): T = retrofit.create(type)
 
+    // Public lookups use chat-web-go, never the account interceptor or a session tag.
+    internal fun <T : Any> publicWebEndpoint(type: Class<T>): T = ApiClient.publicWebEndpoint(type)
+
+    internal suspend fun <Body : Any, T> publicWeb(
+        request: suspend () -> Response<Body>,
+        decode: (Body) -> T
+    ): Result<T> = execute(request, decode)
+
     internal suspend fun command(
         expectedUserId: String?,
         failure: String,
@@ -51,11 +59,27 @@ class YhClient @Inject constructor(
         expectedUserId: String?,
         request: suspend (AccountSession) -> Response<Body>,
         decode: (Body) -> T
+    ): Result<T> {
+        val session = try {
+            storage.session(expectedUserId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            return Result.failure(failure)
+        }
+        return execute({ request(session) }, decode) {
+            check(storage.isCurrent(session)) { "当前账号已切换" }
+        }
+    }
+
+    private suspend fun <Body : Any, T> execute(
+        request: suspend () -> Response<Body>,
+        decode: (Body) -> T,
+        validate: () -> Unit = {}
     ): Result<T> = try {
-        val session = storage.session(expectedUserId)
         withContext(Dispatchers.IO) {
             ensureActive()
-            val response = request(session)
+            val response = request()
             if (!response.isSuccessful) {
                 response.errorBody()?.close()
                 error("请求失败: HTTP ${response.code()}")
@@ -63,13 +87,13 @@ class YhClient @Inject constructor(
             val body = requireNotNull(response.body()) { "响应体为空" }
             val result = try {
                 ensureActive()
-                check(storage.isCurrent(session)) { "当前账号已切换" }
+                validate()
                 decode(body)
             } finally {
                 (body as? java.io.Closeable)?.close()
             }
             ensureActive()
-            check(storage.isCurrent(session)) { "当前账号已切换" }
+            validate()
             Result.success(result)
         }
     } catch (cancelled: CancellationException) {

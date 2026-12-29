@@ -1,10 +1,13 @@
 package com.yhchat.canary.ui.search
 
-import android.app.Application
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.yhchat.canary.data.di.EndpointAccess
-import com.yhchat.canary.data.di.RepositoryFactory
+import com.yhchat.canary.data.endpoint.bot.GetPublicBotInfo
+import com.yhchat.canary.data.endpoint.friend.ApplyFriend
+import com.yhchat.canary.data.endpoint.group.FindGroupByKeyword
+import com.yhchat.canary.data.endpoint.user.GetUserHomepage
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import com.yhchat.canary.data.model.BotInfo
 import com.yhchat.canary.data.model.GroupDetail
 import com.yhchat.canary.data.model.UserInfo
@@ -13,29 +16,18 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-class ComprehensiveSearchViewModel(application: Application) : AndroidViewModel(application) {
-    
-    private val webApiService = RepositoryFactory.webApiService
-    private val friendRepository = RepositoryFactory.getFriendRepository(application)
-    private val tokenRepository = RepositoryFactory.getTokenRepository(application)
-    private val findGroup = EndpointAccess.from(application).findGroupByKeyword()
+@HiltViewModel
+class ComprehensiveSearchViewModel @Inject constructor(
+    private val findGroup: FindGroupByKeyword,
+    private val getUserHomepage: GetUserHomepage,
+    private val getPublicBotInfo: GetPublicBotInfo,
+    private val applyFriend: ApplyFriend
+) : ViewModel() {
     
     private val _uiState = MutableStateFlow(ComprehensiveSearchUiState())
     val uiState: StateFlow<ComprehensiveSearchUiState> = _uiState.asStateFlow()
     
-    /**
-     * 群聊搜索。
-     *
-     * 走 proto 的 /v1/group/info-add-friend（群口令查询），和 [SearchViewModel] 保持一致。
-     *
-     * 以前这里用的是 webApiService.getGroupInfo（Web 端 JSON 接口），有两个问题：
-     *   1. JSON 响应缺字段，只能拿一堆硬编码值兜底（permissionLevel=0、adminIds=空、
-     *      communityName=""、directJoin 和 historyMsgEnabled 还被赋成同一个 readHistory），
-     *      导致搜索结果里私密/免打扰/社区/管理员这些信息全是错的；
-     *   2. 它查的是 groupId，而群口令搜索才是这个入口真正要的语义。
-     *
-     * proto 接口返回的 GroupDetail 字段是全的，不需要再猜。
-     */
+    // 群口令搜索需要完整群信息，不能用公开分享页的群 ID 查询替代。
     fun searchGroup(keyword: String) {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
@@ -64,12 +56,8 @@ class ComprehensiveSearchViewModel(application: Application) : AndroidViewModel(
     fun searchUser(userId: String) {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            
-            try {
-                val response = webApiService.getUserHomepage(userId)
-                
-                if (response.isSuccessful && response.body()?.code == 1) {
-                    val userProfile = response.body()!!.data.user
+            getUserHomepage(userId).fold(
+                onSuccess = { userProfile ->
                     val userInfo = UserInfo(
                         userId = userProfile.userId,
                         nickname = userProfile.nickname,
@@ -86,159 +74,50 @@ class ComprehensiveSearchViewModel(application: Application) : AndroidViewModel(
                         userResult = userInfo,
                         error = null
                     )
-                } else {
+                },
+                onFailure = {
                     _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = response.body()?.msg ?: "获取用户信息失败"
+                        isLoading = false, userResult = null, error = it.message ?: "获取用户信息失败"
                     )
                 }
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    error = e.message ?: "网络错误"
-                )
-            }
+            )
         }
     }
     
     fun searchBot(botId: String) {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            
-            try {
-                val response = webApiService.getBotInfo(mapOf("botId" to botId))
-                
-                if (response.isSuccessful) {
-                    val responseBody = response.body()
-                    if (responseBody?.code == 1) {
-                        val botData = responseBody.data.bot
-                        val botInfo = BotInfo(
-                            id = botData.id,
-                            botId = botData.botId,
-                            nickname = botData.nickname,
-                            nicknameId = botData.nicknameId,
-                            avatarId = botData.avatarId,
-                            avatarUrl = botData.avatarUrl,
-                            introduction = botData.introduction,
-                            createBy = botData.createBy,
-                            createTime = botData.createTime,
-                            headcount = botData.headcount,
-                            isPrivate = botData.isPrivate ?: 0
-                        )
-                        
-                        _uiState.value = _uiState.value.copy(
-                            isLoading = false,
-                            botResult = botInfo,
-                            error = null
-                        )
-                    } else {
-                        _uiState.value = _uiState.value.copy(
-                            isLoading = false,
-                            error = responseBody?.msg ?: "获取机器人信息失败"
-                        )
-                    }
-                } else {
+            getPublicBotInfo(botId).fold(
+                onSuccess = { bot ->
                     _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = response.body()?.msg ?: "获取机器人信息失败"
+                        isLoading = false, botResult = bot.copy(isPrivate = bot.isPrivate ?: 0)
+                    )
+                },
+                onFailure = {
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false, botResult = null, error = it.message ?: "获取机器人信息失败"
                     )
                 }
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    error = e.message ?: "网络错误"
-                )
-            }
+            )
         }
     }
-    
-    fun addGroup(groupId: String) {
+
+    fun addGroup(groupId: String) = submit(groupId, 2, "申请加入群聊", ::hideGroupDialog)
+
+    fun addUser(userId: String) = submit(userId, 1, "申请添加好友", ::hideUserDialog)
+
+    fun addBot(botId: String) = submit(botId, 3, "添加机器人", ::hideBotDialog)
+
+    private fun submit(chatId: String, chatType: Int, remark: String, closeDialog: () -> Unit) {
+        if (_uiState.value.isAdding) return
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isAdding = true)
-            
-            try {
-                val token = tokenRepository.getTokenSync() ?: ""
-                val result = friendRepository.applyFriend(token, groupId, 2, "申请加入群聊")
-                
-                if (result.code == 1) {
-                    _uiState.value = _uiState.value.copy(
-                        isAdding = false,
-                        showGroupDialog = false,
-                        error = null
-                    )
-                    // TODO: 显示成功提示
-                } else {
-                    _uiState.value = _uiState.value.copy(
-                        isAdding = false,
-                        error = result.message
-                    )
-                }
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    isAdding = false,
-                    error = e.message ?: "添加群聊失败"
-                )
-            }
-        }
-    }
-    
-    fun addUser(userId: String) {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isAdding = true)
-            
-            try {
-                val token = tokenRepository.getTokenSync() ?: ""
-                val result = friendRepository.applyFriend(token, userId, 1, "申请添加好友")
-                
-                if (result.code == 1) {
-                    _uiState.value = _uiState.value.copy(
-                        isAdding = false,
-                        showUserDialog = false,
-                        error = null
-                    )
-                    // TODO: 显示成功提示
-                } else {
-                    _uiState.value = _uiState.value.copy(
-                        isAdding = false,
-                        error = result.message
-                    )
-                }
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    isAdding = false,
-                    error = e.message ?: "添加用户失败"
-                )
-            }
-        }
-    }
-    
-    fun addBot(botId: String) {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isAdding = true)
-            
-            try {
-                val token = tokenRepository.getTokenSync() ?: ""
-                val result = friendRepository.applyFriend(token, botId, 3, "添加机器人")
-                
-                if (result.code == 1) {
-                    _uiState.value = _uiState.value.copy(
-                        isAdding = false,
-                        showBotDialog = false,
-                        error = null
-                    )
-                    // TODO: 显示成功提示
-                } else {
-                    _uiState.value = _uiState.value.copy(
-                        isAdding = false,
-                        error = result.message
-                    )
-                }
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    isAdding = false,
-                    error = e.message ?: "添加机器人失败"
-                )
-            }
+            _uiState.value = _uiState.value.copy(isAdding = true, error = null)
+            val result = applyFriend(chatId, chatType, remark)
+            _uiState.value = _uiState.value.copy(
+                isAdding = false,
+                error = result.exceptionOrNull()?.let { it.message ?: "申请失败" }
+            )
+            if (result.isSuccess) closeDialog()
         }
     }
     

@@ -38,8 +38,6 @@ class UserRepository @Inject constructor(
         private const val CACHE_VALIDITY_DURATION = 24 * 60 * 60 * 1000L // 1天
     }
     
-    // Web API 服务，用于获取用户、群聊和机器人信息
-    private val webApiService = com.yhchat.canary.data.api.ApiClient.webApiService
     private val gson = Gson()
 
     fun setTokenRepository(tokenRepository: TokenRepository?) {
@@ -442,126 +440,6 @@ class UserRepository @Inject constructor(
             }
         } catch (e: Exception) {
             Log.e("UserRepository", "修改用户名称异常", e)
-            Result.failure(e)
-        }
-    }
-
-    /**
-     * 获取用户主页信息
-     */
-    suspend fun getUserHomepage(userId: String): Result<UserHomepageInfo> {
-        return try {
-            val response = webApiService.getUserHomepage(userId)
-            if (response.isSuccessful) {
-                val userHomepageResponse = response.body()
-                if (userHomepageResponse?.code == 1) {
-                    Result.success(userHomepageResponse.data.user)
-                } else {
-                    Result.failure(Exception(userHomepageResponse?.msg ?: "获取用户信息失败"))
-                }
-            } else {
-                Result.failure(Exception("获取用户信息失败: ${response.code()} - ${response.message()}"))
-            }
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-    
-    /**
-     * 获取群聊信息
-     */
-    suspend fun getGroupInfo(groupId: String): Result<GroupDetail> {
-        return try {
-            val request = mapOf("groupId" to groupId)
-            val response = webApiService.getGroupInfo(request)
-            if (response.isSuccessful) {
-                val groupInfoResponse = response.body()
-                if (groupInfoResponse?.code == 1) {
-                    val group = groupInfoResponse.data.group
-                    val groupDetail = GroupDetail(
-                        groupId = group.groupId,
-                        name = group.name,
-                        avatarUrl = group.avatarUrl,
-                        introduction = group.introduction,
-                        memberCount = group.headcount,
-                        createBy = group.createBy,
-                        directJoin = group.readHistory == 1,
-                        permissionLevel = 0,
-                        historyMsgEnabled = group.readHistory == 1,
-                        categoryName = "",
-                        categoryId = 0,
-                        isPrivate = false,
-                        doNotDisturb = false,
-                        hideGroupMembers = false,
-                        denyMembersUploadToGroupDisk = false,
-                        communityId = 0,
-                        communityName = "",
-                        isTop = false,
-                        adminIds = emptyList(),
-                        ownerId = group.createBy,
-                        limitedMsgType = "",
-                        avatarId = group.avatarId.toLong(),
-                        recommendation = null,
-                        unbanTimestamp = null,
-                        banReason = null
-                    )
-                    Result.success(groupDetail)
-                } else {
-                    Result.failure(Exception(groupInfoResponse?.msg ?: "获取群聊信息失败"))
-                }
-            } else {
-                Result.failure(Exception("获取群聊信息失败: ${response.code()} - ${response.message()}"))
-            }
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-    
-    /**
-     * 获取机器人信息
-     */
-    suspend fun getBotInfo(botId: String): Result<BotInfo> {
-        return try {
-            val request = mapOf("botId" to botId)
-            val response = webApiService.getBotInfo(request)
-            if (response.isSuccessful) {
-                val botInfoResponse = response.body()
-                if (botInfoResponse?.code == 1) {
-                    Result.success(botInfoResponse.data.bot)
-                } else {
-                    Result.failure(Exception(botInfoResponse?.msg ?: "获取机器人信息失败"))
-                }
-            } else {
-                Result.failure(Exception("获取机器人信息失败: ${response.code()} - ${response.message()}"))
-            }
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    /**
-     * 添加好友/群聊/机器人
-     */
-    suspend fun addFriend(chatId: String, chatType: Int, remark: String = ""): Result<Boolean> {
-        return try {
-            val token = getToken() ?: return Result.failure(Exception("未登录"))
-            val request = AddFriendRequest(
-                chatId = chatId,
-                chatType = chatType,
-                remark = remark
-            )
-            val response = apiService.addFriend(token, request)
-            if (response.isSuccessful) {
-                val addFriendResponse = response.body()
-                if (addFriendResponse?.code == 1) {
-                    Result.success(true)
-                } else {
-                    Result.failure(Exception(addFriendResponse?.message ?: "添加失败"))
-                }
-            } else {
-                Result.failure(Exception("添加失败: ${response.code()} - ${response.message()}"))
-            }
-        } catch (e: Exception) {
             Result.failure(e)
         }
     }

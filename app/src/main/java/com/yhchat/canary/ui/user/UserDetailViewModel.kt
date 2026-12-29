@@ -11,6 +11,7 @@ import com.yhchat.canary.data.model.RemarkInfoJsonAdapter
 import com.yhchat.canary.data.model.UserDetail
 import com.yhchat.canary.data.repository.CacheRepository
 import com.yhchat.canary.data.repository.CommunityRepository
+import com.yhchat.canary.data.endpoint.friend.ApplyFriend
 import com.yhchat.canary.data.repository.FriendRepository
 import com.yhchat.canary.data.repository.GroupRepository
 import com.yhchat.canary.data.repository.TokenRepository
@@ -79,6 +80,7 @@ class UserDetailViewModel @javax.inject.Inject constructor(
     private val userRepository: UserRepository,
     private val communityRepository: CommunityRepository,
     private val friendRepository: FriendRepository,
+    private val applyFriend: ApplyFriend,
     private val listGroupMembers: ListGroupMembers,
     private val groupRepository: GroupRepository,
     private val cacheRepository: CacheRepository,
@@ -378,20 +380,13 @@ class UserDetailViewModel @javax.inject.Inject constructor(
 
     fun sendFriendRequest(userId: String, remark: String) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isAddingFriend = true) }
-            val token = tokenRepository.getTokenSync() ?: ""
-            friendRepository.applyFriend(
-                token = token,
-                chatId = userId,
-                chatType = 1,
-                remark = remark
+            if (_uiState.value.isAddingFriend) return@launch
+            _uiState.update { it.copy(isAddingFriend = true, actionMessage = null) }
+            val message = applyFriend(userId, 1, remark).fold(
+                onSuccess = { "好友申请已发送" },
+                onFailure = { it.message ?: "好友申请失败" }
             )
-            _uiState.update {
-                it.copy(
-                    isAddingFriend = false,
-                    actionMessage = "好友申请已发送"
-                )
-            }
+            _uiState.update { it.copy(isAddingFriend = false, actionMessage = message) }
         }
     }
 

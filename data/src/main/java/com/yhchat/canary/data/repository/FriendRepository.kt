@@ -8,6 +8,7 @@ import com.yhchat.canary.proto.*
 import com.yhchat.canary.proto.friend.request_list
 import com.yhchat.canary.proto.user.address_book_list
 import com.yhchat.canary.proto.user.address_book_list_send
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -75,36 +76,6 @@ class FriendRepository @Inject constructor(
         response.headers().names().joinToString(", ") { name -> "$name=${response.headers()[name]}" }
 
     /**
-     * 申请添加好友/群聊/机器人
-     */
-    suspend fun applyFriend(
-        token: String,
-        chatId: String,
-        chatType: Int, // 1-用户，2-群聊，3-机器人
-        remark: String
-    ): ApiStatus {
-        return try {
-            val request = AddFriendRequest(
-                chatId = chatId,
-                chatType = chatType,
-                remark = remark
-            )
-            logRequest("applyFriend", "token=${maskToken(token)}, chatId=$chatId, chatType=$chatType, remark=$remark")
-            val response = apiService.addFriend(token, request)
-            logResponse("applyFriend", "HTTP ${response.code()}, body=${response.body()}")
-            if (response.isSuccessful) {
-                response.body() ?: ApiStatus(code = 0, message = "响应为空")
-            } else {
-                logFailure("applyFriend", "HTTP ${response.code()}, errorBody=${response.errorBody()?.string()}")
-                ApiStatus(code = 0, message = "网络请求失败: ${response.code()}")
-            }
-        } catch (e: Exception) {
-            logFailure("applyFriend", "请求异常 chatId=$chatId", e)
-            ApiStatus(code = 0, message = "请求失败: ${e.message}")
-        }
-    }
-    
-    /**
      * 获取所有聊天对象（通讯录）
      */
     suspend fun getAddressBookList(): Result<address_book_list> {
@@ -157,15 +128,6 @@ class FriendRepository @Inject constructor(
                         )
                         return Result.failure(Exception("解析失败: ${e.message}"))
                     }
-                    
-                    
-                    // 详细日志：打印每个分组的数据
-                    addressBook.dataList.forEachIndexed { index, group ->
-                        group.dataList.forEachIndexed { itemIndex, item ->
-                            Log.d(tag, "  ↳ 成员[$itemIndex] ID: ${item.chatId}, 名称: ${item.name}")
-                        }
-                    }
-                    
                     if (addressBook.status.code == 1) {
                         Result.success(addressBook)
                     } else {
@@ -181,6 +143,8 @@ class FriendRepository @Inject constructor(
                 logFailure("getAddressBookList", "HTTP错误: ${response.code()}, 错误详情: $errorBody")
                 Result.failure(Exception("获取失败: ${response.code()}"))
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             logFailure("getAddressBookList", "获取通讯录异常", e)
             Result.failure(e)

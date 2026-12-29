@@ -44,7 +44,8 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.yhchat.canary.data.api.ApiClient
 import com.yhchat.canary.data.di.RepositoryFactory
-import com.yhchat.canary.data.model.AddFriendRequest
+import com.yhchat.canary.data.di.EndpointAccess
+import com.yhchat.canary.data.sync.ContactSync
 import com.yhchat.canary.data.model.BotDetail
 import com.yhchat.canary.data.model.BotDetailGroup
 import com.yhchat.canary.data.model.BotDetailRequest
@@ -95,7 +96,7 @@ fun BotDetailScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val friendRepository = remember { RepositoryFactory.getFriendRepository(context) }
+    val contacts = remember(context) { EndpointAccess.from(context).contactSync() }
     
     var bot by remember { mutableStateOf<BotDetail?>(null) }
     var groups by remember { mutableStateOf<List<BotDetailGroup>>(emptyList()) }
@@ -144,100 +145,41 @@ fun BotDetailScreen(
     
     // 添加机器人
     fun addBot() {
+        val target = bot ?: return
+        if (isAddingBot) return
         scope.launch {
             isAddingBot = true
-            val inContacts = friendRepository.getAddressBookList()
-                .getOrNull()
-                ?.dataList
-                ?.any { data -> data.dataList.any { it.chatId == bot?.botId } } == true
-            if (inContacts && bot != null) {
-                openChat(context, bot!!.botId, 3, bot!!.nickname)
-                isAddingBot = false
-                return@launch
-            }
-            val api = ApiClient.apiService
-            val tokenRepo = RepositoryFactory.getTokenRepository(context)
-            val tokenFlow = tokenRepo.getToken()
-            val token = tokenFlow.first()?.token
-            
-            if (token != null && bot != null) {
-                runCatching {
-                    api.addFriend(
-                        token,
-                        AddFriendRequest(
-                            chatId = bot!!.botId,
-                            chatType = 3,
-                            remark = ""
-                        )
-                    )
-                }.onSuccess { response ->
-                    if (response.isSuccessful && response.body()?.code == 1) {
-                        Toast.makeText(context, "已添加机器人", Toast.LENGTH_SHORT).show()
+            contacts.applyIfMissing(target.botId, 3).fold(
+                onSuccess = { outcome ->
+                    if (outcome == ContactSync.Outcome.ALREADY_ADDED) {
+                        openChat(context, target.botId, 3, target.nickname)
                     } else {
-                        Toast.makeText(
-                            context,
-                            response.body()?.message ?: "添加失败",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        Toast.makeText(context, "已添加机器人", Toast.LENGTH_SHORT).show()
                     }
-                    isAddingBot = false
-                }.onFailure {
-                    Toast.makeText(context, "网络错误", Toast.LENGTH_SHORT).show()
-                    isAddingBot = false
-                }
-            } else {
-                isAddingBot = false
-            }
+                },
+                onFailure = { Toast.makeText(context, it.message ?: "添加失败", Toast.LENGTH_SHORT).show() }
+            )
+            isAddingBot = false
         }
     }
     
     // 添加群聊
     fun addGroup(groupId: String) {
+        if (addingGroupId != null) return
         scope.launch {
             addingGroupId = groupId
-            val inContacts = friendRepository.getAddressBookList()
-                .getOrNull()
-                ?.dataList
-                ?.any { data -> data.dataList.any { it.chatId == groupId } } == true
-            if (inContacts) {
-                val groupName = groups.firstOrNull { it.groupId == groupId }?.name ?: ""
-                openChat(context, groupId, 2, groupName)
-                addingGroupId = null
-                return@launch
-            }
-            val api = ApiClient.apiService
-            val tokenRepo = RepositoryFactory.getTokenRepository(context)
-            val tokenFlow = tokenRepo.getToken()
-            val token = tokenFlow.first()?.token
-            
-            if (token != null) {
-                runCatching {
-                    api.addFriend(
-                        token,
-                        AddFriendRequest(
-                            chatId = groupId,
-                            chatType = 2,
-                            remark = ""
-                        )
-                    )
-                }.onSuccess { response ->
-                    if (response.isSuccessful && response.body()?.code == 1) {
-                        Toast.makeText(context, "已发送加群申请", Toast.LENGTH_SHORT).show()
+            contacts.applyIfMissing(groupId, 2).fold(
+                onSuccess = { outcome ->
+                    if (outcome == ContactSync.Outcome.ALREADY_ADDED) {
+                        val groupName = groups.firstOrNull { it.groupId == groupId }?.name.orEmpty()
+                        openChat(context, groupId, 2, groupName)
                     } else {
-                        Toast.makeText(
-                            context,
-                            response.body()?.message ?: "申请失败",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        Toast.makeText(context, "已发送加群申请", Toast.LENGTH_SHORT).show()
                     }
-                    addingGroupId = null
-                }.onFailure {
-                    Toast.makeText(context, "网络错误", Toast.LENGTH_SHORT).show()
-                    addingGroupId = null
-                }
-            } else {
-                addingGroupId = null
-            }
+                },
+                onFailure = { Toast.makeText(context, it.message ?: "申请失败", Toast.LENGTH_SHORT).show() }
+            )
+            addingGroupId = null
         }
     }
     

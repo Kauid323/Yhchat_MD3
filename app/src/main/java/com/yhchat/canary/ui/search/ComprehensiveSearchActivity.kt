@@ -54,7 +54,9 @@ import com.yhchat.canary.data.model.GroupDetail
 import com.yhchat.canary.data.model.UserInfo
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 import kotlinx.coroutines.launch
+import dagger.hilt.android.AndroidEntryPoint
 
+@AndroidEntryPoint
 class ComprehensiveSearchActivity : TransitionActivity() {
     
     private val viewModel: ComprehensiveSearchViewModel by viewModels()

@@ -1543,20 +1543,6 @@ enum class ChatAddType(val value: String, val chatType: Int) {
 }
 
 /**
- * 添加好友请求
- */
-data class AddFriendRequest(
-    @SerializedName("chatId")
-    val chatId: String,
-    
-    @SerializedName("chatType")
-    val chatType: Int,
-    
-    @SerializedName("remark")
-    val remark: String = ""
-)
-
-/**
  * 邮箱验证码请求
  */
 data class EmailVerificationRequest(
@@ -1737,18 +1723,6 @@ data class ShareInfo(
     val imageUrl: String?,
     @SerializedName("imageName")
     val imageName: String?
-)
-
-/**
- * 添加好友/群聊/机器人请求
- */
-data class FriendApplyRequest(
-    @SerializedName("chatId")
-    val chatId: String,
-    @SerializedName("chatType")
-    val chatType: Int,
-    @SerializedName("remark")
-    val remark: String
 )
 
 /**

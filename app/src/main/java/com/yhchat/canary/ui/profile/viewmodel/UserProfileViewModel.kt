@@ -4,9 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.endpoint.group.GetGroupInfo
 import com.yhchat.canary.data.endpoint.group.ListGroupMembers
-import com.yhchat.canary.data.api.ApiService
-import com.yhchat.canary.data.api.WebApiService
-import com.yhchat.canary.data.model.AddFriendRequest
+import com.yhchat.canary.data.endpoint.friend.ApplyFriend
+import com.yhchat.canary.data.endpoint.user.GetUserHomepage
 import com.yhchat.canary.data.model.UserHomepageInfo
 import com.yhchat.canary.data.repository.TokenRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -23,8 +22,8 @@ import javax.inject.Inject
  */
 @HiltViewModel
 class UserProfileViewModel @Inject constructor(
-    private val apiService: ApiService,
-    private val webApiService: WebApiService,
+    private val applyFriend: ApplyFriend,
+    private val getUserHomepage: GetUserHomepage,
     private val tokenRepository: TokenRepository,
     private val getGroupInfo: GetGroupInfo,
     private val listGroupMembers: ListGroupMembers,
@@ -50,39 +49,17 @@ class UserProfileViewModel @Inject constructor(
     fun loadUserProfile(userId: String) {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            
-
-            try {
-                val response = webApiService.getUserHomepage(userId)
-                
-                if (response.isSuccessful) {
-                    val homepageResponse = response.body()
-                    
-                    if (homepageResponse?.code == 1) {
-                        _userProfile.value = homepageResponse.data.user
-                        _uiState.value = _uiState.value.copy(isLoading = false)
-                    } else {
-                        val errorMsg = homepageResponse?.msg ?: "获取用户资料失败"
-                        _uiState.value = _uiState.value.copy(
-                            isLoading = false,
-                            error = errorMsg
-                        )
-                    }
-                } else {
-                    val errorMsg = "网络请求失败: ${response.code()}"
+            getUserHomepage(userId).fold(
+                onSuccess = { profile ->
+                    _userProfile.value = profile
+                    _uiState.value = _uiState.value.copy(isLoading = false)
+                },
+                onFailure = {
                     _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = errorMsg
+                        isLoading = false, error = it.message ?: "获取用户资料失败"
                     )
                 }
-            } catch (e: Exception) {
-                val errorMsg = e.message ?: "未知错误"
-                e.printStackTrace()
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    error = errorMsg
-                )
-            }
+            )
         }
     }
 
@@ -123,58 +100,16 @@ class UserProfileViewModel @Inject constructor(
      */
     fun confirmAddFriend() {
         val dialogData = _uiState.value.showAddFriendDialog ?: return
-        
+        if (_uiState.value.isAddingFriend) return
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isAddingFriend = true)
-
-            try {
-                // 获取token
-                val token = tokenRepository.getTokenSync()
-                if (token.isNullOrEmpty()) {
-                    _uiState.value = _uiState.value.copy(
-                        isAddingFriend = false,
-                        error = "未登录，请先登录"
-                    )
-                    return@launch
-                }
-
-                // 构建请求体，按照 friend.md 文档
-                val request = AddFriendRequest(
-                    chatId = dialogData.userId,
-                    chatType = 1, // 1-用户，2-群聊，3-机器人
-                    remark = dialogData.remark.takeIf { it.isNotBlank() } ?: ""
-                )
-
-                val response = apiService.addFriend(token, request)
-
-                if (response.isSuccessful) {
-                    val result = response.body()
-                    if (result?.code == 1) {
-                        // 添加成功
-                        _uiState.value = _uiState.value.copy(
-                            isAddingFriend = false,
-                            showAddFriendDialog = null,
-                            error = null,
-                            addFriendSuccess = true
-                        )
-                    } else {
-                        _uiState.value = _uiState.value.copy(
-                            isAddingFriend = false,
-                            error = result?.message ?: "添加好友失败"
-                        )
-                    }
-                } else {
-                    _uiState.value = _uiState.value.copy(
-                        isAddingFriend = false,
-                        error = "网络请求失败: ${response.code()}"
-                    )
-                }
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    isAddingFriend = false,
-                    error = e.message ?: "未知错误"
-                )
-            }
+            _uiState.value = _uiState.value.copy(isAddingFriend = true, error = null, addFriendSuccess = false)
+            val result = applyFriend(dialogData.userId, 1, dialogData.remark.ifBlank { "" })
+            _uiState.value = _uiState.value.copy(
+                isAddingFriend = false,
+                showAddFriendDialog = if (result.isSuccess) null else _uiState.value.showAddFriendDialog,
+                addFriendSuccess = result.isSuccess,
+                error = result.exceptionOrNull()?.let { it.message ?: "添加好友失败" }
+            )
         }
     }
 

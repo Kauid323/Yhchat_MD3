@@ -56,16 +56,19 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.activity.viewModels
 import coil.compose.AsyncImage
-import com.yhchat.canary.data.di.RepositoryFactory
+import dagger.hilt.android.AndroidEntryPoint
 import com.yhchat.canary.data.model.CommunityGroup
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 
 /**
  * 群聊列表Activity - 显示分区下的群聊列表
  */
+@AndroidEntryPoint
 class GroupListActivity : TransitionActivity() {
+    private val viewModel: GroupListViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -73,21 +76,12 @@ class GroupListActivity : TransitionActivity() {
         
         val boardId = intent.getIntExtra("board_id", 0)
         val boardName = intent.getStringExtra("board_name") ?: "群聊列表"
-        val token = intent.getStringExtra("token") ?: ""
         
         setContent {
             YhchatCanaryTheme {
-                val viewModel: GroupListViewModel = viewModel {
-                    GroupListViewModel(
-                        communityRepository = RepositoryFactory.getCommunityRepository(this@GroupListActivity),
-                        friendRepository = RepositoryFactory.getFriendRepository(this@GroupListActivity)
-                    )
-                }
-
                 GroupListScreen(
                     boardId = boardId,
                     boardName = boardName,
-                    token = token,
                     viewModel = viewModel,
                     onBackClick = { finish() }
                 )
@@ -104,7 +98,6 @@ class GroupListActivity : TransitionActivity() {
 fun GroupListScreen(
     boardId: Int,
     boardName: String,
-    token: String,
     viewModel: GroupListViewModel,
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -113,9 +106,9 @@ fun GroupListScreen(
     val groupListState by viewModel.groupListState.collectAsState()
     var selectedGroup by remember { mutableStateOf<CommunityGroup?>(null) }
     // 加载数据
-    LaunchedEffect(boardId, token) {
-        if (token.isNotEmpty() && boardId > 0) {
-            viewModel.loadGroupList(token, boardId)
+    LaunchedEffect(boardId) {
+        if (boardId > 0) {
+            viewModel.loadGroupList(boardId)
         }
     }
     
@@ -150,7 +143,7 @@ fun GroupListScreen(
     ) { paddingValues ->
         PullToRefreshBox(
             isRefreshing = groupListState.isLoading,
-            onRefresh = { viewModel.loadGroupList(token, boardId) },
+            onRefresh = { viewModel.loadGroupList(boardId) },
             state = rememberPullToRefreshState(),
             modifier = Modifier
                 .fillMaxSize()
@@ -199,7 +192,7 @@ fun GroupListScreen(
             if (groupListState.groups.isNotEmpty() && groupListState.hasMore) {
                 item {
                     Button(
-                        onClick = { viewModel.loadMoreGroups(token, boardId) },
+                        onClick = { viewModel.loadMoreGroups(boardId) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 16.dp),
@@ -282,15 +275,12 @@ fun GroupListScreen(
     selectedGroup?.let { group ->
         GroupDetailDialog(
             group = group,
-            token = token,
             viewModel = viewModel,
             onDismiss = { 
                 selectedGroup = null
                 viewModel.resetJoinRequestState()
             },
-             onJoinRequest = { groupId ->
-                 viewModel.handleGroupJoin(token, groupId)
-             }
+            onJoinRequest = viewModel::handleGroupJoin
         )
     }
 }
@@ -373,7 +363,6 @@ fun GroupListItem(
 @Composable
 fun GroupDetailDialog(
     group: CommunityGroup,
-    token: String,
     viewModel: GroupListViewModel,
     onDismiss: () -> Unit,
     onJoinRequest: (String) -> Unit,

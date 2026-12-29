@@ -55,9 +55,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
-import com.yhchat.canary.data.api.ApiClient
+import android.widget.Toast
 import com.yhchat.canary.data.di.RepositoryFactory
-import com.yhchat.canary.data.model.AddFriendRequest
+import com.yhchat.canary.data.di.EndpointAccess
+import com.yhchat.canary.data.sync.ContactSync
 import com.yhchat.canary.data.model.RecommendBot
 import com.yhchat.canary.data.model.RecommendGroup
 import com.yhchat.canary.ui.chat.ChatActivity
@@ -157,7 +158,7 @@ fun DiscoverScreen(
 private fun DiscoverRecommendations(userId: String, navigationState: ScrollAwareNavigationState?) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val friendRepository = remember { RepositoryFactory.getFriendRepository(context) }
+    val contacts = remember(context) { EndpointAccess.from(context).contactSync() }
     val viewModel: DiscoverViewModel = viewModel(key = "discover:$userId") {
         DiscoverViewModel(RepositoryFactory.getDiscoverRepository(context.applicationContext))
     }
@@ -365,50 +366,17 @@ private fun DiscoverRecommendations(userId: String, navigationState: ScrollAware
             onDismiss = { selectedGroup = null },
             onJoin = {
                 scope.launch {
-                    val inContacts = friendRepository.getAddressBookList()
-                        .getOrNull()
-                        ?.dataList
-                        ?.any { data -> data.dataList.any { it.chatId == group.chatId } } == true
-                    if (inContacts) {
-                        openChat(context, group.chatId, 2, group.nickname)
-                        selectedGroup = null
-                        return@launch
-                    }
-                    val api = ApiClient.apiService
-                    val token = RepositoryFactory.getTokenRepository(context).getTokenSync()
-                    if (token != null) {
-                        runCatching {
-                            api.addFriend(
-                                token,
-                                AddFriendRequest(
-                                    chatId = group.chatId,
-                                    chatType = 2,
-                                    remark = ""
-                                )
-                            )
-                        }.onSuccess { response ->
-                            if (response.body()?.code == 1) {
-                                android.widget.Toast.makeText(
-                                    context,
-                                    "已发送加入申请",
-                                    android.widget.Toast.LENGTH_SHORT
-                                ).show()
-                                selectedGroup = null
+                    contacts.applyIfMissing(group.chatId, 2, expectedUserId = userId).fold(
+                        onSuccess = { outcome ->
+                            if (outcome == ContactSync.Outcome.ALREADY_ADDED) {
+                                openChat(context, group.chatId, 2, group.nickname)
                             } else {
-                                android.widget.Toast.makeText(
-                                    context,
-                                    response.body()?.message ?: "加入失败",
-                                    android.widget.Toast.LENGTH_SHORT
-                                ).show()
+                                Toast.makeText(context, "已发送加入申请", Toast.LENGTH_SHORT).show()
                             }
-                        }.onFailure {
-                            android.widget.Toast.makeText(
-                                context,
-                                "网络错误",
-                                android.widget.Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    }
+                            selectedGroup = null
+                        },
+                        onFailure = { Toast.makeText(context, it.message ?: "申请失败", Toast.LENGTH_SHORT).show() }
+                    )
                 }
             }
         )
@@ -421,50 +389,17 @@ private fun DiscoverRecommendations(userId: String, navigationState: ScrollAware
             onDismiss = { selectedBot = null },
             onAdd = {
                 scope.launch {
-                    val inContacts = friendRepository.getAddressBookList()
-                        .getOrNull()
-                        ?.dataList
-                        ?.any { data -> data.dataList.any { it.chatId == bot.chatId } } == true
-                    if (inContacts) {
-                        openChat(context, bot.chatId, 3, bot.nickname)
-                        selectedBot = null
-                        return@launch
-                    }
-                    val api = ApiClient.apiService
-                    val token = RepositoryFactory.getTokenRepository(context).getTokenSync()
-                    if (token != null) {
-                        runCatching {
-                            api.addFriend(
-                                token,
-                                AddFriendRequest(
-                                    chatId = bot.chatId,
-                                    chatType = 3,
-                                    remark = ""
-                                )
-                            )
-                        }.onSuccess { response ->
-                            if (response.body()?.code == 1) {
-                                android.widget.Toast.makeText(
-                                    context,
-                                    "已添加机器人",
-                                    android.widget.Toast.LENGTH_SHORT
-                                ).show()
-                                selectedBot = null
+                    contacts.applyIfMissing(bot.chatId, 3, expectedUserId = userId).fold(
+                        onSuccess = { outcome ->
+                            if (outcome == ContactSync.Outcome.ALREADY_ADDED) {
+                                openChat(context, bot.chatId, 3, bot.nickname)
                             } else {
-                                android.widget.Toast.makeText(
-                                    context,
-                                    response.body()?.message ?: "添加失败",
-                                    android.widget.Toast.LENGTH_SHORT
-                                ).show()
+                                Toast.makeText(context, "已添加机器人", Toast.LENGTH_SHORT).show()
                             }
-                        }.onFailure {
-                            android.widget.Toast.makeText(
-                                context,
-                                "网络错误",
-                                android.widget.Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    }
+                            selectedBot = null
+                        },
+                        onFailure = { Toast.makeText(context, it.message ?: "申请失败", Toast.LENGTH_SHORT).show() }
+                    )
                 }
             }
         )

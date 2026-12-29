@@ -20,8 +20,6 @@ import com.yhchat.canary.data.api.DeletePostRequest
 import com.yhchat.canary.data.api.EditBoardRequest
 import com.yhchat.canary.data.api.EditPostRequest
 import com.yhchat.canary.data.api.FollowBoardRequest
-import com.yhchat.canary.data.api.GroupListRequest
-import com.yhchat.canary.data.api.GroupListResponse
 import com.yhchat.canary.data.api.LikeCommentRequest
 import com.yhchat.canary.data.api.LikePostRequest
 import com.yhchat.canary.data.api.ManageBoardRequest
@@ -1020,19 +1018,6 @@ class CommunityRepository @Inject constructor(
     ): com.yhchat.canary.data.api.SearchResponse {
         val request = com.yhchat.canary.data.api.SearchRequest(typ = typ, keyword = keyword, size = size, page = page)
         return apiService.searchCommunity(token, request)
-    }
-    
-    /**
-     * 获取分区群聊列表
-     */
-    suspend fun getBoardGroupList(
-        token: String,
-        boardId: Int,
-        size: Int = 20,
-        page: Int = 1
-    ): GroupListResponse {
-        val request = GroupListRequest(baId = boardId, size = size, page = page)
-        return apiService.getBoardGroupList(token, request)
     }
     
     /**
