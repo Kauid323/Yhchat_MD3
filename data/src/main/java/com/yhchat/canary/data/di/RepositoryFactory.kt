@@ -114,11 +114,8 @@ object RepositoryFactory {
     /**
      * 获取群组仓库实例
      */
-    fun getGroupRepository(context: Context): GroupRepository {
-        val repository = GroupRepository(apiService)
-        repository.setTokenRepository(getTokenRepository(context))
-        return repository
-    }
+    fun getGroupRepository(context: Context): GroupRepository =
+        GroupRepository(apiService, getTokenRepository(context))
     
     /**
      * 获取草稿仓库实例

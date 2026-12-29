@@ -28,11 +28,6 @@ message Bot_data {
         string setting = 12; // 机器人设置
 }
 
-// 群聊信息
-message info_send {
-    string group_id = 2;
-}
-
 message User {
     string group_id = 1;
     User_info user_info = 2;
@@ -47,91 +42,6 @@ message User {
     int32 permission_level = 3;
     int64 gag_time = 4; // 禁言时间
     int32 is_gag = 5; // 是否被禁言
-}
-
-message info {
-    Status status = 1;
-    Group_data data = 2;
-    repeated Bot_data history_bot = 3;
-
-    // 群聊数据
-    message Group_data {
-        string group_id = 1;
-        string name = 2;
-        string avatar_url = 3;
-        int64 avatar_id = 4; // 头像ID
-        string introduction = 5;
-        int64 member = 6; // 群人数
-        string create_by = 7;
-        int32 direct_join = 8; // 进群免审核
-        int32 permisson_level = 9; // 权限等级
-        int32 history_msg = 10; // 历史消息
-        string category_name = 11; // 分类名
-        int64 category_id = 12; // 分类ID
-        int32 private = 13; // 是否为私有群聊
-        int32 do_not_disturb = 14; // 免打扰
-        int64 community_id = 15;
-        string community_name = 16;
-        int64 unban_timestamp = 18; // 群聊解禁时间戳（时区Asia/Shanghai）
-        int32 top = 19; // 会话置顶
-        repeated string admin = 20;
-        string limited_msg_type = 22; // 被限制的消息类型,例如 1,2,3
-        string owner = 23;
-        int32 recommandation = 24; // 是否加入群推荐
-        repeated string tag_old = 26; // 标签(旧版)
-        repeated Tag tag = 27;
-        string my_group_nickname = 28; // 我的群昵称
-        string group_code = 29; // 群口令
-        uint64 hide_group_members = 30; // 隐藏群成员（开启时为1）
-        int64 auto_delete_message = 32; // 群聊消息自动销毁时间
-        uint64 deny_members_upload_to_group_disk = 33; // 禁止群成员上传文件到群云盘（开启时为1）
-        string ban_reason = 34; // 群聊封禁原因
-
-       
-
-        // 已使用标签信息
-        message Tag {
-            int64 id = 1; // 标签ID
-            string text = 3;
-            string color = 4;
-        }
-    }
-}
-
-// 获取群成员
-message list_member_send {
-    Data data = 2;
-    
-    message Data {
-        int32 size = 1; // 分页大小
-        int32 page = 2; // 页数
-    }
-    
-    string group_id = 3;
-    string keywords = 4; // 搜索关键词
-}
-
-message list_member {
-    Status status = 1;
-    repeated User user = 2;
-}
-
-// 编辑群聊信息
-message edit_group_send {
-    string group_id = 2; // 目标群聊ID
-    string name = 3; // 群聊名称
-    string introduction = 4; // 群聊简介
-    string avatar_url = 5; // 群聊头像url
-    int32 direct_join = 6; // 进群免审核,1为开启，0为关闭
-    int32 history_msg = 7; // 历史消息,1为开启，0为关闭
-    string category_name = 8; // 分类名
-    int64 category_id = 9; // 分类ID
-    int32 private = 10; // 是否私有,1为私有，0为关闭
-    uint64 hide_group_members = 11; // 是否隐藏群成员,1为隐藏
-}
-
-message edit_group {
-    Status status = 1;
 }
 
 // 获取标签成员

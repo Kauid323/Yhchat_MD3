@@ -2,6 +2,8 @@ package com.yhchat.canary.ui.profile
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.yhchat.canary.data.endpoint.group.GetGroupInfo
+import com.yhchat.canary.data.endpoint.group.ListGroupMembers
 import com.yhchat.canary.data.api.ApiService
 import com.yhchat.canary.data.api.WebApiService
 import com.yhchat.canary.data.model.AddFriendRequest
@@ -24,13 +26,11 @@ class UserProfileViewModel @Inject constructor(
     private val apiService: ApiService,
     private val webApiService: WebApiService,
     private val tokenRepository: TokenRepository,
+    private val getGroupInfo: GetGroupInfo,
+    private val listGroupMembers: ListGroupMembers,
     private val groupRepository: com.yhchat.canary.data.repository.GroupRepository
 ) : ViewModel() {
     
-    init {
-        groupRepository.setTokenRepository(tokenRepository)
-    }
-
     // UI状态
     private val _uiState = MutableStateFlow(UserProfileUiState())
     val uiState: StateFlow<UserProfileUiState> = _uiState.asStateFlow()
@@ -285,7 +285,7 @@ class UserProfileViewModel @Inject constructor(
         viewModelScope.launch {
             
             // 加载群信息
-            groupRepository.getGroupInfo(groupId).fold(
+            getGroupInfo(groupId).fold(
                 onSuccess = { groupInfo ->
                     groupInfoCache[groupId] = groupInfo
                     val currentUserId = tokenRepository.getUserIdSync()
@@ -312,7 +312,7 @@ class UserProfileViewModel @Inject constructor(
             var hasMore = true
             
             while (hasMore) {
-                groupRepository.getGroupMembers(groupId, page = page, size = 50).fold(
+                listGroupMembers(groupId, page = page, size = 50).fold(
                     onSuccess = { members ->
                         allMembers.addAll(members)
                         hasMore = members.size >= 50

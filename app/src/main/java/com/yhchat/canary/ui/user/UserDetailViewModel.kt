@@ -2,6 +2,7 @@ package com.yhchat.canary.ui.user
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.yhchat.canary.data.endpoint.group.ListGroupMembers
 import com.yhchat.canary.data.model.BoardsByCreateItem
 import com.yhchat.canary.data.model.GroupMemberInfo
 import com.yhchat.canary.data.model.RemarkExtraEntry
@@ -78,11 +79,11 @@ class UserDetailViewModel @javax.inject.Inject constructor(
     private val userRepository: UserRepository,
     private val communityRepository: CommunityRepository,
     private val friendRepository: FriendRepository,
+    private val listGroupMembers: ListGroupMembers,
     private val groupRepository: GroupRepository,
     private val cacheRepository: CacheRepository,
     private val stickerCatalogRepository: com.yhchat.canary.data.repository.StickerCatalogRepository
 ) : ViewModel() {
-    init { groupRepository.setTokenRepository(tokenRepository) }
 
     private val _uiState = MutableStateFlow(UserDetailUiState())
     val uiState: StateFlow<UserDetailUiState> = _uiState.asStateFlow()
@@ -348,7 +349,7 @@ class UserDetailViewModel @javax.inject.Inject constructor(
                     val allMembers = mutableListOf<GroupMemberInfo>()
 
                     while (hasMore) {
-                        groupRepository.getGroupMembers(groupId, page = page, size = 50).fold(
+                        listGroupMembers(groupId, page = page, size = 50).fold(
                             onSuccess = { members ->
                                 allMembers.addAll(members)
                                 hasMore = members.size >= 50

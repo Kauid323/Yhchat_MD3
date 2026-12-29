@@ -13,6 +13,8 @@ import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import com.yhchat.canary.data.endpoint.group.GetGroupInfo
+import com.yhchat.canary.data.endpoint.group.ListGroupMembers
 import com.yhchat.canary.data.local.ReadPositionStore
 import com.yhchat.canary.data.model.BotLlmParamValue
 import com.yhchat.canary.data.model.BotLlmRefParamItem
@@ -94,6 +96,8 @@ class ChatViewModel @Inject constructor(
     private val messageRepository: MessageRepository,
     private val tokenRepository: TokenRepository,
     private val webSocketManager: WebSocketManager,
+    private val getGroupInfo: GetGroupInfo,
+    private val listGroupMembers: ListGroupMembers,
     private val groupRepository: GroupRepository,
     private val readPositionStore: ReadPositionStore,
     private val apiService: com.yhchat.canary.data.api.ApiService,
@@ -579,9 +583,7 @@ class ChatViewModel @Inject constructor(
      */
     private fun loadGroupInfo(groupId: String) {
         viewModelScope.launch {
-            groupRepository.setTokenRepository(tokenRepository)
-            
-            groupRepository.getGroupInfo(groupId).fold(
+            getGroupInfo(groupId).fold(
                 onSuccess = { groupDetail ->
                     _uiState.value = _uiState.value.copy(
                         groupInfo = groupDetail,
@@ -602,10 +604,8 @@ class ChatViewModel @Inject constructor(
      */
     private fun loadGroupMembers(groupId: String) {
         viewModelScope.launch {
-            groupRepository.setTokenRepository(tokenRepository)
-            
             // 加载群信息以获取成员总数
-            groupRepository.getGroupInfo(groupId).fold(
+            getGroupInfo(groupId).fold(
                 onSuccess = { groupInfo ->
                     
                     // 只加载前100人用于显示权限标签，避免加载所有成员
@@ -614,7 +614,7 @@ class ChatViewModel @Inject constructor(
                     val allMembers = mutableListOf<GroupMemberInfo>()
                     
                     for (page in 1..pages) {
-                        groupRepository.getGroupMembers(groupId, page = page, size = MEMBERS_PER_PAGE).fold(
+                        listGroupMembers(groupId, page = page, size = MEMBERS_PER_PAGE).fold(
                             onSuccess = { members ->
                                 allMembers.addAll(members)
                                 Log.d(tag, "Loaded page $page: ${members.size} members, total: ${allMembers.size}")

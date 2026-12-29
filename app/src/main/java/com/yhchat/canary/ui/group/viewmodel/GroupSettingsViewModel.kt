@@ -5,6 +5,9 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.yhchat.canary.data.endpoint.group.EditGroup
+import com.yhchat.canary.data.endpoint.group.GetGroupInfo
+import com.yhchat.canary.data.endpoint.group.SetGroupUploadRestriction
 import com.yhchat.canary.data.api.ApiClient
 import com.yhchat.canary.data.model.GroupDetail
 import com.yhchat.canary.data.repository.GroupRepository
@@ -54,6 +57,9 @@ data class GroupSettingsUiState(
 
 @HiltViewModel
 class GroupSettingsViewModel @Inject constructor(
+    private val getGroupInfo: GetGroupInfo,
+    private val editGroup: EditGroup,
+    private val setGroupUploadRestriction: SetGroupUploadRestriction,
     private val groupRepository: GroupRepository,
     private val tokenRepository: TokenRepository
 ) : ViewModel() {
@@ -63,10 +69,6 @@ class GroupSettingsViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(GroupSettingsUiState())
     val uiState: StateFlow<GroupSettingsUiState> = _uiState.asStateFlow()
     
-    init {
-        groupRepository.setTokenRepository(tokenRepository)
-    }
-
     fun showAutoDeleteMessageDialog() {
         _uiState.value = _uiState.value.copy(showAutoDeleteMessageDialog = true)
     }
@@ -151,7 +153,7 @@ class GroupSettingsViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isSettingHideGroupMembers = true)
 
-            groupRepository.setHideGroupMembers(groupInfo, hide).fold(
+            editGroup(groupInfo.copy(hideGroupMembers = hide)).fold(
                 onSuccess = {
                     _uiState.value = _uiState.value.copy(isSettingHideGroupMembers = false)
                     loadGroupInfo(groupInfo.groupId)
@@ -171,7 +173,7 @@ class GroupSettingsViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isSettingDenyMembersUploadToGroupDisk = true)
 
-            groupRepository.setDenyMembersUploadToGroupDisk(groupInfo.groupId, deny).fold(
+            setGroupUploadRestriction(groupInfo.groupId, deny).fold(
                 onSuccess = {
                     _uiState.value = _uiState.value.copy(isSettingDenyMembersUploadToGroupDisk = false)
                     loadGroupInfo(groupInfo.groupId)
@@ -193,7 +195,7 @@ class GroupSettingsViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
             
-            groupRepository.getGroupInfo(groupId).fold(
+            getGroupInfo(groupId).fold(
                 onSuccess = { groupInfo ->
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
@@ -258,16 +260,17 @@ class GroupSettingsViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isSaving = true, saveError = null)
             
-            groupRepository.editGroupInfo(
-                groupId = groupInfo.groupId,
-                name = currentState.editedName,
-                introduction = currentState.editedIntroduction,
-                avatarUrl = currentState.editedAvatarUrl,
-                directJoin = currentState.editedDirectJoin,
-                historyMsg = currentState.editedHistoryMsg,
-                categoryName = currentState.editedCategoryName,
-                categoryId = currentState.editedCategoryId,
-                isPrivate = currentState.editedPrivate
+            editGroup(
+                groupInfo.copy(
+                    name = currentState.editedName,
+                    introduction = currentState.editedIntroduction,
+                    avatarUrl = currentState.editedAvatarUrl,
+                    directJoin = currentState.editedDirectJoin,
+                    historyMsgEnabled = currentState.editedHistoryMsg,
+                    categoryName = currentState.editedCategoryName,
+                    categoryId = currentState.editedCategoryId,
+                    isPrivate = currentState.editedPrivate
+                )
             ).fold(
                 onSuccess = {
                     _uiState.value = _uiState.value.copy(

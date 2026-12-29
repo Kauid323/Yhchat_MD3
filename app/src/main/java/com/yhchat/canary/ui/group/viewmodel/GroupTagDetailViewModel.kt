@@ -2,8 +2,8 @@ package com.yhchat.canary.ui.group
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.yhchat.canary.data.endpoint.group.ListGroupMembers
 import com.yhchat.canary.data.model.GroupMemberInfo
-import com.yhchat.canary.data.repository.GroupRepository
 import com.yhchat.canary.data.repository.GroupTagRepository
 import com.yhchat.canary.data.repository.TagMemberInfo
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -16,7 +16,7 @@ import javax.inject.Inject
 @HiltViewModel
 class GroupTagDetailViewModel @Inject constructor(
     private val groupTagRepository: GroupTagRepository,
-    private val groupRepository: GroupRepository
+    private val listGroupMembers: ListGroupMembers
 ) : ViewModel() {
     
     private val _uiState = MutableStateFlow(GroupTagDetailUiState())
@@ -122,7 +122,7 @@ class GroupTagDetailViewModel @Inject constructor(
                 hasMoreGroupMembers = true
             )
             
-            groupRepository.getGroupMembers(groupId, size = 50, page = 1).fold(
+            listGroupMembers(groupId, size = 50, page = 1).fold(
                 onSuccess = { members ->
                     val hasMore = members.size >= 50
                     _uiState.value = _uiState.value.copy(
@@ -158,7 +158,7 @@ class GroupTagDetailViewModel @Inject constructor(
             val nextPage = currentState.currentPage + 1
             _uiState.value = _uiState.value.copy(isLoadingMoreGroupMembers = true)
             
-            groupRepository.getGroupMembers(groupId, size = 50, page = nextPage).fold(
+            listGroupMembers(groupId, size = 50, page = nextPage).fold(
                 onSuccess = { newMembers ->
                     val allMembers = _uiState.value.groupMembers + newMembers
                     val hasMore = newMembers.size >= 50
@@ -197,4 +197,3 @@ data class GroupTagDetailUiState(
     val hasMoreGroupMembers: Boolean = true,
     val isLoadingMoreGroupMembers: Boolean = false
 )
-

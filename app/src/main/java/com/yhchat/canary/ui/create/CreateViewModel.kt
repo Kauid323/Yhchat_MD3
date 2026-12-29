@@ -20,7 +20,6 @@ class CreateViewModel @javax.inject.Inject constructor(
     private val tokenRepository: com.yhchat.canary.data.repository.TokenRepository,
     private val apiService: com.yhchat.canary.data.api.ApiService
 ) : ViewModel() {
-    init { groupRepository.setTokenRepository(tokenRepository) }
 
     private val _groupUiState = MutableStateFlow(CreateUiState())
     val groupUiState: StateFlow<CreateUiState> = _groupUiState.asStateFlow()

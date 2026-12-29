@@ -3,10 +3,11 @@ package com.yhchat.canary.ui.group
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.yhchat.canary.data.endpoint.group.GetGroupInfo
+import com.yhchat.canary.data.endpoint.group.ListGroupMembers
 import com.yhchat.canary.data.model.GroupDetail
 import com.yhchat.canary.data.model.GroupMemberInfo
 import com.yhchat.canary.data.repository.GroupRepository
-import com.yhchat.canary.data.repository.TokenRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,18 +32,15 @@ data class GroupInfoUiState(
 
 @HiltViewModel
 class GroupInfoViewModel @Inject constructor(
-    private val groupRepository: GroupRepository,
-    private val tokenRepository: TokenRepository
+    private val getGroupInfo: GetGroupInfo,
+    private val listGroupMembers: ListGroupMembers,
+    private val groupRepository: GroupRepository
 ) : ViewModel() {
     
     private val tag = "GroupInfoViewModel"
     
     private val _uiState = MutableStateFlow(GroupInfoUiState())
     val uiState: StateFlow<GroupInfoUiState> = _uiState.asStateFlow()
-    
-    init {
-        groupRepository.setTokenRepository(tokenRepository)
-    }
     
     /**
      * 加载群聊信息
@@ -51,7 +49,7 @@ class GroupInfoViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
             
-            groupRepository.getGroupInfo(groupId).fold(
+            getGroupInfo(groupId).fold(
                 onSuccess = { groupInfo ->
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
@@ -86,7 +84,7 @@ class GroupInfoViewModel @Inject constructor(
                 hasMoreMembers = true
             )
             
-            groupRepository.getGroupMembers(groupId, size = 50, page = 1).fold(
+            listGroupMembers(groupId, size = 50, page = 1).fold(
                 onSuccess = { members ->
                     _uiState.value = _uiState.value.copy(
                         isLoadingMembers = false,
@@ -128,7 +126,7 @@ class GroupInfoViewModel @Inject constructor(
             _uiState.value = _uiState.value.copy(isLoadingMoreMembers = true)
             
             
-            groupRepository.getGroupMembers(groupId, size = 50, page = nextPage).fold(
+            listGroupMembers(groupId, size = 50, page = nextPage).fold(
                 onSuccess = { newMembers ->
                     val allMembers = _uiState.value.members + newMembers
                     val hasMore = newMembers.size >= 50
@@ -160,7 +158,7 @@ class GroupInfoViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoadingMembers = true)
             
-            groupRepository.searchGroupMembers(groupId, keywords, size = 50, page = 1).fold(
+            listGroupMembers(groupId, keywords = keywords, size = 50, page = 1).fold(
                 onSuccess = { members ->
                     _uiState.value = _uiState.value.copy(
                         isLoadingMembers = false,
@@ -192,7 +190,7 @@ class GroupInfoViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoadingMembers = true)
             
-            groupRepository.getGroupMembers(groupId, size = 50, page = 1).fold(
+            listGroupMembers(groupId, size = 50, page = 1).fold(
                 onSuccess = { members ->
                     val hasMore = members.size >= 50
                     _uiState.value = _uiState.value.copy(

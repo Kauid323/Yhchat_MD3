@@ -1,18 +1,9 @@
 package com.yhchat.canary.data.repository
 
 import android.util.Log
-import com.google.protobuf.InvalidProtocolBufferException
-import com.yhchat.canary.data.model.GroupDetail
-import com.yhchat.canary.data.model.GroupMemberInfo
 import com.yhchat.canary.proto.group.Bot_data
 import com.yhchat.canary.proto.group.bot_list
 import com.yhchat.canary.proto.group.bot_list_send
-import com.yhchat.canary.proto.group.edit_group
-import com.yhchat.canary.proto.group.edit_group_send
-import com.yhchat.canary.proto.group.info
-import com.yhchat.canary.proto.group.info_send
-import com.yhchat.canary.proto.group.list_member
-import com.yhchat.canary.proto.group.list_member_send
 import com.yhchat.canary.proto.instruction.get_bot_instruction
 import com.yhchat.canary.proto.instruction.instruction_list
 import kotlinx.coroutines.Dispatchers
@@ -28,7 +19,8 @@ import javax.inject.Singleton
 
 @Singleton
 class GroupRepository @Inject constructor(
-    private val apiService: com.yhchat.canary.data.api.ApiService
+    private val apiService: com.yhchat.canary.data.api.ApiService,
+    private val tokenRepository: TokenRepository
 ) {
 
     private val tag = "GroupRepository"
@@ -38,116 +30,13 @@ class GroupRepository @Inject constructor(
         .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
         .writeTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
         .build()
-    private var tokenRepository: TokenRepository? = null
-
-    fun setTokenRepository(tokenRepository: TokenRepository) {
-        this.tokenRepository = tokenRepository
-    }
-
-    /**
-     * 设置隐藏群成员
-     * POST /v1/group/edit-group (protobuf)
-     */
-    suspend fun setHideGroupMembers(
-        groupInfo: GroupDetail,
-        hide: Boolean
-    ): Result<Boolean> = withContext(Dispatchers.IO) {
-        val token = tokenRepository?.getTokenSync()
-        if (token.isNullOrEmpty()) {
-            return@withContext Result.failure(Exception("未登录"))
-        }
-
-        return@withContext try {
-            val requestData = edit_group_send.newBuilder()
-                .setGroupId(groupInfo.groupId)
-                .setName(groupInfo.name)
-                .setIntroduction(groupInfo.introduction)
-                .setAvatarUrl(groupInfo.avatarUrl)
-                .setDirectJoin(if (groupInfo.directJoin) 1 else 0)
-                .setHistoryMsg(if (groupInfo.historyMsgEnabled) 1 else 0)
-                .setCategoryName(groupInfo.categoryName)
-                .setCategoryId(groupInfo.categoryId)
-                .setPrivate(if (groupInfo.isPrivate) 1 else 0)
-                .setHideGroupMembers(if (hide) 1 else 0)
-                .build()
-
-            val requestBody = requestData.toByteArray()
-                .toRequestBody("application/x-protobuf".toMediaTypeOrNull())
-
-            val request = Request.Builder()
-                .url("$baseUrl/v1/group/edit-group")
-                .addHeader("token", token)
-                .post(requestBody)
-                .build()
-
-            val response = client.newCall(request).execute()
-            if (!response.isSuccessful) {
-                return@withContext Result.failure(Exception("网络请求失败: ${response.code}"))
-            }
-
-            val responseBytes = response.body.bytes()
-            val editResponse = edit_group.parseFrom(responseBytes)
-            if (editResponse.status.code == 1) {
-                Result.success(true)
-            } else {
-                Result.failure(Exception(editResponse.status.msg))
-            }
-        } catch (e: Exception) {
-            Log.e(tag, "❌ Failed to set hideGroupMembers", e)
-            Result.failure(e)
-        }
-    }
-
-    /**
-     * 设置禁止群成员上传到群云盘
-     * POST /v1/group/edit-stop-member-upload-group-file (json)
-     */
-    suspend fun setDenyMembersUploadToGroupDisk(
-        groupId: String,
-        deny: Boolean
-    ): Result<Boolean> = withContext(Dispatchers.IO) {
-        val token = tokenRepository?.getTokenSync()
-        if (token.isNullOrEmpty()) {
-            return@withContext Result.failure(Exception("未登录"))
-        }
-
-        return@withContext try {
-            val json = JSONObject()
-                .put("groupId", groupId)
-                .put("stopMemberUploadGroupFile", if (deny) 1 else 0)
-
-            val request = Request.Builder()
-                .url("$baseUrl/v1/group/edit-stop-member-upload-group-file")
-                .addHeader("token", token)
-                .post(json.toString().toRequestBody("application/json".toMediaTypeOrNull()))
-                .build()
-
-            val response = client.newCall(request).execute()
-            val bodyText = response.body.string()
-            if (!response.isSuccessful) {
-                return@withContext Result.failure(Exception("网络请求失败: ${response.code}"))
-            }
-
-            val obj = runCatching { JSONObject(bodyText) }.getOrNull()
-            val code = obj?.optInt("code", 0) ?: 0
-            val msg = obj?.optString("msg", "") ?: ""
-            if (code == 1) {
-                Result.success(true)
-            } else {
-                Result.failure(Exception(if (msg.isNotEmpty()) msg else "设置失败"))
-            }
-        } catch (e: Exception) {
-            Log.e(tag, "❌ Failed to set denyMembersUploadToGroupDisk", e)
-            Result.failure(e)
-        }
-    }
 
     /**
      * 获取机器人私聊指令列表（ProtoBuf API）
      */
     suspend fun getBotInstructionList(botId: String): Result<List<com.yhchat.canary.data.model.Instruction>> {
         return try {
-            val token = tokenRepository?.getTokenSync()
+            val token = tokenRepository.getTokenSync()
             if (token == null) {
                 return Result.failure(Exception("未登录"))
             }
@@ -205,7 +94,7 @@ class GroupRepository @Inject constructor(
         groupId: String,
         autoDeleteMessage: Int
     ): Result<Boolean> = withContext(Dispatchers.IO) {
-        val token = tokenRepository?.getTokenSync()
+        val token = tokenRepository.getTokenSync()
         if (token.isNullOrEmpty()) {
             return@withContext Result.failure(Exception("未登录"))
         }
@@ -233,271 +122,6 @@ class GroupRepository @Inject constructor(
     }
 
     /**
-     * 获取群聊信息
-     */
-    suspend fun getGroupInfo(groupId: String): Result<GroupDetail> = withContext(Dispatchers.IO) {
-        val token = tokenRepository?.getTokenSync()
-        if (token.isNullOrEmpty()) {
-            Log.e(tag, "❌ No token available")
-            return@withContext Result.failure(Exception("未登录"))
-        }
-
-
-        return@withContext try {
-            // 构建protobuf请求
-            val request = info_send.newBuilder()
-                .setGroupId(groupId)
-                .build()
-
-
-            val requestBody = request.toByteArray()
-                .toRequestBody("application/x-protobuf".toMediaTypeOrNull())
-
-            val httpRequest = Request.Builder()
-                .url("$baseUrl/v1/group/info")
-                .addHeader("token", token)
-                .post(requestBody)
-                .build()
-
-
-            val response = client.newCall(httpRequest).execute()
-
-
-            if (!response.isSuccessful) {
-                val errorBody = response.body.string()
-                Log.e(tag, "❌ Request failed with code ${response.code}: $errorBody")
-                return@withContext Result.failure(IOException("请求失败: ${response.code} - ${response.message}"))
-            }
-
-            val responseBody = response.body.bytes()
-
-
-            // 解析protobuf响应
-            val infoResponse = info.parseFrom(responseBody)
-
-
-            if (infoResponse.status.code != 1) {
-                Log.e(tag, "❌ Server returned error: ${infoResponse.status.msg}")
-                return@withContext Result.failure(Exception(infoResponse.status.msg))
-            }
-
-            val data = infoResponse.data
-
-            val groupInfo = GroupDetail(
-                groupId = data.groupId,
-                name = data.name,
-                avatarUrl = data.avatarUrl,
-                introduction = data.introduction,
-                memberCount = data.member.toInt(),
-                createBy = data.createBy,
-                directJoin = data.directJoin == 1,
-                permissionLevel = data.permissonLevel,
-                historyMsgEnabled = data.historyMsg == 1,
-                categoryName = data.categoryName,
-                categoryId = data.categoryId,
-                isPrivate = data.private == 1,
-                doNotDisturb = data.doNotDisturb == 1,
-                hideGroupMembers = data.hideGroupMembers == 1L,
-                denyMembersUploadToGroupDisk = data.denyMembersUploadToGroupDisk == 1L,
-                communityId = data.communityId,
-                communityName = data.communityName,
-                isTop = data.top == 1,
-                adminIds = data.adminList,
-                ownerId = data.owner,
-                limitedMsgType = data.limitedMsgType,
-                avatarId = data.avatarId,
-                recommendation = data.recommandation,
-                myGroupNickname = data.myGroupNickname.takeIf { it.isNotEmpty() },
-                groupCode = data.groupCode.takeIf { it.isNotEmpty() },
-                autoDeleteMessage = data.autoDeleteMessage,
-                unbanTimestamp = if (data.unbanTimestamp > 0L) data.unbanTimestamp else null,
-                banReason = data.banReason.takeIf { it.isNotBlank() }
-            )
-
-            Result.success(groupInfo)
-
-        } catch (e: InvalidProtocolBufferException) {
-            Log.e(tag, "❌ Protobuf parse error: ${e.message}", e)
-            Log.e(tag, "Error details: ${e.stackTraceToString()}")
-            Result.failure(e)
-        } catch (e: IOException) {
-            Log.e(tag, "❌ Network/IO error: ${e.message}", e)
-            Log.e(tag, "Error details: ${e.stackTraceToString()}")
-            Result.failure(e)
-        } catch (e: Exception) {
-            Log.e(tag, "❌ Unknown error: ${e.message}", e)
-            Log.e(tag, "Error type: ${e::class.java.simpleName}")
-            Log.e(tag, "Error details: ${e.stackTraceToString()}")
-            Result.failure(e)
-        }
-    }
-
-    /**
-     * 获取群成员列表
-     */
-    suspend fun getGroupMembers(
-        groupId: String,
-        size: Int = 50,
-        page: Int = 1,
-        keywords: String = ""
-    ): Result<List<GroupMemberInfo>> = withContext(Dispatchers.IO) {
-        val token = tokenRepository?.getTokenSync()
-        if (token.isNullOrEmpty()) {
-            return@withContext Result.failure(Exception("未登录"))
-        }
-
-        return@withContext try {
-            // 构建protobuf请求
-            val requestBuilder = list_member_send.newBuilder()
-                .setGroupId(groupId)
-                .setData(
-                    list_member_send.Data.newBuilder()
-                        .setSize(size)
-                        .setPage(page)
-                        .build()
-                )
-            
-            // 如果有搜索关键词，添加到请求中
-            if (keywords.isNotEmpty()) {
-                requestBuilder.setKeywords(keywords)
-            }
-            
-            val request = requestBuilder.build()
-
-            val requestBody = request.toByteArray()
-                .toRequestBody("application/x-protobuf".toMediaTypeOrNull())
-
-            val httpRequest = Request.Builder()
-                .url("$baseUrl/v1/group/list-member")
-                .addHeader("token", token)
-                .post(requestBody)
-                .build()
-
-            val response = client.newCall(httpRequest).execute()
-
-            if (!response.isSuccessful) {
-                return@withContext Result.failure(IOException("请求失败: ${response.code}"))
-            }
-
-            val responseBody = response.body.bytes()
-
-            // 解析protobuf响应
-            val listResponse = list_member.parseFrom(responseBody)
-
-            if (listResponse.status.code != 1) {
-                return@withContext Result.failure(Exception(listResponse.status.msg))
-            }
-
-            val members = listResponse.userList.map { user ->
-                GroupMemberInfo(
-                    userId = user.userInfo.userId,
-                    name = user.userInfo.name,
-                    avatarUrl = user.userInfo.avatarUrl,
-                    isVip = user.userInfo.isVip == 1,
-                    permissionLevel = user.permissionLevel,
-                    gagTime = user.gagTime,
-                    isGag = user.isGag == 1
-                )
-            }
-
-            Result.success(members)
-
-        } catch (e: InvalidProtocolBufferException) {
-            Log.e(tag, "Protobuf parse error", e)
-            Result.failure(e)
-        } catch (e: IOException) {
-            Log.e(tag, "Network error", e)
-            Result.failure(e)
-        } catch (e: Exception) {
-            Log.e(tag, "Unknown error", e)
-            Result.failure(e)
-        }
-    }
-    
-    /**
-     * 搜索群成员
-     */
-    suspend fun searchGroupMembers(
-        groupId: String,
-        keywords: String,
-        size: Int = 50,
-        page: Int = 1
-    ): Result<List<GroupMemberInfo>> {
-        // 直接调用 getGroupMembers 并传入 keywords
-        return getGroupMembers(groupId, size, page, keywords)
-    }
-    
-    /**
-     * 编辑群聊信息
-     */
-    suspend fun editGroupInfo(
-        groupId: String,
-        name: String,
-        introduction: String,
-        avatarUrl: String,
-        directJoin: Boolean,
-        historyMsg: Boolean,
-        categoryName: String,
-        categoryId: Long,
-        isPrivate: Boolean
-    ): Result<Boolean> = withContext(Dispatchers.IO) {
-        val token = tokenRepository?.getTokenSync()
-        if (token.isNullOrEmpty()) {
-            Log.e(tag, "❌ No token available")
-            return@withContext Result.failure(Exception("未登录"))
-        }
-
-        return@withContext try {
-            // 构建请求
-            val requestBuilder = edit_group_send.newBuilder()
-                .setGroupId(groupId)
-                .setName(name)
-                .setIntroduction(introduction)
-                .setAvatarUrl(avatarUrl)
-                .setDirectJoin(if (directJoin) 1 else 0)
-                .setHistoryMsg(if (historyMsg) 1 else 0)
-                .setCategoryName(categoryName)
-                .setCategoryId(categoryId)
-                .setPrivate(if (isPrivate) 1 else 0)
-
-            val requestData = requestBuilder.build()
-            val requestBytes = requestData.toByteArray()
-            val requestBody = requestBytes.toRequestBody("application/x-protobuf".toMediaTypeOrNull())
-
-            val request = Request.Builder()
-                .url("$baseUrl/v1/group/edit-group")
-                .addHeader("token", token)
-                .post(requestBody)
-                .build()
-
-            val response = client.newCall(request).execute()
-
-            if (response.isSuccessful) {
-                val responseData = response.body.bytes()
-                val editResponse = edit_group.parseFrom(responseData)
-                if (editResponse.status.code == 1) {
-                    Result.success(true)
-                } else {
-                    Log.e(tag, "❌ Edit failed: ${editResponse.status.msg}")
-                    Result.failure(Exception(editResponse.status.msg))
-                }
-            } else {
-                Log.e(tag, "❌ HTTP error: ${response.code}")
-                Result.failure(Exception("网络请求失败: ${response.code}"))
-            }
-        } catch (e: InvalidProtocolBufferException) {
-            Log.e(tag, "Protobuf parse error", e)
-            Result.failure(e)
-        } catch (e: IOException) {
-            Log.e(tag, "Network error", e)
-            Result.failure(e)
-        } catch (e: Exception) {
-            Log.e(tag, "Unknown error", e)
-            Result.failure(e)
-        }
-    }
-    
-    /**
      * 设置消息类型限制
      * POST /v1/group/msg-type-limit
      */
@@ -505,7 +129,7 @@ class GroupRepository @Inject constructor(
         groupId: String,
         messageTypes: String  // 例如: "1,2,3,4"
     ): Result<Boolean> = withContext(Dispatchers.IO) {
-        val token = tokenRepository?.getTokenSync()
+        val token = tokenRepository.getTokenSync()
         if (token.isNullOrEmpty()) {
             Log.e(tag, "❌ No token available")
             return@withContext Result.failure(Exception("未登录"))
@@ -547,7 +171,7 @@ class GroupRepository @Inject constructor(
         groupId: String,
         userId: String
     ): Result<Boolean> = withContext(Dispatchers.IO) {
-        val token = tokenRepository?.getTokenSync()
+        val token = tokenRepository.getTokenSync()
         if (token.isNullOrEmpty()) {
             Log.e(tag, "❌ No token available")
             return@withContext Result.failure(Exception("未登录"))
@@ -589,7 +213,7 @@ class GroupRepository @Inject constructor(
         groupId: String,
         userId: String
     ): Result<Boolean> = withContext(Dispatchers.IO) {
-        val token = tokenRepository?.getTokenSync()
+        val token = tokenRepository.getTokenSync()
         if (token.isNullOrEmpty()) {
             Log.e(tag, "❌ No token available")
             return@withContext Result.failure(Exception("未登录"))
@@ -634,7 +258,7 @@ class GroupRepository @Inject constructor(
         userId: String,
         gagTime: Int
     ): Result<Boolean> = withContext(Dispatchers.IO) {
-        val token = tokenRepository?.getTokenSync()
+        val token = tokenRepository.getTokenSync()
         if (token.isNullOrEmpty()) {
             Log.e(tag, "❌ No token available")
             return@withContext Result.failure(Exception("未登录"))
@@ -678,7 +302,7 @@ class GroupRepository @Inject constructor(
         userId: String,
         userLevel: Int
     ): Result<Boolean> = withContext(Dispatchers.IO) {
-        val token = tokenRepository?.getTokenSync()
+        val token = tokenRepository.getTokenSync()
         if (token.isNullOrEmpty()) {
             Log.e(tag, "❌ No token available")
             return@withContext Result.failure(Exception("未登录"))
@@ -717,7 +341,7 @@ class GroupRepository @Inject constructor(
      */
     suspend fun getGroupBotList(groupId: String): Result<List<com.yhchat.canary.data.model.Instruction>> {
         return try {
-            val token = tokenRepository?.getTokenSync()
+            val token = tokenRepository.getTokenSync()
             if (token == null) {
                 return Result.failure(Exception("未登录"))
             }
@@ -782,7 +406,7 @@ class GroupRepository @Inject constructor(
      */
     suspend fun getGroupBots(groupId: String): Result<List<Bot_data>> {
         return try {
-            val token = tokenRepository?.getTokenSync()
+            val token = tokenRepository.getTokenSync()
             if (token == null) {
                 return Result.failure(Exception("未登录"))
             }
@@ -830,7 +454,7 @@ class GroupRepository @Inject constructor(
         permissions: Map<String, Boolean>
     ): Result<Boolean> {
         return try {
-            val token = tokenRepository?.getTokenSync()
+            val token = tokenRepository.getTokenSync()
             if (token.isNullOrEmpty()) {
                 return Result.failure(Exception("未登录"))
             }
@@ -865,7 +489,7 @@ class GroupRepository @Inject constructor(
         botId: String
     ): Result<com.yhchat.canary.data.api.BotGroupPermissionData> {
         return try {
-            val token = tokenRepository?.getTokenSync()
+            val token = tokenRepository.getTokenSync()
             if (token.isNullOrEmpty()) {
                 return Result.failure(Exception("未登录"))
             }
@@ -906,7 +530,7 @@ class GroupRepository @Inject constructor(
         chatId: String
     ): Result<List<com.yhchat.canary.data.model.BotSettingItem>> {
         return try {
-            val token = tokenRepository?.getTokenSync()
+            val token = tokenRepository.getTokenSync()
             if (token.isNullOrEmpty()) {
                 return Result.failure(Exception("未登录"))
             }
@@ -949,7 +573,7 @@ class GroupRepository @Inject constructor(
         items: List<com.yhchat.canary.data.model.BotSettingSubmit>
     ): Result<Boolean> {
         return try {
-            val token = tokenRepository?.getTokenSync()
+            val token = tokenRepository.getTokenSync()
             if (token.isNullOrEmpty()) {
                 return Result.failure(Exception("未登录"))
             }
@@ -984,7 +608,7 @@ class GroupRepository @Inject constructor(
      */
     suspend fun getInstructionList(groupId: String): Result<List<com.yhchat.canary.data.model.Instruction>> {
         return try {
-            val token = tokenRepository?.getTokenSync()
+            val token = tokenRepository.getTokenSync()
             if (token == null) {
                 return Result.failure(Exception("未登录"))
             }
@@ -1011,7 +635,7 @@ class GroupRepository @Inject constructor(
      */
     suspend fun getGroupMenuButtons(groupId: String): Result<List<com.yhchat.canary.data.model.MenuButton>> {
         return try {
-            val token = tokenRepository?.getTokenSync()
+            val token = tokenRepository.getTokenSync()
             if (token == null) {
                 return Result.failure(Exception("未登录"))
             }
@@ -1075,7 +699,7 @@ class GroupRepository @Inject constructor(
         value: String = ""
     ): Result<Boolean> {
         return try {
-            val token = tokenRepository?.getTokenSync()
+            val token = tokenRepository.getTokenSync()
             if (token == null) {
                 return Result.failure(Exception("未登录"))
             }
@@ -1105,7 +729,7 @@ class GroupRepository @Inject constructor(
      */
     suspend fun inviteToGroup(chatId: String, chatType: Int, groupId: String): Result<Boolean> {
         return try {
-            val token = tokenRepository?.getTokenSync()
+            val token = tokenRepository.getTokenSync()
             if (token == null) {
                 return Result.failure(Exception("未登录"))
             }
@@ -1135,7 +759,7 @@ class GroupRepository @Inject constructor(
      */
     suspend fun editMyGroupNickname(groupId: String, nickname: String): Result<Boolean> {
         return try {
-            val token = tokenRepository?.getTokenSync()
+            val token = tokenRepository.getTokenSync()
             if (token == null) {
                 return Result.failure(Exception("未登录"))
             }
@@ -1164,7 +788,7 @@ class GroupRepository @Inject constructor(
      */
     suspend fun editGroupKeyword(groupId: String, keyword: String): Result<Boolean> {
         return try {
-            val token = tokenRepository?.getTokenSync()
+            val token = tokenRepository.getTokenSync()
             if (token == null) {
                 return Result.failure(Exception("未登录"))
             }
@@ -1199,7 +823,7 @@ class GroupRepository @Inject constructor(
         categoryId: Int
     ): Result<String> {
         return try {
-            val token = tokenRepository?.getTokenSync()
+            val token = tokenRepository.getTokenSync()
             if (token == null) {
                 return Result.failure(Exception("未登录"))
             }

@@ -190,8 +190,7 @@ class LocalApiRouter(private val context: Context) {
         val groupId = request.param("groupId") ?: request.param("group_id")
             ?: return fail("缺少 groupId")
 
-        val groupRepository = RepositoryFactory.getGroupRepository(appContext)
-        val detail = groupRepository.getGroupInfo(groupId)
+        val detail = EndpointAccess.from(appContext).getGroupInfo().invoke(groupId)
             .getOrElse { return fail(it.message ?: "获取群详情失败") }
 
         return ok(

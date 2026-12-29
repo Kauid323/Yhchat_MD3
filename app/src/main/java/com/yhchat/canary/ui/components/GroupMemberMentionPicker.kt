@@ -38,7 +38,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.yhchat.canary.data.di.RepositoryFactory
+import com.yhchat.canary.data.di.EndpointAccess
 import com.yhchat.canary.data.model.GroupMemberInfo
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -54,7 +54,7 @@ fun GroupMemberMentionPicker(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val groupRepository = remember { RepositoryFactory.getGroupRepository(context) }
+    val listGroupMembers = remember(context) { EndpointAccess.from(context).listGroupMembers() }
     var members by remember(groupId, keyword) { mutableStateOf<List<GroupMemberInfo>>(emptyList()) }
     var isLoading by remember(groupId, keyword) { mutableStateOf(true) }
     var errorText by remember(groupId, keyword) { mutableStateOf<String?>(null) }
@@ -63,7 +63,7 @@ fun GroupMemberMentionPicker(
 
     LaunchedEffect(groupId, keyword) {
         if (keyword.isNotEmpty()) delay(200)
-        val result = groupRepository.getGroupMembers(groupId = groupId, keywords = keyword, page = 1)
+        val result = listGroupMembers(groupId = groupId, keywords = keyword, page = 1)
         currentCoroutineContext().ensureActive()
         result.fold(
             onSuccess = { list ->
