@@ -2,8 +2,13 @@ package com.yhchat.canary.data.sync
 
 import android.content.Context
 import com.yhchat.canary.data.endpoint.friend.ApplyFriend
+import com.yhchat.canary.data.endpoint.friend.HandleFriendRequest
+import com.yhchat.canary.data.endpoint.friend.ListAddressBook
+import com.yhchat.canary.data.endpoint.friend.ListFriendRequests
+import com.yhchat.canary.data.endpoint.group.HandleGroupInvite
 import com.yhchat.canary.data.local.SecureTokenStorage
-import com.yhchat.canary.data.repository.FriendRepository
+import com.yhchat.canary.data.model.FriendRequestPage
+import com.yhchat.canary.data.model.FriendRequestRecord
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -12,10 +17,24 @@ import javax.inject.Inject
 
 class ContactSync @Inject constructor(
     @ApplicationContext context: Context,
-    private val friends: FriendRepository,
+    private val listAddressBook: ListAddressBook,
+    private val listRequests: ListFriendRequests,
+    private val handleFriend: HandleFriendRequest,
+    private val handleInvite: HandleGroupInvite,
     private val applyFriend: ApplyFriend
 ) {
     private val storage = SecureTokenStorage.getInstance(context)
+
+    // One unscoped coordinator per screen. Bind its snapshots and decisions to the same account.
+    private val ownerId = storage.getUserId()
+
+    suspend fun directory() = listAddressBook(ownerId.orEmpty())
+
+    suspend fun requests(): Result<FriendRequestPage> = listRequests(ownerId.orEmpty())
+
+    suspend fun respond(item: FriendRequestRecord, agree: Int): Result<Unit> =
+        if (item.usesGroupAgreeInvite) handleInvite(item.requestId, agree, ownerId.orEmpty())
+        else handleFriend(item.requestId, agree, ownerId.orEmpty())
 
     enum class Outcome { ALREADY_ADDED, SENT }
 
@@ -26,20 +45,11 @@ class ContactSync @Inject constructor(
         expectedUserId: String? = null,
         onApplying: () -> Unit = {}
     ): Result<Outcome> = try {
-        val session = storage.session(expectedUserId)
-        val contacts = friends.getAddressBookList().getOrThrow()
+        val session = storage.session(expectedUserId ?: ownerId.orEmpty())
+        val contacts = listAddressBook(session.userId).getOrThrow()
         currentCoroutineContext().ensureActive()
         check(storage.isCurrent(session)) { "当前账号已切换" }
-        val present = contacts.dataList.any { section ->
-            // The legacy address book encodes type on the section, not the individual row.
-            val type = when (section.listName) {
-                "用户", "好友" -> 1
-                "我加入的群聊", "群聊" -> 2
-                "机器人" -> 3
-                else -> null
-            }
-            (type == null || type == chatType) && section.dataList.any { it.chatId == chatId }
-        }
+        val present = contacts.contains(chatId, chatType)
         if (present) {
             Result.success(Outcome.ALREADY_ADDED)
         } else {

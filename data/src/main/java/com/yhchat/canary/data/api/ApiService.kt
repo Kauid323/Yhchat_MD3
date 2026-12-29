@@ -1118,31 +1118,10 @@ interface ApiService {
     ): Response<com.yhchat.canary.data.model.BaseResponse>
     
     /**
-     * 处理好友申请
-     */
-    @POST("v1/friend/agree-apply")
-    suspend fun agreeApply(
-        @Header("token") token: String,
-        @Body request: AgreeApplyRequest
-    ): Response<com.yhchat.canary.data.model.BaseResponse>
-
-    @POST("v1/group/agree-invite")
-    suspend fun agreeInvite(
-        @Header("token") token: String,
-        @Body request: AgreeApplyRequest
-    ): Response<com.yhchat.canary.data.model.BaseResponse>
-    
-    /**
      * 获取所有聊天对象（通讯录）- 使用protobuf
      */
     @POST("v1/friend/address-book-list")
     suspend fun getAddressBookList(
-        @Header("token") token: String,
-        @Body request: okhttp3.RequestBody
-    ): Response<okhttp3.ResponseBody>
-
-    @POST("v1/friend/request-list")
-    suspend fun getFriendRequestList(
         @Header("token") token: String,
         @Body request: okhttp3.RequestBody
     ): Response<okhttp3.ResponseBody>

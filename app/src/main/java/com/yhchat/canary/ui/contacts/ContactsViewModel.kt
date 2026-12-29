@@ -4,8 +4,8 @@ import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.yhchat.canary.data.repository.FriendRepository
-import com.yhchat.canary.data.repository.TokenRepository
+import com.yhchat.canary.data.sync.ContactSync
+import kotlinx.coroutines.CancellationException
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,57 +24,30 @@ data class ContactGroup(
     val contacts: List<Contact>
 )
 
-data class FriendRequestItem(
-    val requestId: Int,
-    val receiverName: String,
-    val receiverAvatar: String,
-    val name: String,
-    val avatar: String,
-    val groupName: String,
-    val groupAvatar: String,
-    val inviterId: String,
-    val sourceType: Int,
-    val targetType: Int,
-    val targetId: String,
-    val receiverId: String,
-    val result: Int,
-    val processedAt: Long,
-    val inviteAt: Long,
-    val inviteAtStr: String,
-    val botName: String,
-    val botAvatar: String,
-    val processorName: String,
-    val note: String
-) {
-    val usesGroupAgreeInvite: Boolean
-        get() = inviterId.isNotBlank() && (
-            sourceType == 2 || targetType == 2 || groupName.isNotBlank() ||
-            sourceType == 3 || targetType == 3 || botName.isNotBlank()
-        )
+typealias FriendRequestItem = com.yhchat.canary.data.model.FriendRequestRecord
 
-    val typeLabel: String
-        get() = when {
-            sourceType == 2 || targetType == 2 || groupName.isNotBlank() -> "群聊申请/邀请"
-            sourceType == 3 || targetType == 3 || botName.isNotBlank() -> "机器人申请/邀请"
-            else -> "好友申请"
-        }
+val FriendRequestItem.typeLabel: String
+    get() = when {
+        sourceType == 2 || targetType == 2 || groupName.isNotBlank() -> "群聊申请/邀请"
+        sourceType == 3 || targetType == 3 || botName.isNotBlank() -> "机器人申请/邀请"
+        else -> "好友申请"
+    }
 
-    val displayName: String
-        get() = name.ifBlank {
-            botName.ifBlank {
-                groupName.ifBlank {
-                    receiverName.ifBlank { "未知联系人" }
-                }
+val FriendRequestItem.displayName: String
+    get() = name.ifBlank {
+        botName.ifBlank {
+            groupName.ifBlank {
+                receiverName.ifBlank { "未知联系人" }
             }
         }
+    }
 
-    val displayAvatarUrl: String
-        get() = avatar.ifBlank {
-            botAvatar.ifBlank {
-                groupAvatar.ifBlank { receiverAvatar }
-            }
+val FriendRequestItem.displayAvatarUrl: String
+    get() = avatar.ifBlank {
+        botAvatar.ifBlank {
+            groupAvatar.ifBlank { receiverAvatar }
         }
-}
+    }
 
 /**
  * 通讯录UI状态
@@ -102,8 +75,7 @@ data class ContactsUiState(
 @HiltViewModel
 class ContactsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val friendRepository: FriendRepository,
-    private val tokenRepository: TokenRepository,
+    private val contacts: ContactSync,
     private val botRepository: com.yhchat.canary.data.repository.BotRepository
 ) : ViewModel() {
     
@@ -115,7 +87,7 @@ class ContactsViewModel @Inject constructor(
 
     // 刚同意/拒绝过的申请（requestId -> result）：服务端 request-list 同步有延迟时，
     // 先用本地结果，等服务端返回非 0 再丢弃，避免 UI 闪回「待处理」
-    private val localProcessedResults = mutableMapOf<Int, Int>()
+    private val localProcessedResults = mutableMapOf<Long, Int>()
     
     init {
         loadContacts()
@@ -125,101 +97,26 @@ class ContactsViewModel @Inject constructor(
      * 加载所有联系人
      */
     fun loadContacts() {
+        if (_uiState.value.isLoading) return
         viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
             try {
-                _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-                
-                
-                val result = friendRepository.getAddressBookList()
-                
-                result.fold(
-                    onSuccess = { data ->
-                        
-                        // 解析protobuf数据
-                        val friends = mutableListOf<Contact>()
-                        val groups = mutableListOf<Contact>()
-                        val bots = mutableListOf<Contact>()
-                        
-                        data.dataList.forEachIndexed { index, group ->
-                            Log.d(tag, "处理分组[$index]: ${group.listName}, 成员数: ${group.dataCount}")
-                        }
-                        
-                        data.dataList.forEach { group ->
-                            when (group.listName) {
-                                "好友", "用户" -> {
-                                    group.dataList.forEach { item ->
-                                        friends.add(
-                                            Contact(
-                                                chatId = item.chatId,
-                                                name = item.name,
-                                                avatarUrl = item.avatarUrl,
-                                                permissionLevel = item.permissonLevel,
-                                                noDisturb = item.noDisturb,
-                                                chatType = 1 // 用户
-                                            )
-                                        )
-                                    }
-                                }
-                                "我加入的群聊" -> {
-                                    group.dataList.forEach { item ->
-                                        groups.add(
-                                            Contact(
-                                                chatId = item.chatId,
-                                                name = item.name,
-                                                avatarUrl = item.avatarUrl,
-                                                permissionLevel = item.permissonLevel,
-                                                noDisturb = item.noDisturb,
-                                                chatType = 2 // 群聊
-                                            )
-                                        )
-                                    }
-                                }
-                                "机器人" -> {
-                                    group.dataList.forEach { item ->
-                                        bots.add(
-                                            Contact(
-                                                chatId = item.chatId,
-                                                name = item.name,
-                                                avatarUrl = item.avatarUrl,
-                                                permissionLevel = item.permissonLevel,
-                                                noDisturb = item.noDisturb,
-                                                chatType = 3 // 机器人
-                                            )
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        
-                        val blockedSet = blocklistRepository.getBlockedUserIdsSet()
-                        val filteredFriends = if (blockedSet.isEmpty()) friends else friends.filter { it.chatId !in blockedSet }
-                        
-                        
-                        _uiState.value = _uiState.value.copy(
-                            isLoading = false,
-                            friends = filteredFriends,
-                            groups = groups,
-                            bots = bots
-                        )
-                    },
-                    onFailure = { error ->
-                        Log.e(tag, "❌ 通讯录加载失败: ${error.message}", error)
-                        _uiState.value = _uiState.value.copy(
-                            isLoading = false,
-                            error = error.message ?: "加载失败"
-                        )
-                    }
-                )
-            } catch (e: Exception) {
-                Log.e(tag, "❌ 通讯录加载异常", e)
+                val data = contacts.directory().getOrThrow()
+                val blocked = blocklistRepository.getBlockedUserIdsSet()
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
-                    error = e.message ?: "加载异常"
+                    friends = data.friends.filterNot { it.chatId in blocked },
+                    groups = data.groups,
+                    bots = data.bots
                 )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(isLoading = false, error = e.message ?: "加载失败")
             }
         }
     }
-    
+
     /**
      * 切换好友列表展开/收起
      */
@@ -234,45 +131,18 @@ class ContactsViewModel @Inject constructor(
         _uiState.value = _uiState.value.copy(friendRequestsExpanded = newExpanded)
         if (newExpanded && !_uiState.value.friendRequestsLoading && _uiState.value.friendRequests.isEmpty()) {
             loadFriendRequestList()
-        } else if (newExpanded) {
         }
     }
 
     fun loadFriendRequestList() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(friendRequestsLoading = true)
-            friendRepository.getFriendRequestList().fold(
+            contacts.requests().fold(
                 onSuccess = { resp ->
                     val blockedSet = blocklistRepository.getBlockedUserIdsSet()
-                    val list = resp.requestsList.map { r ->
-                        FriendRequestItem(
-                            requestId = r.requestId,
-                            receiverName = r.receiverName,
-                            receiverAvatar = r.receiverAvatar,
-                            name = r.name,
-                            avatar = r.avatar,
-                            groupName = r.groupName,
-                            groupAvatar = r.groupAvatar,
-                            inviterId = r.inviterId,
-                            sourceType = r.sourceType,
-                            targetType = r.targetType,
-                            targetId = r.targetId,
-                            receiverId = r.receiverId,
-                            result = resolveResult(r.requestId, r.result),
-                            processedAt = r.processedAt,
-                            inviteAt = r.inviteAt,
-                            inviteAtStr = r.inviteAtStr,
-                            botName = r.botName,
-                            botAvatar = r.botAvatar,
-                            processorName = r.processorName,
-                            note = r.note
-                        )
-                    }.filter {
-                        if (blockedSet.isEmpty()) true
-                        else it.inviterId !in blockedSet && it.receiverId !in blockedSet
-                    }
-                    val filteredOut = resp.requestsCount - list.size
-                    val filteredNote = if (filteredOut > 0) "（被黑名单过滤掉 $filteredOut 条）" else ""
+                    val list = resp.requests.filterNot {
+                        it.inviterId in blockedSet || it.receiverId in blockedSet
+                    }.map { it.copy(result = resolveResult(it.requestId, it.result)) }
                     // 详情弹窗里的那条可能是点开时的旧快照，用新列表里的同一条刷新它，
                     // 否则同意/拒绝后弹窗不会变成「已通过/已拒绝」
                     val previousSelected = _uiState.value.selectedFriendRequest
@@ -285,8 +155,6 @@ class ContactsViewModel @Inject constructor(
                             selected.result != 0 && fresh.result == 0 -> selected
                             else -> fresh
                         }
-                    }
-                    if (previousSelected != null && refreshedSelected?.result != previousSelected.result) {
                     }
                     _uiState.value = _uiState.value.copy(
                         friendRequestsLoading = false,
@@ -312,7 +180,7 @@ class ContactsViewModel @Inject constructor(
      * 列表里的 result：服务端还没同步回来（仍是 0）而本地刚处理过的，先用本地结果，
      * 等服务端返回非 0 后丢弃本地记录
      */
-    private fun resolveResult(requestId: Int, serverResult: Int): Int {
+    private fun resolveResult(requestId: Long, serverResult: Int): Int {
         val localResult = localProcessedResults[requestId] ?: return serverResult
         if (serverResult != 0) {
             localProcessedResults.remove(requestId)
@@ -325,7 +193,7 @@ class ContactsViewModel @Inject constructor(
      * 同意/拒绝成功后先在本地打上结果，弹窗和列表立刻显示「已通过/已拒绝」，
      * 不用等服务端 request-list 回来（服务端没同步回来时也不会被退回「待处理」）
      */
-    private fun applyProcessedResult(requestId: Int, agree: Int) {
+    private fun applyProcessedResult(requestId: Long, agree: Int) {
         val state = _uiState.value
         val hit = state.friendRequests.any { it.requestId == requestId } ||
             state.selectedFriendRequest?.requestId == requestId
@@ -342,54 +210,31 @@ class ContactsViewModel @Inject constructor(
         )
     }
 
-    fun agreeSelectedFriendRequest() {
-        val item = _uiState.value.selectedFriendRequest ?: return
-        if (_uiState.value.friendRequestProcessing) return
+    fun agreeSelectedFriendRequest() = respond(1)
 
+    fun rejectSelectedFriendRequest() = respond(2)
+
+    private fun respond(agree: Int) {
+        val item = _uiState.value.selectedFriendRequest ?: return
+        if (_uiState.value.friendRequestProcessing || item.result != 0) return
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(friendRequestProcessing = true)
-            friendRepository.agreeApply(
-                id = item.requestId, 
-                agree = 1, 
-                usesGroupAgreeInvite = item.usesGroupAgreeInvite
-            ).fold(
+            _uiState.value = _uiState.value.copy(friendRequestProcessing = true, error = null)
+            contacts.respond(item, agree).fold(
                 onSuccess = {
-                    applyProcessedResult(item.requestId, agree = 1)
+                    applyProcessedResult(item.requestId, agree)
                     _uiState.value = _uiState.value.copy(friendRequestProcessing = false)
                     loadFriendRequestList()
+                    if (agree == 1) loadContacts()
                 },
-                onFailure = { e ->
-                    Log.e(tag, "❌ 通过申请失败 requestId=${item.requestId}: ${e.message}", e)
-                    _uiState.value = _uiState.value.copy(friendRequestProcessing = false)
+                onFailure = { error ->
+                    _uiState.value = _uiState.value.copy(
+                        friendRequestProcessing = false, error = error.message ?: "处理申请失败"
+                    )
                 }
             )
         }
     }
 
-    fun rejectSelectedFriendRequest() {
-        val item = _uiState.value.selectedFriendRequest ?: return
-        if (_uiState.value.friendRequestProcessing) return
-
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(friendRequestProcessing = true)
-            friendRepository.agreeApply(
-                id = item.requestId, 
-                agree = 2,
-                usesGroupAgreeInvite = item.usesGroupAgreeInvite
-            ).fold(
-                onSuccess = {
-                    applyProcessedResult(item.requestId, agree = 2)
-                    _uiState.value = _uiState.value.copy(friendRequestProcessing = false)
-                    loadFriendRequestList()
-                },
-                onFailure = { e ->
-                    Log.e(tag, "❌ 拒绝申请失败 requestId=${item.requestId}: ${e.message}", e)
-                    _uiState.value = _uiState.value.copy(friendRequestProcessing = false)
-                }
-            )
-        }
-    }
-    
     /**
      * 切换群聊列表展开/收起
      */
@@ -450,6 +295,8 @@ class ContactsViewModel @Inject constructor(
                         Log.e(tag, "❌ 加载我创建的机器人列表失败", error)
                     }
                 )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 Log.e(tag, "加载我创建的机器人列表异常", e)
             }
@@ -463,4 +310,3 @@ class ContactsViewModel @Inject constructor(
         _uiState.value = _uiState.value.copy(error = null)
     }
 }
-
