@@ -733,7 +733,7 @@ fun ConversationScreen(
                     viewModel.loadStickyConversations()
                 },
                 state = rememberPullToRefreshState(),
-                modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection)
+                modifier = Modifier.fillMaxSize()
             ) {
                 if (uiState.isLoading && conversations.isEmpty()) {
                     Box(
@@ -750,7 +750,10 @@ fun ConversationScreen(
 
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize().onGloballyPositioned { gestures.viewport = it.boundsInRoot() },
+                        // 下拉的剩余距离从内向外分发：列表到顶后先展开顶栏，再交给外层刷新。
+                        modifier = Modifier.fillMaxSize()
+                            .nestedScroll(scrollBehavior.nestedScrollConnection)
+                            .onGloballyPositioned { gestures.viewport = it.boundsInRoot() },
                         contentPadding = PaddingValues(vertical = 8.dp)
                     ) {
                         // 置顶会话列表
