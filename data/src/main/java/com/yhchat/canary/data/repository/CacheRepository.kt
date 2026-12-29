@@ -176,11 +176,13 @@ class CacheRepository @Inject constructor(
     /**
      * 从缓存中删除会话
      */
-    suspend fun deleteConversationFromCache(chatId: String) {
-        val conversation = conversationDao.getConversation(chatId)
+    suspend fun deleteConversationFromCache(chatId: String, userId: String) {
+        val owner = AppDatabase.getDatabase(context, userId)
+        val conversations = owner.cachedConversationDao()
+        val conversation = conversations.getConversation(chatId)
         if (conversation != null) {
-            conversationDao.deleteConversation(conversation)
-            messageDao.clearChatMessages(chatId)
+            conversations.deleteConversation(conversation)
+            owner.cachedMessageDao().clearChatMessages(chatId)
         }
     }
     

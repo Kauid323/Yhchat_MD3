@@ -10,7 +10,6 @@ import com.yhchat.canary.data.model.StickyData
 import com.yhchat.canary.data.repository.AccountRepository
 import com.yhchat.canary.data.repository.CacheRepository
 import com.yhchat.canary.data.repository.ConversationRepository
-import com.yhchat.canary.data.repository.TokenRepository
 import com.yhchat.canary.data.repository.UserRepository
 import com.yhchat.canary.data.websocket.MessageEvent
 import com.yhchat.canary.data.websocket.WebSocketManager
@@ -60,9 +59,6 @@ class ConversationViewModel @Inject constructor(
     private var conversationRefreshPending = false
     private var accountGeneration = 0L
 
-    /** 当前账号的 token，用于网络恢复后自动刷新 */
-    private var currentToken: String = ""
-
     /** 上一次「发起」会话列表网络加载的时间，用于去重 */
     private var lastConversationsLoadStartedAtMs = 0L
 
@@ -72,11 +68,6 @@ class ConversationViewModel @Inject constructor(
     init {
         observeWebSocketMessages()
         observeNetworkRecovery()
-    }
-
-    fun setTokenRepository(tokenRepository: TokenRepository) {
-        conversationRepository.setTokenRepository(tokenRepository)
-        userRepository.setTokenRepository(tokenRepository)
     }
 
     fun savedAvatarUrl(userId: String) = accountRepository.getAllAccounts().map { accounts ->
@@ -142,15 +133,14 @@ class ConversationViewModel @Inject constructor(
     /**
      * 为指定账号初始化会话数据（切换账号时隔离重置；已有缓存时先展示缓存，同时联网静默刷新一次）
      */
-    fun initForUser(userId: String, token: String) {
-        if (currentActiveUserId == userId && currentToken == token) {
-            refreshConversationsIfStale(token)
+    fun initForUser(userId: String) {
+        if (currentActiveUserId == userId) {
+            refreshConversationsIfStale(userId)
             return
         }
         val accountChanged = currentActiveUserId != userId
         val generation = ++accountGeneration
         currentActiveUserId = userId
-        currentToken = token
         pendingReads.value = emptyMap()
         cacheCollectionJob?.cancel()
         pinJob?.cancel()
@@ -189,11 +179,11 @@ class ConversationViewModel @Inject constructor(
         // 有网：以服务器数据为准刷新（有本地缓存时先展示缓存，不显示加载圈）；
         // 没网：只用本地缓存，不发注定失败的请求（等网络恢复后会再自动刷新）
         viewModelScope.launch {
-            val online = token.isNotBlank() && NetworkUtils.isNetworkAvailable(context)
+            val online = NetworkUtils.isNetworkAvailable(context)
             if (online) {
                 val cached = cacheRepository.getCachedConversationsSync(userId)
                 if (accountGeneration != generation) return@launch
-                loadConversations(token, isForceOrPullRefresh = cached.isEmpty())
+                loadConversations(isForceOrPullRefresh = cached.isEmpty())
                 loadStickyConversations()
             }
         }
@@ -204,8 +194,8 @@ class ConversationViewModel @Inject constructor(
      * 没网时直接跳过（只用缓存）；还没初始化账号（首次进入）时跳过，由 initForUser 负责；
      * 最近刚请求过（[CONVERSATION_LOAD_DEDUP_MS] 内）也会跳过，避免重复请求。
      */
-    fun refreshConversationsIfStale(token: String) {
-        if (token.isBlank() || token != currentToken) return
+    fun refreshConversationsIfStale(userId: String) {
+        if (userId != currentActiveUserId) return
         // 还没完成账号初始化时（首次进入）交给 initForUser 处理，避免重复请求
         if (currentActiveUserId == null) return
         if (!NetworkUtils.isNetworkAvailable(context)) return
@@ -213,7 +203,7 @@ class ConversationViewModel @Inject constructor(
         if (now - lastConversationsLoadStartedAtMs < CONVERSATION_LOAD_DEDUP_MS) return
         val lastLoadedAt = lastConversationsLoadedAtMs
         if (lastLoadedAt != 0L && now - lastLoadedAt < CONVERSATION_REFRESH_STALE_MS) return
-        loadConversations(token, isForceOrPullRefresh = _conversations.value.isEmpty())
+        loadConversations(isForceOrPullRefresh = _conversations.value.isEmpty())
     }
 
     /**
@@ -225,9 +215,8 @@ class ConversationViewModel @Inject constructor(
             var lastAvailable = NetworkUtils.isNetworkAvailable(context)
             NetworkUtils.networkAvailabilityFlow(context).collect { available ->
                 if (available && !lastAvailable) {
-                    val token = currentToken
-                    if (token.isNotBlank() && currentActiveUserId != null) {
-                        loadConversations(token, isForceOrPullRefresh = _conversations.value.isEmpty())
+                    if (currentActiveUserId != null) {
+                        loadConversations(isForceOrPullRefresh = _conversations.value.isEmpty())
                         loadStickyConversations()
                     }
                 }
@@ -239,9 +228,8 @@ class ConversationViewModel @Inject constructor(
     /**
      * 加载会话列表（从网络，并写入对应账号的专属数据库）
      */
-    fun loadConversations(token: String, isForceOrPullRefresh: Boolean = true) {
+    fun loadConversations(isForceOrPullRefresh: Boolean = true) {
         val userId = currentActiveUserId ?: return
-        if (token.isBlank() || token != currentToken) return
         val showLoading = isForceOrPullRefresh || _conversations.value.isEmpty()
         if (conversationLoadJob?.isActive == true) {
             if (isForceOrPullRefresh) conversationRefreshPending = true
@@ -258,7 +246,7 @@ class ConversationViewModel @Inject constructor(
             }
             try {
                 val cacheRefreshStartedAtMs = System.currentTimeMillis()
-                val result = conversationRepository.getConversations(token)
+                val result = conversationRepository.getConversations(expectedUserId = userId)
                 val remote = result.getOrNull()
                 val conversations = remote ?: cacheRepository.getCachedConversationsSync(userId)
                 val blockedSet = if (conversations.isEmpty()) emptySet() else blocklistRepository.getBlockedUserIdsSet()
@@ -294,7 +282,7 @@ class ConversationViewModel @Inject constructor(
                     conversationRefreshPending = false
                     conversationLoadJob = null
                     if (refreshPending) {
-                        loadConversations(currentToken, isForceOrPullRefresh = true)
+                        loadConversations(isForceOrPullRefresh = true)
                     } else {
                         _uiState.value = _uiState.value.copy(isLoading = false, syncing = false)
                     }
@@ -517,9 +505,10 @@ class ConversationViewModel @Inject constructor(
      * 删除会话
      */
     fun deleteConversation(chatId: String) {
+        val userId = currentActiveUserId ?: return
         val generation = accountGeneration
         viewModelScope.launch {
-            conversationRepository.removeConversation(chatId)
+            conversationRepository.removeConversation(chatId, userId)
                 .onSuccess {
                     if (generation != accountGeneration) return@launch
                     forgetReminder(chatId)
@@ -577,7 +566,7 @@ class ConversationViewModel @Inject constructor(
         fun isCurrent() = generation == accountGeneration && pendingReads.value[chatId] == through
         viewModelScope.launch {
             try {
-                val result = conversationRepository.dismissNotification(chatId)
+                val result = conversationRepository.dismissNotification(chatId, userId)
                 if (!isCurrent()) return@launch
                 if (result.getOrNull() != true) {
                     _uiState.value = _uiState.value.copy(error = result.exceptionOrNull()?.message ?: "设置已读失败")

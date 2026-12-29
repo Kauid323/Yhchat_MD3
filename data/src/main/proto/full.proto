@@ -1,0 +1,1169 @@
+syntax = "proto3";
+
+// buf:lint:ignore PACKAGE_DIRECTORY_MATCH
+// buf:lint:ignore PACKAGE_VERSION_SUFFIX
+package yh;
+
+option java_package = "com.yhchat.canary.proto.yh";
+option java_multiple_files = true;
+option java_outer_classname = "YhProtocol";
+
+import "google/protobuf/any.proto";
+
+// 共用区
+
+// 枚举
+
+// 会话类型
+// #region ChatType
+enum ChatType {
+  CT_UNKNOWN = 0;
+  CT_P2P = 1;
+  CT_GROUP = 2;
+  CT_BOT = 3;
+}
+// #endregion ChatType
+
+// 用户关系
+// #region UserRelation
+enum UserRelation {
+  UR_STRANGER = 0;
+  UR_FRIEND = 1;
+}
+// #endregion UserRelation
+
+// 机器人类型
+// #region BotType
+enum BotType {
+  BOT_TYPE_NORMAL = 0;
+  BOT_TYPE_NOTICE = 1; // 系统通知 Bot 不允许邀请进群
+}
+// #endregion BotType
+
+// 内容类型
+// #region ContentType
+enum ContentType {
+  CONTENT_TYPE_UNKNOWN = 0;
+  CONTENT_TYPE_TEXT = 1;
+  CONTENT_TYPE_IMAGE = 2;
+  CONTENT_TYPE_MARKDOWN = 3;
+  CONTENT_TYPE_FILE = 4;
+  CONTENT_TYPE_FORM = 5; // 表单
+  CONTENT_TYPE_POST = 6;
+  CONTENT_TYPE_EXPRESSION = 7; // 表情
+  CONTENT_TYPE_HTML = 8;
+  CONTENT_TYPE_TIP = 9; // 就是设置管理员/上传群文件的那个 tip
+  CONTENT_TYPE_VIDEO = 10;
+  CONTENT_TYPE_AUDIO = 11; // 语音
+  CONTENT_TYPE_LIVE_VIDEO = 12;
+  CONTENT_TYPE_LIVE_AUDIO = 13; // 语音电话
+  CONTENT_TYPE_A2UI = 14;
+}
+// #endregion ContentType
+
+// 状态码
+// #region CodeStatus
+enum CodeStatus {
+  CS_UNKNOWN = 0;
+  CS_SUCCESS = 1;
+  CS_NOT_LOGIN = 2;
+  CS_NO_PERMISSION = 3;
+  CS_NETWORK_ERROR = 4;
+  CS_PARAMS_ERROR = 1100;
+  CS_BOT_NOT_FOUND = 4401;
+  CS_USER_NOT_FOUND = 4402;
+  CS_GROUP_NOT_FOUND = 4403;
+  CS_NOT_FRIENDS = 4404;
+  CS_INTERNAL_ERROR = 5500;
+  CS_CHAT_BAN = 7100;
+  CS_USER_BAN = 7200;
+  CS_MESSAGE_NOT_FOUND = 8100;
+}
+// #endregion CodeStatus
+
+// Bot 看板内容类型
+// #region BotBoardContentType
+enum BotBoardContentType {
+  BOT_BOARD_CONTENT_TYPE_UNKNOWN = 0;
+  BOT_BOARD_CONTENT_TYPE_TEXT = 1;
+  BOT_BOARD_CONTENT_TYPE_MARKDOWN = 2;
+  BOT_BOARD_CONTENT_TYPE_HTML = 3;
+  BOT_BOARD_CONTENT_TYPE_CUSTOM = 4;
+  BOT_BOARD_CONTENT_TYPE_OTHER = 9;
+}
+// #endregion BotBoardContentType
+
+// 发送者类型
+// #region SenderType
+enum SenderType {
+  SENDER_TYPE_UNKNOWN = 0;
+  SENDER_TYPE_USER = 1;
+  SENDER_TYPE_SYSTEM = 2;
+  SENDER_TYPE_BOT = 3;
+}
+// #endregion SenderType
+
+// 枚举结束
+
+// 响应头
+// #region ResponseHeader
+message ResponseHeader {
+  int64 track_id = 1;
+  CodeStatus code = 2;
+  string message = 3;
+}
+// #endregion ResponseHeader
+
+// 请求头（没用）
+// #region RequestHeader
+message RequestHeader { // 事实上没什么用，客户端可不填（官方自己都不填）
+  int64 req_id = 1;
+  int64 user_id = 2;
+}
+// #endregion RequestHeader
+
+// 分页参数
+// #region RequestPagination
+message RequestPagination {
+  int32 size = 1; // 分页大小
+  int32 page = 2; // 页数
+}
+// #endregion RequestPagination
+
+// 勋章信息
+// #region Medal
+message Medal {
+  int64 id = 1; // 勋章 ID
+  string name = 2; // 勋章名称
+  string desc = 3;
+  string image_url = 4;
+  int64 sort = 5; // 勋章顺序
+}
+// #endregion Medal
+
+// 备注信息
+// #region UserRemarks
+message UserRemarks {
+  string name = 1; // 备注名
+  string phone = 2; // 手机号
+  string other = 3; // 其他备注（格式为 JSON，示例：'[{"key":"他是","value":"我的朋友"},{"key":"职业","value":"打工人"}]'）
+}
+// #endregion UserRemarks
+
+// 个人信息
+// #region UserAttr
+message UserAttr {
+  string last_login_time_text = 1; // 该用户上次活跃时间
+  string introduction = 2; // 简介
+  int64 gender = 3; // 性别: 1-男，2-女，3-其他
+  int64 birthday = 4; // 生日时间戳
+  string province = 5;
+  string city = 6; // 城市
+  string district = 7; // 地区
+}
+// #endregion UserAttr
+
+// 通用状态响应
+// #region ThinResponse
+message ThinResponse {
+  ResponseHeader header = 1;
+}
+// #endregion ThinResponse
+
+// 消息内容
+// #region Content
+message Content {
+  string text = 1; // 信息文本
+  string buttons = 2; // 按钮
+  string image_url = 3; // 图片 URL
+  string file_name = 4; // 欲发送文件名称
+  string file_url = 5; // 欲发送文件 URL
+  repeated string at = 6; // @对象 ID ,可以填写多个
+  string form_json = 7; // 表单消息
+  string parent = 8; // 引用信息文本
+  string image_name = 9; // 欲发送图片 key/url(expression/abcdef.jpg)
+  string post_id = 10; // 文章ID
+  string post_title = 11; // 文章标题
+  string post_content = 12; // 文章内容
+  string post_content_type = 13; // 文章类型: 1-文本,2-Markdown
+  repeated string post_image_url = 14; // 文章图片
+  string expression_id = 15; // 个人表情ID(不知道为啥为STR)
+  string parent_img_url = 16; // 引用图片直链,https://...
+  string parent_img_name = 17; // 引用图片文件名称
+  int64 file_size = 18; // 欲发送文件大小
+  string video_url = 19; // 欲发送视频 key/url(123.mp4),也是视频 URL
+  int64 video_duration = 20; // 视频时长
+  string audio_url = 21; // 语音 key/url(123.m4a)
+  int64 audio_duration = 22; // 语音时长(单位秒)
+  string parent_video_url = 23; // 引用视频直链,https://...
+  int64 parent_video_duration = 24; // 引用视频时长
+  int64 sticker_id = 25; // 表情 ID
+  int64 sticker_pack_id = 26; // 表情包 ID
+  string live_join_token = 27;
+  repeated string live_invite_user_ids = 28;
+  string live_type = 29; // 语音房间发送显示信息的文本
+  int64 live_duration = 30;
+  int64 live_status = 31;
+  string live_status_text = 32; // 语音通话状态文字
+  int64 image_width = 33; // 图片的宽度
+  int64 image_height = 34; // 图片的高度
+  string menu = 35;
+  string llm_params = 36;
+  string tip = 37; // 提示信息
+}
+// #endregion Content
+
+// 标签
+// #region TagGroup
+message TagGroup {
+  int64 id = 1; // 标签 ID
+  string group_id = 2; // 标签所属群聊 ID
+  string tag = 3;
+  string color = 4;
+}
+// #endregion TagGroup
+
+// 看板数据
+// #region BotBoardMessage
+message BotBoardMessage { // 如果要是 WS 的话对应 cmd 为 bot_board_message, bot_board_message_dismiss
+  string bot_id = 1; // 机器人 ID
+  string chat_id = 2; // 对象 ID
+  ChatType chat_type = 3; // 对象类别
+  string content = 4; // 看板内容
+  BotBoardContentType content_type = 5; // 看板内容类别
+  int64 send_time = 6; // 最后更新时间戳
+  string bot_nickname = 7; // 设置看板机器人名称
+}
+// #endregion BotBoardMessage
+
+// 机器人信息
+// #region Bot
+message Bot {
+  string bot_id = 1; // 机器人 ID
+  string bot_name = 2; // 机器人名称
+  int64 bot_name_id = 3; // 机器人名称 ID
+  string bot_avatar = 4; // 机器人头像 URL
+  int64 bot_avatar_id = 5; // 机器人头像 ID
+  string bot_description = 6; // 机器人介绍
+  string create_by = 7; // 机器人创建者 ID
+  int64 create_time = 8; // 机器人创建时间戳
+  int64 headcount = 9; // 使用人数
+  int32 private = 10; // 是否为私有: 0-公开，1-私有
+  int64 is_stop = 11; // 是否停用: 0-启用，1-停用
+  string setting_json = 12;
+  int64 always_agree = 13; // 自动进群: 0-不自动进群，1-自动进群
+  BotType type = 14;
+  int32 no_notify = 15; // 免打扰: 0-不免打扰，1-免打扰
+  int64 ban_id = 16; // 封禁 ID
+  int64 ban_end_time = 17; // 封禁截至时间,时区 UTC+8
+  int64 is_sticky = 18; // 置顶: 0-未置顶，1-已置顶
+  int64 del_flag = 19; // 是否删除,客户端会显示个已删除的标,虽然说实际上压根碰不到看到这个标的情况.
+  int64 group_limit = 20; // 限制进群: 0-允许进群，1-限制进群
+  int64 is_big_model = 21;
+  string ban_reason = 22; // 封禁原因
+}
+// #endregion Bot
+
+// 群聊数据
+// #region Group
+message Group {
+  string group_id = 1;
+  string name = 2;
+  string avatar_url = 3;
+  int64 avatar_id = 4; // 头像 ID
+  string introduction = 5;
+  int64 headcount = 6; // 群人数
+  string create_by = 7; // 创建者
+  int64 always_agree = 8; // 进群免审核
+  int64 my_level = 9; // 权限等级
+  int64 read_history = 10; // 历史消息
+  string category = 11; // 分类名
+  int64 category_id = 12; // 分类 ID
+  int32 private = 13; // 是否为私有群聊
+  int32 no_notify = 14; // 免打扰
+  int64 ba_id = 15; // 加入的社区 ID
+  string ba_name = 16; // 加入的社区名
+  int64 ban_id = 17; // 封禁 ID
+  int64 ban_end_time = 18; // 群聊解禁时间戳,永久无此项,时区 Asia/Shanghai
+  int64 is_sticky = 19; // 会话置顶
+  repeated string admins = 20; // 管理员列表
+  int64 gag = 21; // 禁言截止时间,时区 UTC+8,永久禁言为 -1
+  string msg_type_limit = 22; // 被限制的消息类型,例如 1,2,3
+  string master_id = 23; // 群主
+  int64 is_recommend = 24; // 是否加入群推荐
+  int64 is_gagging = 25; // 是否被禁言
+  repeated string tags = 26; // 标签(旧版)
+  repeated TagGroup tag_groups = 27;
+  string my_group_nickname = 28; // 我的群昵称
+  string keyword = 29; // 群口令
+  int64 hide_member = 30; // 隐藏群成员（开启时为 1）
+  int64 block_friends = 31; // 禁止群成员互相加好友。注：未上线功能
+  int64 auto_delete_message = 32; // 消息自动销毁时间
+  int64 stop_member_upload_group_file = 33; // 禁止群成员上传文件到群云盘（开启时为 1）
+  string ban_reason = 34; // 封禁原因
+}
+// #endregion Group
+
+// Sender 发送者信息
+// #region Sender
+message Sender {
+  string sender_id = 1; // 发送者 ID
+  SenderType sender_type = 2; // 发送者类型
+  string sender_nickname = 3; // 发送者名称
+  string sender_avatar_url = 4; // 头像 URL
+  int64 is_vip = 5; // 是否为 VIP
+  repeated string tags = 6; // 标签(旧版显示)
+  repeated TagGroup tag_groups = 7; // 标签
+}
+// #endregion Sender
+
+// 命令内容
+// #region Instruction1
+message Instruction1 {
+  int64 id = 1; // 指令 ID
+  string name = 2; // 指令名
+  string desc = 3;
+  int32 instruction_type = 4; // 指令类型（1-普通指令, 2-直发指令, 5-自定义输入指令）
+}
+// #endregion Instruction1
+
+// 这里不会有 WS 的共用内容
+
+// 共用区结束
+
+// User 相关
+
+// 获取用户自身信息
+// #region UserInfoResponse
+message UserInfoResponse {
+  ResponseHeader header = 1;
+  User user = 2;
+}
+
+message User {
+  string user_id = 1; // 用户 ID
+  string nickname = 2; // 用户名
+  int64 nickname_id = 3;
+  string avatar_url = 4; // 头像 URL
+  int64 avatar_id = 5; // 头像 ID
+  string phone = 6; // 手机号
+  string email = 7; // 邮箱
+  double gold_coin_amount = 8; // 金币数
+  int64 is_vip = 9; // 是否为 VIP
+  int64 vip_end_time = 10; // VIP 过期时间
+  int64 vip_status = 11; // VIP 开通状态
+  string invite_code = 12; // 邀请码
+  double token_count = 13;
+}
+// #endregion UserInfoResponse
+
+// 获取用户信息
+// #region UserGetRequest
+message UserGetRequest {
+  RequestHeader header = 1;
+  string user_id = 2;
+}
+// #endregion UserGetRequest
+
+// #region UserGetResponse
+message UserGetResponse {
+  /*
+     4402 该用户不存在
+     7100 因违反相关规定，该用户被封禁
+  */
+  ResponseHeader header = 1;
+  User2 user = 2; // 数据
+}
+
+message User2 {
+  string user_id = 1; // 用户 id
+  string nickname = 2; // 用户名
+  int64 nickname_id = 3; // 名称 ID
+  string avatar_url = 4; // 头像 URL
+  int64 avatar_id = 5; // 头像 ID
+  repeated Medal medals = 6; // 勋章信息
+  string register_time_text = 7; // 注册时间,格式: YYYY-MM-DD hh:mm:ss
+  int32 no_notify = 8; // 免打扰 ~~别问咋抓出来的.勇敢去猜!~~
+  int64 ban_id = 9; // 封禁 ID
+  int64 ban_end_time = 10; // 封禁结束时间(时间戳),永久无此项
+  int64 on_line_day = 11; // 在线天数
+  int64 continuous_on_line_day = 12; // 连续在线天数
+  int64 is_vip = 13; // 是否为 vip
+  int64 vip_end_time = 14; // VIP 过期时间(时间戳)
+  int64 vip_status = 15; // VIP 情况
+  int32 black_list = 16; // 黑名单
+  int64 is_sticky = 17; // 置顶会话
+  UserRemarks remarks = 18; // 备注信息
+  UserAttr attr = 19; // 用户资料信息
+  string country = 20; // IP归属地（国家）
+  string ban_reason = 21; // 封禁原因
+}
+// #endregion UserGetResponse
+
+// 获取自身勋章
+// #region GetSelfMedal
+message GetSelfMedal {
+  ResponseHeader header = 1;
+  repeated Medal medal = 2; // 勋章信息
+}
+// #endregion GetSelfMedal
+
+// 编辑自身昵称/头像
+// #region UserEditRequest
+message UserEditRequest { // 编辑昵称/头像共用
+  RequestHeader header = 1;
+  string avatar_url = 2; // 完整 URL(https://...)
+  string nickname = 3; // 修改后的名称
+}
+// #endregion UserEditRequest
+
+// #region UserEditResponse
+message UserEditResponse {
+  ResponseHeader header = 1;
+}
+// #endregion UserEditResponse
+
+// 在线设备
+// #region ClientsResponse
+message ClientsResponse {
+  ResponseHeader header = 1; // 响应状态
+  repeated ClientsInfo devices = 2; // 设备列表（多个）
+}
+// #endregion ClientsResponse
+
+// 在线设备列表
+// #region ClientsInfo
+message ClientsInfo {
+  string user_id = 1; // 用户id
+  string platform = 3; // "android"/"windows"/"Web"
+  string device_id = 4; // 设备ID
+  int64 login_timestamp = 5; // 上线时间戳
+}
+// #endregion ClientsInfo
+
+// Msg 相关
+
+// 发送消息
+// #region MsgSendRequest
+message MsgSendRequest {
+  RequestHeader header = 1;
+  string msg_id = 2; // 信息 ID
+  string chat_id = 3; // 欲发送到的信息对象
+  ChatType chat_type = 4; // 欲发送到的信息对象的类别
+  Content content = 5; // 消息内容
+  ContentType content_type = 6; // 消息类别
+  int64 instruction_id = 7; // 所使用命令 ID
+  string parent_id = 8; // 引用信息 ID
+  MediaInfo media_info = 9; // 其实没啥用,不要看这个!!!!!
+}
+// #endregion MsgSendRequest
+
+// 媒体
+// #region MediaInfo
+message MediaInfo { // 在 media 发送对象为，图片/音频/视频
+  string file_name = 1; // 发送对象 key (就是上传后七牛对象存储给你返回的 file_key)
+  string etag = 2; // 发送对象上传返回哈希
+  string mime_type = 3; // 发送对象类别，image/jpeg-图片，video/mp4-音频
+  int64 type = 4;
+  int64 height = 5; // 图片高度
+  int64 width = 6; // 图片宽度
+  int64 size = 7; // 发送对象大小
+  string storage_location = 8; // 发送对象key,和1一样,据说不写会报错
+  string extension_str = 9; // 发送对象后缀名
+}
+// #endregion MediaInfo
+
+// 发送消息响应
+// #region MsgSendResponse
+message MsgSendResponse {
+  ResponseHeader header = 1;
+  int64 sequence = 2;
+  string live_join_token = 3;
+}
+// #endregion MsgSendResponse
+
+// 编辑消息的 Proto 可以和 MsgSendRequest 共用,这里不写了
+
+// 通过消息序列列出消息
+// #region MsgListBySeqRequest
+message MsgListBySeqRequest {
+  RequestHeader header = 1;
+  int32 size = 2; // 获取消息数
+  int32 sequence = 3; // 从第 N 个消息开始
+  ChatType chat_type = 4; // 对象类型
+  string chat_id = 5; // 对象 ID
+  int32 before_size = 6;
+  int32 after_size = 7; // 获取的消息数
+  string msg_id = 8;
+}
+// #endregion MsgListBySeqRequest
+
+// #region MsgListBySeqResponse
+message MsgListBySeqResponse {
+  ResponseHeader header = 1;
+  repeated MsgListResponseMsgItem msgs = 2; // 消息数据
+  int32 total = 3; // 消息数
+}
+// #endregion MsgListBySeqResponse
+
+// #region MsgListResponseMsgItem
+message MsgListResponseMsgItem {
+  string msg_id = 1; // 消息 ID
+  Sender sender = 2;
+  string position = 3; // 消息位置: 左边 left/右边 right
+  ContentType content_type = 4;
+  Content content = 5;
+  int64 send_time = 6; // 时间戳(毫秒)
+  Instruction1 instruction = 7; // 指令
+  int64 is_recall = 8; // 消息撤回时间
+  string parent_id = 9; // 引用消息 ID
+  int64 sequence = 10;
+  int64 update_time = 11;
+  int64 edit_time = 12; // 最后编辑时间
+  FileDownloadRecord file_download_record = 13;
+}
+// #endregion MsgListResponseMsgItem
+
+// #region FileDownloadRecord
+message FileDownloadRecord {
+  string device_id = 1;
+  string download_path = 2;
+  int64 create_time = 3;
+}
+// #endregion FileDownloadRecord
+
+// 通过列出消息
+// #region MsgListRequest
+message MsgListRequest {
+  RequestHeader header = 1;
+  int32 size = 2; // 获取消息数
+  string previous_msg_id = 3; // 从指定消息 ID 开始
+  ChatType chat_type = 4; // 对象类型
+  string chat_id = 5; // 对象 ID
+}
+// #endregion MsgListRequest
+
+// #region MsgListResponse
+message MsgListResponse {
+  ResponseHeader header = 1;
+  repeated MsgListResponseMsgItem msgs = 2; // 消息数据
+}
+// #endregion MsgListResponse
+
+// 按钮事件回调消息
+// #region ButtonReportRequest
+message ButtonReportRequest { // msg_id 和 value 瞎写 bot 方也能收到
+  RequestHeader header = 1;
+  string msg_id = 2; // 消息 ID
+  ChatType chat_type = 3; // 对象类型
+  string chat_id = 4; // 对象 ID
+  string sender_id = 5; // 按钮事件发送者 ID
+  string value = 6; // 欲点击按钮的 value
+}
+// #endregion ButtonReportRequest
+
+// 撤回消息
+// #region RecallMsg
+message RecallMsg {
+  repeated string msg_id = 2; // 要撤回的信息 ID
+  string chat_id = 3; // 信息所属对象 ID
+  ChatType chat_type = 4; // 信息所属对象类型
+}
+// #endregion RecallMsg
+
+// 获取消息列表内的图片
+// #region PicListMsgByMidSeqRequest
+message PicListMsgByMidSeqRequest {
+  uint64 image_id = 3; // 图片 ID
+  ChatType chat_type = 4; // 会话类型
+  string chat_id = 5; // 会话 ID
+  uint64 earlier_quantities = 6; // 前面（消息时间较早）的图片数量
+  uint64 latest_quantities = 7; // 后面（消息时间较新）的图片数量
+}
+// #endregion PicListMsgByMidSeqRequest
+
+// Bot
+
+// #region BotInfoRequest
+message BotInfoRequest {
+  string id = 2; // 机器人 ID
+}
+// #endregion BotInfoRequest
+
+// 获取机器人信息返回信息
+// #region BotInfoResponse
+message BotInfoResponse {
+  ResponseHeader header = 1;
+  Bot data = 2;
+}
+// #endregion BotInfoResponse
+
+// 看板
+// #region BoardRequest
+message BoardRequest {
+  string id = 3; // 对象 ID
+  ChatType chat_type = 4; // 对象类型
+}
+// #endregion BoardRequest
+
+// 获取看板返回
+// #region BoardResponse
+message BoardResponse {
+  ResponseHeader header = 1;
+  BotBoardMessage data = 2;
+}
+// #endregion BoardResponse
+
+// 创建机器人
+// #region CreateBotRequest
+message CreateBotRequest {
+  string name = 2; // 机器人名称
+  string introduction = 3; // 机器人简介
+  string avatar_url = 4; // 头像 URL
+  bool private = 5; // 是否私有(0-公开，1-私有)
+}
+// #endregion CreateBotRequest
+
+// #region CreateBotResponse
+message CreateBotResponse {
+  ResponseHeader header = 1;
+  Bot data = 2;
+}
+// #endregion CreateBotResponse
+
+// 获取使用者列表
+// #region ListFollowerRequest
+message ListFollowerRequest {
+  Data data = 2;
+  string bot_id = 3; // 机器人 ID
+  string keywords = 4; // 搜索关键词
+
+  message Data {
+    int32 size = 1; // 分页大小
+    int32 page = 2; // 页数
+  }
+}
+// #endregion ListFollowerRequest
+
+// #region ListFollowerResponse
+message ListFollowerResponse {
+  ResponseHeader header = 1;
+  repeated User user = 2;
+  int32 totol = 3; // 总数
+
+  message User {
+    string user_id = 1; // 用户 ID
+    string name = 2; // 昵称
+    string avatar_url = 4; // 头像 URL
+    bool is_vip = 6; // 是否 VIP
+  }
+}
+// #endregion ListFollowerResponse
+
+// 获取加入的群列表
+// #region JoinGroupListRequest
+message JoinGroupListRequest {
+  Data data = 2;
+  string bot_id = 3; // 机器人 ID
+  string keywords = 4; // 搜索关键词
+
+  message Data {
+    int32 size = 1; // 分页大小
+    int32 page = 2; // 页数
+  }
+}
+// #endregion JoinGroupListRequest
+
+// #region JoinGroupListResponse
+message JoinGroupListResponse {
+  ResponseHeader header = 1;
+  repeated Group group = 2;
+  int32 total = 3; // 总数
+
+  message Group {
+    string id = 1; // 群聊 ID
+    string name = 2; // 群聊名称
+    string avatar_url = 3; // 头像 URL
+  }
+}
+// #endregion JoinGroupListResponse
+
+// Conversation
+
+// 获取对话列表
+// #region ConversationListRequest
+message ConversationListRequest {
+  RequestHeader header = 1;
+  RequestPagination pagination = 2;
+  string hash = 3; // 上次获取对话的 MD5, 如果与服务端一致则返回空列表
+}
+// #endregion ConversationListRequest
+
+// 列出对话
+// #region ConversationListResponse
+message ConversationListResponse {
+  ResponseHeader header = 1;
+  repeated ConversationListResponseConversationItem conversations = 2;
+  int64 conversations_total = 3; // 列表中对话的数量
+  string hash = 4; // 对话列表的 md5
+}
+
+message ConversationListResponseConversationItem {
+  string chat_id = 1; // 对象 ID
+  ChatType chat_type = 2; // 对象类型
+  string conversation_name = 3; // 备注名称
+  string conversation_content = 4; // 消息内容
+  int64 sort = 5; // 加入对话列表时间戳(毫秒)
+  int64 unread_count = 6; // 未读消息数
+  int64 is_at = 7; // 是否被@
+  int64 avatar_id = 8; // 头像 ID
+  string avatar_url = 9; // 头像 URL
+  int64 update_time = 10;
+  int64 no_notify = 11; // 免打扰
+  int64 msg_time = 12; // 消息发送时间戳(秒)
+  int64 is_vip = 13; // 是否为 VIP
+  repeated AtRecord at_records = 14; // @数据
+  string chat_name = 15; // 用户真实名称
+  int64 certification_level = 16; // 认证,1-官方, 2-地区
+}
+
+message AtRecord {
+  int64 id = 1;
+  string user_id = 2; // 被@的 ID,感觉没啥用
+  string nickname = 3; // 被@的名称,感觉也没啥用
+  string chat_id = 4; // @消息所属的对话 ID(例如群 ID),感觉还没啥用
+  string message_content = 5;
+  string source_id = 6; // 发起@的对象 ID
+  string source_nickname = 7; // 发起@对象的名称
+  int64 sequence = 8; // 发起@的消息序列
+}
+// #endregion ConversationListResponse
+
+// Friend
+// #region AddressBookRequest
+message AddressBookRequest {
+  RequestHeader header = 1;
+  string hash = 2; // 上一次通讯录的 MD5,如果和服务端一致则返回空列表
+}
+// #endregion AddressBookRequest
+
+// 聊天对话列表
+// #region AddressBookResponse
+message AddressBookResponse {
+  ResponseHeader header = 1;
+  repeated AddressBookItem list = 2;
+  string hash = 3;
+}
+
+// 列表数据
+message AddressBookItem {
+  string title = 1; // 聊天对象列表名称，为"用户"，"我加入的群聊"，"机器人"
+  repeated AddressBookInfo list = 2;
+  ChatType chat_type = 3;
+}
+
+// 聊天对象数据
+message AddressBookInfo {
+  string id = 1; // 聊天对象 ID
+  string name = 2; // 聊天对象备注名称
+  string avatar_url = 3; // 聊天对象头像 url
+  int64 is_mine = 4; // 群权限等级(普通用户无此项(数值为 0 或无此项),群主 100,管理员 2),只有群列表才有此项
+  int64 no_notify = 5; // 免打扰
+  int64 typ = 6; // typ = 1 时该机器人将不会出现在群聊邀请候选中
+  int64 is_vip = 7;
+  string nickname = 8; // 聊天对象真实名称
+}
+// #endregion AddressBookResponse
+
+// 申请/邀请列表
+// #region FriendRequestListRequest
+message FriendRequestListRequest {
+  RequestPagination pagination = 1;
+}
+// #endregion FriendRequestListRequest
+
+// #region FriendRequestListResponse
+message FriendRequestListResponse {
+  ResponseHeader header = 1;
+  repeated FriendRequestItem friend_requests = 2; // 请求列表
+  int64 total = 3; // 总请求数
+  int64 nothandle_total = 4; // 待处理请求数
+}
+
+message FriendRequestItem {
+  string recv_nickname = 1; // 接收者名称
+  string recv_avatar_url = 2; // 接收者头像
+  string sender_nickname = 3; // 请求方名称
+  string sender_avatar_url = 4; // 请求方头像
+  string group_name = 5; // 群组名称
+  string group_avatar_url = 6; // 群组头像
+  string sender_id = 7; // 邀请者 ID (字段8同此含义)
+  string user_id = 8;
+  ChatType chat_type = 9; // 来源类型
+  int64 typ = 10; // 目标类型
+  string chat_id = 11; // 目标 ID
+  string recv_id = 12; // 接收者 ID
+  int64 agree = 13; // 处理结果
+  int64 agree_time = 14; // 处理时间戳
+  string agree_reason = 15;
+  int64 create_time = 16; // 邀请时间戳
+  string create_time_text = 17; // 邀请时间字符串
+  int64 request_id = 18; // 请求 ID
+  string bot_name = 19; // 机器人名称
+  string bot_avatar_url = 20; // 机器人头像
+  int64 ignore = 21; // agree == 0 和 ignore == 1 时将忽略（不显示）
+  string operator_nickname = 22; // 处理者名称
+  string remark = 23; // 备注信息
+  int64 is_vip = 24; // 是否为 VIP
+}
+// #endregion FriendRequestListResponse
+
+// group-tag
+// #region TagMemberRequest
+message TagMemberRequest {
+  Data data = 2;
+  message Data {
+    int32 size = 1; // 分页大小
+    int32 page = 2; // 页数
+  }
+  string group_id = 3; // 标签所处群聊 ID
+  int64 tag_id = 4; // 标签 ID
+}
+// #endregion TagMemberRequest
+
+// group
+
+// 获取群聊信息
+// #region GroupInfoRequest
+message GroupInfoRequest {
+  string group_id = 2; // 群聊 ID
+}
+// #endregion GroupInfoRequest
+
+// #region GroupInfoResponse
+message GroupInfoResponse {
+  ResponseHeader header = 1;
+  Group group = 2;
+  repeated Bot bot = 3;
+}
+// #endregion GroupInfoResponse
+
+// 获取群成员
+// #region GroupMemberListRequest
+message GroupMemberListRequest {
+  RequestHeader header = 1;
+  RequestPagination pagination = 2;
+  string group_id = 3; // 群聊 ID
+  string member_name = 4; // 搜索关键词
+}
+// #endregion GroupMemberListRequest
+
+// #region GroupMemberListResponse
+message GroupMemberListResponse {
+  ResponseHeader header = 1;
+  repeated GroupMember members = 2;
+  int64 members_total = 3; // 总数
+}
+
+message GroupMember {
+  string group_id = 1;
+  User1 user = 2;
+  int32 user_level = 3; // 权限等级, 群主 100 管理员 2 普通用户无/0
+  int64 gag = 4; // 禁言时间戳
+  int64 is_gagging = 5; // 是否被禁言
+}
+
+message User1 {
+  string user_id = 1;
+  string nickname = 2;
+  int64 nickname_id = 3;
+  string avatar_url = 4;
+  int64 avatar_id = 5;
+  int64 is_vip = 6;
+}
+// #endregion GroupMemberListResponse
+
+// 编辑群信息
+// #region GroupEditRequest
+message GroupEditRequest {
+  RequestHeader header = 1;
+  string chat_id = 2; // 目标群聊 ID
+  string name = 3; // 群聊名称
+  string introduction = 4; // 群聊简介
+  string avatar_url = 5; // 群聊头像 url
+  int64 always_agree = 6; // 进群免审核,1 为开启
+  int64 read_history = 7; // 历史消息,1 为开启
+  string category = 8; // 分类名
+  int64 category_id = 9; // 分类 ID
+  int32 private = 10; // 是否私有,1 为私有
+  int64 hide_member = 11; // 隐藏群成员
+  int64 block_friends = 12; // 禁止群成员互相加好友。注：未上线功能
+}
+// #endregion GroupEditRequest
+
+// 获取群机器人列表
+// #region BotListRequest
+message BotListRequest {
+  string group_id = 2; // 群聊 ID
+}
+// #endregion BotListRequest
+
+// 获取群机器人列表
+// #region GroupBotResponse
+message GroupBotResponse {
+  ResponseHeader header = 1;
+  repeated Bot bot = 2;
+  repeated Instruction instruction = 3;
+  repeated Menu menu = 4; // 快捷菜单相关
+}
+
+message Instruction {
+  int64 id = 1;
+  string bot_id = 2;
+  string name = 3; // 指令名
+  string desc = 4; // 指令描述
+  int32 instruction_type = 5; // 指令类型（1-普通指令, 2-直发指令, 5-自定义输入指令）
+  string hint_text = 6; // 输入框提示文字
+  string default_text = 7; // 输入框默认文字
+  int64 create_time = 8;
+  int64 sort = 9; // 和排序相关 不确定
+  string custom_json = 10; // 表单
+  string bot_name = 11; // 机器人名称
+}
+
+message Menu {
+  int64 id = 1;
+  string bot_id = 2;
+  string menu_id = 3;
+  string name = 4;
+  string param = 5; // 内容
+  int32 menu_type = 6; // 按钮类型: 1-普通按钮 2-选中按钮 3-下拉选择
+  int64 create_time = 7;
+  int64 sort = 8;
+  int64 hidden = 9;
+  int32 menu_action = 10; // 操作类型
+  string status = 99; // 选择的选项,在选择按钮的时候也作为状态,选中为 1,未选中为 0
+}
+// #endregion GroupBotResponse
+
+// 获取群口令关联群聊
+// #region InfoAddFriendRequest
+message InfoAddFriendRequest {
+  string keyword = 2; // 欲要搜索的群口令
+}
+// #endregion InfoAddFriendRequest
+
+// #region InfoAddFriendResponse
+message InfoAddFriendResponse {
+  ResponseHeader header = 1;
+  Group data = 2;
+}
+// #endregion InfoAddFriendResponse
+
+// 创建群聊
+// #region CreateGroupRequest
+message CreateGroupRequest {
+  string name = 2; // 群聊名称
+  string introduction = 3; // 群简介
+  string avatar_url = 4; // 头像 URL
+}
+// #endregion CreateGroupRequest
+
+// #region CreateGroupResponse
+message CreateGroupResponse {
+  ResponseHeader header = 1;
+  string group_id = 2; // 新群聊 ID
+}
+// #endregion CreateGroupResponse
+
+// 解散群聊
+// #region DismissGroupRequest
+message DismissGroupRequest {
+  string group_id = 2;
+}
+// #endregion DismissGroupRequest
+
+// instruction
+// 获取私聊指令
+// #region GetBotInstructionRequest
+message GetBotInstructionRequest {
+  string bot_id = 3;
+}
+// #endregion GetBotInstructionRequest
+
+// #region GetBotInstructionResponse
+message GetBotInstructionResponse {
+  ResponseHeader header = 1;
+  Data data = 2;
+  message Data {
+    uint64 command_id = 1; // 指令 id
+    string bot_id = 2; // 机器人 id
+    string command_name = 3; // 指令名称
+    int32 instruction_type = 5; // 指令类型: 1-普通指令，2-直发指令，5-自定义输入指令
+    string command_default_text = 7; // 指令输入框默认文本
+    string command_settings_json = 10; // 指令设置 JSON（表单指令，自定义输入指令）
+  }
+}
+// #endregion GetBotInstructionResponse
+
+// chat-ws-go
+
+// chat-ws-go 共用区
+
+// WSHeader
+// #region WSHeader
+message WSHeader {
+  string req_id = 1; // 请求标识码,可以不管
+  string cmd = 2; // 操作类型
+}
+// #endregion WSHeader
+
+// WSMessage
+// 这里是 Ws 消息的外层
+// #region WSMessage
+message WSMessage {
+  WSHeader header = 1;
+  google.protobuf.Any data = 2; // Any
+}
+// #endregion WSMessage
+
+// chat-ws-go 共用区结束
+
+// 心跳包响应
+// #region HeartbeatAckResponse
+message HeartbeatAckResponse {
+  WSHeader header = 1; // 响应数据,info.cmd = heartbeat_ack
+}
+// #endregion HeartbeatAckResponse
+
+// MsgInput 实际上是草稿同步
+// #region MsgInput
+message MsgInput { // 对应的 cmd: draft_input
+  string chat_id = 1; // 对象ID
+  string input = 2; // 草稿内容,注意是覆盖不是合并也不是追加
+}
+// #endregion MsgInput
+
+// PushMessage
+// #region PushMessage
+/*
+   对应 cmd:
+   push_message
+   edit_message
+   blocked_message
+*/
+message PushMessage {
+  // edit_message 客户端处理时使用字段: 1,4,6,7 字段
+  // blocked_message 客户端处理时使用字段: 1,4 字段
+  string msg_id = 1;
+  Sender sender = 2; // 发送者信息
+  string recv_id = 3; // 接收者 ID,不知道为啥到编辑这里就和 4 一样了
+  string chat_id = 4; // 会话 ID
+  ChatType chat_type = 5; // 会话类型
+  Content content = 6; // 消息内容,注意编辑消息的会话内容和发送消息可以共用但是编辑消息有缺失
+  ContentType content_type = 7;
+  int64 send_time = 8; // 时间戳(毫秒)
+  Instruction1 instruction = 9; // 指令
+  int64 is_recall = 10; // 撤回消息时间,和8差别不大
+  string parent_id = 11; // 引用消息ID
+  int64 sequence = 12; // 消息序列,在撤回时也是被撤回消息的序列,注意撤回消息存在部分字段缺失
+  int64 update_time = 13;
+  int64 edit_time = 14; // 编辑时间,只有编辑消息有此项
+}
+// #endregion PushMessage
+
+// 有人邀请我
+// #region InviteApplyResponse
+message InviteApplyResponse {
+  WSHeader header = 1; // info.cmd = invite_apply
+}
+// #endregion InviteApplyResponse
+
+// 流式消息
+// #region StreamMessage
+message StreamMessage { // 对应 cmd: stream_message
+  string msg_id = 1; // 消息 ID
+  string recv_id = 2; // 接收者 ID,群聊的时为群聊的 ID,私聊是自己的 ID
+  string chat_id = 3; // 会话 ID
+  string text = 4; // 需要追加的消息内容
+}
+// #endregion StreamMessage
+
+// 语音消息
+// #region LiveMessage
+message LiveMessage { // 对应 cmd: live_*
+  string room_id = 1; // 语音消息 ID
+  string user_id = 2;
+  string chat_id = 3;
+  ChatType chat_type = 4;
+  string typ = 5; // 指令,例如 live_video_user_hang_up
+  string data = 6;
+}
+// #endregion LiveMessage
+
+// 机器人看板更新推送
+// 和 BotBoardMessage 相同
+
+// 文件发送/私聊语音
+// #region FileSend
+message FileSend { // 对应 cmd: file_send_message
+  string user_id = 1;
+  string chat_id = 2;
+  ChatType chat_type = 3;
+  string typ = 4;
+  string data = 5;
+  string send_did = 6;
+  string session_id = 7;
+}
+// #endregion FileSend
+
+// 风险警告（？）
+// #region RiskWarningMessage
+message RiskWarningMessage { // 对应 cmd: risk_warning
+  string chat_id = 1;
+  ChatType chat_type = 2;
+  string content = 3;
+}
+// #endregion RiskWarningMessage
+
+// 风险警告（？）
+// #region LiveInviteMessage
+message LiveInviteMessage { // 对应 cmd: group_live_invite_add
+  string room_id = 1;
+  string user_id = 2;
+  string chat_id = 3;
+  ChatType chat_type = 4;
+  string typ = 5;
+  string token = 6;
+  string avatar_url = 7;
+  string nickname = 8;
+}
+// #endregion LiveInviteMessage
+
+// 通用消息（？）
+// #region CommonMessage
+message CommonMessage { // 对应 cmd: new, bye, offer, answer, candidate, leave, keepalive
+  string user_id = 1;
+  string other_id = 2;
+  string info = 3;
+  string typ = 4;
+}
+// #endregion CommonMessage
+
+// 更新会话名称
+// #region UpdateChatName
+message UpdateChatName { // 对应 cmd: updateChatName
+  string chat_id = 1;
+  ChatType chat_type = 2;
+  string name = 3;
+}
+// #endregion UpdateChatName
+
+// 更新会话头像
+// #region UpdateChatAvatar
+message UpdateChatAvatar { // 对应 cmd: updateChatAvatar
+  string chat_id = 1;
+  ChatType chat_type = 2;
+  string avatar_url = 3;
+}
+// #endregion UpdateChatAvatar

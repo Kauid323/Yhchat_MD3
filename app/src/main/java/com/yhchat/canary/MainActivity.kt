@@ -411,7 +411,7 @@ class MainActivity : BaseActivity() {
                                                         .fillMaxHeight()
                                                 ) {
                                                     ConversationScreen(
-                                                        token = token,
+                                                        signedIn = token.isNotBlank(),
                                                         userId = userId,
                                                         onConversationClick = { chatId, chatType, chatName, avatarUrl ->
                                                             // 大屏模式：更新右侧面板而不是启动新Activity
@@ -426,7 +426,6 @@ class MainActivity : BaseActivity() {
                                                         onProfileClick = {
                                                             currentScreen = "profile"
                                                         },
-                                                        tokenRepository = tokenRepository,
                                                         viewModel = conversationViewModel,
                                                         navigationState = navigationState
                                                     )
@@ -853,7 +852,7 @@ class MainActivity : BaseActivity() {
                                         when (navItem.id) {
                                         "conversation" -> {
                                                 ConversationScreen(
-                                                    token = token,
+                                                    signedIn = token.isNotBlank(),
                                                     userId = userId,
                                                     onConversationClick = { chatId, chatType, chatName, avatarUrl ->
                                                         launchChatActivity(
@@ -870,7 +869,6 @@ class MainActivity : BaseActivity() {
                                                     onProfileClick = {
                                                         currentScreen = "profile"
                                                     },
-                                                    tokenRepository = tokenRepository,
                                                     viewModel = conversationViewModel,
                                                     navigationState = navigationState
                                                 )

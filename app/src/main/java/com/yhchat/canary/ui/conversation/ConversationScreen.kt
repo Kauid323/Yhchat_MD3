@@ -139,7 +139,6 @@ import com.yhchat.canary.R
 import com.yhchat.canary.data.model.ChatType
 import com.yhchat.canary.data.model.Conversation
 import com.yhchat.canary.data.model.StickyItem
-import com.yhchat.canary.data.repository.TokenRepository
 import com.yhchat.canary.data.websocket.ConnectionState
 import com.yhchat.canary.ui.components.ImageLoadPolicy
 import com.yhchat.canary.ui.components.ImageUtils
@@ -211,14 +210,13 @@ private fun ConversationProfileAvatar(userId: String, model: ConversationViewMod
  */
 @Composable
 fun ConversationScreen(
-    token: String,
+    signedIn: Boolean,
     userId: String,
     onConversationClick: (String, Int, String, String?) -> Unit, // chatId, chatType, chatName, avatarUrl
     onSearchClick: () -> Unit,
     onSearchBoundsChanged: (androidx.compose.ui.geometry.Rect) -> Unit = {},
     onMenuClick: () -> Unit,
     onProfileClick: () -> Unit = {},
-    tokenRepository: TokenRepository? = null,
     viewModel: ConversationViewModel = viewModel(),
     modifier: Modifier = Modifier,
     navigationState: com.yhchat.canary.ui.components.ScrollAwareNavigationState? = null
@@ -408,33 +406,27 @@ fun ConversationScreen(
     // 扫描方式选择弹窗状态
     var showScanMethodDialog by remember { mutableStateOf(false) }
     
-    // 设置tokenRepository（只在第一次或tokenRepository变化时执行）
-    LaunchedEffect(tokenRepository) {
-        tokenRepository?.let { viewModel.setTokenRepository(it) }
-    }
-    
-    // 启动WebSocket连接（只在第一次或token/userId变化时执行）
     // 检查是否禁用了 WebSocket
     val isWebSocketDisabledValue by rememberBooleanPreference("display_settings", "disable_websocket", false)
-    LaunchedEffect(token, userId, isWebSocketDisabledValue) {
-        if (token.isNotEmpty() && userId.isNotEmpty() && !isWebSocketDisabledValue) {
+    LaunchedEffect(signedIn, userId, isWebSocketDisabledValue) {
+        if (signedIn && userId.isNotEmpty() && !isWebSocketDisabledValue) {
             viewModel.startWebSocket(userId)
         }
     }
     
     // 监听账号变化：当切换账号或初次进入时，初始化对应账号专属数据库与会话缓存
-    LaunchedEffect(userId, token) {
-        if (userId.isNotEmpty() && token.isNotEmpty()) {
-            viewModel.initForUser(userId, token)
+    LaunchedEffect(userId, signedIn) {
+        if (userId.isNotEmpty() && signedIn) {
+            viewModel.initForUser(userId)
         }
     }
 
     // 回到前台时（从后台切回来 / 从聊天页返回）如果列表数据比较旧且有网，静默刷新一次
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, token) {
+    DisposableEffect(lifecycleOwner, signedIn, userId) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.refreshConversationsIfStale(token)
+                if (signedIn) viewModel.refreshConversationsIfStale(userId)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -729,7 +721,7 @@ fun ConversationScreen(
                 isRefreshing = refreshing,
                 onRefresh = {
                     refreshing = true
-                    viewModel.loadConversations(token, isForceOrPullRefresh = true)
+                    if (signedIn) viewModel.loadConversations(isForceOrPullRefresh = true)
                     viewModel.loadStickyConversations()
                 },
                 state = rememberPullToRefreshState(),

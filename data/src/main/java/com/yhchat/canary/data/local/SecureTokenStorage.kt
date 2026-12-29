@@ -2,6 +2,7 @@ package com.yhchat.canary.data.local
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.yhchat.canary.data.core.session.AccountSession
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 
@@ -39,6 +40,20 @@ class SecureTokenStorage(context: Context) {
     private var memoryUserId: String? = null
     @Volatile
     private var memoryUserToken: String? = null
+    private var sessionVersion = 0L
+
+    // Capture identity and credentials under the same lock used by sign-in and sign-out.
+    @Synchronized
+    internal fun session(expectedUserId: String?): AccountSession {
+        val id = memoryUserId?.takeIf { it.isNotBlank() } ?: error("未登录")
+        check(expectedUserId == null || expectedUserId == id) { "当前账号已切换" }
+        val credential = memoryUserToken?.takeIf { it.isNotBlank() } ?: error("未登录")
+        return AccountSession(id, credential, sessionVersion)
+    }
+
+    @Synchronized
+    internal fun isCurrent(session: AccountSession): Boolean =
+        session.version == sessionVersion && session.userId == memoryUserId && session.token == memoryUserToken
     
     init {
         var encrypted = false
@@ -99,8 +114,10 @@ class SecureTokenStorage(context: Context) {
     /**
      * 保存用户Token
      */
+    @Synchronized
     fun saveUserToken(token: String, userId: String) {
         val previousId = getUserId()
+        if (previousId != userId || token != memoryUserToken) sessionVersion++
         memoryUserToken = token
         memoryUserId = userId
         encryptedPrefs.edit()
@@ -119,6 +136,7 @@ class SecureTokenStorage(context: Context) {
     /**
      * 获取用户Token
      */
+    @Synchronized
     fun getUserToken(): String? {
         return memoryUserToken ?: encryptedPrefs.getString(KEY_USER_TOKEN, null)?.also { memoryUserToken = it }
     }
@@ -126,6 +144,7 @@ class SecureTokenStorage(context: Context) {
     /**
      * 获取用户ID
      */
+    @Synchronized
     fun getUserId(): String? {
         return memoryUserId ?: encryptedPrefs.getString(KEY_USER_ID, null)?.also { memoryUserId = it }
     }
@@ -148,7 +167,9 @@ class SecureTokenStorage(context: Context) {
     /**
      * 清除所有Token数据
      */
+    @Synchronized
     fun clearTokens() {
+        sessionVersion++
         memoryUserId = null
         memoryUserToken = null
         encryptedPrefs.edit()
@@ -162,7 +183,9 @@ class SecureTokenStorage(context: Context) {
     /**
      * 清除所有数据
      */
+    @Synchronized
     fun clearAll() {
+        sessionVersion++
         memoryUserId = null
         memoryUserToken = null
         encryptedPrefs.edit().clear().apply()

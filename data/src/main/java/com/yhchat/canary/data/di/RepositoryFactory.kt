@@ -96,7 +96,10 @@ object RepositoryFactory {
      */
     fun getConversationRepository(context: Context): ConversationRepository {
         val cacheRepository = CacheRepository(context.applicationContext)
-        return ConversationRepository(apiService, cacheRepository)
+        return ConversationRepository(
+            com.yhchat.canary.data.core.network.YhClient(apiService, context.applicationContext),
+            cacheRepository
+        )
     }
     
     /**
