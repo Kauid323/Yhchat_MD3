@@ -871,24 +871,6 @@ interface ApiService {
         @Header("token") token: String
     ): Response<VipBenefitsListResponse>
     
-    // ==================== 会话相关API ====================
-    @POST("v1/conversation/list")
-    suspend fun listConversations(
-        @Header("token") token: String
-    ): Response<ResponseBody>
-    
-    @POST("v1/conversation/dismiss-notification")
-    suspend fun dismissNotification(
-        @Header("token") token: String,
-        @Body request: DismissNotificationRequest
-    ): Response<DismissNotificationResponse>
-    
-    @POST("v1/conversation/remove")
-    suspend fun removeConversation(
-        @Header("token") token: String,
-        @Body request: RemoveConversationRequest
-    ): Response<ApiStatus>
-    
     // 社区相关API
     @POST("v1/community/ba/following-ba-list")
     suspend fun getBoardList(

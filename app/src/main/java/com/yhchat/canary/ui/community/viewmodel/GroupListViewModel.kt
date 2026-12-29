@@ -4,7 +4,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.model.CommunityGroup
 import com.yhchat.canary.data.repository.CommunityRepository
-import com.yhchat.canary.data.repository.ConversationRepository
 import com.yhchat.canary.data.repository.FriendRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -38,8 +37,7 @@ data class JoinRequestState(
  */
 class GroupListViewModel(
     private val communityRepository: CommunityRepository,
-    private val friendRepository: FriendRepository,
-    private val conversationRepository: ConversationRepository
+    private val friendRepository: FriendRepository
 ) : ViewModel() {
     
     private val _groupListState = MutableStateFlow(GroupListState())

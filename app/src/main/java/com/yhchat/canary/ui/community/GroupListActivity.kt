@@ -78,12 +78,9 @@ class GroupListActivity : TransitionActivity() {
         setContent {
             YhchatCanaryTheme {
                 val viewModel: GroupListViewModel = viewModel {
-                    val conversationRepository = RepositoryFactory.getConversationRepository(this@GroupListActivity)
-
                     GroupListViewModel(
                         communityRepository = RepositoryFactory.getCommunityRepository(this@GroupListActivity),
-                        friendRepository = RepositoryFactory.getFriendRepository(this@GroupListActivity),
-                        conversationRepository = conversationRepository
+                        friendRepository = RepositoryFactory.getFriendRepository(this@GroupListActivity)
                     )
                 }
 

@@ -1,17 +1,29 @@
 package com.yhchat.canary.data.endpoint.conversation
 
 import com.yhchat.canary.data.core.network.YhClient
+import com.yhchat.canary.data.core.session.AccountSession
 import com.yhchat.canary.data.model.AtData
 import com.yhchat.canary.data.model.Conversation
 import com.yhchat.canary.proto.yh.CodeStatus
 import com.yhchat.canary.proto.yh.ConversationListResponse
 import com.yhchat.canary.proto.yh.ConversationListResponseConversationItem
+import okhttp3.ResponseBody
+import retrofit2.Response
+import retrofit2.http.POST
+import retrofit2.http.Tag
+import javax.inject.Inject
 
 /** POST v1/conversation/list. No hash until callers can distinguish unchanged from empty. */
-internal class ListConversations(private val client: YhClient) {
-    suspend operator fun invoke(expectedUserId: String?): Result<List<Conversation>> =
-        client.authenticated(expectedUserId, { listConversations(it) }) { body ->
-            val page = ConversationListResponse.parseFrom(body.byteStream())
+class ListConversations @Inject constructor(private val client: YhClient) {
+    internal interface Api {
+        @POST("v1/conversation/list")
+        suspend fun call(@Tag session: AccountSession): Response<ResponseBody>
+    }
+
+    private val api = client.endpoint(Api::class.java)
+
+    suspend operator fun invoke(expectedUserId: String? = null): Result<List<Conversation>> =
+        client.protobuf(expectedUserId, api::call, ConversationListResponse.parser()) { page ->
             check(page.header.code == CodeStatus.CS_SUCCESS) {
                 "获取会话列表失败: ${page.header.message}"
             }

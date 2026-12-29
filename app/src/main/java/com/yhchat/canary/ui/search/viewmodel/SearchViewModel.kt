@@ -8,7 +8,7 @@ import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.model.SearchCategory
 import com.yhchat.canary.data.model.SearchData
 import com.yhchat.canary.data.model.SearchItem
-import com.yhchat.canary.data.repository.ConversationRepository
+import com.yhchat.canary.data.di.EndpointAccess
 import com.yhchat.canary.data.repository.FriendRepository
 import com.yhchat.canary.data.repository.GroupRepository
 import com.yhchat.canary.data.repository.TokenRepository
@@ -42,7 +42,7 @@ class SearchViewModel(
     private val apiService: ApiService = RepositoryFactory.apiService
     private val tokenRepository: TokenRepository = RepositoryFactory.getTokenRepository(appContext)
     private val friendRepository: FriendRepository = RepositoryFactory.getFriendRepository(appContext)
-    private val conversationRepository: ConversationRepository = RepositoryFactory.getConversationRepository(appContext)
+    private val listConversations = EndpointAccess.from(appContext).listConversations()
 
     private val userRepository: UserRepository
     private val groupRepository: GroupRepository = RepositoryFactory.getGroupRepository(appContext)
@@ -200,7 +200,7 @@ class SearchViewModel(
      */
     suspend fun checkGroupInConversations(token: String, groupId: String): Boolean {
         return try {
-            val result = conversationRepository.getConversations()
+            val result = listConversations()
             if (result.isSuccess) {
                 val conversations = result.getOrNull() ?: emptyList()
                 conversations.any { conversation -> 

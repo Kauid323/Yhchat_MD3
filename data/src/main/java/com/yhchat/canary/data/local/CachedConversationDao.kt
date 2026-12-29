@@ -39,27 +39,41 @@ interface CachedConversationDao {
     @Query("DELETE FROM cached_conversations")
     suspend fun clearAllConversations()
 
-    @Query("DELETE FROM cached_conversations WHERE chatId NOT IN (:chatIds) AND lastUpdateTime <= :staleBeforeMs")
-    suspend fun deleteStaleConversationsMissingFrom(chatIds: List<String>, staleBeforeMs: Long)
+    @Query("DELETE FROM cached_conversations WHERE lastUpdateTime < :startedAt")
+    suspend fun deleteStaleRows(startedAt: Long)
 
-    @Query("DELETE FROM cached_conversations WHERE lastUpdateTime <= :staleBeforeMs")
-    suspend fun deleteAllStaleConversations(staleBeforeMs: Long)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertMissing(rows: List<CachedConversation>)
 
     @Transaction
     suspend fun reconcileConversations(conversations: List<CachedConversation>, staleBeforeMs: Long) {
-        if (conversations.isNotEmpty()) {
-            insertConversations(conversations)
-            deleteStaleConversationsMissingFrom(conversations.map { it.chatId }, staleBeforeMs)
-        } else {
-            deleteAllStaleConversations(staleBeforeMs)
-        }
+        // Preserve reads, edits and pushes committed during the request. No large NOT IN clause.
+        deleteStaleRows(staleBeforeMs)
+        insertMissing(conversations)
     }
 
     @Query("UPDATE cached_conversations SET unreadMessage = 0, at = 0, lastUpdateTime = :updatedAt WHERE chatId = :chatId AND timestampMs <= :throughMs")
     suspend fun markAsRead(chatId: String, throughMs: Long, updatedAt: Long)
 
-    @Query("UPDATE cached_conversations SET unreadMessage = unreadMessage + 1, chatContent = :lastMessage, timestampMs = :timestamp, lastUpdateTime = :updatedAt WHERE chatId = :chatId")
-    suspend fun updateLastMessage(chatId: String, lastMessage: String, timestamp: Long, updatedAt: Long)
+    @Query("UPDATE cached_conversations SET chatContent = :content, lastUpdateTime = :updatedAt WHERE chatId = :chatId AND timestampMs = :sentAt")
+    suspend fun editPreview(chatId: String, content: String, sentAt: Long, updatedAt: Long)
+
+    @Transaction
+    suspend fun applyMessage(chatId: String, preview: String, sentAt: Long, incoming: Boolean, newPrivate: CachedConversation?) {
+        val current = getConversation(chatId)
+        if (current == null) {
+            if (newPrivate != null) insertConversation(newPrivate)
+            return
+        }
+        if (sentAt < current.timestampMs) return
+        updateConversation(current.copy(
+            chatContent = preview,
+            timestampMs = sentAt,
+            timestamp = sentAt / 1000,
+            unreadMessage = if (incoming && current.unreadMessage < Int.MAX_VALUE) current.unreadMessage + 1 else current.unreadMessage,
+            lastUpdateTime = System.currentTimeMillis()
+        ))
+    }
 
     @Query("UPDATE cached_conversations SET doNotDisturb = :doNotDisturb, lastUpdateTime = :updatedAt WHERE chatId = :chatId")
     suspend fun updateDoNotDisturb(chatId: String, doNotDisturb: Int, updatedAt: Long)

@@ -3,6 +3,7 @@ package com.yhchat.canary.utils.localapi
 import android.content.Context
 import android.util.Log
 import com.google.gson.Gson
+import com.yhchat.canary.data.di.EndpointAccess
 import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.model.Conversation
 import com.yhchat.canary.proto.user.get_user_send
@@ -111,8 +112,7 @@ class LocalApiRouter(private val context: Context) {
 
     private suspend fun getConversations(request: HttpRequest): HttpResponse {
         val limit = request.limit()
-        val conversationRepository = RepositoryFactory.getConversationRepository(appContext)
-        val result = conversationRepository.getConversations()
+        val result = EndpointAccess.from(appContext).listConversations().invoke()
         val list = result.getOrElse { return fail(it.message ?: "获取会话列表失败") }
 
         val data = list.take(limit).map { it.toApiJson() }

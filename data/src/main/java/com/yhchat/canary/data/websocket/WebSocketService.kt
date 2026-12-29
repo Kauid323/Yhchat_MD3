@@ -24,7 +24,8 @@ import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.yhchat.canary.data.model.ChatMessage
 import com.yhchat.canary.data.repository.CacheRepository
-import com.yhchat.canary.data.repository.TokenRepository
+import com.yhchat.canary.data.local.SecureTokenStorage
+import dagger.hilt.android.qualifiers.ApplicationContext
 import com.yhchat.canary.proto.chat_ws_go.INFO
 import com.yhchat.canary.proto.chat_ws_go.WsMsg
 import com.yhchat.canary.proto.chat_ws_go.bot_board_message
@@ -52,8 +53,7 @@ import javax.inject.Singleton
  */
 @Singleton
 class WebSocketService @Inject constructor(
-    private val tokenRepository: TokenRepository,
-    private val context: Context
+    @ApplicationContext private val context: Context
 ) {
     private val tag = "WebSocketService"
     private val gson = Gson()
@@ -69,6 +69,7 @@ class WebSocketService @Inject constructor(
     @Volatile private var connectionStartedAt = 0L
     private var reconnectAttempts = 0
     private var currentUserId: String? = null
+    private var currentSessionVersion = -1L
     private var currentPlatform: String = "windows"
     private var currentDeviceId: String = UUID.randomUUID().toString().replace("-", "")
     
@@ -88,12 +89,6 @@ class WebSocketService @Inject constructor(
     )
     val connectionState: SharedFlow<ConnectionState> = _connectionState.asSharedFlow()
 
-    // 会话更新流 - 当收到新消息时更新会话列表
-    private val _conversationUpdates = MutableSharedFlow<ConversationUpdate>(
-        replay = 0,
-        extraBufferCapacity = 50
-    )
-    val conversationUpdates: SharedFlow<ConversationUpdate> = _conversationUpdates.asSharedFlow()
     
     // 草稿更新流 - 用于多端草稿同步
     private val _draftUpdates = MutableSharedFlow<DraftUpdate>(
@@ -152,13 +147,10 @@ class WebSocketService @Inject constructor(
     /** Publish plugin operations through the same streams as server messages. */
     fun publishPluginMessage(sending: Boolean, message: ChatMessage, accountId: String) {
         scope.launch {
-            val secure = com.yhchat.canary.data.local.SecureTokenStorage.getInstance(context)
+            val secure = SecureTokenStorage.getInstance(context)
             if (secure.getUserId() != accountId || secure.getUserToken().isNullOrBlank()) return@launch
             if (sending) {
                 _messageEvents.emit(MessageEvent.NewMessage(message, fromPlugin = true, accountId = accountId))
-                if (secure.getUserId() == accountId) {
-                    _conversationUpdates.emit(ConversationUpdate.NewMessage(message))
-                }
             } else {
                 _messageEvents.emit(MessageEvent.MessageDeleted(message.msgId, message, accountId = accountId))
             }
@@ -175,7 +167,14 @@ class WebSocketService @Inject constructor(
     /** 前台服务和页面会同时请求连接，必须串行判断，避免互相替换 socket。 */
     private suspend fun connectLocked(userId: String, platform: String) {
         if (userId.isBlank()) return
-        val sameAccount = currentUserId == userId && currentPlatform == platform
+        val storage = SecureTokenStorage.getInstance(context)
+        val session = try {
+            storage.session(userId)
+        } catch (_: IllegalStateException) {
+            if (storage.getUserId().isNullOrBlank()) _connectionState.emit(ConnectionState.Error("未登录"))
+            return
+        }
+        val sameAccount = currentUserId == userId && currentPlatform == platform && currentSessionVersion == session.version
         shouldReconnect = true
         if (sameAccount && webSocket != null && (isConnected || isConnecting)) return
 
@@ -186,16 +185,11 @@ class WebSocketService @Inject constructor(
         cleanup()
         oldSocket?.cancel()
         currentUserId = userId
+        currentSessionVersion = session.version
         currentPlatform = platform
         isConnecting = true
         connectionStartedAt = SystemClock.elapsedRealtime()
 
-        val token = tokenRepository.getTokenSync()
-        if (token.isNullOrBlank()) {
-            isConnecting = false
-            _connectionState.emit(ConnectionState.Error("未登录"))
-            return
-        }
         
         try {
             _connectionState.emit(ConnectionState.Connecting)
@@ -208,6 +202,10 @@ class WebSocketService @Inject constructor(
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     if (!isCurrentSocket(webSocket)) {
                         Log.w(tag, "Ignore onOpen from stale socket")
+                        return
+                    }
+                    if (!storage.isCurrent(session)) {
+                        webSocket.cancel()
                         return
                     }
                     lastReceivedAt = SystemClock.elapsedRealtime()
@@ -223,7 +221,7 @@ class WebSocketService @Inject constructor(
                         addProperty("cmd", "login")
                         add("data", JsonObject().apply {
                             addProperty("userId", userId)
-                            addProperty("token", token)
+                            addProperty("token", session.token)
                             addProperty("platform", platform)
                             addProperty("deviceId", currentDeviceId)
                         })
@@ -247,7 +245,11 @@ class WebSocketService @Inject constructor(
                     }
                     try {
                         lastReceivedAt = SystemClock.elapsedRealtime()
-                        handleBinaryMessage(bytes.toByteArray())
+                        if (!storage.isCurrent(session)) {
+                            webSocket.cancel()
+                            return
+                        }
+                        handleBinaryMessage(bytes.toByteArray(), userId)
                     } catch (e: Exception) {
                         Log.e(tag, "❌ Error handling binary message", e)
                         // 不要因为解析错误而断开连接，继续接收下一条消息
@@ -488,7 +490,7 @@ class WebSocketService @Inject constructor(
     /**
      * 处理二进制消息 - 参考yh_user_sdk/core/ws.py的decode方法
      */
-    private fun handleBinaryMessage(bytes: ByteArray) {
+    private fun handleBinaryMessage(bytes: ByteArray, socketUserId: String) {
         try {
             // INFO 是每类 WS 消息共用的头部字段；只解析该字段，避免先按 heartbeat_ack 扫描整帧。
             val info = parseCommandInfo(bytes) ?: return
@@ -509,11 +511,8 @@ class WebSocketService @Inject constructor(
                     val pushMessage = push_message.parseFrom(bytes)
                     if (pushMessage.hasData() && pushMessage.data.hasMsg()) {
                         val protoMsg = pushMessage.data.msg
-                        val chatMessage = convertWsMsgToMessage(protoMsg)
-                        
-                        // 详细日志用于调试
-                        
-                        val notificationUserId = currentUserId
+                        val chatMessage = convertWsMsgToMessage(protoMsg, socketUserId)
+                        val notificationUserId = socketUserId
                         scope.launch {
                             val senderId = chatMessage.sender.chatId
                             if (blocklistRepository.isUserBlocked(senderId)) {
@@ -522,9 +521,6 @@ class WebSocketService @Inject constructor(
                             
                             // 发送消息事件供UI更新
                             _messageEvents.emit(MessageEvent.NewMessage(chatMessage, accountId = notificationUserId))
-                            
-                            // 更新会话列表
-                            _conversationUpdates.emit(ConversationUpdate.NewMessage(chatMessage))
                             
                             // 显示通知（在协程中）
                             showMessageNotificationAsync(chatMessage, notificationUserId)
@@ -538,8 +534,8 @@ class WebSocketService @Inject constructor(
                     val editMessage = edit_message.parseFrom(bytes)
                     if (editMessage.hasData() && editMessage.data.hasMsg()) {
                         val protoMsg = editMessage.data.msg
-                        val chatMessage = convertWsMsgToMessage(protoMsg)
-                        val eventAccountId = currentUserId
+                        val chatMessage = convertWsMsgToMessage(protoMsg, socketUserId)
+                        val eventAccountId = socketUserId
 
                         
                         scope.launch {
@@ -549,7 +545,6 @@ class WebSocketService @Inject constructor(
                             }
                             
                             _messageEvents.emit(MessageEvent.MessageEdited(chatMessage, accountId = eventAccountId))
-                            _conversationUpdates.emit(ConversationUpdate.MessageEdited(chatMessage))
                         }
                         
                     }
@@ -627,7 +622,7 @@ class WebSocketService @Inject constructor(
      * 将WebSocket Proto消息转换为应用内消息模型
      * 注意：消息应该放在protoMsg.chatId对应的会话中，而不是sender.chatId
      */
-    private fun convertWsMsgToMessage(protoMsg: WsMsg): ChatMessage {
+    private fun convertWsMsgToMessage(protoMsg: WsMsg, socketUserId: String): ChatMessage {
         val sender = com.yhchat.canary.data.model.MessageSender(
             chatId = protoMsg.sender.chatId,
             chatType = protoMsg.sender.chatType,
@@ -678,10 +673,7 @@ class WebSocketService @Inject constructor(
 
         val direction = when {
             protoMsg.sender.chatId.isBlank() -> ""
-            !currentUserId.isNullOrBlank() && protoMsg.sender.chatId.isNotBlank() -> {
-                if (protoMsg.sender.chatId == currentUserId) "right" else "left"
-            }
-            protoMsg.sender.chatId == protoMsg.recvId -> "right"
+            protoMsg.sender.chatId == socketUserId -> "right"
             else -> "left"
         }
         
@@ -1163,14 +1155,6 @@ sealed class MessageEvent {
     data class DraftUpdated(val chatId: String, val input: String) : MessageEvent()
     data class BotBoardMessage(val botId: String, val chatId: String, val content: String) : MessageEvent()
     data class StreamMessage(val msgId: String, val recvId: String, val chatId: String, val content: String) : MessageEvent()
-}
-
-/**
- * 会话更新事件
- */
-sealed class ConversationUpdate {
-    data class NewMessage(val message: ChatMessage) : ConversationUpdate()
-    data class MessageEdited(val message: ChatMessage) : ConversationUpdate()
 }
 
 /**

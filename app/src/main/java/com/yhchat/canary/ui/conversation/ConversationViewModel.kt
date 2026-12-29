@@ -8,10 +8,9 @@ import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.model.Conversation
 import com.yhchat.canary.data.model.StickyData
 import com.yhchat.canary.data.repository.AccountRepository
-import com.yhchat.canary.data.repository.CacheRepository
-import com.yhchat.canary.data.repository.ConversationRepository
+import com.yhchat.canary.data.store.ConversationStore
+import com.yhchat.canary.data.sync.ConversationSync
 import com.yhchat.canary.data.repository.UserRepository
-import com.yhchat.canary.data.websocket.MessageEvent
 import com.yhchat.canary.data.websocket.WebSocketManager
 import com.yhchat.canary.utils.NetworkUtils
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -36,8 +35,8 @@ import javax.inject.Inject
 class ConversationViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val accountRepository: AccountRepository,
-    private val conversationRepository: ConversationRepository,
-    private val cacheRepository: CacheRepository,
+    private val store: ConversationStore,
+    private val sync: ConversationSync,
     private val webSocketManager: WebSocketManager,
     private val userRepository: UserRepository
 ) : ViewModel() {
@@ -66,7 +65,6 @@ class ConversationViewModel @Inject constructor(
     private var lastConversationsLoadedAtMs = 0L
 
     init {
-        observeWebSocketMessages()
         observeNetworkRecovery()
     }
 
@@ -134,6 +132,7 @@ class ConversationViewModel @Inject constructor(
      * 为指定账号初始化会话数据（切换账号时隔离重置；已有缓存时先展示缓存，同时联网静默刷新一次）
      */
     fun initForUser(userId: String) {
+        if (userId.isBlank()) return
         if (currentActiveUserId == userId) {
             refreshConversationsIfStale(userId)
             return
@@ -162,29 +161,18 @@ class ConversationViewModel @Inject constructor(
 
         // 绑定新账号对应数据库的 Flow
         cacheCollectionJob = viewModelScope.launch {
-            cacheRepository.getCachedConversations(userId).collect { cachedConversations ->
-                val blockedSet = blocklistRepository.getBlockedUserIdsSet()
-                coroutineContext.ensureActive()
+            var firstSnapshot = true
+            store.observe(userId).collect { rows ->
                 if (accountGeneration != generation) return@collect
-                val filtered = if (blockedSet.isEmpty()) cachedConversations else cachedConversations.filter { conv ->
-                    !(conv.chatType == 1 && conv.chatId in blockedSet)
+                _conversations.value = rows
+                if (rows.isNotEmpty()) _uiState.value = _uiState.value.copy(isLoading = false)
+                if (firstSnapshot) {
+                    firstSnapshot = false
+                    if (NetworkUtils.isNetworkAvailable(context)) {
+                        refreshConversationsIfStale(userId)
+                        loadStickyConversations()
+                    }
                 }
-                _conversations.value = filtered
-                if (filtered.isNotEmpty()) {
-                    _uiState.value = _uiState.value.copy(isLoading = false)
-                }
-            }
-        }
-        
-        // 有网：以服务器数据为准刷新（有本地缓存时先展示缓存，不显示加载圈）；
-        // 没网：只用本地缓存，不发注定失败的请求（等网络恢复后会再自动刷新）
-        viewModelScope.launch {
-            val online = NetworkUtils.isNetworkAvailable(context)
-            if (online) {
-                val cached = cacheRepository.getCachedConversationsSync(userId)
-                if (accountGeneration != generation) return@launch
-                loadConversations(isForceOrPullRefresh = cached.isEmpty())
-                loadStickyConversations()
             }
         }
     }
@@ -245,36 +233,20 @@ class ConversationViewModel @Inject constructor(
                 _uiState.value = _uiState.value.copy(isLoading = true, error = null)
             }
             try {
-                val cacheRefreshStartedAtMs = System.currentTimeMillis()
-                val result = conversationRepository.getConversations(expectedUserId = userId)
-                val remote = result.getOrNull()
-                val conversations = remote ?: cacheRepository.getCachedConversationsSync(userId)
-                val blockedSet = if (conversations.isEmpty()) emptySet() else blocklistRepository.getBlockedUserIdsSet()
+                sync.refresh(userId)
                 coroutineContext.ensureActive()
                 if (accountGeneration != generation) return@launch
-
-                _uiState.value = _uiState.value.copy(syncFailed = remote == null)
-                if (remote != null || conversations.isNotEmpty()) {
-                    _conversations.value = if (blockedSet.isEmpty()) {
-                        conversations
-                    } else {
-                        conversations.filterNot { it.chatType == 1 && it.chatId in blockedSet }
-                    }
-                    _uiState.value = _uiState.value.copy(error = null)
-                } else {
-                    _uiState.value = _uiState.value.copy(error = result.exceptionOrNull()?.message)
-                }
-
-                if (remote != null) {
-                    cacheRepository.reconcileCachedConversations(remote, userId, cacheRefreshStartedAtMs)
-                    lastConversationsLoadedAtMs = System.currentTimeMillis()
-                }
+                _uiState.value = _uiState.value.copy(error = null, syncFailed = false)
+                lastConversationsLoadedAtMs = System.currentTimeMillis()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
                 if (accountGeneration == generation) {
                     Log.e(TAG, "Failed to load conversations", e)
-                    _uiState.value = _uiState.value.copy(error = e.message, syncFailed = true)
+                    _uiState.value = _uiState.value.copy(
+                        error = if (_conversations.value.isEmpty()) e.message else null,
+                        syncFailed = true
+                    )
                 }
             } finally {
                 if (accountGeneration == generation) {
@@ -291,164 +263,6 @@ class ConversationViewModel @Inject constructor(
         }
     }
 
-    /**
-     * 观察WebSocket会话更新
-     */
-    private fun observeWebSocketMessages() {
-        // 监听消息事件 (已移除，避免重复更新)
-        
-        // 同时监听会话更新事件（这个流专门用于会话列表更新）
-        viewModelScope.launch {
-            webSocketManager.getConversationUpdates().collect { update ->
-                if (currentActiveUserId == null) return@collect
-                when (update) {
-                    is com.yhchat.canary.data.websocket.ConversationUpdate.NewMessage -> {
-                        updateConversationWithNewMessage(update.message)
-                    }
-                    is com.yhchat.canary.data.websocket.ConversationUpdate.MessageEdited -> {
-                        updateConversationWithEditedMessage(update.message)
-                    }
-                }
-            }
-        }
-    }
-    
-    /**
-     * 用新消息更新会话列表
-     */
-    private fun updateConversationWithNewMessage(message: com.yhchat.canary.data.model.ChatMessage) {
-        val generation = accountGeneration
-        viewModelScope.launch {
-            
-            // 根据文档说明，只有当recvId和chatId相等时，才创建/更新与发送者的私聊会话
-            // 否则，应该更新chatId对应的群聊会话
-            val isPrivateChat = message.chatId == message.recvId
-            val targetChatId = if (isPrivateChat) message.sender.chatId else message.chatId ?: ""
-            val targetChatType = if (isPrivateChat) message.sender.chatType else message.chatType ?: 0
-            
-            // 私聊目标 ID 就是 sender.chatId；同一 DAO 条件不必重复查询。
-            if (blocklistRepository.isUserBlocked(message.sender.chatId)) {
-                return@launch
-            }
-            
-            if (generation != accountGeneration) return@launch
-            val currentConversations = _conversations.value.toMutableList()
-            val conversationIndex = currentConversations.indexOfFirst { it.chatId == targetChatId }
-            
-            if (conversationIndex >= 0) {
-                // 更新现有会话
-                val conversation = currentConversations[conversationIndex]
-                val messagePreview = getMessagePreview(message) ?: "[消息]"
-                
-                val updatedConversation = conversation.copy(
-                    chatContent = messagePreview,
-                    timestampMs = message.sendTime,
-                    // 免打扰只隐藏提醒，不丢失用于本地排序的未读状态。
-                    unreadMessage = conversation.unreadMessage + 1
-                )
-                currentConversations[conversationIndex] = updatedConversation
-                
-                // 注意：这里不再调用 cacheRepository.updateConversationLastMessage
-                // 因为 WebSocketManager 在收到消息时已经通过 ConversationRepository 更新了数据库
-                // 这样避免了未读消息数被重复 +1 的问题。
-                
-            } else {
-                // 创建新会话 - 只有在私聊或机器人对话时才创建
-                if (isPrivateChat) {
-                    val newConversation = Conversation(
-                        chatId = message.sender.chatId,
-                        chatType = message.sender.chatType,
-                        name = message.sender.name,
-                        chatContent = getMessagePreview(message) ?: "[消息]",
-                        timestampMs = message.sendTime,
-                        unreadMessage = 1,
-                        at = 0,
-                        avatarUrl = message.sender.avatarUrl,
-                        timestamp = message.sendTime / 1000
-                    )
-                    currentConversations.add(0, newConversation)
-                    
-                    // 缓存新会话
-                    cacheRepository.cacheConversations(listOf(newConversation), currentActiveUserId)
-                } else {
-                    // 对于群聊消息，如果会话不存在，我们不创建新会话
-                    // 群聊会话应该通过API获取，而不是通过WebSocket消息创建
-                }
-            }
-            
-            // 按时间排序
-            if (generation != accountGeneration) return@launch
-            currentConversations.sortByDescending { it.timestampMs }
-            _conversations.value = currentConversations
-            
-            // 同步更新分页显示的会话列表
-            Log.d("ConversationViewModel", "Updated conversation list, total: ${currentConversations.size}")
-        }
-    }
-    
-    /**
-     * 用编辑的消息更新会话列表
-     */
-    private fun updateConversationWithEditedMessage(message: com.yhchat.canary.data.model.ChatMessage) {
-        val currentConversations = _conversations.value.toMutableList()
-        val conversationIndex = currentConversations.indexOfFirst { it.chatId == message.sender.chatId }
-        
-        if (conversationIndex >= 0) {
-            val conversation = currentConversations[conversationIndex]
-            val updatedConversation = conversation.copy(
-                chatContent = getMessagePreview(message),
-                timestampMs = message.sendTime
-            )
-            currentConversations[conversationIndex] = updatedConversation
-            _conversations.value = currentConversations
-            
-            // 同步更新分页显示的会话列表
-        }
-    }
-    
-    /**
-     * 获取消息预览文本
-     */
-    private fun getMessagePreview(message: com.yhchat.canary.data.model.ChatMessage): String {
-        // 获取消息内容预览
-        val contentPreview = when {
-            !message.content.text.isNullOrEmpty() -> message.content.text
-            !message.content.imageUrl.isNullOrEmpty() -> "[图片]"
-            !message.content.fileUrl.isNullOrEmpty() -> {
-                if (!message.content.fileName.isNullOrEmpty()) {
-                    "[文件]${message.content.fileName}"
-                } else {
-                    "[文件]"
-                }
-            }
-            !message.content.audioUrl.isNullOrEmpty() -> "语音消息"
-            !message.content.videoUrl.isNullOrEmpty() -> "视频消息"
-            !message.content.stickerUrl.isNullOrEmpty() -> "表情消息"
-            !message.content.postTitle.isNullOrEmpty() -> "文章消息${message.content.postTitle}"
-            else -> "[消息]"
-        }
-        
-        // 确定目标会话类型
-        val isPrivateChat = message.chatId == message.recvId
-        val targetChatType = if (isPrivateChat) message.sender.chatType else (message.chatType ?: 1)
-        
-        // 确保返回非空字符串
-        val nonNullContentPreview = contentPreview ?: "[消息]"
-        
-        
-        // 根据会话类型决定显示格式
-        return when (targetChatType) {
-            2, 3 -> {
-                // 群聊(2)或机器人会话(3)：直接显示内容
-                nonNullContentPreview
-            }
-            else -> {
-                // 私聊(1)或其他：直接显示内容
-                nonNullContentPreview
-            }
-        }
-    }
-    
     /**
      * 启动WebSocket连接
      */
@@ -508,17 +322,14 @@ class ConversationViewModel @Inject constructor(
         val userId = currentActiveUserId ?: return
         val generation = accountGeneration
         viewModelScope.launch {
-            conversationRepository.removeConversation(chatId, userId)
-                .onSuccess {
-                    if (generation != accountGeneration) return@launch
-                    forgetReminder(chatId)
-                    // 从本地列表中移除会话
-                    _conversations.value = _conversations.value.filter { it.chatId != chatId }
-                }
-                .onFailure { error ->
-                    if (generation != accountGeneration) return@launch
-                    _uiState.value = _uiState.value.copy(error = error.message)
-                }
+            try {
+                sync.delete(userId, chatId)
+                if (generation == accountGeneration) forgetReminder(chatId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (generation == accountGeneration) _uiState.value = _uiState.value.copy(error = error.message)
+            }
         }
     }
     
@@ -566,23 +377,11 @@ class ConversationViewModel @Inject constructor(
         fun isCurrent() = generation == accountGeneration && pendingReads.value[chatId] == through
         viewModelScope.launch {
             try {
-                val result = conversationRepository.dismissNotification(chatId, userId)
-                if (!isCurrent()) return@launch
-                if (result.getOrNull() != true) {
-                    _uiState.value = _uiState.value.copy(error = result.exceptionOrNull()?.message ?: "设置已读失败")
-                    return@launch
-                }
-                try {
-                    cacheRepository.markConversationAsRead(chatId, userId, through)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    Log.e(TAG, "Failed to clear cached unread state: chatId=$chatId", error)
-                }
-                if (!isCurrent()) return@launch
-                _conversations.value = _conversations.value.map {
-                    if (it.chatId == chatId && it.timestampMs <= through) it.copy(unreadMessage = 0, at = 0) else it
-                }
+                sync.markRead(userId, chatId, through)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (isCurrent()) _uiState.value = _uiState.value.copy(error = error.message ?: "设置已读失败")
             } finally {
                 if (isCurrent()) pendingReads.value = pendingReads.value - chatId
             }

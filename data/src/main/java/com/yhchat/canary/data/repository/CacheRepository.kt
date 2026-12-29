@@ -2,9 +2,8 @@ package com.yhchat.canary.data.repository
 
 import android.content.Context
 import com.yhchat.canary.data.local.AppDatabase
-import com.yhchat.canary.data.local.CachedConversation
 import com.yhchat.canary.data.local.CachedConversationDao
-import com.yhchat.canary.data.local.CachedMessage
+import com.yhchat.canary.data.store.toCachedMessage
 import com.yhchat.canary.data.local.CachedMessageDao
 import com.yhchat.canary.data.model.ChatMessage
 import com.yhchat.canary.data.model.Conversation
@@ -32,34 +31,6 @@ class CacheRepository @Inject constructor(
         get() = database.cachedMessageDao()
     
     // ========== 会话缓存 ==========
-    
-    /**
-     * 获取所有缓存的会话
-     */
-    fun getCachedConversations(userId: String? = null): Flow<List<Conversation>> {
-        val dao = if (!userId.isNullOrBlank()) {
-            AppDatabase.getDatabase(context, userId).cachedConversationDao()
-        } else {
-            conversationDao
-        }
-        return dao.getAllConversations().map { cachedList ->
-            cachedList.map { cached ->
-                Conversation(
-                    chatId = cached.chatId,
-                    chatType = cached.chatType,
-                    name = cached.name,
-                    chatContent = cached.chatContent,
-                    timestampMs = cached.timestampMs,
-                    timestamp = cached.timestamp,
-                    unreadMessage = cached.unreadMessage,
-                    at = cached.at,
-                    avatarUrl = cached.avatarUrl,
-                    doNotDisturb = cached.doNotDisturb,
-                    certificationLevel = cached.certificationLevel
-                )
-            }
-        }
-    }
     
     /**
      * 同步获取所有缓存的会话
@@ -114,76 +85,10 @@ class CacheRepository @Inject constructor(
     }
 
     /**
-     * 缓存会话列表
-     */
-    suspend fun cacheConversations(conversations: List<Conversation>, userId: String? = null) {
-        val dao = if (!userId.isNullOrBlank()) {
-            AppDatabase.getDatabase(context, userId).cachedConversationDao()
-        } else {
-            conversationDao
-        }
-        dao.insertConversations(conversations.map(::toCachedConversation))
-    }
-
-    /**
-     * 将服务器返回的完整列表与本地缓存协调：替换远端会话并清理本次刷新前的失效记录。
-     */
-    suspend fun reconcileCachedConversations(
-        conversations: List<Conversation>,
-        userId: String,
-        staleBeforeMs: Long
-    ) {
-        val dao = AppDatabase.getDatabase(context, userId).cachedConversationDao()
-        dao.reconcileConversations(conversations.map(::toCachedConversation), staleBeforeMs)
-    }
-
-    private fun toCachedConversation(conversation: Conversation) = CachedConversation(
-        chatId = conversation.chatId,
-        chatType = conversation.chatType,
-        name = conversation.name,
-        chatContent = conversation.chatContent,
-        timestampMs = conversation.timestampMs,
-        timestamp = conversation.timestamp,
-        unreadMessage = conversation.unreadMessage,
-        at = conversation.at,
-        avatarUrl = conversation.avatarUrl,
-        doNotDisturb = conversation.doNotDisturb,
-        certificationLevel = conversation.certificationLevel
-    )
-    
-    /**
-     * 更新会话的最后消息
-     */
-    suspend fun updateConversationLastMessage(chatId: String, lastMessage: String, timestamp: Long) {
-        conversationDao.updateLastMessage(chatId, lastMessage, timestamp, System.currentTimeMillis())
-    }
-
-    /**
      * 更新会话免打扰状态
      */
     suspend fun updateConversationDoNotDisturb(chatId: String, doNotDisturb: Int) {
         conversationDao.updateDoNotDisturb(chatId, doNotDisturb, System.currentTimeMillis())
-    }
-    
-    /**
-     * 标记会话为已读
-     */
-    suspend fun markConversationAsRead(chatId: String, userId: String, throughMs: Long) {
-        AppDatabase.getDatabase(context, userId).cachedConversationDao()
-            .markAsRead(chatId, throughMs, System.currentTimeMillis())
-    }
-    
-    /**
-     * 从缓存中删除会话
-     */
-    suspend fun deleteConversationFromCache(chatId: String, userId: String) {
-        val owner = AppDatabase.getDatabase(context, userId)
-        val conversations = owner.cachedConversationDao()
-        val conversation = conversations.getConversation(chatId)
-        if (conversation != null) {
-            conversations.deleteConversation(conversation)
-            owner.cachedMessageDao().clearChatMessages(chatId)
-        }
     }
     
     // ========== 消息缓存 ==========
@@ -258,90 +163,13 @@ class CacheRepository @Inject constructor(
      * 缓存消息
      */
     suspend fun cacheMessage(message: ChatMessage) {
-        // 判断消息类型并确定存储位置
-        val isPrivateChat = message.chatId == message.recvId
-        val targetChatId: String
-        val targetChatType: Int
-        
-        if (isPrivateChat) {
-            // 私聊消息：存储在与发送者的私聊中
-            targetChatId = message.sender.chatId
-            targetChatType = message.sender.chatType
-        } else {
-            // 群聊消息：存储在群聊中
-            targetChatId = message.chatId!!
-            targetChatType = message.chatType!!
-        }
-        
-        val cachedMessage = CachedMessage(
-            msgId = message.msgId,
-            chatId = targetChatId,
-            chatType = targetChatType,
-            senderChatId = message.sender.chatId,
-            senderName = message.sender.name,
-            senderAvatarUrl = message.sender.avatarUrl,
-            direction = message.direction,
-            contentType = message.contentType,
-            contentText = message.content.text,
-            contentImageUrl = message.content.imageUrl,
-            contentFileName = message.content.fileName,
-            contentFileUrl = message.content.fileUrl,
-            quoteMsgText = message.content.quoteMsgText,
-            quoteImageUrl = message.content.quoteImageUrl,
-            sendTime = message.sendTime,
-            msgSeq = message.msgSeq,
-            editTime = message.editTime,
-            msgDeleteTime = message.msgDeleteTime,
-            quoteMsgId = message.quoteMsgId
-        )
-        messageDao.insertMessage(cachedMessage)
+        message.toCachedMessage()?.let { messageDao.insertMessage(it) }
     }
-    
-    /**
-     * 批量缓存消息
-     */
+
     suspend fun cacheMessages(messages: List<ChatMessage>) {
-        val cachedMessages = messages.map { message ->
-            // 判断消息类型并确定存储位置
-            val isPrivateChat = message.chatId == message.recvId
-            val targetChatId: String
-            val targetChatType: Int
-            
-            if (isPrivateChat) {
-                // 私聊消息：存储在与发送者的私聊中
-                targetChatId = message.sender.chatId
-                targetChatType = message.sender.chatType
-            } else {
-                // 群聊消息：存储在群聊中
-                targetChatId = message.chatId!!
-                targetChatType = message.chatType!!
-            }
-            
-            CachedMessage(
-                msgId = message.msgId,
-                chatId = targetChatId,
-                chatType = targetChatType,
-                senderChatId = message.sender.chatId,
-                senderName = message.sender.name,
-                senderAvatarUrl = message.sender.avatarUrl,
-                direction = message.direction,
-                contentType = message.contentType,
-                contentText = message.content.text,
-                contentImageUrl = message.content.imageUrl,
-                contentFileName = message.content.fileName,
-                contentFileUrl = message.content.fileUrl,
-                quoteMsgText = message.content.quoteMsgText,
-                quoteImageUrl = message.content.quoteImageUrl,
-                sendTime = message.sendTime,
-                msgSeq = message.msgSeq,
-                editTime = message.editTime,
-                msgDeleteTime = message.msgDeleteTime,
-                quoteMsgId = message.quoteMsgId
-            )
-        }
-        messageDao.insertMessages(cachedMessages)
+        messageDao.insertMessages(messages.mapNotNull { it.toCachedMessage() })
     }
-    
+
     /**
      * 清理旧消息（超过30天）
      */

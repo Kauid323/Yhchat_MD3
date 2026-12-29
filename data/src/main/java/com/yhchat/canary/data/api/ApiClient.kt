@@ -2,6 +2,8 @@ package com.yhchat.canary.data.api
 
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
+import com.yhchat.canary.data.core.session.AccountSession
+import java.io.IOException
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
@@ -49,6 +51,28 @@ object ApiClient {
             .client(okHttpClient)
             .addConverterFactory(GsonConverterFactory.create(gson))
             .build()
+    }
+
+    // Public and third-party requests never use this client. A redirect must not forward
+    // the custom token header to another host, nor replay a write after a lost response.
+    internal fun authenticatedRetrofit(isCurrent: (AccountSession) -> Boolean): Retrofit {
+        val origin = retrofit.baseUrl()
+        val authenticated = okHttpClient.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .retryOnConnectionFailure(false)
+            .addInterceptor { chain ->
+                val request = chain.request()
+                val url = request.url
+                if (url.scheme != origin.scheme || url.host != origin.host || url.port != origin.port) {
+                    throw IOException("拒绝跨域发送账号凭据")
+                }
+                val session = request.tag(AccountSession::class.java) ?: throw IOException("缺少账号会话")
+                if (!isCurrent(session)) throw IOException("当前账号已切换")
+                chain.proceed(request.newBuilder().header("token", session.token).build())
+            }
+            .build()
+        return retrofit.newBuilder().client(authenticated).build()
     }
 
     val apiService: ApiService by lazy {

@@ -10,7 +10,6 @@ import com.yhchat.canary.data.repository.CacheRepository
 import com.yhchat.canary.data.repository.ChatBackgroundRepository
 import com.yhchat.canary.data.repository.CoinRepository
 import com.yhchat.canary.data.repository.CommunityRepository
-import com.yhchat.canary.data.repository.ConversationRepository
 import com.yhchat.canary.data.repository.DiskRepository
 import com.yhchat.canary.data.repository.DraftRepository
 import com.yhchat.canary.data.repository.ExpressionRepository
@@ -90,17 +89,6 @@ object RepositoryFactory {
 
     fun getLakesideRepository(context: Context): LakesideRepository =
         LakesideRepository(getTokenRepository(context))
-    
-    /**
-     * 获取会话仓库实例
-     */
-    fun getConversationRepository(context: Context): ConversationRepository {
-        val cacheRepository = CacheRepository(context.applicationContext)
-        return ConversationRepository(
-            com.yhchat.canary.data.core.network.YhClient(apiService, context.applicationContext),
-            cacheRepository
-        )
-    }
     
     /**
      * 获取消息仓库实例

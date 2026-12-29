@@ -5,7 +5,6 @@ import com.yhchat.canary.data.api.ApiService
 import com.yhchat.canary.data.repository.CacheRepository
 import com.yhchat.canary.data.repository.MessageRepository
 import com.yhchat.canary.data.repository.TokenRepository
-import com.yhchat.canary.data.websocket.WebSocketService
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -35,12 +34,4 @@ object MessageModule {
         return MessageRepository(apiService, tokenRepository, cacheRepository)
     }
 
-    @Provides
-    @Singleton
-    fun provideWebSocketService(
-        tokenRepository: TokenRepository,
-        @ApplicationContext context: Context
-    ): WebSocketService {
-        return WebSocketService(tokenRepository, context)
-    }
 }
