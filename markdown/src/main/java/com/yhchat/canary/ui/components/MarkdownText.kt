@@ -101,7 +101,6 @@ import com.mikepenz.markdown.model.markdownExtendedSpans
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.hrm.latex.renderer.Latex
-import com.hrm.latex.renderer.LatexAutoWrap
 import com.hrm.latex.renderer.measure.rememberLatexMeasurer
 import com.hrm.latex.renderer.model.LatexConfig
 import com.mikepenz.markdown.m3.Markdown as MikepenzMarkdown
@@ -401,6 +400,7 @@ fun MarkdownContent(
         segments.forEach { segment ->
             when (segment) {
                 is MarkdownSegment.PlainText -> Text(segment.content, color = textColor)
+                is MarkdownSegment.Tex -> TexPreview(segment.part, latexConfig, textColor, enableTextSelection)
                 is MarkdownSegment.Text -> {
                     if (segment.content.isNotBlank()) {
                         val taskRuns = MarkdownRendererCache.getTaskRuns(segment.content)
@@ -659,56 +659,13 @@ private fun MarkdownTextRun(
         return
     }
 
-    val onlyInlineLatex = latexSegments.none { it is MarkdownInlineSegment.LatexBlock }
-    if (onlyInlineLatex) {
-        InlineMarkdownWithLatex(
-            segments = latexSegments,
-            latexConfig = latexConfig,
-            highlightKeyword = highlightKeyword,
-            enableTextSelection = enableTextSelection,
-            onLinkClicked = onLinkClicked
-        )
-        return
-    }
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        latexSegments.forEach { segment ->
-            when (segment) {
-                is MarkdownInlineSegment.Markdown -> {
-                    if (segment.content.isNotBlank()) {
-                        val highlightedMarkdown = segment.content
-                        maybeSelection {
-                            MikepenzMarkdownText(
-                                markdown = highlightedMarkdown,
-                                baseColor = LocalMarkdownBodyColor.current,
-                                onLinkClicked = onLinkClicked,
-                                persistRenderState = persistRenderState,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-                }
-
-                is MarkdownInlineSegment.LatexInline -> {
-                    LatexInlineText(
-                        latex = segment.content,
-                        latexConfig = latexConfig
-                    )
-                }
-
-                is MarkdownInlineSegment.LatexBlock -> {
-                    LatexAutoWrap(
-                        latex = segment.content,
-                        modifier = Modifier.fillMaxWidth(),
-                        config = latexConfig
-                    )
-                }
-            }
-        }
-    }
+    InlineMarkdownWithLatex(
+        segments = latexSegments,
+        latexConfig = latexConfig,
+        highlightKeyword = highlightKeyword,
+        enableTextSelection = enableTextSelection,
+        onLinkClicked = onLinkClicked
+    )
 }
 
 // The library's rounded painter normally replaces every span background, including
@@ -1075,7 +1032,6 @@ private fun InlineMarkdownWithLatex(
                                 )
                             }
 
-                            is MarkdownInlineSegment.LatexBlock -> Unit
                         }
                     }
                 }
@@ -1128,10 +1084,7 @@ private fun LatexInlineText(
     }
 
     if (dimensions == null) {
-        Latex(
-            latex = latex,
-            config = latexConfig
-        )
+        Text(latex, color = LocalMarkdownBodyColor.current, fontFamily = FontFamily.Monospace)
         return
     }
 
@@ -1384,6 +1337,7 @@ private sealed interface MarkdownSegment {
     data class Tabs(val group: MarkdownTabs) : MarkdownSegment
     data class Quote(val body: String) : MarkdownSegment
     data class PlainText(val content: String) : MarkdownSegment
+    data class Tex(val part: TexPart) : MarkdownSegment
     data class Text(val content: String) : MarkdownSegment
     data class Image(val url: String, val alt: String?, val link: String? = null) : MarkdownSegment
     data class Html(val content: String) : MarkdownSegment
@@ -1398,7 +1352,6 @@ private sealed interface MarkdownSegment {
 private sealed interface MarkdownInlineSegment {
     data class Markdown(val content: String) : MarkdownInlineSegment
     data class LatexInline(val content: String) : MarkdownInlineSegment
-    data class LatexBlock(val content: String) : MarkdownInlineSegment
 }
 
 private object MarkdownRendererCache {
@@ -1654,14 +1607,21 @@ private fun parseMarkdownSegments(markdown: String): List<MarkdownSegment> {
             }
             
             val content = lines.subList(contentStart, i).joinToString("\n")
-            if (content.isNotBlank()) {
+            // TeX has to be opaque to HTML, Markdown quotes, task lists and soft line breaks.
+            for (part in splitTexDisplays(content)) {
+                if (part !is TexPart.Markdown) {
+                    segments += MarkdownSegment.Tex(part)
+                    continue
+                }
+                val prose = part.text
+                if (prose.isBlank()) continue
                 var cursor = 0
-                for (range in embeddedHtmlRanges(content)) {
-                    if (cursor < range.first) extractMarkdownEmbeds(content.substring(cursor, range.first), segments)
-                    segments += MarkdownSegment.Html(content.substring(range))
+                for (range in embeddedHtmlRanges(prose)) {
+                    if (cursor < range.first) extractMarkdownEmbeds(prose.substring(cursor, range.first), segments)
+                    segments += MarkdownSegment.Html(prose.substring(range))
                     cursor = range.last + 1
                 }
-                if (cursor < content.length) extractMarkdownEmbeds(content.substring(cursor), segments)
+                if (cursor < prose.length) extractMarkdownEmbeds(prose.substring(cursor), segments)
             }
         }
     }
@@ -1811,9 +1771,6 @@ private fun extractMarkdownEmbeds(content: String, segments: MutableList<Markdow
     if (tail.isNotBlank()) segments += MarkdownSegment.Text(normalizeMarkdownSoftLineBreaks(tail))
 }
 
-private val latexBlockRegex = Regex("(?s)(^|\\n)\\$\\$(.+?)\\$\\$(?=\\n|$)")
-private val latexInlineRegex = Regex("(?<!\\\\)\\$(.+?)(?<!\\\\)\\$")
-
 /**
  * 处理文本换行，支持宽容换行
  * 将单个换行符转换为 Markdown 硬换行（行尾加两个空格）
@@ -1856,7 +1813,7 @@ internal fun normalizeMarkdownSoftLineBreaks(text: String): String {
         }
 
         val next = lines.getOrNull(index + 1)
-        val alreadyHardBreak = line.trimEnd().endsWith("  ") || line.trimEnd().endsWith('\\')
+        val alreadyHardBreak = line.endsWith("  ") || line.trimEnd().endsWith('\\')
         val appendHardBreak = line.isNotBlank() && next?.isNotBlank() == true &&
             !isBlockLine(line) && !isBlockLine(next) && !alreadyHardBreak
         result += if (appendHardBreak) "$line  " else line
@@ -1895,9 +1852,6 @@ private fun splitInlineSegmentsByLine(
                 currentLine += segment
             }
 
-            is MarkdownInlineSegment.LatexBlock -> {
-                currentLine += segment
-            }
         }
     }
 
@@ -1906,82 +1860,18 @@ private fun splitInlineSegmentsByLine(
 }
 
 private fun splitLatexSegments(content: String): List<MarkdownInlineSegment> {
-    if (!content.contains('$')) {
-        return listOf(MarkdownInlineSegment.Markdown(content))
-    }
-
+    if ('$' !in content && "\\(" !in content) return listOf(MarkdownInlineSegment.Markdown(content))
     val segments = mutableListOf<MarkdownInlineSegment>()
-    var currentIndex = 0
-
-    latexBlockRegex.findAll(content).forEach { match ->
-        val fullRange = match.range
-        val blockPrefixLength = match.groups[1]?.value?.length ?: 0
-        val contentStart = fullRange.first + blockPrefixLength
-
-        if (contentStart > currentIndex) {
-            val before = content.substring(currentIndex, contentStart)
-            appendInlineLatexSegments(before, segments)
-        }
-
-        val latex = match.groups[2]?.value?.trim().orEmpty()
-        if (latex.isNotBlank()) {
-            segments += MarkdownInlineSegment.LatexBlock(latex)
-        }
-
-        currentIndex = fullRange.last + 1
+    var from = 0
+    for (range in inlineTexRanges(content)) {
+        val math = inlineTexBody(content.substring(range))
+        if (!renderableTex(math)) continue
+        if (from < range.first) segments += MarkdownInlineSegment.Markdown(content.substring(from, range.first))
+        segments += MarkdownInlineSegment.LatexInline(math)
+        from = range.last + 1
     }
-
-    if (currentIndex < content.length) {
-        appendInlineLatexSegments(content.substring(currentIndex), segments)
-    }
-
-    if (segments.isEmpty()) {
-        return listOf(MarkdownInlineSegment.Markdown(content))
-    }
-
-    return segments
-}
-
-private fun appendInlineLatexSegments(
-    content: String,
-    segments: MutableList<MarkdownInlineSegment>
-) {
-    if (content.isEmpty()) return
-    if (!content.contains('$')) {
-        segments += MarkdownInlineSegment.Markdown(content)
-        return
-    }
-
-    var currentIndex = 0
-    latexInlineRegex.findAll(content).forEach { match ->
-        val range = match.range
-        if (range.first > currentIndex) {
-            val before = content.substring(currentIndex, range.first)
-            if (before.isNotEmpty()) {
-                segments += MarkdownInlineSegment.Markdown(before)
-            }
-        }
-
-        val latex = match.groups[1]?.value?.trim().orEmpty()
-        if (latex.isNotBlank()) {
-            segments += MarkdownInlineSegment.LatexInline(latex)
-        } else {
-            segments += MarkdownInlineSegment.Markdown(match.value)
-        }
-
-        currentIndex = range.last + 1
-    }
-
-    if (currentIndex < content.length) {
-        val trailing = content.substring(currentIndex)
-        if (trailing.isNotEmpty()) {
-            segments += MarkdownInlineSegment.Markdown(trailing)
-        }
-    }
-
-    if (segments.isEmpty()) {
-        segments += MarkdownInlineSegment.Markdown(content)
-    }
+    if (from < content.length) segments += MarkdownInlineSegment.Markdown(content.substring(from))
+    return segments.ifEmpty { listOf(MarkdownInlineSegment.Markdown(content)) }
 }
 
 /**
