@@ -201,12 +201,4 @@ object RepositoryFactory {
         return com.yhchat.canary.data.repository.BlocklistRepository(context)
     }
 
-    /**
-     * 获取账号仓库实例
-     */
-    fun getAccountRepository(context: Context): com.yhchat.canary.data.repository.AccountRepository {
-        val database = com.yhchat.canary.data.local.GlobalDatabase.getDatabase(context)
-        return com.yhchat.canary.data.repository.AccountRepository(database.savedAccountDao(), context.applicationContext)
-    }
-
 }
