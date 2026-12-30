@@ -5,7 +5,12 @@ import com.yhchat.canary.data.endpoint.bot.SetBotStopped
 import com.yhchat.canary.data.endpoint.conversation.ListConversations
 import com.yhchat.canary.data.endpoint.friend.ApplyFriend
 import com.yhchat.canary.data.endpoint.group.GetGroupInfo
+import com.yhchat.canary.data.endpoint.bot.GetBotGroupPermission
+import com.yhchat.canary.data.endpoint.bot.EditBotGroupPermission
+import com.yhchat.canary.data.endpoint.group.InviteToGroup
 import com.yhchat.canary.data.endpoint.group.ListGroupMembers
+import com.yhchat.canary.data.endpoint.group.ListGroupBots
+import com.yhchat.canary.data.endpoint.group.RemoveGroupBot
 import com.yhchat.canary.data.endpoint.share.CreateShare
 import com.yhchat.canary.data.endpoint.user.GetUserDetail
 import com.yhchat.canary.data.sync.ContactSync
@@ -29,6 +34,11 @@ interface EndpointAccess {
     fun getGroupInfo(): GetGroupInfo
     fun getUserDetail(): GetUserDetail
     fun listGroupMembers(): ListGroupMembers
+    fun listGroupBots(): ListGroupBots
+    fun inviteToGroup(): InviteToGroup
+    fun removeGroupBot(): RemoveGroupBot
+    fun getBotGroupPermission(): GetBotGroupPermission
+    fun editBotGroupPermission(): EditBotGroupPermission
     fun createShare(): CreateShare
 
     companion object {

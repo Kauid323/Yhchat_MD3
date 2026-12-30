@@ -5,10 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.api.BotGroupPermissionItem
 import com.yhchat.canary.data.di.EndpointAccess
-import com.yhchat.canary.data.di.RepositoryFactory
-import com.yhchat.canary.data.repository.BotRepository
-import com.yhchat.canary.data.repository.GroupRepository
-import com.yhchat.canary.proto.group.Bot_data
+import com.yhchat.canary.data.model.GroupBot
 import com.yhchat.canary.ui.contacts.Contact
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,8 +14,12 @@ import kotlinx.coroutines.launch
 
 class GroupBotManagementViewModel(application: Application) : AndroidViewModel(application) {
     private val appContext = application.applicationContext
-    private val groupRepository: GroupRepository = RepositoryFactory.getGroupRepository(appContext)
-    private val botRepository: BotRepository = RepositoryFactory.getBotRepository(appContext)
+    private val endpoints = EndpointAccess.from(appContext)
+    private val listGroupBots = endpoints.listGroupBots()
+    private val inviteToGroup = endpoints.inviteToGroup()
+    private val removeGroupBot = endpoints.removeGroupBot()
+    private val getBotGroupPermission = endpoints.getBotGroupPermission()
+    private val editBotGroupPermission = endpoints.editBotGroupPermission()
     private val contacts = EndpointAccess.from(appContext).contactSync()
 
     private val _uiState = MutableStateFlow(GroupBotManagementUiState())
@@ -33,7 +34,7 @@ class GroupBotManagementViewModel(application: Application) : AndroidViewModel(a
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
 
-            groupRepository.getGroupBots(groupId).fold(
+            listGroupBots(groupId).fold(
                 onSuccess = { bots ->
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
@@ -52,7 +53,7 @@ class GroupBotManagementViewModel(application: Application) : AndroidViewModel(a
 
     fun removeBot(botId: String, groupId: String) {
         viewModelScope.launch {
-            botRepository.removeGroupBot(botId, groupId).fold(
+            removeGroupBot(botId, groupId).fold(
                 onSuccess = {
                     _uiState.value = _uiState.value.copy(pendingRemoveBot = null, userMessage = "操作成功")
                     loadGroupBots(groupId)
@@ -64,7 +65,7 @@ class GroupBotManagementViewModel(application: Application) : AndroidViewModel(a
         }
     }
 
-    fun requestRemoveBot(bot: Bot_data) {
+    fun requestRemoveBot(bot: GroupBot) {
         _uiState.value = _uiState.value.copy(pendingRemoveBot = bot)
     }
 
@@ -103,7 +104,7 @@ class GroupBotManagementViewModel(application: Application) : AndroidViewModel(a
 
     fun inviteBot(botId: String, groupId: String) {
         viewModelScope.launch {
-            groupRepository.inviteToGroup(botId, 3, groupId).fold(
+            inviteToGroup(botId, 3, groupId).fold(
                 onSuccess = {
                     _uiState.value = _uiState.value.copy(
                         showInviteBotDialog = false,
@@ -119,7 +120,7 @@ class GroupBotManagementViewModel(application: Application) : AndroidViewModel(a
         }
     }
 
-    fun openPermissionDialog(groupId: String, bot: Bot_data) {
+    fun openPermissionDialog(groupId: String, bot: GroupBot) {
         _uiState.value = _uiState.value.copy(
             selectedPermissionBot = bot,
             botPermissionStates = _uiState.value.botPermissionStates - bot.botId,
@@ -128,7 +129,7 @@ class GroupBotManagementViewModel(application: Application) : AndroidViewModel(a
         )
 
         viewModelScope.launch {
-            groupRepository.getBotGroupPermission(groupId = groupId, botId = bot.botId).fold(
+            getBotGroupPermission(groupId = groupId, botId = bot.botId).fold(
                 onSuccess = { permissionData ->
                     _uiState.value = _uiState.value.copy(
                         botPermissionStates = _uiState.value.botPermissionStates + (
@@ -156,7 +157,7 @@ class GroupBotManagementViewModel(application: Application) : AndroidViewModel(a
             _uiState.value = _uiState.value.copy(
                 loadingPermissionBotIds = _uiState.value.loadingPermissionBotIds + botId
             )
-            groupRepository.getBotGroupPermission(groupId = groupId, botId = botId).fold(
+            getBotGroupPermission(groupId = groupId, botId = botId).fold(
                 onSuccess = { permissionData ->
                     _uiState.value = _uiState.value.copy(
                         botPermissionStates = _uiState.value.botPermissionStates + (
@@ -195,7 +196,7 @@ class GroupBotManagementViewModel(application: Application) : AndroidViewModel(a
         )
 
         viewModelScope.launch {
-            groupRepository.editBotGroupPermission(
+            editBotGroupPermission(
                 groupId = groupId,
                 botId = botId,
                 permissions = mapOf(key to enabled)
@@ -220,14 +221,14 @@ class GroupBotManagementViewModel(application: Application) : AndroidViewModel(a
 
 data class GroupBotManagementUiState(
     val isLoading: Boolean = false,
-    val bots: List<Bot_data> = emptyList(),
+    val bots: List<GroupBot> = emptyList(),
     val myBots: List<Contact> = emptyList(),
     val showInviteBotDialog: Boolean = false,
     val inviteSearchQuery: String = "",
-    val pendingRemoveBot: Bot_data? = null,
+    val pendingRemoveBot: GroupBot? = null,
     val error: String? = null,
     val userMessage: String? = null,
-    val selectedPermissionBot: Bot_data? = null,
+    val selectedPermissionBot: GroupBot? = null,
     val botPermissionStates: Map<String, BotGroupPermissionState> = emptyMap(),
     val updatingPermissionBotIds: Set<String> = emptySet(),
     val loadingPermissionBotIds: Set<String> = emptySet()

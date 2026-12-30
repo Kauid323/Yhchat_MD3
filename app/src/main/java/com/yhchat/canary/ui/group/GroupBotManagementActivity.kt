@@ -57,7 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.yhchat.canary.data.api.BotGroupPermissionItem
-import com.yhchat.canary.proto.group.Bot_data
+import com.yhchat.canary.data.model.GroupBot
 import com.yhchat.canary.ui.base.BaseActivity
 import com.yhchat.canary.ui.bot.BotDetailActivity
 import com.yhchat.canary.ui.components.ImageUtils
@@ -208,9 +208,9 @@ fun GroupBotManagementScreen(
                                   BotDetailActivity.start(context, bot.botId, bot.name)
                                 },
                                 // 只有自带设置定义的机器人才有设置入口。
-                                // 判断依据是 Bot_data.setting —— 服务端只在机器人声明了
+                                // 判断依据是服务端下发的设置标记。
                                 // 设置表单时才下发它，其它机器人为空串。
-                                hasSettings = bot.setting.isNotBlank(),
+                                hasSettings = bot.hasSettings,
                                 onSettingsClick = {
                                     BotSettingFormActivity.start(
                                         context = context,
@@ -292,12 +292,12 @@ fun GroupBotManagementScreen(
 
 @Composable
 fun BotCard(
-    bot: Bot_data,
+    bot: GroupBot,
     onRemoveClick: () -> Unit,
     onManageClick: () -> Unit,
     onBotClick: () -> Unit,
     canRemove: Boolean = true,  // 是否可以删除机器人
-    // 机器人是否自带设置表单（由 Bot_data.setting 决定），有才显示"设置"按钮
+    // 机器人是否自带设置表单，有才显示“设置”按钮
     hasSettings: Boolean = false,
     onSettingsClick: () -> Unit = {}
 ) {
@@ -410,7 +410,7 @@ fun BotCard(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun BotPermissionSheet(
-    bot: Bot_data,
+    bot: GroupBot,
     permissionState: BotGroupPermissionState,
     isLoading: Boolean,
     isUpdating: Boolean,
