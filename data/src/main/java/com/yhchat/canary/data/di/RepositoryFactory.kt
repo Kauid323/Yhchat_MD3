@@ -96,10 +96,8 @@ object RepositoryFactory {
     /**
      * 获取用户仓库实例
      */
-    fun getUserRepository(context: Context): UserRepository {
-        val repository = UserRepository(apiService, getTokenRepository(context), context)
-        return repository
-    }
+    fun getUserRepository(context: Context): UserRepository =
+        UserRepository(apiService, getTokenRepository(context))
     
     /**
      * 获取群组仓库实例

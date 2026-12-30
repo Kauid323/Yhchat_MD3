@@ -11,7 +11,9 @@ import com.yhchat.canary.data.endpoint.user.SaveUserData
 import com.yhchat.canary.data.model.SaveUserDataRequest
 import com.yhchat.canary.data.model.UserData
 import com.yhchat.canary.data.model.UserProfile
-import com.yhchat.canary.data.repository.UserRepository
+import com.yhchat.canary.data.sync.ProfileSync
+import com.yhchat.canary.utils.upload.uploadAvatar
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,13 +24,12 @@ import kotlinx.coroutines.launch
  */
 @dagger.hilt.android.lifecycle.HiltViewModel
 class ProfileViewModel @javax.inject.Inject constructor(
-    private val userRepository: UserRepository,
+    private val profileSync: ProfileSync,
     private val updateInviteCode: ChangeInviteCode,
     private val editNickname: EditNickname,
     private val getBetaInfo: GetBetaInfo,
     private val getUserData: GetUserData,
-    private val saveData: SaveUserData,
-    private val apiService: com.yhchat.canary.data.api.ApiService
+    private val saveData: SaveUserData
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ProfileUiState())
@@ -56,111 +57,39 @@ class ProfileViewModel @javax.inject.Inject constructor(
     private val _saveUserDataState = MutableStateFlow(SaveUserDataState())
     val saveUserDataState: StateFlow<SaveUserDataState> = _saveUserDataState.asStateFlow()
 
-    /**
-     * 加载用户个人资料
-     */
-    fun loadUserProfile(forceRefresh: Boolean = false) {
-        viewModelScope.launch {
-            // 如果不是强制刷新，先尝试从缓存加载
-            if (!forceRefresh) {
-                val cachedProfile = userRepository.loadProfileFromCache()
-                if (cachedProfile != null) {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        userProfile = cachedProfile,
-                        error = null
-                    )
-                    // 加载内测状态
-                    loadBetaInfo()
-                    // 后台刷新数据
-                    refreshProfileInBackground()
-                    return@launch
-                }
-            }
-            
-            // 缓存无效或强制刷新，从网络加载
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            
-            try {
-                userRepository.getUserProfile().fold(
-                    onSuccess = { profile ->
-                        _uiState.value = _uiState.value.copy(
-                            isLoading = false,
-                            userProfile = profile,
-                            error = null
-                        )
-                        // 保存到缓存
-                        userRepository.saveProfileToCache(profile)
-                        // 加载用户资料成功后，同时加载内测状态
-                        loadBetaInfo()
-                    },
-                    onFailure = { exception ->
-                        Log.e("ProfileViewModel", "加载用户资料失败", exception)
-                        _uiState.value = _uiState.value.copy(
-                            isLoading = false,
-                            error = exception.message ?: "加载用户资料失败"
-                        )
-                    }
-                )
-            } catch (e: Exception) {
-                Log.e("ProfileViewModel", "加载用户资料异常", e)
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    error = e.message ?: "加载用户资料异常"
-                )
-            } finally {
-                _uiState.value = _uiState.value.copy(isLoading = false)
-            }
-        }
-    }
+    private var profileJob: Job? = null
 
-    /**
-     * 下拉刷新用户资料及内测数据
-     */
-    fun refreshProfile() {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isRefreshing = true)
-            try {
-                userRepository.getUserProfile().fold(
-                    onSuccess = { profile ->
-                        _uiState.value = _uiState.value.copy(
-                            userProfile = profile,
-                            error = null
-                        )
-                        // 保存到缓存
-                        userRepository.saveProfileToCache(profile)
-                        // 同时刷新内测状态
-                        loadBetaInfo()
-                    },
-                    onFailure = { exception ->
-                        Log.e("ProfileViewModel", "刷新用户资料失败", exception)
-                    }
+    fun loadUserProfile(forceRefresh: Boolean = false) =
+        loadProfile(useCache = !forceRefresh, refreshing = false)
+
+    fun refreshProfile() = loadProfile(useCache = false, refreshing = true)
+
+    private fun loadProfile(useCache: Boolean, refreshing: Boolean) {
+        profileJob?.cancel()
+        profileJob = viewModelScope.launch {
+            val cached = if (useCache) profileSync.cached() else null
+            if (cached != null) {
+                _uiState.value = ProfileUiState(userProfile = cached)
+                loadBetaInfo()
+            } else {
+                _uiState.value = _uiState.value.copy(
+                    isLoading = !refreshing,
+                    isRefreshing = refreshing,
+                    error = null
                 )
-            } catch (e: Exception) {
-                Log.e("ProfileViewModel", "刷新用户资料异常", e)
-            } finally {
-                _uiState.value = _uiState.value.copy(isRefreshing = false)
             }
-        }
-    }
-    
-    /**
-     * 后台刷新用户资料
-     */
-    private fun refreshProfileInBackground() {
-        viewModelScope.launch {
-            userRepository.getUserProfile().fold(
+            profileSync.refresh().fold(
                 onSuccess = { profile ->
-                    _uiState.value = _uiState.value.copy(
-                        userProfile = profile,
-                        error = null
-                    )
-                    // 保存到缓存
-                    userRepository.saveProfileToCache(profile)
+                    _uiState.value = ProfileUiState(userProfile = profile)
+                    if (cached == null) loadBetaInfo()
                 },
-                onFailure = { exception ->
-                    Log.e("ProfileViewModel", "后台刷新用户资料失败", exception)
-                    // 后台刷新失败不更新UI
+                onFailure = { failure ->
+                    // A failed background refresh must not obscure an available profile.
+                    val previous = _uiState.value.userProfile
+                    _uiState.value = ProfileUiState(
+                        userProfile = previous,
+                        error = if (previous == null) failure.message ?: "加载用户资料失败" else null
+                    )
                 }
             )
         }
@@ -317,70 +246,21 @@ class ProfileViewModel @javax.inject.Inject constructor(
      * 修改用户头像
      */
     fun changeAvatar(context: android.content.Context, imageUri: android.net.Uri) {
+        if (_changeAvatarState.value.isLoading) return
         viewModelScope.launch {
-            _changeAvatarState.value = _changeAvatarState.value.copy(isLoading = true, error = null)
-            
-            try {
-                // 首先获取上传token
-                val token = userRepository.getTokenSync() ?: ""
-                val tokenResult = apiService.getQiniuImageToken(token)
-                
-                if (!tokenResult.isSuccessful || tokenResult.body()?.data == null) {
-                    _changeAvatarState.value = _changeAvatarState.value.copy(
-                        isLoading = false,
-                        error = "获取上传token失败"
-                    )
-                    return@launch
+            _changeAvatarState.value = ChangeAvatarState(isLoading = true)
+            profileSync.uploadAvatar(context, imageUri).fold(
+                onSuccess = {
+                    _changeAvatarState.value = ChangeAvatarState(isSuccess = true)
+                    loadUserProfile(forceRefresh = true)
+                },
+                onFailure = { failure ->
+                    _changeAvatarState.value = ChangeAvatarState(error = failure.message ?: "修改头像失败")
                 }
-                
-                val uploadToken = tokenResult.body()!!.data.token
-                
-                // 上传图片
-                val uploadResult = com.yhchat.canary.utils.ImageUploadUtil.uploadImage(
-                    context = context,
-                    imageUri = imageUri,
-                    uploadToken = uploadToken
-                )
-                
-                uploadResult.fold(
-                    onSuccess = { uploadResponse ->
-                        // 构建完整的图片URL
-                        val imageUrl = "https://chat-img.jwznb.com/${uploadResponse.key}"
-                        
-                        // 调用修改头像API
-                        userRepository.editAvatar(imageUrl).fold(
-                            onSuccess = {
-                                _changeAvatarState.value = _changeAvatarState.value.copy(
-                                    isLoading = false,
-                                    isSuccess = true
-                                )
-                                // 重新加载用户资料
-                                loadUserProfile(forceRefresh = true)
-                            },
-                            onFailure = { exception ->
-                                _changeAvatarState.value = _changeAvatarState.value.copy(
-                                    isLoading = false,
-                                    error = exception.message ?: "修改头像失败"
-                                )
-                            }
-                        )
-                    },
-                    onFailure = { exception ->
-                        _changeAvatarState.value = _changeAvatarState.value.copy(
-                            isLoading = false,
-                            error = "上传图片失败: ${exception.message}"
-                        )
-                    }
-                )
-            } catch (e: Exception) {
-                _changeAvatarState.value = _changeAvatarState.value.copy(
-                    isLoading = false,
-                    error = "修改头像异常: ${e.message}"
-                )
-            }
+            )
         }
     }
-    
+
     /**
      * 重置修改头像状态
      */

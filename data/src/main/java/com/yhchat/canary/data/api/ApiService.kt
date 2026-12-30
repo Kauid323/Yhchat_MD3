@@ -18,23 +18,10 @@ import retrofit2.http.Streaming
 interface ApiService {
     
     // ==================== 用户相关API ====================
-    @GET("v1/user/info")
-    suspend fun getUserInfo(
-        @Header("token") token: String
-    ): Response<User>
-    
+    // 兼容尚未绑定账号的登录流程和待迁移的旧调用。
     @GET("v1/user/info")
     suspend fun getUserProfile(
         @Header("token") token: String
-    ): Response<ResponseBody>
-    
-    /**
-     * 修改用户头像
-     */
-    @POST("v1/user/edit-avatar")
-    suspend fun editAvatar(
-        @Header("token") token: String,
-        @Body request: okhttp3.RequestBody
     ): Response<ResponseBody>
     
     // 获取七牛云音频上传 token

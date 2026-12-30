@@ -1,0 +1,48 @@
+package com.yhchat.canary.data.endpoint.user
+
+import com.yhchat.canary.data.core.network.YhClient
+import com.yhchat.canary.data.core.network.requireSuccess
+import com.yhchat.canary.data.core.session.AccountSession
+import com.yhchat.canary.data.model.UserProfile
+import com.yhchat.canary.proto.yh.UserInfoResponse
+import okhttp3.ResponseBody
+import retrofit2.Response
+import retrofit2.http.GET
+import retrofit2.http.Tag
+import javax.inject.Inject
+
+class GetUserInfo @Inject constructor(private val client: YhClient) {
+    internal interface Api {
+        @GET("v1/user/info")
+        suspend fun call(@Tag session: AccountSession): Response<ResponseBody>
+    }
+
+    private val api = client.endpoint(Api::class.java)
+
+    internal suspend operator fun invoke(ownerId: String): Result<UserProfile> =
+        client.protobuf(ownerId, { api.call(it) }, UserInfoResponse.parser()) { response ->
+            response.toUserProfile().also { check(it.userId == ownerId) { "用户资料与当前账号不匹配" } }
+        }
+}
+
+// Initial sign-in still needs this decoder before an account session exists.
+internal fun UserInfoResponse.toUserProfile(): UserProfile {
+    requireSuccess(header.codeValue, header.message, "获取用户资料失败")
+    check(hasUser() && user.userId.isNotBlank()) { "响应缺少用户 ID" }
+    return UserProfile(
+        userId = user.userId,
+        nickname = user.nickname,
+        avatarUrl = user.avatarUrl.ifEmpty { null },
+        registerTime = 0L,
+        registerTimeText = "",
+        onLineDay = 0,
+        continuousOnLineDay = 0,
+        medals = emptyList(),
+        isVip = user.isVip.toInt(),
+        phone = user.phone.ifEmpty { null },
+        email = user.email.ifEmpty { null },
+        coin = user.goldCoinAmount.takeUnless { it == 0.0 },
+        vipExpiredTime = user.vipEndTime.takeUnless { it == 0L },
+        invitationCode = user.inviteCode.ifEmpty { null }
+    )
+}

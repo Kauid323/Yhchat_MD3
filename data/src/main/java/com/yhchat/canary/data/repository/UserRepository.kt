@@ -1,23 +1,17 @@
 package com.yhchat.canary.data.repository
 
-import android.content.Context
 import android.util.Log
-import com.google.gson.Gson
 import com.yhchat.canary.data.api.ApiService
-import com.yhchat.canary.data.local.AppDatabase
-import com.yhchat.canary.data.local.CachedProfileData
+import com.yhchat.canary.data.endpoint.user.toUserProfile
 import com.yhchat.canary.data.model.*
 import com.yhchat.canary.proto.*
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import com.yhchat.canary.proto.user.OnlineDevicesResponse
+import com.yhchat.canary.proto.yh.UserInfoResponse
+import kotlinx.coroutines.CancellationException
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import javax.inject.Inject
 import javax.inject.Singleton
-import com.yhchat.canary.proto.user.OnlineDevicesResponse
-import com.yhchat.canary.proto.user.edit_avatar
-import com.yhchat.canary.proto.user.edit_avatar_send
-import com.yhchat.canary.proto.user.info
 
 /**
  * 用户数据仓库
@@ -25,145 +19,34 @@ import com.yhchat.canary.proto.user.info
 @Singleton
 class UserRepository @Inject constructor(
     private val apiService: ApiService,
-    private var tokenRepository: TokenRepository? = null,
-    private var context: Context? = null
+    private var tokenRepository: TokenRepository? = null
 ) {
-    
-    companion object {
-        private const val TAG = "UserRepository"
-        private const val CACHE_VALIDITY_DURATION = 24 * 60 * 60 * 1000L // 1天
-    }
-    
-    private val gson = Gson()
-
     fun setTokenRepository(tokenRepository: TokenRepository?) {
         this.tokenRepository = tokenRepository
     }
-    
-    fun setContext(context: Context?) {
-        this.context = context
-    }
-    
-    /**
-     * 检查缓存是否有效
-     */
-    private fun isCacheValid(timestamp: Long): Boolean {
-        return System.currentTimeMillis() - timestamp < CACHE_VALIDITY_DURATION
-    }
-    
-    /**
-     * 从缓存加载用户资料
-     */
-    suspend fun loadProfileFromCache(): UserProfile? = withContext(Dispatchers.IO) {
-        try {
-            context?.let { ctx ->
-                val database = AppDatabase.getDatabase(ctx)
-                val cachedData = database.cachedProfileDataDao().getCachedData()
-                if (cachedData != null && isCacheValid(cachedData.timestamp)) {
-                    val profile = gson.fromJson(cachedData.profileJson, UserProfile::class.java)
-                    profile
-                } else {
-                    null
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "从缓存加载用户资料失败", e)
-            null
-        }
-    }
 
-    /**
-     * 保存用户资料到缓存
-     */
-    suspend fun saveProfileToCache(profile: UserProfile) = withContext(Dispatchers.IO) {
-        try {
-            context?.let { ctx ->
-                val database = AppDatabase.getDatabase(ctx)
-                val profileJson = gson.toJson(profile)
-                val cachedData = CachedProfileData(
-                    id = 1,
-                    profileJson = profileJson,
-                    timestamp = System.currentTimeMillis()
-                )
-                database.cachedProfileDataDao().insertCachedData(cachedData)
-                Log.d(TAG, "保存用户资料到缓存成功")
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "保存用户资料到缓存失败", e)
-        }
-    }
-    
     private suspend fun getToken(): String? {
         return tokenRepository?.getTokenSync()
     }
     
-    suspend fun getTokenSync(): String? {
-        return tokenRepository?.getTokenSync()
-    }
-
-    /**
-     * 获取用户信息
-     */
-    suspend fun getUserInfo(): Result<User> {
-        return try {
-            val token = getToken() ?: return Result.failure(Exception("未登录"))
-            val response = apiService.getUserInfo(token)
-            if (response.isSuccessful) {
-                response.body()?.let { user ->
-                    Result.success(user)
-                } ?: Result.failure(Exception("用户信息为空"))
-            } else {
-                Result.failure(Exception("获取用户信息失败: ${response.code()}"))
-            }
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-    
-    /**
-     * 获取用户个人资料（使用protobuf）
-     */
+    // Compatibility path for initial login and callers not yet bound to a session.
     suspend fun getUserProfile(): Result<UserProfile> {
         return try {
-            val token = getToken() ?: return Result.failure(Exception("未登录"))
+            val token = getToken() ?: error("未登录")
             val response = apiService.getUserProfile(token)
-            if (response.isSuccessful) {
-                val responseBytes = response.body()?.bytes() ?: return Result.failure(Exception("响应为空"))
-                
-                // 使用protobuf解析
-                val userInfoProto = info.newBuilder().mergeFrom(responseBytes).build()
-                
-                if (userInfoProto.status.code == 1) {
-                    val userData = userInfoProto.data
-                    val userProfile = UserProfile(
-                        userId = userData.id,
-                        nickname = userData.name,
-                        avatarUrl = if (userData.avatarUrl.isNotEmpty()) userData.avatarUrl else null,
-                        registerTime = 0L, // Proto中没有这个字段，设置默认值
-                        registerTimeText = "", // Proto中没有这个字段，设置默认值
-                        onLineDay = 0, // Proto中没有这个字段，设置默认值
-                        continuousOnLineDay = 0, // Proto中没有这个字段，设置默认值
-                        medals = emptyList(), // Proto中没有这个字段，设置默认值
-                        isVip = if (userData.isVip != 0) userData.isVip else 0,
-                        phone = if (userData.phone.isNotEmpty()) userData.phone else null,
-                        email = if (userData.email.isNotEmpty()) userData.email else null,
-                        coin = if (userData.coin != 0.0) userData.coin else null,
-                        vipExpiredTime = if (userData.vipExpiredTime != 0L) userData.vipExpiredTime else null,
-                        invitationCode = if (userData.invitationCode.isNotEmpty()) userData.invitationCode else null
-                    )
-                    Result.success(userProfile)
-                } else {
-                    Result.failure(Exception("获取用户信息失败: ${userInfoProto.status.msg}"))
-                }
-            } else {
-                Result.failure(Exception("获取用户信息失败: ${response.code()}"))
+            if (!response.isSuccessful) {
+                response.errorBody()?.close()
+                error("获取用户信息失败: ${response.code()}")
             }
-        } catch (e: Exception) {
-            Log.e("UserRepository", "获取用户个人资料异常", e)
-            Result.failure(e)
+            val body = requireNotNull(response.body()) { "响应为空" }
+            Result.success(body.use { UserInfoResponse.parseFrom(it.byteStream()).toUserProfile() })
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Result.failure(failure)
         }
     }
-    
+
     /**
      * 获取验证码
      */
@@ -631,42 +514,6 @@ class UserRepository @Inject constructor(
                 Result.failure(Exception("网络请求失败: ${response.code()}"))
             }
         } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-    
-    /**
-     * 修改用户头像
-     */
-    suspend fun editAvatar(avatarUrl: String): Result<Boolean> {
-        return try {
-            val token = getToken() ?: return Result.failure(Exception("未登录"))
-            
-            // 构建ProtoBuf请求
-            val requestBuilder = edit_avatar_send.newBuilder()
-            requestBuilder.url = avatarUrl
-            
-            val requestBytes = requestBuilder.build().toByteArray()
-            val requestBody = requestBytes.toRequestBody(
-                "application/x-protobuf".toMediaType()
-            )
-            
-            val response = apiService.editAvatar(token, requestBody)
-            
-            if (response.isSuccessful) {
-                val responseBytes = response.body()?.bytes() ?: return Result.failure(Exception("响应为空"))
-                val editResponse = edit_avatar.parseFrom(responseBytes)
-                
-                if (editResponse.status.code == 1) {
-                    Result.success(true)
-                } else {
-                    Result.failure(Exception("修改头像失败: ${editResponse.status.msg}"))
-                }
-            } else {
-                Result.failure(Exception("网络请求失败: ${response.code()}"))
-            }
-        } catch (e: Exception) {
-            Log.e("UserRepository", "修改头像异常", e)
             Result.failure(e)
         }
     }

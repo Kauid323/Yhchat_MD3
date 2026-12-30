@@ -13,26 +13,6 @@ message Status {
     string msg = 3;
 }
 
-// 用户自身信息
-message info {
-
-    Status status = 1;
-    Data data = 2;
-    message Data {
-        // 11是描述手机号长整数的,懒得解析了
-        string id = 1;
-        string name = 2;
-        string avatar_url = 4;
-        int64 avatar_id = 5;
-        string phone = 6;
-        string email = 7;
-        double coin = 8;
-        int32 is_vip = 9;
-        int64 vip_expired_time = 10;
-        string invitation_code = 12;
-    }
-}
-
 // 勋章
 message medal {
     Status status = 1;
