@@ -4,11 +4,9 @@ import android.content.Context
 import com.yhchat.canary.data.api.ApiClient
 import com.yhchat.canary.data.api.ApiService
 import com.yhchat.canary.data.api.WebApiService
-import com.yhchat.canary.data.local.AppDatabase
 import com.yhchat.canary.data.local.GlobalDatabase
 import com.yhchat.canary.data.local.KnownDeviceDao
 import com.yhchat.canary.data.local.SavedAccountDao
-import com.yhchat.canary.data.local.UserTokenDao
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -43,12 +41,6 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun provideUserTokenDao(@ApplicationContext context: Context): UserTokenDao {
-        return AppDatabase.getDatabase(context).userTokenDao()
-    }
-
-    @Provides
-    @Singleton
     fun provideSavedAccountDao(@ApplicationContext context: Context): SavedAccountDao {
         return GlobalDatabase.getDatabase(context).savedAccountDao()
     }
@@ -58,5 +50,4 @@ object AppModule {
     fun provideKnownDeviceDao(@ApplicationContext context: Context): KnownDeviceDao {
         return GlobalDatabase.getDatabase(context).knownDeviceDao()
     }
-
 }

@@ -39,6 +39,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.yhchat.canary.data.model.BotInstruction
@@ -105,7 +107,7 @@ fun InstructionManagementScreen(
     val viewModel: InstructionManagementViewModel = hiltViewModel()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     
-    LaunchedEffect(botId) {
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.loadInstructions(botId)
     }
 

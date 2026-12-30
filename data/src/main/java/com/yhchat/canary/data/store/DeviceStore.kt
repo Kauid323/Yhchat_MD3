@@ -7,6 +7,7 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * 设备列表的本地持久化。
@@ -126,6 +127,6 @@ class DeviceStore @Inject constructor(private val dao: KnownDeviceDao) {
 
     /** 清空某个账号的设备历史 */
     suspend fun clearForUser(userId: String) {
-        dao.clearForUser(userId)
+        lockFor(userId).withLock { dao.clearForUser(userId) }
     }
 }

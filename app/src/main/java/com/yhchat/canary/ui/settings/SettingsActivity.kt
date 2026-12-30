@@ -1,12 +1,18 @@
 package com.yhchat.canary.ui.settings
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.yhchat.canary.MainActivity
@@ -65,6 +71,7 @@ class SettingsActivity : BaseActivity() {
         setContent {
             YhchatCanaryTheme {
                 val settingsViewModel: SettingsViewModel = hiltViewModel()
+                ObserveLogout(settingsViewModel)
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
@@ -73,15 +80,7 @@ class SettingsActivity : BaseActivity() {
                         navigationRepository = navigationRepository,
                         tokenRepository = tokenRepository,
                         accountRepository = accountRepository,
-                        onLogout = {
-                            settingsViewModel.logout {
-                                val intent = Intent(this@SettingsActivity, MainActivity::class.java).apply {
-                                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-                                }
-                                startActivity(intent)
-                                finish()
-                            }
-                        },
+                        onLogout = settingsViewModel::logout,
                         onBackClick = {
                             finish()
                         },
@@ -89,6 +88,26 @@ class SettingsActivity : BaseActivity() {
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun Activity.ObserveLogout(model: SettingsViewModel) {
+    val state by model.logoutState.collectAsStateWithLifecycle()
+    LaunchedEffect(state) {
+        when (state) {
+            LogoutState.Done -> {
+                startActivity(Intent(this@ObserveLogout, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                })
+                finish()
+            }
+            LogoutState.Failed -> {
+                Toast.makeText(this@ObserveLogout, "退出失败，请确认当前账号后重试", Toast.LENGTH_SHORT).show()
+                model.acknowledgeFailure()
+            }
+            else -> Unit
         }
     }
 }

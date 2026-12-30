@@ -27,4 +27,7 @@ interface UserTokenDao {
     
     @Query("DELETE FROM user_tokens")
     suspend fun clearTokens()
+
+    @Query("DELETE FROM user_tokens WHERE id = 1 AND token = :token AND loginTime = :loginTime")
+    suspend fun deleteIfMatches(token: String, loginTime: Long): Int
 }

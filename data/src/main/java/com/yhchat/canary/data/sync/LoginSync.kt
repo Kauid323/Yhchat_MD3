@@ -8,7 +8,7 @@ import com.yhchat.canary.data.endpoint.user.VerificationLogin
 import com.yhchat.canary.data.endpoint.user.VerificationRegister
 import com.yhchat.canary.data.local.SecureTokenStorage
 import com.yhchat.canary.data.repository.AccountRepository
-import com.yhchat.canary.data.repository.TokenRepository
+import com.yhchat.canary.data.store.LegacyLoginStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.UUID
 import javax.inject.Inject
@@ -24,7 +24,7 @@ import kotlinx.coroutines.sync.withLock
 class LoginSync @Inject constructor(
     @ApplicationContext context: Context,
     private val accounts: AccountRepository,
-    private val tokens: TokenRepository,
+    private val legacyLogins: LegacyLoginStore,
     private val info: GetUserInfo,
     private val emailLogin: EmailLogin,
     private val smsLogin: VerificationLogin,
@@ -54,7 +54,8 @@ class LoginSync @Inject constructor(
         if (!id.isNullOrBlank() && !(id.startsWith("user_") && id.length == 13) && storage.hasValidToken()) {
             return id.takeIf { storage.version() == version }
         }
-        val legacy = tokens.getTokenSync()?.takeIf { it.isNotBlank() } ?: return null
+        val legacy = storage.getUserToken()?.takeIf { it.isNotBlank() }
+            ?: legacyLogins.read(id)?.takeIf { it.isNotBlank() } ?: return null
         return signIn(version) { PendingLogin(legacy) }.getOrNull()
     }
 

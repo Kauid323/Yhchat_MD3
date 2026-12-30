@@ -18,6 +18,7 @@ class SecureTokenStorage(context: Context) {
         private const val KEY_USER_TOKEN = "user_token"
         private const val KEY_USER_ID = "user_id"
         private const val KEY_LAST_LOGIN_TIME = "last_login_time"
+        private const val KEY_LEGACY_DISABLED = "legacy_login_disabled"
 
         /** Installed by the application; data does not depend on its plugin runtime. */
         @Volatile
@@ -57,6 +58,17 @@ class SecureTokenStorage(context: Context) {
 
     @Synchronized
     internal fun version(): Long = sessionVersion
+
+    // A signed-out installation must not silently sign in from an old default database.
+    @Synchronized
+    internal fun canRestoreLegacy(): Boolean = !encryptedPrefs.getBoolean(KEY_LEGACY_DISABLED, false)
+
+    @Synchronized
+    internal fun clearTokensIfCurrent(session: AccountSession): Boolean {
+        if (!isCurrent(session)) return false
+        clearTokens()
+        return true
+    }
 
     // A login started before logout or a switch must not replace the newer session.
     @Synchronized
@@ -181,14 +193,15 @@ class SecureTokenStorage(context: Context) {
      */
     @Synchronized
     fun clearTokens() {
-        sessionVersion++
-        memoryUserId = null
-        memoryUserToken = null
         encryptedPrefs.edit()
+            .putBoolean(KEY_LEGACY_DISABLED, true)
             .remove(KEY_USER_TOKEN)
             .remove(KEY_USER_ID)
             .remove(KEY_LAST_LOGIN_TIME)
             .apply()
+        sessionVersion++
+        memoryUserId = null
+        memoryUserToken = null
         onAccountChanged(appContext)
     }
     

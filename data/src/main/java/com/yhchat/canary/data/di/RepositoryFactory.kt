@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.room.Room
 import com.yhchat.canary.data.api.ApiService
 import com.yhchat.canary.data.api.WebApiService
-import com.yhchat.canary.data.local.AppDatabase
 import com.yhchat.canary.data.repository.BotRepository
 import com.yhchat.canary.data.repository.CacheRepository
 import com.yhchat.canary.data.repository.ChatBackgroundRepository
@@ -70,8 +69,7 @@ object RepositoryFactory {
      * 获取Token仓库实例
      */
     fun getTokenRepository(context: Context): TokenRepository {
-        val database = AppDatabase.getDatabase(context)
-        return TokenRepository(database.userTokenDao(), context)
+        return TokenRepository(context.applicationContext)
     }
 
     fun getLakesideRepository(context: Context): LakesideRepository =

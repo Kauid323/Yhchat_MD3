@@ -11,7 +11,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
-import com.yhchat.canary.MainActivity
 import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.ui.base.BaseActivity
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
@@ -46,6 +45,7 @@ abstract class SettingsCategoryActivity : BaseActivity() {
         setContent {
             YhchatCanaryTheme {
                 val settingsViewModel: SettingsViewModel = hiltViewModel()
+                ObserveLogout(settingsViewModel)
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
@@ -54,15 +54,7 @@ abstract class SettingsCategoryActivity : BaseActivity() {
                         navigationRepository = navigationRepository,
                         tokenRepository = tokenRepository,
                         accountRepository = accountRepository,
-                        onLogout = {
-                            settingsViewModel.logout {
-                                val mainIntent = Intent(this@SettingsCategoryActivity, MainActivity::class.java).apply {
-                                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-                                }
-                                startActivity(mainIntent)
-                                finish()
-                            }
-                        },
+                        onLogout = settingsViewModel::logout,
                         onBackClick = { finish() },
                         modifier = Modifier.fillMaxSize(),
                         category = category,
