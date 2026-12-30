@@ -19,6 +19,7 @@ import com.yhchat.canary.MainActivity
 import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.repository.NavigationRepository
 import com.yhchat.canary.data.repository.TokenRepository
+import com.yhchat.canary.data.di.EndpointAccess
 import com.yhchat.canary.ui.base.BaseActivity
 import androidx.compose.material3.Surface
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
@@ -62,11 +63,7 @@ class SettingsActivity : BaseActivity() {
             RepositoryFactory.getNavigationRepository(this)
         } else null
         
-        val tokenRepository = if (hasTokenRepo) {
-            RepositoryFactory.getTokenRepository(this)
-        } else null
-        
-        val accountRepository = RepositoryFactory.getAccountRepository(this)
+        val accountSync = EndpointAccess.from(this).accountSync()
         
         setContent {
             YhchatCanaryTheme {
@@ -78,8 +75,7 @@ class SettingsActivity : BaseActivity() {
                 ) {
                     SettingsScreen(
                         navigationRepository = navigationRepository,
-                        tokenRepository = tokenRepository,
-                        accountRepository = accountRepository,
+                        accountSync = accountSync,
                         onLogout = settingsViewModel::logout,
                         onBackClick = {
                             finish()

@@ -7,7 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.model.Conversation
 import com.yhchat.canary.data.model.StickyData
-import com.yhchat.canary.data.repository.AccountRepository
+import com.yhchat.canary.data.store.AccountStore
 import com.yhchat.canary.data.store.ConversationStore
 import com.yhchat.canary.data.sync.ConversationSync
 import com.yhchat.canary.data.websocket.WebSocketManager
@@ -33,7 +33,7 @@ import javax.inject.Inject
 @HiltViewModel
 class ConversationViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val accountRepository: AccountRepository,
+    private val accountStore: AccountStore,
     private val store: ConversationStore,
     private val sync: ConversationSync,
     private val webSocketManager: WebSocketManager
@@ -65,7 +65,7 @@ class ConversationViewModel @Inject constructor(
         observeNetworkRecovery()
     }
 
-    fun savedAvatarUrl(userId: String) = accountRepository.getAllAccounts().map { accounts ->
+    fun savedAvatarUrl(userId: String) = accountStore.observe().map { accounts ->
         accounts.firstOrNull { it.userId == userId }?.avatarUrl
     }
 

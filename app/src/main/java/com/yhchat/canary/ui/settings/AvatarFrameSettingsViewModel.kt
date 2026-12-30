@@ -5,7 +5,6 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.di.EndpointAccess
-import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.local.AvatarFrameImportResult
 import com.yhchat.canary.data.local.AvatarFrameStore
 import kotlinx.coroutines.CancellationException
@@ -13,7 +12,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -103,12 +101,12 @@ class AvatarFrameSettingsViewModel(application: Application) : AndroidViewModel(
                 it.copy(profileLoading = true, profileError = null, profileRevision = it.profileRevision + 1)
             }
             try {
-                val context = getApplication<Application>()
-                val accountRepository = RepositoryFactory.getAccountRepository(context)
-                val currentId = accountRepository.getCurrentUserId()
+        val context = getApplication<Application>()
+                val accountSync = EndpointAccess.from(context).accountSync()
+                val currentId = accountSync.currentUserId()
                 check(profiles.isCurrent()) { "当前账号已切换" }
                 // 只取当前账号缓存，绝不借用其他已保存账号的头像。
-                val cached = accountRepository.getAllAccounts().first().firstOrNull { it.userId == currentId }
+                val cached = currentId?.let { accountSync.find(it) }
                 ensureActive()
                 check(profiles.isCurrent()) { "当前账号已切换" }
                 _editor.update {

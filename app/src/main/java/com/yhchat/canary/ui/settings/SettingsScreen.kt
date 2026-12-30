@@ -70,12 +70,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.yhchat.canary.MainActivity
-import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.model.SavedAccount
 import com.yhchat.canary.data.di.EndpointAccess
-import com.yhchat.canary.data.repository.AccountRepository
 import com.yhchat.canary.data.repository.NavigationRepository
-import com.yhchat.canary.data.repository.TokenRepository
+import com.yhchat.canary.data.sync.AccountSync
 import com.yhchat.canary.data.websocket.ConnectionState
 import com.yhchat.canary.data.websocket.WebSocketService
 import com.yhchat.canary.service.AudioPlayerService
@@ -104,8 +102,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun SettingsScreen(
     navigationRepository: NavigationRepository? = null,
-    tokenRepository: TokenRepository? = null,
-    accountRepository: AccountRepository? = null,
+    accountSync: AccountSync? = null,
     onLogout: () -> Unit = {},
     onBackClick: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -167,10 +164,10 @@ fun SettingsScreen(
     val swipeMessageAction = SwipeMessageAction.fromPreference(swipeMessageActionPreference)
     var showSwipeMessageActionDialog by remember { mutableStateOf(false) }
 
-    val resolvedAccountRepository = accountRepository ?: remember { RepositoryFactory.getAccountRepository(context) }
-    val savedAccounts: List<SavedAccount> by resolvedAccountRepository.getAllAccounts()
+    val resolvedAccountSync = accountSync ?: remember { EndpointAccess.from(context).accountSync() }
+    val savedAccounts: List<SavedAccount> by resolvedAccountSync.observe()
         .collectAsStateWithLifecycle(initialValue = emptyList())
-    val currentUserId: String? = resolvedAccountRepository.getCurrentUserId()
+    val currentUserId: String? = resolvedAccountSync.currentUserId()
     var userEmail by remember(currentUserId) { mutableStateOf("") }
     val appContext = context.applicationContext
     val wsEntryPoint = remember(appContext) {
@@ -540,7 +537,7 @@ fun SettingsScreen(
                     YhToolsPanel(
                         context = context,
                         currentUserId = currentUserId,
-                        accountRepository = resolvedAccountRepository
+                        accountSync = resolvedAccountSync
                     )
                 }
             }
@@ -921,19 +918,18 @@ fun SettingsScreen(
             },
             onDeleteAccount = { userId ->
                 coroutineScope.launch {
-                    resolvedAccountRepository.deleteAccount(userId)
+                    resolvedAccountSync.delete(userId)
                 }
             },
             onSwitchAccount = { userId ->
                 coroutineScope.launch {
-                    val repo = accountRepository ?: resolvedAccountRepository
-                    if (repo.getCurrentUserId() == userId) {
+                    if (resolvedAccountSync.currentUserId() == userId) {
                         showAccountSwitchSheet = false
                         return@launch
                     }
                     webSocketService.disconnect()
                     webSocketService.clearRuntimeCaches()
-                    val switched = repo.switchToAccount(userId)
+                    val switched = resolvedAccountSync.switchTo(userId)
                     if (switched) {
                         showAccountSwitchSheet = false
                         webSocketService.connect(userId, "android")
@@ -3017,7 +3013,7 @@ interface SettingsWsEntryPoint {
 private fun YhToolsPanel(
     context: Context,
     currentUserId: String?,
-    accountRepository: AccountRepository
+    accountSync: AccountSync
 ) {
     var selectedTab by remember { mutableStateOf(0) }
     var postIdInput by remember { mutableStateOf("") }
@@ -3172,10 +3168,8 @@ private fun YhToolsPanel(
                                 Button(
                                     onClick = {
                                         coroutineScope.launch {
-                                            val tokenRepo = RepositoryFactory.getTokenRepository(context)
                                             val userId = currentUserId
-                                                ?: accountRepository.getCurrentUserId()
-                                                ?: tokenRepo.getUserIdSync()
+                                                ?: accountSync.currentUserId()
                                             if (userId.isNullOrBlank()) {
                                                 android.widget.Toast.makeText(context, "未获取到用户ID", android.widget.Toast.LENGTH_SHORT).show()
                                                 return@launch

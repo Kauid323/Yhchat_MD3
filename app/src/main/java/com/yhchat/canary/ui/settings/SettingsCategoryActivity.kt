@@ -12,6 +12,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.yhchat.canary.data.di.RepositoryFactory
+import com.yhchat.canary.data.di.EndpointAccess
 import com.yhchat.canary.ui.base.BaseActivity
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 import dagger.hilt.android.AndroidEntryPoint
@@ -37,8 +38,7 @@ abstract class SettingsCategoryActivity : BaseActivity() {
         enableEdgeToEdge()
 
         val navigationRepository = RepositoryFactory.getNavigationRepository(this)
-        val tokenRepository = RepositoryFactory.getTokenRepository(this)
-        val accountRepository = RepositoryFactory.getAccountRepository(this)
+        val accountSync = EndpointAccess.from(this).accountSync()
         val initialHighlightTitle = intent.getStringExtra(SettingsHighlightExtra)
         val initialHighlightSection = intent.getStringExtra(SettingsHighlightSectionExtra)
 
@@ -52,8 +52,7 @@ abstract class SettingsCategoryActivity : BaseActivity() {
                 ) {
                     SettingsScreen(
                         navigationRepository = navigationRepository,
-                        tokenRepository = tokenRepository,
-                        accountRepository = accountRepository,
+                        accountSync = accountSync,
                         onLogout = settingsViewModel::logout,
                         onBackClick = { finish() },
                         modifier = Modifier.fillMaxSize(),

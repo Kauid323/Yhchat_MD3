@@ -17,7 +17,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.yhchat.canary.data.websocket.WebSocketHostRegistry
-import com.yhchat.canary.data.di.RepositoryFactory
+import com.yhchat.canary.data.local.SecureTokenStorage
 import com.yhchat.canary.data.websocket.ConnectionState
 import com.yhchat.canary.data.websocket.WebSocketManager
 import com.yhchat.canary.data.websocket.WebSocketService
@@ -178,8 +178,7 @@ class NotificationPushService : Service() {
     }
 
     private fun resolveUserId(): String? = runCatching {
-        RepositoryFactory.getTokenRepository(this).getUserIdSync()?.takeIf { it.isNotBlank() }
-            ?: RepositoryFactory.getAccountRepository(this).getCurrentUserId()
+        SecureTokenStorage.getInstance(this).getUserId()?.takeIf { it.isNotBlank() }
     }.getOrElse {
         Log.w(TAG, "读取登录用户失败", it)
         null

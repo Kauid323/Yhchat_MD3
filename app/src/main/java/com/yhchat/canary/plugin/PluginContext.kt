@@ -2,9 +2,8 @@ package com.yhchat.canary.plugin
 
 import android.content.Context
 import com.yhchat.canary.BuildConfig
-import com.yhchat.canary.data.di.RepositoryFactory
+import com.yhchat.canary.data.di.EndpointAccess
 import com.yhchat.canary.data.local.SecureTokenStorage
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -46,7 +45,7 @@ class PluginContext(
             put("account.loggedIn", !id.isNullOrBlank())
             if (!id.isNullOrBlank()) {
                 val account = runCatching {
-                    runBlocking { RepositoryFactory.getAccountRepository(context).getAllAccounts().first().firstOrNull { it.userId == id } }
+                    runBlocking { EndpointAccess.from(context).accountSync().find(id) }
                 }.getOrNull()
                 put("account.id", id)
                 put("account.username", account?.name.orEmpty())

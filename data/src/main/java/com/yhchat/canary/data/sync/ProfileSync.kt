@@ -8,7 +8,7 @@ import com.yhchat.canary.data.endpoint.user.EditAvatar
 import com.yhchat.canary.data.endpoint.user.GetUserInfo
 import com.yhchat.canary.data.local.SecureTokenStorage
 import com.yhchat.canary.data.model.UserProfile
-import com.yhchat.canary.data.repository.AccountRepository
+import com.yhchat.canary.data.store.AccountStore
 import com.yhchat.canary.data.store.ProfileStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.ConcurrentHashMap
@@ -23,7 +23,7 @@ import kotlinx.coroutines.sync.withLock
 class ProfileSync @Inject constructor(
     @ApplicationContext context: Context,
     private val store: ProfileStore,
-    private val accounts: AccountRepository,
+    private val accounts: AccountStore,
     private val getInfo: GetUserInfo,
     private val getUploadTicket: GetQiniuImageToken,
     private val editAvatar: EditAvatar
@@ -53,7 +53,7 @@ class ProfileSync @Inject constructor(
             }
             check(storage.isCurrent(session)) { "当前账号已切换" }
             try {
-                accounts.rememberProfile(profile)
+                    accounts.remember(profile)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

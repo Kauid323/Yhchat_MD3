@@ -7,7 +7,7 @@ import com.yhchat.canary.data.endpoint.user.GetUserInfo
 import com.yhchat.canary.data.endpoint.user.VerificationLogin
 import com.yhchat.canary.data.endpoint.user.VerificationRegister
 import com.yhchat.canary.data.local.SecureTokenStorage
-import com.yhchat.canary.data.repository.AccountRepository
+import com.yhchat.canary.data.store.AccountStore
 import com.yhchat.canary.data.store.LegacyLoginStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.UUID
@@ -23,7 +23,7 @@ import kotlinx.coroutines.sync.withLock
 @Singleton
 class LoginSync @Inject constructor(
     @ApplicationContext context: Context,
-    private val accounts: AccountRepository,
+    private val accounts: AccountStore,
     private val legacyLogins: LegacyLoginStore,
     private val info: GetUserInfo,
     private val emailLogin: EmailLogin,
@@ -70,7 +70,7 @@ class LoginSync @Inject constructor(
             currentCoroutineContext().ensureActive()
             val session = storage.activate(version, pending.value, profile.userId)
             try {
-                accounts.rememberProfile(profile)
+                accounts.remember(profile)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
