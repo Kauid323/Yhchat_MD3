@@ -1,7 +1,7 @@
 package com.yhchat.canary.data.endpoint.group
 
 import com.google.gson.annotations.SerializedName
-import com.yhchat.canary.data.core.network.AccountSession
+import com.yhchat.canary.data.core.session.AccountSession
 import com.yhchat.canary.data.core.network.YhClient
 import com.yhchat.canary.data.model.ApiStatus
 import retrofit2.Response
