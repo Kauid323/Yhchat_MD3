@@ -1,13 +1,11 @@
 package com.yhchat.canary.ui.group
 
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.yhchat.canary.data.api.ApiService
 import com.yhchat.canary.data.model.ChatMessage
-import com.yhchat.canary.data.model.ChatSearchMessage
-import com.yhchat.canary.data.repository.MessageRepository
-import com.yhchat.canary.data.repository.TokenRepository
+import com.yhchat.canary.data.endpoint.message.GetMessageById
+import com.yhchat.canary.data.endpoint.search.SearchChatMessages
+import com.yhchat.canary.data.model.ChatSearchRequest
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -15,11 +13,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONObject
 import javax.inject.Inject
 
 data class ChatSearchState(
@@ -38,17 +32,12 @@ data class ChatSearchState(
 
 @HiltViewModel
 class ChatSearchViewModel @Inject constructor(
-    private val apiService: ApiService,
-    private val tokenRepository: TokenRepository,
-    private val messageRepository: MessageRepository
+    private val searchChatMessages: SearchChatMessages,
+    private val getMessageById: GetMessageById
 ) : ViewModel() {
     
     private val _state = MutableStateFlow(ChatSearchState())
     val state: StateFlow<ChatSearchState> = _state.asStateFlow()
-    
-    companion object {
-        private const val TAG = "ChatSearchViewModel"
-    }
     
     private var searchJob: Job? = null
 
@@ -120,19 +109,6 @@ class ChatSearchViewModel @Inject constructor(
             }
             
             try {
-                val userToken = tokenRepository.getToken().first()
-                val token = userToken?.token
-                
-                if (token.isNullOrBlank()) {
-                    Log.w(TAG, "searchMessages: token is null or blank")
-                    _state.value = _state.value.copy(
-                        isLoading = false,
-                        isLoadingMore = false,
-                        error = "用户未登录"
-                    )
-                    return@launch
-                }
-                
                 // Work on copies: cancellation or a failed type request must not consume
                 // buffered messages or advance cursors before the merged page is published.
                 val requestSources = if (isLoadMore) {
@@ -148,7 +124,7 @@ class ChatSearchViewModel @Inject constructor(
                     // Every non-exhausted type needs a known newest head before merging.
                     for (source in requestSources) {
                         if (source.buffer.isEmpty() && !source.exhausted) {
-                            fetchTypePage(source, chatId, chatType, query, token)
+                             fetchTypePage(source, chatId, chatType, query)
                         }
                         ensureActive()
                     }
@@ -174,7 +150,6 @@ class ChatSearchViewModel @Inject constructor(
                 throw e
             } catch (e: Exception) {
                 ensureActive()
-                Log.e(TAG, "searchMessages: exception occurred", e)
                 _state.value = _state.value.copy(
                     isLoading = false,
                     isLoadingMore = false,
@@ -189,31 +164,22 @@ class ChatSearchViewModel @Inject constructor(
         chatId: String,
         chatType: Int,
         query: String,
-        token: String
     ) {
-        val json = JSONObject().apply {
-            put("keyword", query)
-            put("word", query)
-            put("chatId", chatId)
-            put("chat_id", chatId)
-            put("chatType", chatType)
-            put("chat_type", chatType)
-            put("type", source.type)
-            put("size", 30)
-            put("time", source.cursor)
-            put("direction", 1)
-        }
-        val requestBody = json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
-        val response = apiService.searchChatMessagesRaw(token, requestBody)
-        val body = response.body()
-        check(response.isSuccessful && body?.code == 1) {
-            body?.msg ?: "网络请求失败: ${response.code()}"
-        }
-        val rows = body?.data?.list.orEmpty()
-        val fresh = rows.filter { source.seen.add(it.id) }
-        source.buffer += fresh.map(::convertSearchMessageToChatMessage).sortedWith(resultOrder)
-        val nextCursor = rows.minOfOrNull { it.time }
-        source.exhausted = rows.isEmpty() || fresh.isEmpty() || nextCursor == null
+        val result = searchChatMessages(
+            ChatSearchRequest(
+                keyword = query,
+                chatId = chatId,
+                chatType = chatType,
+                type = source.type,
+                size = 30,
+                time = source.cursor,
+                direction = 1
+            )
+        ).getOrThrow()
+        val fresh = result.filter { source.seen.add(it.msgId) }
+        source.buffer += fresh.sortedWith(resultOrder)
+        val nextCursor = result.minOfOrNull { it.sendTime }
+        source.exhausted = result.isEmpty() || fresh.isEmpty() || nextCursor == null
         if (nextCursor != null) source.cursor = nextCursor
     }
 
@@ -240,34 +206,19 @@ class ChatSearchViewModel @Inject constructor(
             _state.value = _state.value.copy(isLoadingMessageDetail = true)
             
             try {
-                val userToken = tokenRepository.getToken().first()
-                val token = userToken?.token
-                
-                if (token.isNullOrBlank()) {
-                    Log.w(TAG, "getMessageDetail: token is null or blank")
-                    _state.value = _state.value.copy(
-                        isLoadingMessageDetail = false,
-                        error = "用户未登录"
-                    )
-                    return@launch
-                }
-                
-                // 使用API获取完整的消息详情
-                val message = messageRepository.getMessageByIdFromApi(messageId, chatId, chatType)
+                val message = getMessageById(chatId, chatType, messageId).getOrThrow()
                 if (message != null) {
                     _state.value = _state.value.copy(
                         isLoadingMessageDetail = false,
                         selectedMessage = message
                     )
                 } else {
-                    Log.w(TAG, "getMessageDetail: message not found via API")
                     _state.value = _state.value.copy(
                         isLoadingMessageDetail = false,
                         error = "无法获取消息详情"
                     )
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "getMessageDetail: exception occurred", e)
                 _state.value = _state.value.copy(
                     isLoadingMessageDetail = false,
                     error = "获取消息详情失败: ${e.message}"
@@ -280,38 +231,4 @@ class ChatSearchViewModel @Inject constructor(
         _state.value = _state.value.copy(error = null)
     }
     
-    /**
-     * 将ChatSearchMessage转换为ChatMessage
-     */
-    private fun convertSearchMessageToChatMessage(searchMessage: ChatSearchMessage): ChatMessage {
-        val sender = com.yhchat.canary.data.model.MessageSender(
-            chatId = searchMessage.chatId,
-            chatType = searchMessage.chatType,
-            name = searchMessage.name,
-            avatarUrl = searchMessage.avatarUrl ?: "",
-            tagOld = emptyList(),
-            tag = emptyList()
-        )
-        
-        val content = com.yhchat.canary.data.model.MessageContent(
-            text = searchMessage.content.takeIf { it.isNotBlank() }
-        )
-        
-        return ChatMessage(
-            msgId = searchMessage.id,
-            sender = sender,
-            direction = "left", // 搜索结果默认为左侧显示
-            contentType = searchMessage.type.toIntOrNull() ?: 1,
-            content = content,
-            sendTime = searchMessage.time,
-            cmd = null,
-            msgDeleteTime = null,
-            quoteMsgId = null,
-            msgSeq = searchMessage.sequence,
-            editTime = null,
-            chatId = searchMessage.chatId,
-            chatType = searchMessage.chatType,
-            recvId = null
-        )
-    }
 }
