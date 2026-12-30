@@ -72,11 +72,10 @@ import coil.compose.AsyncImage
 import com.yhchat.canary.MainActivity
 import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.model.SavedAccount
-import com.yhchat.canary.data.model.UserProfile
+import com.yhchat.canary.data.di.EndpointAccess
 import com.yhchat.canary.data.repository.AccountRepository
 import com.yhchat.canary.data.repository.NavigationRepository
 import com.yhchat.canary.data.repository.TokenRepository
-import com.yhchat.canary.data.repository.UserRepository
 import com.yhchat.canary.data.websocket.ConnectionState
 import com.yhchat.canary.data.websocket.WebSocketService
 import com.yhchat.canary.service.AudioPlayerService
@@ -168,13 +167,11 @@ fun SettingsScreen(
     val swipeMessageAction = SwipeMessageAction.fromPreference(swipeMessageActionPreference)
     var showSwipeMessageActionDialog by remember { mutableStateOf(false) }
 
-    // 获取用户信息
-    var userEmail by remember { mutableStateOf("") }
-
     val resolvedAccountRepository = accountRepository ?: remember { RepositoryFactory.getAccountRepository(context) }
     val savedAccounts: List<SavedAccount> by resolvedAccountRepository.getAllAccounts()
         .collectAsStateWithLifecycle(initialValue = emptyList())
     val currentUserId: String? = resolvedAccountRepository.getCurrentUserId()
+    var userEmail by remember(currentUserId) { mutableStateOf("") }
     val appContext = context.applicationContext
     val wsEntryPoint = remember(appContext) {
         EntryPointAccessors.fromApplication(appContext, SettingsWsEntryPoint::class.java)
@@ -183,28 +180,15 @@ fun SettingsScreen(
     var showAccountSwitchSheet by remember { mutableStateOf(false) }
     var showYhTools by remember { mutableStateOf(false) }
 
-    LaunchedEffect(category, tokenRepository, resolvedAccountRepository) {
-        if (category != SettingsCategory.Account) return@LaunchedEffect
-        tokenRepository?.let { tokenRepo: TokenRepository ->
-            val userRepo: UserRepository = com.yhchat.canary.data.di.RepositoryFactory.getUserRepository(context)
-            userRepo.setTokenRepository(tokenRepo)
-            userRepo.getUserProfile().onSuccess { profile: UserProfile ->
-                userEmail = profile.email ?: ""
-                val token = tokenRepo.getTokenSync()
-                if (!token.isNullOrBlank()) {
-                    tokenRepo.saveToken(token, profile.userId)
-                    resolvedAccountRepository.saveAccount(
-                        userId = profile.userId,
-                        name = profile.nickname,
-                        avatarUrl = profile.avatarUrl,
-                        displayId = profile.userId,
-                        token = token
-                    )
-                }
-            }
+    LaunchedEffect(category, currentUserId) {
+        if (category != SettingsCategory.Account || currentUserId.isNullOrBlank()) return@LaunchedEffect
+        val profiles = EndpointAccess.from(appContext).profileSync()
+        val profile = profiles.refresh().getOrNull() ?: profiles.cached()
+        if (profiles.isCurrent() && profile?.userId == currentUserId) {
+            userEmail = profile?.email.orEmpty()
         }
     }
-    
+
     var showLogoutDialog by remember { mutableStateOf(false) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
 

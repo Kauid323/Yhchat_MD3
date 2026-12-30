@@ -59,20 +59,6 @@ class AccountRepository @Inject constructor(
     }
 
     /**
-     * 保存账号信息
-     */
-    suspend fun saveAccount(userId: String, name: String, avatarUrl: String?, displayId: String, token: String) {
-        val account = SavedAccount(
-            userId = userId,
-            name = name,
-            avatarUrl = avatarUrl,
-            displayId = displayId
-        )
-        savedAccountDao.insertAccount(account)
-        secureStorage.saveAccountToken(userId, token)
-    }
-
-    /**
      * 删除账号
      */
     suspend fun deleteAccount(userId: String) {

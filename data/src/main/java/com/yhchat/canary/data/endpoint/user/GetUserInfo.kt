@@ -38,7 +38,7 @@ class GetUserInfo @Inject constructor(private val client: YhClient) {
 }
 
 // Initial sign-in still needs this decoder before an account session exists.
-internal fun UserInfoResponse.toUserProfile(): UserProfile {
+private fun UserInfoResponse.toUserProfile(): UserProfile {
     requireSuccess(header.codeValue, header.message, "获取用户资料失败")
     check(hasUser() && user.userId.isNotBlank()) { "响应缺少用户 ID" }
     return UserProfile(

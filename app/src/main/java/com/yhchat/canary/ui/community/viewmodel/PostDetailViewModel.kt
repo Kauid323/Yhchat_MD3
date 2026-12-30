@@ -11,7 +11,6 @@ import com.yhchat.canary.data.model.CommunityComment
 import com.yhchat.canary.data.model.CommunityPost
 import com.yhchat.canary.data.repository.CommunityRepository
 import com.yhchat.canary.data.repository.TokenRepository
-import com.yhchat.canary.data.repository.UserRepository
 import com.yhchat.canary.utils.ImageUploadUtil
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -30,9 +29,9 @@ import javax.inject.Inject
 class PostDetailViewModel @Inject constructor(
     private val communityRepository: CommunityRepository,
     private val tokenRepository: TokenRepository,
-    private val userRepository: UserRepository,
 ) : ViewModel() {
     
+    private val ownerId = tokenRepository.getUserIdSync()?.takeIf { it.isNotBlank() }
     private val _postDetailState = MutableStateFlow(PostDetailState())
     val postDetailState: StateFlow<PostDetailState> = _postDetailState.asStateFlow()
     
@@ -136,22 +135,18 @@ class PostDetailViewModel @Inject constructor(
             communityRepository.getPostDetail(token, postId)
                 .onSuccess { response ->
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                    // 编辑权限所需的个人资料不阻塞正文显示。
+                    // Author controls need only the signed-in ID, not a second profile request.
                     _postDetailState.value = PostDetailState(
                         post = response.data.post,
                         board = response.data.board,
                         isAdmin = response.data.isAdmin,
-                        currentUserId = _postDetailState.value.currentUserId
+                        currentUserId = ownerId?.takeIf { it == tokenRepository.getUserIdSync() }
                     )
                     
                     // 同时加载评论列表(仅在初次加载或非刷新时)
                     if (!isRefresh || _commentListState.value.comments.isEmpty()) {
                         loadCommentListWithToken(postId)
                     }
-                    val profile = userRepository.getUserProfile().getOrNull()
-                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                    val userId = profile?.userId ?: runCatching { tokenRepository.getUserIdSync() }.getOrNull()
-                    _postDetailState.update { it.copy(currentUserId = userId) }
                 }
                 .onFailure { error ->
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()

@@ -4,11 +4,11 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.yhchat.canary.data.di.EndpointAccess
 import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.local.AvatarFrameImportResult
 import com.yhchat.canary.data.local.AvatarFrameStore
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,7 +16,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 internal data class AvatarFrameEditorState(
     val importing: Boolean = false,
@@ -35,6 +34,7 @@ class AvatarFrameSettingsViewModel(application: Application) : AndroidViewModel(
     val frames = store.state
     private val _editor = MutableStateFlow(AvatarFrameEditorState())
     internal val editor = _editor.asStateFlow()
+    private val profiles = EndpointAccess.from(application).profileSync()
     private var profileJob: Job? = null
     private var profileGeneration = 0
 
@@ -105,18 +105,19 @@ class AvatarFrameSettingsViewModel(application: Application) : AndroidViewModel(
             try {
                 val context = getApplication<Application>()
                 val accountRepository = RepositoryFactory.getAccountRepository(context)
-                val tokenRepository = RepositoryFactory.getTokenRepository(context)
-                val currentId = tokenRepository.getUserIdSync() ?: accountRepository.getCurrentUserId()
+                val currentId = accountRepository.getCurrentUserId()
+                check(profiles.isCurrent()) { "当前账号已切换" }
                 // 只取当前账号缓存，绝不借用其他已保存账号的头像。
                 val cached = accountRepository.getAllAccounts().first().firstOrNull { it.userId == currentId }
+                ensureActive()
+                check(profiles.isCurrent()) { "当前账号已切换" }
                 _editor.update {
                     it.copy(avatarUrl = cached?.avatarUrl?.takeIf(String::isNotBlank),
                         accountName = cached?.name?.takeIf(String::isNotBlank) ?: "当前账号")
                 }
-                val repository = RepositoryFactory.getUserRepository(context)
-                repository.setTokenRepository(tokenRepository)
-                val result = withContext(Dispatchers.IO) { repository.getUserProfile() }
+                val result = profiles.refresh()
                 ensureActive()
+                check(profiles.isCurrent()) { "当前账号已切换" }
                 result.fold(
                     onSuccess = { profile ->
                         if (currentId != null && profile.userId != currentId) {
@@ -140,7 +141,10 @@ class AvatarFrameSettingsViewModel(application: Application) : AndroidViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                _editor.update { it.copy(profileError = "无法获取当前账号头像，请重试") }
+                _editor.update {
+                    if (profiles.isCurrent()) it.copy(profileError = "无法获取当前账号头像，请重试")
+                    else it.copy(avatarUrl = null, accountName = "当前账号", profileError = "账号已变化，请重新进入此页面")
+                }
             } finally {
                 if (generation == profileGeneration) _editor.update { it.copy(profileLoading = false) }
             }

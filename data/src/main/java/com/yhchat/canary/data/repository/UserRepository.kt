@@ -2,12 +2,9 @@ package com.yhchat.canary.data.repository
 
 import android.util.Log
 import com.yhchat.canary.data.api.ApiService
-import com.yhchat.canary.data.endpoint.user.toUserProfile
 import com.yhchat.canary.data.model.*
 import com.yhchat.canary.proto.*
 import com.yhchat.canary.proto.user.OnlineDevicesResponse
-import com.yhchat.canary.proto.yh.UserInfoResponse
-import kotlinx.coroutines.CancellationException
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import javax.inject.Inject
@@ -29,24 +26,6 @@ class UserRepository @Inject constructor(
         return tokenRepository?.getTokenSync()
     }
     
-    // Compatibility path for callers not yet bound to a session.
-    suspend fun getUserProfile(): Result<UserProfile> {
-        return try {
-            val token = getToken() ?: error("未登录")
-            val response = apiService.getUserProfile(token)
-            if (!response.isSuccessful) {
-                response.errorBody()?.close()
-                error("获取用户信息失败: ${response.code()}")
-            }
-            val body = requireNotNull(response.body()) { "响应为空" }
-            Result.success(body.use { UserInfoResponse.parseFrom(it.byteStream()).toUserProfile() })
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            Result.failure(failure)
-        }
-    }
-
     /**
      * 获取验证码
      */

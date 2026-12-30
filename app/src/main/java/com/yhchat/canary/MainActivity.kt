@@ -633,7 +633,6 @@ class MainActivity : BaseActivity() {
                                                                     PostDetailViewModel(
                                                                         communityRepository = RepositoryFactory.getCommunityRepository(this@MainActivity),
                                                                         tokenRepository = RepositoryFactory.getTokenRepository(this@MainActivity),
-                                                                        userRepository = RepositoryFactory.getUserRepository(this@MainActivity),
                                                                     )
                                                                 }
                                                                 PostDetailScreen(

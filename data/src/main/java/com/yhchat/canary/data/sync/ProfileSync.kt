@@ -8,6 +8,7 @@ import com.yhchat.canary.data.endpoint.user.EditAvatar
 import com.yhchat.canary.data.endpoint.user.GetUserInfo
 import com.yhchat.canary.data.local.SecureTokenStorage
 import com.yhchat.canary.data.model.UserProfile
+import com.yhchat.canary.data.repository.AccountRepository
 import com.yhchat.canary.data.store.ProfileStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.ConcurrentHashMap
@@ -22,6 +23,7 @@ import kotlinx.coroutines.sync.withLock
 class ProfileSync @Inject constructor(
     @ApplicationContext context: Context,
     private val store: ProfileStore,
+    private val accounts: AccountRepository,
     private val getInfo: GetUserInfo,
     private val getUploadTicket: GetQiniuImageToken,
     private val editAvatar: EditAvatar
@@ -32,6 +34,8 @@ class ProfileSync @Inject constructor(
 
     private val storage = SecureTokenStorage.getInstance(context)
     private val ownerId = storage.getUserId().orEmpty()
+
+    fun isCurrent(): Boolean = ownerId.isNotBlank() && ownerId == storage.getUserId()
 
     suspend fun cached(): UserProfile? = withSession { store.read(ownerId) }.getOrNull()
 
@@ -46,6 +50,14 @@ class ProfileSync @Inject constructor(
                 throw cancelled
             } catch (_: Exception) {
                 Log.w("ProfileSync", "用户资料已更新，缓存写入失败")
+            }
+            check(storage.isCurrent(session)) { "当前账号已切换" }
+            try {
+                accounts.rememberProfile(profile)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Log.w("ProfileSync", "账号列表资料更新失败")
             }
             profile
         }

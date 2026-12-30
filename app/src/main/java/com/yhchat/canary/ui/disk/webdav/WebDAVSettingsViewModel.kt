@@ -10,7 +10,6 @@ import com.yhchat.canary.data.model.MountSettingCreateRequest
 import com.yhchat.canary.data.model.MountSettingDeleteRequest
 import com.yhchat.canary.data.model.MountSettingRequest
 import com.yhchat.canary.data.repository.TokenRepository
-import com.yhchat.canary.data.repository.UserRepository
 import com.yhchat.canary.utils.RSAEncryptionUtil
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,7 +35,6 @@ data class WebDAVSettingsUiState(
 class WebDAVSettingsViewModel : ViewModel() {
     private lateinit var apiService: ApiService
     private lateinit var tokenRepository: TokenRepository
-    private lateinit var userRepository: UserRepository
 
     private val _uiState = MutableStateFlow(WebDAVSettingsUiState())
     val uiState: StateFlow<WebDAVSettingsUiState> = _uiState.asStateFlow()
@@ -46,13 +44,15 @@ class WebDAVSettingsViewModel : ViewModel() {
     fun init(context: android.content.Context) {
         apiService = ApiClient.apiService
         tokenRepository = RepositoryFactory.getTokenRepository(context)
-        userRepository = UserRepository(ApiClient.apiService, tokenRepository)
+        currentUserId = tokenRepository.getUserIdSync()?.takeIf { it.isNotBlank() }
     }
 
     fun loadMountSettings(groupId: String) {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null, successMessage = null)
             try {
+                val ownerId = requireNotNull(currentUserId) { "未登录" }
+                check(ownerId == tokenRepository.getUserIdSync()) { "当前账号已切换" }
                 val encryptionResult = RSAEncryptionUtil.prepareEncryptionParams()
                     ?: throw IllegalStateException("准备加密参数失败")
                 val (encryptKey, encryptIv, rawKeyPair) = encryptionResult
@@ -63,7 +63,8 @@ class WebDAVSettingsViewModel : ViewModel() {
                 )
                 if (response.isSuccessful && response.body()?.code == 1) {
                     val encryptedList = response.body()?.data?.list ?: emptyList()
-                    val decryptedList = encryptedList.map { item ->
+                    check(ownerId == tokenRepository.getUserIdSync()) { "当前账号已切换" }
+                    val filtered = encryptedList.filter { it.userId == ownerId }.map { item ->
                         val decryptedPassword = RSAEncryptionUtil.decryptWebDAVPassword(
                             item.webdavPassword,
                             rawKeyPair.first,
@@ -71,12 +72,7 @@ class WebDAVSettingsViewModel : ViewModel() {
                         ) ?: ""
                         item.copy(webdavPassword = decryptedPassword)
                     }
-                    val currentUserId = getCurrentUserId()
-                    val filtered = if (currentUserId.isNullOrEmpty()) {
-                        decryptedList
-                    } else {
-                        decryptedList.filter { it.userId == currentUserId }
-                    }
+                    check(ownerId == tokenRepository.getUserIdSync()) { "当前账号已切换" }
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
                         mountSettings = filtered,
@@ -152,16 +148,5 @@ class WebDAVSettingsViewModel : ViewModel() {
 
     fun clearSuccessMessage() {
         _uiState.value = _uiState.value.copy(successMessage = null)
-    }
-
-    private suspend fun getCurrentUserId(): String? {
-        currentUserId?.let { return it }
-        tokenRepository.getUserIdSync()?.takeIf { it.isNotBlank() }?.let {
-            currentUserId = it
-            return it
-        }
-        return userRepository.getUserProfile().getOrNull()?.userId?.also {
-            currentUserId = it
-        }
     }
 }

@@ -18,12 +18,6 @@ import retrofit2.http.Streaming
 interface ApiService {
     
     // ==================== 用户相关API ====================
-    // 兼容尚未绑定账号的登录流程和待迁移的旧调用。
-    @GET("v1/user/info")
-    suspend fun getUserProfile(
-        @Header("token") token: String
-    ): Response<ResponseBody>
-    
     // 获取七牛云音频上传 token
     @GET("v1/misc/qiniu-token-audio")
     suspend fun getQiniuAudioToken(

@@ -236,7 +236,6 @@ class PostDetailActivity : BaseActivity() {
                     PostDetailViewModel(
                         communityRepository = RepositoryFactory.getCommunityRepository(this@PostDetailActivity),
                         tokenRepository = RepositoryFactory.getTokenRepository(this@PostDetailActivity),
-                        userRepository = RepositoryFactory.getUserRepository(this@PostDetailActivity),
                     )
                 }
                 
