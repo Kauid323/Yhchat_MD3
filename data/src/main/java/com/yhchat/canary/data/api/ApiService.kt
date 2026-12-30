@@ -37,17 +37,6 @@ interface ApiService {
         @Body request: okhttp3.RequestBody
     ): Response<ResponseBody>
     
-    @POST("v1/user/get-user-data")
-    suspend fun getUserData(
-        @Header("token") token: String
-    ): Response<UserDataResponse>
-
-    @POST("v1/user/save-user-data")
-    suspend fun saveUserData(
-        @Header("token") token: String,
-        @Body request: SaveUserDataRequest
-    ): Response<ApiStatus>
-
     // 获取七牛云音频上传 token
     @GET("v1/misc/qiniu-token-audio")
     suspend fun getQiniuAudioToken(
@@ -1049,18 +1038,6 @@ interface ApiService {
         @Body request: com.yhchat.canary.data.model.DeviceOfflineRequest
     ): Response<com.yhchat.canary.data.model.ApiStatus>
 
-    @POST("v1/user/invite/change-user-invite-code")
-    suspend fun changeInviteCode(
-        @Header("token") token: String,
-        @Body request: ChangeInviteCodeRequest
-    ): Response<Map<String, Any>>
-
-    @POST("v1/user/edit-nickname")
-    suspend fun editNickname(
-        @Header("token") token: String,
-        @Body requestBody: okhttp3.RequestBody
-    ): Response<okhttp3.ResponseBody>
-    
     /**
      * 获取发现群聊分区列表
      */
@@ -1322,15 +1299,6 @@ interface ApiService {
         @Header("token") token: String,
         @Body request: MenuEventRequest
     ): Response<BaseResponse>
-    
-    /**
-     * 获取内测状态
-     * POST /v1/beta/info
-     */
-    @POST("v1/beta/info")
-    suspend fun getBetaInfo(
-        @Header("token") token: String
-    ): Response<com.yhchat.canary.data.model.BetaInfoResponse>
     
     /**
      * 设置机器人消息订阅接口

@@ -3,6 +3,11 @@ package com.yhchat.canary.ui.profile
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.yhchat.canary.data.endpoint.beta.GetBetaInfo
+import com.yhchat.canary.data.endpoint.user.ChangeInviteCode
+import com.yhchat.canary.data.endpoint.user.EditNickname
+import com.yhchat.canary.data.endpoint.user.GetUserData
+import com.yhchat.canary.data.endpoint.user.SaveUserData
 import com.yhchat.canary.data.model.SaveUserDataRequest
 import com.yhchat.canary.data.model.UserData
 import com.yhchat.canary.data.model.UserProfile
@@ -18,6 +23,11 @@ import kotlinx.coroutines.launch
 @dagger.hilt.android.lifecycle.HiltViewModel
 class ProfileViewModel @javax.inject.Inject constructor(
     private val userRepository: UserRepository,
+    private val updateInviteCode: ChangeInviteCode,
+    private val editNickname: EditNickname,
+    private val getBetaInfo: GetBetaInfo,
+    private val getUserData: GetUserData,
+    private val saveData: SaveUserData,
     private val apiService: com.yhchat.canary.data.api.ApiService
 ) : ViewModel() {
 
@@ -159,7 +169,7 @@ class ProfileViewModel @javax.inject.Inject constructor(
     fun loadUserData() {
         viewModelScope.launch {
             _userDataState.value = _userDataState.value.copy(isLoading = true, error = null)
-            userRepository.getUserData().fold(
+            getUserData().fold(
                 onSuccess = { data ->
                     _userDataState.value = _userDataState.value.copy(
                         isLoading = false,
@@ -180,7 +190,7 @@ class ProfileViewModel @javax.inject.Inject constructor(
     fun saveUserData(request: SaveUserDataRequest) {
         viewModelScope.launch {
             _saveUserDataState.value = _saveUserDataState.value.copy(isLoading = true, error = null, isSuccess = false)
-            userRepository.saveUserData(request).fold(
+            saveData(request).fold(
                 onSuccess = {
                     _saveUserDataState.value = _saveUserDataState.value.copy(isLoading = false, error = null, isSuccess = true)
                     loadUserData()
@@ -206,31 +216,15 @@ class ProfileViewModel @javax.inject.Inject constructor(
     fun loadBetaInfo() {
         viewModelScope.launch {
             _betaState.value = _betaState.value.copy(isLoading = true, error = null)
-            
-            try {
-                val token = userRepository.getTokenSync() ?: ""
-                val response = apiService.getBetaInfo(token)
-                
-                if (response.isSuccessful && response.body()?.code == 1) {
-                    val betaInfo = response.body()?.data
+            getBetaInfo().fold(
+                onSuccess = { info -> _betaState.value = BetaState(betaInfo = info) },
+                onFailure = { error ->
                     _betaState.value = _betaState.value.copy(
                         isLoading = false,
-                        betaInfo = betaInfo,
-                        error = null
-                    )
-                } else {
-                    _betaState.value = _betaState.value.copy(
-                        isLoading = false,
-                        error = response.body()?.msg ?: "获取内测状态失败"
+                        error = error.message ?: "获取内测状态失败"
                     )
                 }
-            } catch (e: Exception) {
-                Log.e("ProfileViewModel", "获取内测状态异常", e)
-                _betaState.value = _betaState.value.copy(
-                    isLoading = false,
-                    error = e.message ?: "获取内测状态异常"
-                )
-            }
+            )
         }
     }
 
@@ -252,7 +246,7 @@ class ProfileViewModel @javax.inject.Inject constructor(
                 isSuccess = false
             )
             
-            userRepository.changeInviteCode(code).fold(
+            updateInviteCode(code).fold(
                 onSuccess = {
                     _changeInviteCodeState.value = _changeInviteCodeState.value.copy(
                         isLoading = false,
@@ -260,7 +254,7 @@ class ProfileViewModel @javax.inject.Inject constructor(
                         error = null
                     )
                     // 修改成功后重新加载用户资料
-                    loadUserProfile()
+                    loadUserProfile(forceRefresh = true)
                 },
                 onFailure = { exception ->
                     Log.e("ProfileViewModel", "修改邀请码失败", exception)
@@ -291,7 +285,7 @@ class ProfileViewModel @javax.inject.Inject constructor(
                 isSuccess = false
             )
             
-            userRepository.editNickname(nickname).fold(
+            editNickname(nickname).fold(
                 onSuccess = {
                     _changeNicknameState.value = _changeNicknameState.value.copy(
                         isLoading = false,
@@ -299,7 +293,7 @@ class ProfileViewModel @javax.inject.Inject constructor(
                         error = null
                     )
                     // 修改成功后重新加载用户资料
-                    loadUserProfile()
+                    loadUserProfile(forceRefresh = true)
                 },
                 onFailure = { exception ->
                     Log.e("ProfileViewModel", "修改用户名称失败", exception)
@@ -361,7 +355,7 @@ class ProfileViewModel @javax.inject.Inject constructor(
                                     isSuccess = true
                                 )
                                 // 重新加载用户资料
-                                loadUserProfile()
+                                loadUserProfile(forceRefresh = true)
                             },
                             onFailure = { exception ->
                                 _changeAvatarState.value = _changeAvatarState.value.copy(

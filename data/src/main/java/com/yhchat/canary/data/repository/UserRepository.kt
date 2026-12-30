@@ -17,8 +17,6 @@ import javax.inject.Singleton
 import com.yhchat.canary.proto.user.OnlineDevicesResponse
 import com.yhchat.canary.proto.user.edit_avatar
 import com.yhchat.canary.proto.user.edit_avatar_send
-import com.yhchat.canary.proto.user.edit_nickname
-import com.yhchat.canary.proto.user.edit_nickname_send
 import com.yhchat.canary.proto.user.info
 
 /**
@@ -103,44 +101,6 @@ class UserRepository @Inject constructor(
         return tokenRepository?.getTokenSync()
     }
 
-    suspend fun getUserData(): Result<UserData> {
-        return try {
-            val token = getToken() ?: return Result.failure(Exception("未登录"))
-            val response = apiService.getUserData(token)
-            if (response.isSuccessful) {
-                val body = response.body()
-                if (body != null && body.code == 1 && body.data?.data != null) {
-                    Result.success(body.data.data)
-                } else {
-                    Result.failure(Exception(body?.msg ?: "获取个人信息失败"))
-                }
-            } else {
-                Result.failure(Exception("获取个人信息失败: ${response.code()}"))
-            }
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    suspend fun saveUserData(request: SaveUserDataRequest): Result<Unit> {
-        return try {
-            val token = getToken() ?: return Result.failure(Exception("未登录"))
-            val response = apiService.saveUserData(token, request)
-            if (response.isSuccessful) {
-                val body = response.body()
-                if (body != null && body.code == 1) {
-                    Result.success(Unit)
-                } else {
-                    Result.failure(Exception(body?.message ?: "保存个人信息失败"))
-                }
-            } else {
-                Result.failure(Exception("保存个人信息失败: ${response.code()}"))
-            }
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-    
     /**
      * 获取用户信息
      */
@@ -348,66 +308,6 @@ class UserRepository @Inject constructor(
                 Result.failure(Exception("获取短信验证码失败: ${response.code()} - ${response.message()}"))
             }
         } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    /**
-     * 修改邀请码
-     */
-    suspend fun changeInviteCode(code: String): Result<Boolean> {
-        return try {
-            val token = getToken() ?: return Result.failure(Exception("未登录"))
-            val request = ChangeInviteCodeRequest(code = code)
-            val response = apiService.changeInviteCode(token, request)
-            if (response.isSuccessful) {
-                val changeInviteCodeResponse = response.body()
-                if (changeInviteCodeResponse?.get("code") == 1) {
-                    Result.success(true)
-                } else {
-                    Result.failure(Exception(changeInviteCodeResponse?.get("msg")?.toString() ?: "修改邀请码失败"))
-                }
-            } else {
-                Result.failure(Exception("修改邀请码失败: ${response.code()} - ${response.message()}"))
-            }
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-    
-    /**
-     * 修改用户名称（使用protobuf）
-     */
-    suspend fun editNickname(nickname: String): Result<Boolean> {
-        return try {
-            val token = getToken() ?: return Result.failure(Exception("未登录"))
-            
-            // 构建protobuf请求
-            val request = edit_nickname_send.newBuilder()
-                .setName(nickname)
-                .build()
-            
-            val requestBody = request.toByteArray()
-                .toRequestBody("application/x-protobuf".toMediaType())
-            
-            val response = apiService.editNickname(token, requestBody)
-            
-            if (response.isSuccessful) {
-                val responseBytes = response.body()?.bytes() ?: return Result.failure(Exception("响应为空"))
-                
-                // 解析protobuf响应
-                val editNicknameResponse = edit_nickname.parseFrom(responseBytes)
-                
-                if (editNicknameResponse.status.code == 1) {
-                    Result.success(true)
-                } else {
-                    Result.failure(Exception(editNicknameResponse.status.msg))
-                }
-            } else {
-                Result.failure(Exception("修改用户名称失败: ${response.code()} - ${response.message()}"))
-            }
-        } catch (e: Exception) {
-            Log.e("UserRepository", "修改用户名称异常", e)
             Result.failure(e)
         }
     }
