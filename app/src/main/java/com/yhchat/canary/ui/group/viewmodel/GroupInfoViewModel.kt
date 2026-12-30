@@ -40,7 +40,7 @@ class GroupInfoViewModel @Inject constructor(
     private val removeGroupMember: RemoveGroupMember,
     private val gagGroupMember: GagGroupMember,
     private val setGroupMemberRole: SetGroupMemberRole,
-    private val transferGroupOwner: TransferGroupOwner
+    private val transferOwnerEndpoint: TransferGroupOwner
 ) : ViewModel() {
     
     private val tag = "GroupInfoViewModel"
@@ -348,7 +348,7 @@ class GroupInfoViewModel @Inject constructor(
     fun transferGroupOwner(groupId: String, userId: String) {
         viewModelScope.launch {
 
-            transferGroupOwner(groupId, userId).fold(
+            transferOwnerEndpoint(groupId, userId).fold(
                 onSuccess = {
                     _uiState.value = _uiState.value.copy(
                         successMessage = "已转让群主"
