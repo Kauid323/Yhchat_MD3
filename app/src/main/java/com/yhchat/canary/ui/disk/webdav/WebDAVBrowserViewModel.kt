@@ -1,111 +1,43 @@
 package com.yhchat.canary.ui.disk.webdav
 
-import android.content.Context
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.yhchat.canary.data.api.ApiClient
-import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.model.MountSetting
 import com.yhchat.canary.data.model.WebDAVFile
-import com.yhchat.canary.utils.RSAEncryptionUtil
 import com.yhchat.canary.utils.SardineWebDAVClient
+import com.yhchat.canary.data.sync.MountSync
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-class WebDAVBrowserViewModel : ViewModel() {
-    private lateinit var apiService: com.yhchat.canary.data.api.ApiService
-    private lateinit var tokenRepository: com.yhchat.canary.data.repository.TokenRepository
-
+@HiltViewModel
+class WebDAVBrowserViewModel @Inject constructor(private val mounts: MountSync) : ViewModel() {
     private val _uiState = MutableStateFlow(WebDAVBrowserUiState())
     val uiState: StateFlow<WebDAVBrowserUiState> = _uiState.asStateFlow()
-
-    fun init(context: Context) {
-        apiService = ApiClient.apiService
-        tokenRepository = RepositoryFactory.getTokenRepository(context)
-    }
+    private var loadJob: Job? = null
+    private val fileJobs = mutableMapOf<Int, Job>()
 
     fun loadMountSettings(groupId: String) {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-
-            try {
-                val encryptionResult = RSAEncryptionUtil.prepareEncryptionParams()
-                if (encryptionResult == null) {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = "准备加密参数失败"
+        loadJob?.cancel()
+        fileJobs.values.forEach { it.cancel() }
+        fileJobs.clear()
+        loadJob = viewModelScope.launch {
+            // Indices can refer to different mounts after editing or reordering.
+            _uiState.value = WebDAVBrowserUiState(isLoading = true)
+            mounts.loadMounts(groupId, ownOnly = false).fold(
+                onSuccess = { rows ->
+                    _uiState.value = WebDAVBrowserUiState(
+                        mountSettings = rows, selectedMountIndex = if (rows.isEmpty()) -1 else 0
                     )
-                    return@launch
-                }
-
-                val (encryptKey, encryptIv, rawKeyPair) = encryptionResult
-
-                val userToken = tokenRepository.getTokenSync()
-                if (userToken.isNullOrEmpty()) {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = "用户未登录"
-                    )
-                    return@launch
-                }
-
-                val request = com.yhchat.canary.data.model.MountSettingRequest(
-                    groupId = groupId,
-                    encryptKey = encryptKey,
-                    encryptIv = encryptIv
-                )
-
-                val response = apiService.getMountSettingList(userToken, request)
-
-                if (response.isSuccessful && response.body()?.code == 1) {
-                    val encryptedMountSettings = response.body()?.data?.list ?: emptyList()
-
-                    val decryptedMountSettings = mutableListOf<MountSetting>()
-                    for (mountSetting in encryptedMountSettings) {
-                        try {
-                            val decryptedPassword = RSAEncryptionUtil.decryptWebDAVPassword(
-                                mountSetting.webdavPassword,
-                                rawKeyPair.first,
-                                rawKeyPair.second
-                            ) ?: ""
-
-                            val decryptedMountSetting = mountSetting.copy(
-                                webdavPassword = decryptedPassword
-                            )
-                            decryptedMountSettings.add(decryptedMountSetting)
-
-                        } catch (e: Exception) {
-                            Log.e("WebDAVBrowser", "挂载点 ${mountSetting.mountName} 密码解密失败", e)
-                            decryptedMountSettings.add(mountSetting.copy(webdavPassword = ""))
-                        }
-                    }
-
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        mountSettings = decryptedMountSettings,
-                        selectedMountIndex = if (decryptedMountSettings.isNotEmpty()) 0 else -1
-                    )
-
-                    if (decryptedMountSettings.isNotEmpty()) {
-                        val firstMount = decryptedMountSettings[0]
-                        loadFiles(firstMount, "")
-                    }
-                } else {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = response.body()?.msg ?: "获取挂载点列表失败"
-                    )
-                }
-            } catch (e: Exception) {
-                Log.e("WebDAVBrowser", "加载挂载点失败", e)
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    error = "加载失败: ${e.message}"
-                )
-            }
+                    rows.firstOrNull()?.let { loadFiles(it) }
+                },
+                onFailure = { _uiState.value = WebDAVBrowserUiState(error = it.message ?: "加载挂载点失败") }
+            )
         }
     }
 
@@ -125,8 +57,10 @@ class WebDAVBrowserViewModel : ViewModel() {
     }
 
     fun loadFiles(mountSetting: MountSetting, path: String = "") {
-        viewModelScope.launch {
-            val mountIndex = _uiState.value.selectedMountIndex
+        val mountIndex = _uiState.value.selectedMountIndex
+        if (!mounts.isCurrent() || _uiState.value.mountSettings.getOrNull(mountIndex) != mountSetting) return
+        fileJobs[mountIndex]?.cancel()
+        fileJobs[mountIndex] = viewModelScope.launch {
 
             val currentMountStates = _uiState.value.mountStates.toMutableMap()
             currentMountStates[mountIndex] = currentMountStates[mountIndex]?.copy(
@@ -140,6 +74,11 @@ class WebDAVBrowserViewModel : ViewModel() {
             )
 
             val result = SardineWebDAVClient.listFiles(mountSetting, path)
+            ensureActive()
+            if (!mounts.isCurrent()) {
+                _uiState.value = WebDAVBrowserUiState(error = "当前账号已切换")
+                return@launch
+            }
             result.onSuccess { files ->
                 val updatedMountStates = _uiState.value.mountStates.toMutableMap()
                 updatedMountStates[mountIndex] = MountState(

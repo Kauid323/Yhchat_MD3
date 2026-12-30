@@ -83,6 +83,7 @@ import com.yhchat.canary.utils.WebDAVDownloadManager
 /**
  * WebDAV 浏览器 Activity
  */
+@dagger.hilt.android.AndroidEntryPoint
 class WebDAVBrowserActivity : BaseActivity() {
     private val viewModel: WebDAVBrowserViewModel by viewModels()
     
@@ -147,8 +148,7 @@ fun WebDAVBrowserScreen(
         viewModel.loadMountSettings(groupId)
     }
 
-    LaunchedEffect(Unit) {
-        viewModel.init(context)
+    LaunchedEffect(groupId) {
         viewModel.loadMountSettings(groupId)
     }
     

@@ -55,6 +55,7 @@ import com.yhchat.canary.data.model.MountSetting
 import com.yhchat.canary.ui.base.BaseActivity
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 
+@dagger.hilt.android.AndroidEntryPoint
 class WebDAVSettingsActivity : BaseActivity() {
     private val viewModel: WebDAVSettingsViewModel by viewModels()
 
@@ -111,17 +112,18 @@ private fun WebDAVSettingsScreen(
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
     var showInputDialog by remember { mutableStateOf(false) }
+    var retryAsNew by remember { mutableStateOf(false) }
     var editingMount by remember { mutableStateOf<MountSetting?>(null) }
     var showDeleteDialog by remember { mutableStateOf<MountSetting?>(null) }
 
-    LaunchedEffect(Unit) {
-        viewModel.init(context)
+    LaunchedEffect(groupId) {
         viewModel.loadMountSettings(groupId)
     }
 
     LaunchedEffect(uiState.error) {
         uiState.error?.let {
             Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+            if (uiState.originalRemoved) retryAsNew = true
             viewModel.clearError()
         }
     }
@@ -129,6 +131,9 @@ private fun WebDAVSettingsScreen(
     LaunchedEffect(uiState.successMessage) {
         uiState.successMessage?.let {
             Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+            showInputDialog = false
+            editingMount = null
+            retryAsNew = false
             viewModel.clearSuccessMessage()
         }
     }
@@ -218,17 +223,16 @@ private fun WebDAVSettingsScreen(
     if (showInputDialog) {
         val mount = editingMount
         MountSettingInputDialog(
-            title = if (mount == null) "添加挂载点" else "编辑挂载点",
+            title = if (retryAsNew) "原挂载已删除，重新创建" else if (mount == null) "添加挂载点" else "编辑挂载点",
             mount = mount,
             isSubmitting = uiState.isSubmitting,
             onDismiss = {
                 showInputDialog = false
+                retryAsNew = false
                 editingMount = null
             },
             onConfirm = { formState ->
-                viewModel.saveMountSetting(groupId, formState, mount?.id)
-                showInputDialog = false
-                editingMount = null
+                viewModel.saveMountSetting(groupId, formState, if (retryAsNew) null else mount?.id)
             }
         )
     }
