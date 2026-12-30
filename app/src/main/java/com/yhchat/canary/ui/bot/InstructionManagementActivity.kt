@@ -40,7 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.yhchat.canary.data.model.BotInstruction
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -53,7 +53,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
+import dagger.hilt.android.AndroidEntryPoint
 
+@AndroidEntryPoint
 class InstructionManagementActivity : TransitionActivity() {
     
     companion object {
@@ -100,11 +102,10 @@ fun InstructionManagementScreen(
     onBackClick: () -> Unit
 ) {
     val context = LocalContext.current
-    val viewModel: InstructionManagementViewModel = viewModel()
+    val viewModel: InstructionManagementViewModel = hiltViewModel()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     
     LaunchedEffect(botId) {
-        viewModel.init(context)
         viewModel.loadInstructions(botId)
     }
 
@@ -354,5 +355,4 @@ fun InstructionListItem(
         }
     }
 }
-
 

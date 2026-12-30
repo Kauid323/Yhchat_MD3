@@ -263,15 +263,6 @@ interface ApiService {
     ): Response<com.yhchat.canary.data.model.BotDetailResponse>
     
     /**
-     * 获取机器人指令列表
-     */
-    @POST("v1/instruction/web-list")
-    suspend fun getBotInstructionList(
-        @Header("token") token: String,
-        @Body request: com.yhchat.canary.data.model.BotInstructionRequest
-    ): Response<com.yhchat.canary.data.model.BotInstructionListResponse>
-    
-    /**
      * 创建机器人指令
      */
     @POST("v1/instruction/create")
@@ -280,15 +271,6 @@ interface ApiService {
         @Body request: com.yhchat.canary.data.model.CreateInstructionRequest
     ): Response<com.yhchat.canary.data.model.BaseResponse>
     
-    /**
-     * 编辑机器人指令
-     */
-    @POST("v1/instruction/edit")
-    suspend fun editBotInstruction(
-        @Header("token") token: String,
-        @Body request: com.yhchat.canary.data.model.EditInstructionRequest
-    ): Response<com.yhchat.canary.data.model.BaseResponse>
-
     /**
      * 获取机器人私聊指令（ProtoBuf）
      * POST /v1/instruction/list

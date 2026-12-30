@@ -1,0 +1,30 @@
+package com.yhchat.canary.data.endpoint.instruction
+
+import com.yhchat.canary.data.core.network.YhClient
+import com.yhchat.canary.data.core.network.requireSuccess
+import com.yhchat.canary.data.core.session.AccountSession
+import com.yhchat.canary.data.model.BaseResponse
+import com.yhchat.canary.data.model.EditInstructionRequest
+import javax.inject.Inject
+import retrofit2.Response
+import retrofit2.http.Body
+import retrofit2.http.POST
+import retrofit2.http.Tag
+
+class EditInstruction @Inject constructor(private val client: YhClient) {
+    internal interface Api {
+        @POST("v1/instruction/edit")
+        suspend fun call(
+            @Tag session: AccountSession,
+            @Body request: EditInstructionRequest
+        ): Response<BaseResponse>
+    }
+
+    private val api = client.endpoint(Api::class.java)
+    private val ownerId = client.currentUserId().orEmpty()
+
+    suspend operator fun invoke(request: EditInstructionRequest): Result<Unit> =
+        client.authenticated(ownerId, { session -> api.call(session, request) }) { body ->
+            requireSuccess(body.code, body.message, "删除机器人指令失败")
+        }
+}
