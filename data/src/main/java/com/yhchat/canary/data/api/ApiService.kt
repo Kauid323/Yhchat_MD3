@@ -90,7 +90,7 @@ interface ApiService {
         @Body request: okhttp3.RequestBody
     ): Response<okhttp3.ResponseBody>
 
-    /** 请求语音消息转文字，服务端通过 SSE 持续返回识别文本。 */
+    /** Server-side speech recognition stream for an audio message. */
     @Streaming
     @Headers("Accept: text/event-stream", "User-Agent: android 1.6.39")
     @POST("v1/msg/audio-to-text")
