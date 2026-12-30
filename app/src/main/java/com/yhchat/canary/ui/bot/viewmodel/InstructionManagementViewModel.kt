@@ -5,7 +5,6 @@ import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.endpoint.instruction.EditInstruction
 import com.yhchat.canary.data.endpoint.instruction.GetInstructionList
 import com.yhchat.canary.data.model.BotInstruction
-import com.yhchat.canary.data.model.BotInstructionRequest
 import com.yhchat.canary.data.model.EditInstructionRequest
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -43,20 +42,18 @@ class InstructionManagementViewModel @Inject constructor(
 
     fun deleteInstruction(botId: String, instruction: BotInstruction) {
         viewModelScope.launch {
-            editInstruction(
-                EditInstructionRequest(
-                        id = instruction.id,
-                        botId = botId,
-                        name = instruction.name,
-                        desc = instruction.desc,
-                        type = instruction.instructionType,
-                        hintText = instruction.hintText,
-                        defaultText = instruction.defaultText,
-                        customJson = instruction.customJson,
-                        delFlag = 1
-                    )
-                )
-            }.fold(
+            val request = EditInstructionRequest(
+                id = instruction.id,
+                botId = botId,
+                name = instruction.name,
+                desc = instruction.desc,
+                type = instruction.instructionType,
+                hintText = instruction.hintText,
+                defaultText = instruction.defaultText,
+                customJson = instruction.customJson,
+                delFlag = 1
+            )
+            editInstruction(request).fold(
                 onSuccess = {
                     _uiState.update { it.copy(actionMessage = "删除成功") }
                     loadInstructions(botId)

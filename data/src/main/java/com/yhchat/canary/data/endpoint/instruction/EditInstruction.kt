@@ -25,6 +25,7 @@ class EditInstruction @Inject constructor(private val client: YhClient) {
 
     suspend operator fun invoke(request: EditInstructionRequest): Result<Unit> =
         client.authenticated(ownerId, { session -> api.call(session, request) }) { body ->
-            requireSuccess(body.code, body.message, "删除机器人指令失败")
+            val failure = if (request.delFlag == 1) "删除机器人指令失败" else "编辑机器人指令失败"
+            requireSuccess(body.code, body.message, failure)
         }
 }
