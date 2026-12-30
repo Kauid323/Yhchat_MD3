@@ -38,6 +38,9 @@ class YhClient @Inject constructor(
 
     internal fun currentUserId(): String? = storage.getUserId()
 
+    // Pin long-lived forms to the login that opened them, without retaining its credential.
+    internal fun sessionVersion(): Long = storage.version()
+
     internal fun <T : Any> endpoint(type: Class<T>): T = retrofit.create(type)
 
     internal fun <T : Any> loginEndpoint(type: Class<T>): T = ApiClient.loginRetrofit.create(type)

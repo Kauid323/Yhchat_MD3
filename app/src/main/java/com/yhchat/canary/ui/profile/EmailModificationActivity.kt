@@ -54,24 +54,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModelProvider
 import com.yhchat.canary.ui.base.BaseActivity
+import dagger.hilt.android.AndroidEntryPoint
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 import kotlinx.coroutines.launch
 
 /**
  * 邮箱修改Activity
  */
+@AndroidEntryPoint
 class EmailModificationActivity : BaseActivity() {
-    private val viewModel: EmailModificationViewModel by viewModels {
-        object : ViewModelProvider.Factory {
-            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
-                @Suppress("UNCHECKED_CAST")
-                return EmailModificationViewModel(this@EmailModificationActivity) as T
-            }
-        }
-    }
-    
+    private val viewModel: EmailModificationViewModel by viewModels()
     companion object {
         fun start(context: Context) {
             val intent = Intent(context, EmailModificationActivity::class.java)
