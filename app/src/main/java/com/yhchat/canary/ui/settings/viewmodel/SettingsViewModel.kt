@@ -1,20 +1,21 @@
 package com.yhchat.canary.ui.settings
 
-import android.app.Application
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.yhchat.canary.data.di.RepositoryFactory
-import com.yhchat.canary.data.repository.TokenRepository
+import com.yhchat.canary.data.sync.LogoutSync
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.launch
 
-class SettingsViewModel(application: Application) : AndroidViewModel(application) {
-    private val tokenRepository: TokenRepository =
-        RepositoryFactory.getTokenRepository(application.applicationContext)
+@HiltViewModel
+class SettingsViewModel @Inject constructor(
+    private val logoutSync: LogoutSync
+) : ViewModel() {
 
     fun logout(onComplete: () -> Unit) {
         viewModelScope.launch {
             try {
-                tokenRepository.clearToken()
+                logoutSync()
             } catch (_: Exception) {
             } finally {
                 onComplete()

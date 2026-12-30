@@ -8,7 +8,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.yhchat.canary.MainActivity
 import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.repository.NavigationRepository
@@ -16,10 +16,12 @@ import com.yhchat.canary.data.repository.TokenRepository
 import com.yhchat.canary.ui.base.BaseActivity
 import androidx.compose.material3.Surface
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
+import dagger.hilt.android.AndroidEntryPoint
 
 /**
  * 设置页面Activity
  */
+@AndroidEntryPoint
 class SettingsActivity : BaseActivity() {
     
     companion object {
@@ -62,7 +64,7 @@ class SettingsActivity : BaseActivity() {
         
         setContent {
             YhchatCanaryTheme {
-                val settingsViewModel: SettingsViewModel = viewModel()
+                val settingsViewModel: SettingsViewModel = hiltViewModel()
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background

@@ -31,12 +31,6 @@ interface ApiService {
         @Body request: ByteArray
     ): Response<SendMessageResponse>
     
-    @POST("v1/user/logout")
-    suspend fun logout(
-        @Header("token") token: String,
-        @Body request: Map<String, String>
-    ): Response<Map<String, Any>>
-    
     // ========== 消息相关API（使用protobuf） ==========
     
     /**

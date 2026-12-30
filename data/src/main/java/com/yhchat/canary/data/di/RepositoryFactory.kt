@@ -19,7 +19,6 @@ import com.yhchat.canary.data.repository.NavigationRepository
 import com.yhchat.canary.data.repository.ReportRepository
 import com.yhchat.canary.data.repository.StickerRepository
 import com.yhchat.canary.data.repository.TokenRepository
-import com.yhchat.canary.data.repository.UserRepository
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 
@@ -92,12 +91,6 @@ object RepositoryFactory {
     fun getNavigationRepository(context: Context): NavigationRepository {
         return NavigationRepository(context)
     }
-    
-    /**
-     * 获取用户仓库实例
-     */
-    fun getUserRepository(context: Context): UserRepository =
-        UserRepository(apiService, getTokenRepository(context))
     
     /**
      * 获取群组仓库实例

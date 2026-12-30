@@ -10,11 +10,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.yhchat.canary.MainActivity
 import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.ui.base.BaseActivity
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
+import dagger.hilt.android.AndroidEntryPoint
 
 enum class SettingsCategory(val title: String, val summary: String) {
     Appearance("外观与界面", "主题、布局、字体与个性化"),
@@ -44,7 +45,7 @@ abstract class SettingsCategoryActivity : BaseActivity() {
 
         setContent {
             YhchatCanaryTheme {
-                val settingsViewModel: SettingsViewModel = viewModel()
+                val settingsViewModel: SettingsViewModel = hiltViewModel()
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
@@ -101,38 +102,47 @@ abstract class SettingsCategoryActivity : BaseActivity() {
     }
 }
 
+@AndroidEntryPoint
 class AppearanceSettingsActivity : SettingsCategoryActivity() {
     override val category: SettingsCategory = SettingsCategory.Appearance
 }
 
+@AndroidEntryPoint
 class ChatInteractionSettingsActivity : SettingsCategoryActivity() {
     override val category: SettingsCategory = SettingsCategory.Chat
 }
 
+@AndroidEntryPoint
 class ContentSettingsActivity : SettingsCategoryActivity() {
     override val category: SettingsCategory = SettingsCategory.Content
 }
 
+@AndroidEntryPoint
 class AccountSettingsActivity : SettingsCategoryActivity() {
     override val category: SettingsCategory = SettingsCategory.Account
 }
 
+@AndroidEntryPoint
 class NotificationSettingsActivity : SettingsCategoryActivity() {
     override val category: SettingsCategory = SettingsCategory.Notifications
 }
 
+@AndroidEntryPoint
 class VoiceSettingsActivity : SettingsCategoryActivity() {
     override val category: SettingsCategory = SettingsCategory.Voice
 }
 
+@AndroidEntryPoint
 class NetworkSettingsActivity : SettingsCategoryActivity() {
     override val category: SettingsCategory = SettingsCategory.Network
 }
 
+@AndroidEntryPoint
 class ToolsSettingsActivity : SettingsCategoryActivity() {
     override val category: SettingsCategory = SettingsCategory.Tools
 }
 
+@AndroidEntryPoint
 class AboutSettingsActivity : SettingsCategoryActivity() {
     override val category: SettingsCategory = SettingsCategory.About
 }
