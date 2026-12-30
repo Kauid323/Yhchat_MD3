@@ -104,7 +104,7 @@ import kotlinx.coroutines.delay
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LoginScreen(
-    onLoginSuccess: (String, String) -> Unit,
+    onLoginSuccess: (String) -> Unit,
     viewModel: LoginViewModel = viewModel()
 ) {
     val focusManager = LocalFocusManager.current
@@ -138,14 +138,8 @@ fun LoginScreen(
     }
     
     // 登录成功监听
-    LaunchedEffect(uiState.loginSuccess, uiState.loginData?.token, uiState.loggedInUserId) {
-        if (uiState.loginSuccess) {
-            val loginData = uiState.loginData
-            val loggedInUserId = uiState.loggedInUserId
-            if (loginData != null && !loggedInUserId.isNullOrBlank()) {
-                onLoginSuccess(loginData.token, loggedInUserId)
-            }
-        }
+    LaunchedEffect(uiState.loggedInUserId) {
+        uiState.loggedInUserId?.let(onLoginSuccess)
     }
     
     // 自动获取图形验证码

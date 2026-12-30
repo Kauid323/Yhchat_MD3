@@ -4,6 +4,7 @@ import android.content.Context
 import com.yhchat.canary.data.local.SavedAccountDao
 import com.yhchat.canary.data.local.SecureTokenStorage
 import com.yhchat.canary.data.model.SavedAccount
+import com.yhchat.canary.data.model.UserProfile
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,21 +28,12 @@ class AccountRepository @Inject constructor(
     init {
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val currentUid = secureStorage.getUserId()
-                val currentToken = secureStorage.getUserToken()
-                if (!currentUid.isNullOrEmpty() && !currentToken.isNullOrEmpty()) {
-                    val existing = savedAccountDao.getAccount(currentUid)
-                    if (existing == null) {
-                        savedAccountDao.insertAccount(
-                            SavedAccount(
-                                userId = currentUid,
-                                name = "User $currentUid",
-                                avatarUrl = null,
-                                displayId = currentUid
-                            )
-                        )
-                        secureStorage.saveAccountToken(currentUid, currentToken)
-                    }
+                val currentUid = secureStorage.getUserId()?.takeIf { it.isNotBlank() } ?: return@launch
+                val session = secureStorage.session(currentUid)
+                if (savedAccountDao.getAccount(currentUid) == null && secureStorage.isCurrent(session)) {
+                    savedAccountDao.insertAccount(SavedAccount(
+                        userId = currentUid, name = "User $currentUid", avatarUrl = null, displayId = currentUid
+                    ))
                 }
             } catch (e: Exception) {
                 android.util.Log.w("AccountRepository", "Auto sync account error: ${e.message}")
@@ -54,6 +46,16 @@ class AccountRepository @Inject constructor(
      */
     fun getAllAccounts(): Flow<List<SavedAccount>> {
         return savedAccountDao.getAllAccounts()
+    }
+
+    // Credentials are already saved by SecureTokenStorage.activate. Never replay them after Room I/O.
+    internal suspend fun rememberProfile(profile: UserProfile) {
+        savedAccountDao.insertAccount(SavedAccount(
+            userId = profile.userId,
+            name = profile.nickname.ifBlank { "User ${profile.userId}" },
+            avatarUrl = profile.avatarUrl,
+            displayId = profile.userId
+        ))
     }
 
     /**

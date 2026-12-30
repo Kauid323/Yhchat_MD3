@@ -54,6 +54,18 @@ class SecureTokenStorage(context: Context) {
     @Synchronized
     internal fun isCurrent(session: AccountSession): Boolean =
         session.version == sessionVersion && session.userId == memoryUserId && session.token == memoryUserToken
+
+    @Synchronized
+    internal fun version(): Long = sessionVersion
+
+    // A login started before logout or a switch must not replace the newer session.
+    @Synchronized
+    internal fun activate(version: Long, token: String, userId: String): AccountSession {
+        check(sessionVersion == version) { "账号状态已变化，请重新登录" }
+        require(token.isNotBlank() && userId.isNotBlank())
+        saveUserToken(token, userId)
+        return session(userId)
+    }
     
     init {
         var encrypted = false

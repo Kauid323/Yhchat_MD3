@@ -3,6 +3,7 @@ package com.yhchat.canary.data.api
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.yhchat.canary.data.core.session.AccountSession
+import com.yhchat.canary.data.core.network.PendingLogin
 import java.io.IOException
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
@@ -54,6 +55,32 @@ object ApiClient {
     }
 
     internal fun <T : Any> publicWebEndpoint(type: Class<T>): T = webRetrofit.create(type)
+
+    // Never attach the active account to a sign-in, registration or captcha request.
+    internal val loginRetrofit: Retrofit by lazy {
+        val origin = retrofit.baseUrl()
+        val info = requireNotNull(origin.resolve("v1/user/info"))
+        val login = okHttpClient.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .retryOnConnectionFailure(false)
+            .addInterceptor { chain ->
+                val request = chain.request()
+                val url = request.url
+                if (url.scheme != origin.scheme || url.host != origin.host || url.port != origin.port ||
+                    request.header("token") != null || request.tag(AccountSession::class.java) != null
+                ) throw IOException("登录请求无效")
+                val pending = request.tag(PendingLogin::class.java)
+                if (pending == null) {
+                    chain.proceed(request)
+                } else {
+                    if (url != info || request.method != "GET") throw IOException("登录凭据仅用于确认本人身份")
+                    chain.proceed(request.newBuilder().header("token", pending.value).build())
+                }
+            }
+            .build()
+        retrofit.newBuilder().client(login).build()
+    }
 
     // Public and third-party requests never use this client. A redirect must not forward
     // the custom token header to another host, nor replay a write after a lost response.

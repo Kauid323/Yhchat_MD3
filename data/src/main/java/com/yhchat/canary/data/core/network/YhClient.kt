@@ -7,6 +7,7 @@ import com.yhchat.canary.data.api.ApiClient
 import com.yhchat.canary.data.core.session.AccountSession
 import com.yhchat.canary.data.local.SecureTokenStorage
 import com.yhchat.canary.data.model.ApiStatus
+import com.yhchat.canary.data.model.LoginResponse
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +21,13 @@ import retrofit2.Response
 import javax.inject.Inject
 import javax.inject.Singleton
 
+// A candidate has no account identity. Do not generate a toString() containing its value.
+internal class PendingLogin(val value: String) {
+    init {
+        require(value.isNotBlank() && value.all { it in '!'..'~' }) { "登录凭据无效" }
+    }
+}
+
 /** Credentials are scoped to one request and never flow into UI or domain models. */
 @Singleton
 class YhClient @Inject constructor(
@@ -31,6 +39,19 @@ class YhClient @Inject constructor(
     internal fun currentUserId(): String? = storage.getUserId()
 
     internal fun <T : Any> endpoint(type: Class<T>): T = retrofit.create(type)
+
+    internal fun <T : Any> loginEndpoint(type: Class<T>): T = ApiClient.loginRetrofit.create(type)
+
+    internal suspend fun <Body : Any, T> beforeLogin(
+        request: suspend () -> Response<Body>,
+        decode: (Body) -> T
+    ): Result<T> = execute(request, decode)
+
+    internal suspend fun signIn(request: suspend () -> Response<LoginResponse>): Result<PendingLogin> =
+        beforeLogin(request) { response ->
+            requireSuccess(response.code, response.message, "登录凭据获取失败")
+            PendingLogin(response.data?.token.orEmpty())
+        }
 
     // Public lookups use chat-web-go, never the account interceptor or a session tag.
     internal fun <T : Any> publicWebEndpoint(type: Class<T>): T = ApiClient.publicWebEndpoint(type)

@@ -1,5 +1,6 @@
 package com.yhchat.canary.data.endpoint.user
 
+import com.yhchat.canary.data.core.network.PendingLogin
 import com.yhchat.canary.data.core.network.YhClient
 import com.yhchat.canary.data.core.network.requireSuccess
 import com.yhchat.canary.data.core.session.AccountSession
@@ -17,7 +18,18 @@ class GetUserInfo @Inject constructor(private val client: YhClient) {
         suspend fun call(@Tag session: AccountSession): Response<ResponseBody>
     }
 
+    internal interface LoginApi {
+        @GET("v1/user/info")
+        suspend fun call(@Tag pending: PendingLogin): Response<ResponseBody>
+    }
+
     private val api = client.endpoint(Api::class.java)
+    private val loginApi by lazy { client.loginEndpoint(LoginApi::class.java) }
+
+    internal suspend fun verify(pending: PendingLogin): Result<UserProfile> =
+        client.beforeLogin({ loginApi.call(pending) }) { body ->
+            UserInfoResponse.parseFrom(body.byteStream()).toUserProfile()
+        }
 
     internal suspend operator fun invoke(ownerId: String): Result<UserProfile> =
         client.protobuf(ownerId, { api.call(it) }, UserInfoResponse.parser()) { response ->

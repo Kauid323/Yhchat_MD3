@@ -171,15 +171,17 @@ class MainActivity : BaseActivity() {
         val mainViewModel: MainViewModel = viewModel()
         val loginViewModel: LoginViewModel = viewModel()
         val isInitialized by mainViewModel.isInitialized.collectAsStateWithLifecycle()
-        val isLoggedIn by mainViewModel.isLoggedIn.collectAsStateWithLifecycle()
-        val savedToken by mainViewModel.savedToken.collectAsStateWithLifecycle()
-        val savedUserId by mainViewModel.userId.collectAsStateWithLifecycle()
-        val tokenRepository by mainViewModel.tokenRepositoryState.collectAsStateWithLifecycle()
-        val userRepository by mainViewModel.userRepositoryState.collectAsStateWithLifecycle()
-
-        // 本地状态
-        var token by remember { mutableStateOf(savedToken ?: "") }
-        var userId by remember { mutableStateOf(savedUserId ?: "") }
+        val activeId by mainViewModel.userId.collectAsStateWithLifecycle()
+        val userId = activeId.orEmpty()
+        val isLoggedIn = userId.isNotBlank()
+        val tokenRepository = remember { RepositoryFactory.getTokenRepository(applicationContext) }
+        // Temporary bridge for community screens that still require the legacy parameter.
+        val token = remember(userId) {
+            val storage = com.yhchat.canary.data.local.SecureTokenStorage.getInstance(applicationContext)
+            synchronized(storage) {
+                if (isLoggedIn && storage.getUserId() == userId) storage.getUserToken().orEmpty() else ""
+            }
+        }
         var currentScreen by rememberSaveable { mutableStateOf("conversation") }
         var currentChatId by rememberSaveable { mutableStateOf("") }
         var currentChatType by rememberSaveable { mutableStateOf(0) }
@@ -209,7 +211,6 @@ class MainActivity : BaseActivity() {
         
         // 导航配置
         val navigationRepository = remember { RepositoryFactory.getNavigationRepository(this@MainActivity) }
-        val accountRepository = remember { RepositoryFactory.getAccountRepository(this@MainActivity) }
         val navigationConfig by navigationRepository.navigationConfig.collectAsStateWithLifecycle()
         val visibleNavItems = navigationConfig.items.filter { it.isVisible }.sortedBy { it.order }
 
@@ -218,25 +219,6 @@ class MainActivity : BaseActivity() {
         val navBadgeItemIds = if (inviteApplyUnread) setOf("contacts") else emptySet()
         // 点击通讯录导航图标时自增，通知通讯录页重新请求「申请/邀请列表」
         var contactsReloadKey by rememberSaveable { mutableStateOf(0) }
-
-        // 同步ViewModel状态到本地状态
-        LaunchedEffect(savedToken) {
-            savedToken?.let { token = it }
-        }
-        LaunchedEffect(savedUserId) {
-            savedUserId?.let { userId = it }
-        }
-
-        LaunchedEffect(tokenRepository) {
-            loginViewModel.setTokenRepository(tokenRepository)
-        }
-
-        LaunchedEffect(accountRepository, userRepository) {
-            val currentUserRepository = userRepository
-            if (currentUserRepository != null) {
-                loginViewModel.setAccountRepositories(accountRepository, currentUserRepository)
-            }
-        }
 
         // 已登录就挂上消息推送的常驻服务。
         //
@@ -280,15 +262,12 @@ class MainActivity : BaseActivity() {
         }
 
         when {
+            !isInitialized -> Unit
             !isLoggedIn -> {
                 // 未登录，显示登录界面
                 LoginScreen(
                     viewModel = loginViewModel,
-                    onLoginSuccess = { loginToken, loginUserId ->
-                        token = loginToken
-                        userId = loginUserId
-                        mainViewModel.onLoginSuccess(loginToken, loginUserId)
-                    }
+                    onLoginSuccess = mainViewModel::onLoginSuccess
                 )
             }
             else -> {
@@ -411,7 +390,7 @@ class MainActivity : BaseActivity() {
                                                         .fillMaxHeight()
                                                 ) {
                                                     ConversationScreen(
-                                                        signedIn = token.isNotBlank(),
+                                                        signedIn = isLoggedIn,
                                                         userId = userId,
                                                         onConversationClick = { chatId, chatType, chatName, avatarUrl ->
                                                             // 大屏模式：更新右侧面板而不是启动新Activity
@@ -851,7 +830,7 @@ class MainActivity : BaseActivity() {
                                         when (navItem.id) {
                                         "conversation" -> {
                                                 ConversationScreen(
-                                                    signedIn = token.isNotBlank(),
+                                                    signedIn = isLoggedIn,
                                                     userId = userId,
                                                     onConversationClick = { chatId, chatType, chatName, avatarUrl ->
                                                         launchChatActivity(

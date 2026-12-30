@@ -2,14 +2,12 @@ package com.yhchat.canary.ui.login
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.yhchat.canary.data.api.ApiService
+import com.yhchat.canary.data.endpoint.captcha.GetSlideCaptcha
+import com.yhchat.canary.data.endpoint.user.GetCaptcha
+import com.yhchat.canary.data.endpoint.verification.GetVerificationCode
 import com.yhchat.canary.data.model.CaptchaData
-import com.yhchat.canary.data.model.LoginData
 import com.yhchat.canary.data.model.SlideCaptchaData
-import com.yhchat.canary.data.model.UserProfile
-import com.yhchat.canary.data.repository.AccountRepository
-import com.yhchat.canary.data.repository.TokenRepository
-import com.yhchat.canary.data.repository.UserRepository
+import com.yhchat.canary.data.sync.LoginSync
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,34 +20,11 @@ import javax.inject.Inject
  */
 @HiltViewModel
 class LoginViewModel @Inject constructor(
-    private val apiService: ApiService
+    private val login: LoginSync,
+    private val imageCaptcha: GetCaptcha,
+    private val getSlideCaptcha: GetSlideCaptcha,
+    private val verificationCode: GetVerificationCode
 ) : ViewModel() {
-
-    private val userRepository: UserRepository
-    private var tokenRepository: TokenRepository? = null
-    private var accountRepository: AccountRepository? = null
-    private var profileRepository: UserRepository? = null
-
-    init {
-        userRepository = UserRepository(apiService, null)
-        // 注意：tokenRepository 会在后续通过 setTokenRepository 方法设置
-    }
-
-
-    fun setTokenRepository(tokenRepository: TokenRepository?) {
-        this.tokenRepository = tokenRepository
-        if (tokenRepository != null) {
-            userRepository.setTokenRepository(tokenRepository)
-        }
-    }
-
-    fun setAccountRepositories(
-        accountRepository: AccountRepository,
-        userRepository: UserRepository
-    ) {
-        this.accountRepository = accountRepository
-        this.profileRepository = userRepository
-    }
 
     // UI状态
     private val _uiState = MutableStateFlow(LoginUiState())
@@ -72,7 +47,7 @@ class LoginViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
 
-            userRepository.getCaptcha()
+            imageCaptcha()
                 .onSuccess { captcha ->
                     _captchaData.value = captcha
                     _uiState.value = _uiState.value.copy(isLoading = false)
@@ -97,7 +72,7 @@ class LoginViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
 
-            userRepository.getSlideCaptcha()
+            getSlideCaptcha()
                 .onSuccess { slide ->
                     _slideCaptcha.value = slide
                     _uiState.value = _uiState.value.copy(isLoading = false)
@@ -147,7 +122,7 @@ class LoginViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null, smsSuccess = false)
 
-            userRepository.getSmsCaptchaBySlide(mobile, slide.id, x)
+            verificationCode.slide(mobile, slide.id, x)
                 .onSuccess {
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
@@ -186,12 +161,12 @@ class LoginViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null, smsSuccess = false)
 
-            userRepository.getSmsCaptcha(mobile, captchaCode, captchaData.id)
-                .onSuccess { response ->
+            verificationCode.image(mobile, captchaCode, captchaData.id)
+                .onSuccess {
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
                         error = null,
-                        smsSuccess = response
+                        smsSuccess = true
                     )
                 }
                 .onFailure { error ->
@@ -213,20 +188,7 @@ class LoginViewModel @Inject constructor(
             return
         }
         
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            
-            userRepository.verificationLogin(mobile, captcha, generateDeviceId())
-                .onSuccess { loginData ->
-                    completeLogin(loginData.token)
-                }
-                .onFailure { error ->
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = "登录失败: ${error.message}"
-                    )
-                }
-        }
+        submit { login.sms(mobile, captcha) }
     }
 
     /** 手机号验证码注册，成功后沿用统一登录完成流程。 */
@@ -236,25 +198,9 @@ class LoginViewModel @Inject constructor(
             return
         }
 
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            userRepository.verificationRegister(
-                mobile = mobile,
-                captcha = captcha,
-                deviceId = generateDeviceId(),
-                nickname = nickname.trim(),
-                inviteCode = inviteCode.trim()
-            ).onSuccess { loginData ->
-                completeLogin(loginData.token)
-            }.onFailure { error ->
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    error = "注册失败: ${error.message}"
-                )
-            }
-        }
+        submit("注册失败") { login.register(mobile, captcha, nickname.trim(), inviteCode.trim()) }
     }
-    
+
     /**
      * 邮箱登录
      */
@@ -264,84 +210,39 @@ class LoginViewModel @Inject constructor(
             return
         }
         
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            
-            userRepository.emailLogin(email, password, generateDeviceId())
-                .onSuccess { loginData ->
-                    completeLogin(loginData.token)
-                }
-                .onFailure { error ->
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = "登录失败: ${error.message}"
-                    )
-                }
-        }
+        submit { login.email(email, password) }
     }
-    
-    /**
-     * Token登录
-     */
-    fun loginWithToken(token: String) {
-        if (token.isBlank()) {
+
+    fun loginWithToken(input: String) {
+        if (input.isBlank()) {
             _uiState.value = _uiState.value.copy(error = "请输入Token")
             return
         }
-        
+        submit { login.manual(input) }
+    }
+
+    private var submitting = false
+
+    private fun submit(label: String = "登录失败", action: suspend () -> Result<String>) {
+        if (submitting) return
+        submitting = true
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            
             try {
-                completeLogin(token)
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    error = "Token登录失败: ${e.message}"
+                action().fold(
+                    onSuccess = { id ->
+                        _uiState.value = _uiState.value.copy(isLoading = false, loggedInUserId = id, error = null)
+                    },
+                    onFailure = { failure ->
+                        _uiState.value = _uiState.value.copy(isLoading = false, error = "$label: ${failure.message ?: label}")
+                    }
                 )
+            } finally {
+                submitting = false
             }
         }
     }
 
-    private suspend fun completeLogin(token: String) {
-        val tokenRepository = this.tokenRepository
-        tokenRepository?.saveToken(token)
-
-        val profileRepository = this.profileRepository ?: userRepository
-        profileRepository.setTokenRepository(tokenRepository)
-
-        val profile = profileRepository.getUserProfile().getOrNull()
-        val resolvedUserId = profile?.userId?.takeIf { it.isNotBlank() }
-            ?: "user_${token.takeLast(8)}"
-
-        tokenRepository?.saveToken(token, resolvedUserId)
-        saveCurrentAccount(token, resolvedUserId, profile)
-
-        _uiState.value = _uiState.value.copy(
-            isLoading = false,
-            loginSuccess = true,
-            loginData = LoginData(token = token),
-            loggedInUserId = resolvedUserId,
-            loggedInAccountName = profile?.nickname.orEmpty(),
-            loggedInAvatarUrl = profile?.avatarUrl
-        )
-    }
-
-    private suspend fun saveCurrentAccount(
-        token: String,
-        userId: String,
-        profile: UserProfile?
-    ) {
-        val accountRepository = this.accountRepository ?: return
-        accountRepository.saveAccount(
-            userId = userId,
-            name = profile?.nickname?.takeIf { it.isNotBlank() } ?: "User $userId",
-            avatarUrl = profile?.avatarUrl,
-            displayId = userId,
-            token = token
-        )
-    }
-    
     /**
      * 清除错误信息
      */
@@ -349,40 +250,6 @@ class LoginViewModel @Inject constructor(
         _uiState.value = _uiState.value.copy(error = null)
     }
 
-    fun finalizeLogin(token: String, userId: String, onComplete: () -> Unit) {
-        viewModelScope.launch {
-            try {
-                val accountRepository = this@LoginViewModel.accountRepository
-                val profileRepository = this@LoginViewModel.profileRepository
-
-                tokenRepository?.saveToken(token, userId)
-                if (accountRepository != null && profileRepository != null) {
-                    profileRepository.getUserProfile().onSuccess { profile ->
-                        saveCurrentAccount(token, profile.userId, profile)
-                        tokenRepository?.saveToken(token, profile.userId)
-                    }.onFailure {
-                        accountRepository.saveAccount(
-                            userId = userId,
-                            name = "User $userId",
-                            avatarUrl = null,
-                            displayId = userId,
-                            token = token
-                        )
-                    }
-                }
-            } catch (_: Exception) {
-            } finally {
-                onComplete()
-            }
-        }
-    }
-    
-    /**
-     * 生成设备ID
-     */
-    private fun generateDeviceId(): String {
-        return java.util.UUID.randomUUID().toString()
-    }
 }
 
 /**
@@ -391,10 +258,6 @@ class LoginViewModel @Inject constructor(
 data class LoginUiState(
     val isLoading: Boolean = false,
     val error: String? = null,
-    val loginSuccess: Boolean = false,
-    val loginData: LoginData? = null,
     val loggedInUserId: String? = null,
-    val loggedInAccountName: String = "",
-    val loggedInAvatarUrl: String? = null,
     val smsSuccess: Boolean = false
 )
