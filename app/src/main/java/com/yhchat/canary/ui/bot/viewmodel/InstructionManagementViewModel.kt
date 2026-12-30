@@ -54,6 +54,7 @@ class InstructionManagementViewModel @Inject constructor(
                         defaultText = instruction.defaultText,
                         customJson = instruction.customJson,
                         delFlag = 1
+                    )
                 )
             }.fold(
                 onSuccess = {
