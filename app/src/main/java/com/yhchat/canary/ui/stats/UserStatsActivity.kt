@@ -47,15 +47,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.yhchat.canary.data.model.UserStatsData
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
+import dagger.hilt.android.AndroidEntryPoint
 import java.text.NumberFormat
 import java.util.Locale
 
 /**
  * 用户统计Activity
  */
+@AndroidEntryPoint
 class UserStatsActivity : TransitionActivity() {
     
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -82,7 +84,7 @@ class UserStatsActivity : TransitionActivity() {
 fun UserStatsScreen(
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier,
-    viewModel: UserStatsViewModel = viewModel()
+    viewModel: UserStatsViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current

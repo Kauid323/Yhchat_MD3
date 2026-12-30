@@ -1,26 +1,26 @@
 package com.yhchat.canary.ui.stats
 
-import android.app.Application
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.yhchat.canary.data.api.ApiClient
-import com.yhchat.canary.data.di.RepositoryFactory
+import com.yhchat.canary.data.endpoint.user.GetUserStats
 import com.yhchat.canary.data.model.UserStatsData
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 
 /**
  * 用户统计ViewModel
  */
-class UserStatsViewModel(application: Application) : AndroidViewModel(application) {
+@HiltViewModel
+class UserStatsViewModel @Inject constructor(
+    private val getUserStats: GetUserStats
+) : ViewModel() {
 
     private val _uiState = MutableStateFlow(UserStatsUiState())
     val uiState: StateFlow<UserStatsUiState> = _uiState.asStateFlow()
-
-    private val apiService = ApiClient.apiService
 
     /**
      * 加载用户统计数据
@@ -32,48 +32,21 @@ class UserStatsViewModel(application: Application) : AndroidViewModel(applicatio
                 error = null
             )
 
-            try {
-                // 获取token
-                val context = getApplication<Application>()
-                val tokenRepository = RepositoryFactory.getTokenRepository(context)
-                val token = tokenRepository.getToken().firstOrNull()?.token
-
-                if (token.isNullOrEmpty()) {
+            getUserStats().fold(
+                onSuccess = { stats ->
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
-                        error = "用户未登录"
+                        userStats = stats,
+                        error = null
                     )
-                    return@launch
-                }
-
-                val response = apiService.getUserStats(token)
-
-                if (response.isSuccessful) {
-                    val userStatsResponse = response.body()
-                    if (userStatsResponse != null && userStatsResponse.code == 1) {
-                        _uiState.value = _uiState.value.copy(
-                            isLoading = false,
-                            userStats = userStatsResponse.data,
-                            error = null
-                        )
-                    } else {
-                        _uiState.value = _uiState.value.copy(
-                            isLoading = false,
-                            error = userStatsResponse?.msg ?: "获取统计数据失败"
-                        )
-                    }
-                } else {
+                },
+                onFailure = { error ->
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
-                        error = "网络请求失败: ${response.code()}"
+                        error = error.message ?: "加载失败"
                     )
                 }
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    error = "加载失败: ${e.message}"
-                )
-            }
+            )
         }
     }
 }

@@ -1,13 +1,9 @@
 package com.yhchat.canary.ui.settings
 
-import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.model.DeviceInfo
-import com.yhchat.canary.data.repository.DeviceRepository
-import com.yhchat.canary.data.repository.TokenRepository
-import com.yhchat.canary.data.repository.UserRepository
+import com.yhchat.canary.data.sync.DeviceSync
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,29 +23,14 @@ import javax.inject.Inject
  */
 @HiltViewModel
 class DeviceViewModel @Inject constructor(
-    private val userRepository: UserRepository,
-    private val deviceRepository: DeviceRepository
+    private val sync: DeviceSync
 ) : ViewModel() {
 
     private val _deviceState = MutableStateFlow(DeviceState())
     val deviceState: StateFlow<DeviceState> = _deviceState.asStateFlow()
 
-    private var tokenRepository: TokenRepository? = null
-
-    fun init(context: Context) {
-        val repo = RepositoryFactory.getTokenRepository(context.applicationContext)
-        tokenRepository = repo
-        userRepository.setTokenRepository(repo)
-    }
-
-    fun setTokenRepository(tokenRepository: TokenRepository) {
-        this.tokenRepository = tokenRepository
-        userRepository.setTokenRepository(tokenRepository)
-    }
-
     /** 当前账号 ID，设备记录按它隔离 */
-    private fun currentUserId(): String? =
-        tokenRepository?.getUserIdSync()?.takeIf { it.isNotBlank() }
+    private fun currentUserId(): String? = sync.userId()
 
     /**
      * 加载设备列表。
@@ -63,7 +44,7 @@ class DeviceViewModel @Inject constructor(
 
             // 1. 先上本地记录，避免打开就一片空白
             if (userId != null) {
-                val local = deviceRepository.getLocalDevices(userId)
+                val local = sync.local()
                 if (local.isNotEmpty()) {
                     _deviceState.value = _deviceState.value.copy(devices = local)
                 }
@@ -72,14 +53,8 @@ class DeviceViewModel @Inject constructor(
             _deviceState.value = _deviceState.value.copy(isLoading = true, error = null)
 
             // 2. 拉在线列表
-            userRepository.getOnlineDevices()
-                .onSuccess { online ->
-                    val merged = if (userId != null) {
-                        // 回写本地并合并成「在线 + 历史」
-                        deviceRepository.mergeOnlineDevices(userId, online)
-                    } else {
-                        online.map { it.copy(isOnline = true) }
-                    }
+            sync.refresh()
+                .onSuccess { merged ->
                     _deviceState.value = _deviceState.value.copy(
                         isLoading = false,
                         devices = merged,
@@ -107,12 +82,8 @@ class DeviceViewModel @Inject constructor(
         viewModelScope.launch {
             _deviceState.value = _deviceState.value.copy(operatingDeviceIds = _deviceState.value.operatingDeviceIds + device.deviceId)
 
-            userRepository.offlineDevice(device.deviceId).fold(
+            sync.offline(device.deviceId).fold(
                 onSuccess = {
-                    val userId = currentUserId()
-                    if (userId != null) {
-                        deviceRepository.markOffline(userId, device.deviceId)
-                    }
                     // 本地把这条标成离线，不用等下次刷新
                     _deviceState.value = _deviceState.value.copy(
                         devices = _deviceState.value.devices.map {
@@ -137,16 +108,8 @@ class DeviceViewModel @Inject constructor(
     /** 静默刷新：不显示 loading，失败也不弹错误 */
     private fun reloadQuietly() {
         viewModelScope.launch {
-            val userId = currentUserId()
-            userRepository.getOnlineDevices()
-                .onSuccess { online ->
-                    val merged = if (userId != null) {
-                        deviceRepository.mergeOnlineDevices(userId, online)
-                    } else {
-                        online.map { it.copy(isOnline = true) }
-                    }
-                    _deviceState.value = _deviceState.value.copy(devices = merged)
-                }
+            sync.refresh()
+                .onSuccess { merged -> _deviceState.value = _deviceState.value.copy(devices = merged) }
         }
     }
 

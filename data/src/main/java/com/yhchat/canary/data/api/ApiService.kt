@@ -31,14 +31,6 @@ interface ApiService {
         @Body request: ByteArray
     ): Response<SendMessageResponse>
     
-    /**
-     * 获取用户统计数据
-     */
-    @POST("v1/user/invite/invite-progress")
-    suspend fun getUserStats(
-        @Header("token") token: String
-    ): Response<UserStatsResponse>
-
     @POST("v1/user/logout")
     suspend fun logout(
         @Header("token") token: String,
@@ -936,24 +928,6 @@ interface ApiService {
         @Body request: RequestBody
     ): Response<com.yhchat.canary.data.model.ChatSearchResponse>
     
-    /**
-     * 获取在线设备列表 (Protobuf)
-     */
-    @GET("v1/user/clients")
-    suspend fun getOnlineDevices(
-        @Header("token") token: String
-    ): Response<okhttp3.ResponseBody>
-
-    /**
-     * 让指定设备下线
-     * POST /v1/user/device-offline
-     */
-    @POST("v1/user/device-offline")
-    suspend fun offlineDevice(
-        @Header("token") token: String,
-        @Body request: com.yhchat.canary.data.model.DeviceOfflineRequest
-    ): Response<com.yhchat.canary.data.model.ApiStatus>
-
     /**
      * 获取发现群聊分区列表
      */

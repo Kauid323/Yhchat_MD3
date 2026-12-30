@@ -4,7 +4,6 @@ import android.util.Log
 import com.yhchat.canary.data.api.ApiService
 import com.yhchat.canary.data.model.*
 import com.yhchat.canary.proto.*
-import com.yhchat.canary.proto.user.OnlineDevicesResponse
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import javax.inject.Inject
@@ -192,73 +191,4 @@ class UserRepository @Inject constructor(
         }
     }
     
-    /**
-     * 让指定设备下线。
-     *
-     * 成功后该设备会从在线列表消失，但本地仍保留历史记录。
-     */
-    suspend fun offlineDevice(deviceId: String): Result<Boolean> {
-        return try {
-            val token = getToken() ?: return Result.failure(Exception("未登录"))
-            if (deviceId.isBlank()) return Result.failure(Exception("设备ID为空"))
-
-            val response = apiService.offlineDevice(
-                token = token,
-                request = com.yhchat.canary.data.model.DeviceOfflineRequest(deviceId = deviceId)
-            )
-            if (response.isSuccessful) {
-                val body = response.body()
-                if (body != null && body.code == 1) {
-                    Result.success(true)
-                } else {
-                    Result.failure(Exception(body?.message ?: "下线失败"))
-                }
-            } else {
-                Result.failure(Exception("网络请求失败: ${response.code()}"))
-            }
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    /**
-     * 获取在线设备列表
-     */
-    suspend fun getOnlineDevices(): Result<List<com.yhchat.canary.data.model.DeviceInfo>> {
-        return try {
-            val token = getToken() ?: return Result.failure(Exception("未登录"))
-            val response = apiService.getOnlineDevices(token)
-            
-            if (response.isSuccessful) {
-                val responseBody = response.body()
-                if (responseBody != null) {
-                    // 解析 Protobuf 数据
-                    val bytes = responseBody.bytes()
-                    val onlineDevicesResponse = OnlineDevicesResponse.parseFrom(bytes)
-                    
-                    // 检查响应状态
-                    if (onlineDevicesResponse.status.code == 1) {
-                        // 转换为数据模型
-                        val devices = onlineDevicesResponse.devicesList.map { protoDevice ->
-                            com.yhchat.canary.data.model.DeviceInfo(
-                                userId = protoDevice.userId,
-                                platform = protoDevice.platform,
-                                deviceId = protoDevice.deviceId,
-                                loginTimestamp = protoDevice.loginTimestamp
-                            )
-                        }
-                        Result.success(devices)
-                    } else {
-                        Result.failure(Exception("API返回错误: ${onlineDevicesResponse.status.msg}"))
-                    }
-                } else {
-                    Result.failure(Exception("响应体为空"))
-                }
-            } else {
-                Result.failure(Exception("网络请求失败: ${response.code()}"))
-            }
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
 }

@@ -52,7 +52,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.yhchat.canary.data.model.DeviceInfo
 import com.yhchat.canary.ui.base.BaseActivity
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
@@ -80,7 +80,7 @@ class OnlineDevicesActivity : BaseActivity() {
 
         setContent {
             YhchatCanaryTheme {
-                val deviceViewModel: DeviceViewModel = viewModel()
+                val deviceViewModel: DeviceViewModel = hiltViewModel()
                 
                 OnlineDevicesScreen(
                     deviceViewModel = deviceViewModel,
@@ -106,7 +106,6 @@ fun OnlineDevicesScreen(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
 
     LaunchedEffect(Unit) {
-        deviceViewModel.init(context)
         deviceViewModel.loadOnlineDevices()
     }
 

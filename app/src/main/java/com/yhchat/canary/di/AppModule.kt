@@ -7,7 +7,6 @@ import com.yhchat.canary.data.api.WebApiService
 import com.yhchat.canary.data.local.AppDatabase
 import com.yhchat.canary.data.local.GlobalDatabase
 import com.yhchat.canary.data.local.KnownDeviceDao
-import com.yhchat.canary.data.repository.DeviceRepository
 import com.yhchat.canary.data.local.SavedAccountDao
 import com.yhchat.canary.data.local.UserTokenDao
 import dagger.Module
@@ -60,12 +59,4 @@ object AppModule {
         return GlobalDatabase.getDatabase(context).knownDeviceDao()
     }
 
-    /**
-     * 设备仓库。@HiltViewModel 的 DeviceViewModel 直接注它，所以在这里提供。
-     */
-    @Provides
-    @Singleton
-    fun provideDeviceRepository(@ApplicationContext context: Context): DeviceRepository {
-        return DeviceRepository(context)
-    }
 }
