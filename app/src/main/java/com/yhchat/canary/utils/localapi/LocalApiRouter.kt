@@ -6,9 +6,6 @@ import com.google.gson.Gson
 import com.yhchat.canary.data.di.EndpointAccess
 import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.model.Conversation
-import com.yhchat.canary.proto.user.get_user_send
-import okhttp3.MediaType.Companion.toMediaTypeOrNull
-import okhttp3.RequestBody.Companion.toRequestBody
 
 /**
  * 本地 API 的路由与实现。
@@ -157,16 +154,7 @@ class LocalApiRouter(private val context: Context) {
         val userId = request.param("userId") ?: request.param("user_id")
             ?: return fail("缺少 userId")
 
-        val tokenRepository = RepositoryFactory.getTokenRepository(appContext)
-        val token = tokenRepository.getTokenSync() ?: return fail("应用未登录，无法代理该请求")
-        val userRepository = RepositoryFactory.getUserRepository(appContext)
-        userRepository.setTokenRepository(tokenRepository)
-
-        val proto = get_user_send.newBuilder().setId(userId).build()
-        val body = proto.toByteArray()
-            .toRequestBody("application/x-protobuf".toMediaTypeOrNull())
-
-        val detail = userRepository.getUserDetail(token, body)
+        val detail = EndpointAccess.from(appContext).getUserDetail().invoke(userId)
             .getOrElse { return fail(it.message ?: "获取用户详情失败") }
 
         return ok(

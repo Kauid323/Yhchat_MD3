@@ -2,27 +2,22 @@ package com.yhchat.canary.ui.user
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.yhchat.canary.data.endpoint.community.ListBoardsByCreate
 import com.yhchat.canary.data.endpoint.group.ListGroupMembers
+import com.yhchat.canary.data.endpoint.user.GetUserDetail
+import com.yhchat.canary.data.endpoint.user.SaveUserRemarks
 import com.yhchat.canary.data.model.BoardsByCreateItem
 import com.yhchat.canary.data.model.GroupMemberInfo
 import com.yhchat.canary.data.model.RemarkExtraEntry
-import com.yhchat.canary.data.model.RemarkInfo
-import com.yhchat.canary.data.model.RemarkInfoJsonAdapter
 import com.yhchat.canary.data.model.UserDetail
-import com.yhchat.canary.data.repository.CommunityRepository
-import com.yhchat.canary.data.sync.ContactSync
 import com.yhchat.canary.data.repository.GroupRepository
-import com.yhchat.canary.data.repository.TokenRepository
-import com.yhchat.canary.data.repository.UserRepository
+import com.yhchat.canary.data.sync.ContactSync
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.MediaType.Companion.toMediaTypeOrNull
-import okhttp3.RequestBody.Companion.toRequestBody
-import com.yhchat.canary.proto.user.get_user_send
 
 data class UserDetailUiState(
     val isLoading: Boolean = true,
@@ -33,7 +28,6 @@ data class UserDetailUiState(
     /** 作者创建的表情包（第三方目录服务，失败时为空，不影响页面其它部分） */
     val createdStickerPacks: List<com.yhchat.canary.data.model.StickerCatalogPack> = emptyList(),
     val isLoadingStickerPacks: Boolean = false,
-    val token: String = "",
     val isInAddressBook: Boolean = false,
     val isCheckingAddressBook: Boolean = true,
     val isAddingFriend: Boolean = false,
@@ -74,9 +68,9 @@ sealed class RemarkEditorMode {
 
 @dagger.hilt.android.lifecycle.HiltViewModel
 class UserDetailViewModel @javax.inject.Inject constructor(
-    private val tokenRepository: TokenRepository,
-    private val userRepository: UserRepository,
-    private val communityRepository: CommunityRepository,
+    private val getUserDetail: GetUserDetail,
+    private val saveUserRemarks: SaveUserRemarks,
+    private val listBoardsByCreate: ListBoardsByCreate,
     private val contacts: ContactSync,
     private val listGroupMembers: ListGroupMembers,
     private val groupRepository: GroupRepository,
@@ -222,19 +216,13 @@ class UserDetailViewModel @javax.inject.Inject constructor(
         if (_uiState.value.isSavingRemark) return
         viewModelScope.launch {
             _uiState.update { it.copy(isSavingRemark = true) }
-            userRepository.saveUserRemarks(friendId, remarkName, phone, others).fold(
-                onSuccess = {
-                    val updatedRemark = RemarkInfo(
-                        remarkName = remarkName,
-                        phoneNumber = phone,
-                        extraRemark = RemarkInfoJsonAdapter.encode(others),
-                        extraRemarks = others
-                    )
-                    val updatedDetail = _uiState.value.userDetail?.copy(remarkInfo = updatedRemark)
+            saveUserRemarks(friendId, remarkName, phone, others).fold(
+                onSuccess = { updatedRemark ->
                     _uiState.update {
+                        if (it.userDetail?.id != friendId) return@update it.copy(isSavingRemark = false)
                         it.copy(
                             isSavingRemark = false,
-                            userDetail = updatedDetail,
+                            userDetail = it.userDetail.copy(remarkInfo = updatedRemark),
                             actionMessage = "备注已更新",
                             remarkEditorConfig = null
                         )
@@ -256,9 +244,6 @@ class UserDetailViewModel @javax.inject.Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
             try {
-                val localToken = tokenRepository.getTokenSync() ?: ""
-                _uiState.update { it.copy(token = localToken) }
-
                 val muted = contacts.cachedNoNotify(userId, 1)
                 _uiState.update { it.copy(isNoNotify = muted, isCheckingAddressBook = true) }
                 contacts.directory().fold(
@@ -283,14 +268,7 @@ class UserDetailViewModel @javax.inject.Inject constructor(
                     }
                 )
 
-                val requestProto = get_user_send.newBuilder()
-                    .setId(userId)
-                    .build()
-
-                val requestBody = requestProto.toByteArray()
-                    .toRequestBody("application/x-protobuf".toMediaTypeOrNull())
-
-                userRepository.getUserDetail(localToken, requestBody).fold(
+                getUserDetail(userId).fold(
                     onSuccess = { detail ->
                         _uiState.update { it.copy(isLoading = false, userDetail = detail) }
                     },
@@ -305,12 +283,12 @@ class UserDetailViewModel @javax.inject.Inject constructor(
                 )
 
                 _uiState.update { it.copy(isLoadingBoards = true) }
-                communityRepository.listBoardsByCreate(token = localToken, userId = userId).fold(
-                    onSuccess = { resp ->
+                listBoardsByCreate(userId).fold(
+                    onSuccess = { boards ->
                         _uiState.update {
                             it.copy(
                                 isLoadingBoards = false,
-                                createdBoards = resp.data.boards
+                                createdBoards = boards
                             )
                         }
                     },

@@ -33,33 +33,6 @@ message info {
     }
 }
 
-// 获取用户信息
-message get_user_send { // 发送用的函数
-    string id = 2;
-}
-
-message get_user {
-    Status status = 1;
-    Data data = 2;
-    message Data {
-        string id = 1;
-        string name = 2;
-        int64 name_id = 3;
-        string avatar_url = 4;
-        int64 avatar_id = 5;
-        repeated Medal_info medal = 6;
-        string register_time = 7;
-        int64 ban_time = 10; // 封禁结束时间(时间戳)
-        int32 online_day = 11;
-        int32 continuous_online_day = 12;
-        int32 is_vip = 13; // 是否为vip
-        int64 vip_expired_time = 14;
-        RemarkInfo remark_info = 18;    // 备注信息
-        ProfileInfo profile_info = 19; // 个人资料信息
-        string ipGeo = 20;
-    }
-}
-
 // 勋章
 message medal {
     Status status = 1;
@@ -103,22 +76,4 @@ message DeviceInfo {
 message OnlineDevicesResponse {
     Status status = 1;           // 响应状态
     repeated DeviceInfo devices = 2; // 设备列表（多个）
-}
-
-// 备注信息
-message RemarkInfo {
-    string remark_name = 1;      // 备注名
-    string phone_number = 2;     // 手机号
-    string extra_remark = 3;     // 其他备注: '[{"key":"bz","value":"zyr"},{"key":"那些韭菜鸡蛋","value":"djcjcjfr"}]'
-}
-
-// 个人资料信息
-message ProfileInfo {
-    string last_active_time = 1;     // 上次活跃时间
-    string introduction = 2;     // 简介
-    int32 gender = 3;            // 性别: 1-男，2-女，3-其他
-    uint64 birthday = 4;         // 生日时间戳
-    string city = 5;             // 城市
-    string district = 6;         // 地区
-    string address = 7;          // 详细地址
 }

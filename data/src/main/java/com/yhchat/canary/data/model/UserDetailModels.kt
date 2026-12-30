@@ -77,7 +77,7 @@ data class ProfileInfo(
     val introduction: String,
     val gender: Int, // 1-男，2-女，3-其他
     val birthday: Long,
+    val province: String,
     val city: String,
-    val district: String,
-    val address: String
+    val district: String
 )

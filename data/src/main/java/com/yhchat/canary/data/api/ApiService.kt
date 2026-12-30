@@ -37,15 +37,6 @@ interface ApiService {
         @Body request: okhttp3.RequestBody
     ): Response<ResponseBody>
     
-    /**
-     * 获取用户详细信息
-     */
-    @POST("v1/user/get-user")
-    suspend fun getUserDetail(
-        @Header("token") token: String,
-        @Body request: okhttp3.RequestBody
-    ): Response<ResponseBody>
-
     @POST("v1/user/get-user-data")
     suspend fun getUserData(
         @Header("token") token: String
@@ -57,12 +48,6 @@ interface ApiService {
         @Body request: SaveUserDataRequest
     ): Response<ApiStatus>
 
-    @POST("v1/user/save-user-remarks")
-    suspend fun saveUserRemarks(
-        @Header("token") token: String,
-        @Body request: SaveUserRemarkRequest
-    ): Response<ApiStatus>
-    
     // 获取七牛云音频上传 token
     @GET("v1/misc/qiniu-token-audio")
     suspend fun getQiniuAudioToken(
@@ -887,12 +872,6 @@ interface ApiService {
         @Body request: BaManageSettingRequest
     ): Response<ApiStatus>
 
-    @POST("v1/community/ba/list-by-create")
-    suspend fun listBoardsByCreate(
-        @Header("token") token: String,
-        @Body request: BoardsByCreateRequest
-    ): Response<com.yhchat.canary.data.model.BoardsByCreateResponse>
-    
     @POST("v1/community/posts/post-list")
     suspend fun getPostList(
         @Header("token") token: String,
@@ -1674,11 +1653,6 @@ data class BaManageSettingRequest(
     val userId: String,
     @SerializedName("userLevel")
     val userLevel: Int
-)
-
-data class BoardsByCreateRequest(
-    @SerializedName("userId")
-    val userId: String
 )
 
 data class EditAutoDeleteMessageRequest(

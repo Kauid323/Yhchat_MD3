@@ -429,7 +429,6 @@ fun UserDetailScreen(
                         isLoadingBoards = uiState.isLoadingBoards,
                         createdStickerPacks = uiState.createdStickerPacks,
                         isLoadingStickerPacks = uiState.isLoadingStickerPacks,
-                        token = uiState.token,
                         listState = listState,
                         isInAddressBook = uiState.isInAddressBook,
                         isCheckingAddressBook = uiState.isCheckingAddressBook,
@@ -842,7 +841,6 @@ fun UserDetailContent(
     isLoadingBoards: Boolean,
     createdStickerPacks: List<com.yhchat.canary.data.model.StickerCatalogPack>,
     isLoadingStickerPacks: Boolean,
-    token: String,
     listState: androidx.compose.foundation.lazy.LazyListState,
     isInAddressBook: Boolean,
     isCheckingAddressBook: Boolean,
@@ -963,7 +961,6 @@ fun UserDetailContent(
                     val intent = Intent(context, BoardDetailActivity::class.java).apply {
                         putExtra("board_id", board.id)
                         putExtra("board_name", board.name)
-                        putExtra("token", token)
                     }
                     context.startActivity(intent)
                 }
@@ -1136,6 +1133,7 @@ private fun ProfileAndRemarkTab(
                             .format(java.util.Date(profile.birthday * 1000))
                         ProfileDetailRow("生日", birthday)
                     }
+                    if (profile.province.isNotBlank()) ProfileDetailRow("省份", profile.province)
                     if (profile.city.isNotBlank()) ProfileDetailRow("城市", profile.city)
                     if (profile.district.isNotBlank()) ProfileDetailRow("地区", profile.district)
                 }
@@ -1544,4 +1542,3 @@ fun InfoRow(
         )
     }
 }
-

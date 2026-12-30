@@ -7,6 +7,7 @@ import com.yhchat.canary.data.endpoint.friend.ApplyFriend
 import com.yhchat.canary.data.endpoint.group.GetGroupInfo
 import com.yhchat.canary.data.endpoint.group.ListGroupMembers
 import com.yhchat.canary.data.endpoint.share.CreateShare
+import com.yhchat.canary.data.endpoint.user.GetUserDetail
 import com.yhchat.canary.data.sync.ContactSync
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -22,6 +23,7 @@ interface EndpointAccess {
     fun contactSync(): ContactSync
     fun setBotStopped(): SetBotStopped
     fun getGroupInfo(): GetGroupInfo
+    fun getUserDetail(): GetUserDetail
     fun listGroupMembers(): ListGroupMembers
     fun createShare(): CreateShare
 

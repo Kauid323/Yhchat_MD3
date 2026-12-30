@@ -5,7 +5,6 @@ import com.yhchat.canary.data.api.BaFollowerListRequest
 import com.yhchat.canary.data.api.BaManageSettingRequest
 import com.yhchat.canary.data.api.BoardInfoRequest
 import com.yhchat.canary.data.api.BoardListRequest
-import com.yhchat.canary.data.api.BoardsByCreateRequest
 import com.yhchat.canary.data.api.CollectPostListRequest
 import com.yhchat.canary.data.api.CollectPostRequest
 import com.yhchat.canary.data.api.CommentListRequest
@@ -38,7 +37,6 @@ import com.yhchat.canary.data.model.BaseResponse
 import com.yhchat.canary.data.model.BlockedUserListResponse
 import com.yhchat.canary.data.model.BoardInfoResponse
 import com.yhchat.canary.data.model.BoardListResponse
-import com.yhchat.canary.data.model.BoardsByCreateResponse
 import com.yhchat.canary.data.model.CommentListResponse
 import com.yhchat.canary.data.model.CommunityPost
 import com.yhchat.canary.data.model.CreatePostResponse
@@ -149,29 +147,6 @@ class CommunityRepository @Inject constructor(
         return try {
             val request = RecommendPostListRequest(size = size, page = page)
             val response = apiService.getRecommendPostList(token, request)
-
-            if (response.isSuccessful) {
-                val body = response.body()
-                if (body != null && body.code == 1) {
-                    Result.success(body)
-                } else {
-                    Result.failure(Exception("API返回错误: ${body?.msg ?: "未知错误"}"))
-                }
-            } else {
-                Result.failure(Exception("网络请求失败: ${response.code()}"))
-            }
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    suspend fun listBoardsByCreate(
-        token: String,
-        userId: String
-    ): Result<BoardsByCreateResponse> {
-        return try {
-            val request = BoardsByCreateRequest(userId = userId)
-            val response = apiService.listBoardsByCreate(token, request)
 
             if (response.isSuccessful) {
                 val body = response.body()

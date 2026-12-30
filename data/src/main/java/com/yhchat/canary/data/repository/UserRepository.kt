@@ -11,7 +11,6 @@ import com.yhchat.canary.proto.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -20,7 +19,6 @@ import com.yhchat.canary.proto.user.edit_avatar
 import com.yhchat.canary.proto.user.edit_avatar_send
 import com.yhchat.canary.proto.user.edit_nickname
 import com.yhchat.canary.proto.user.edit_nickname_send
-import com.yhchat.canary.proto.user.get_user
 import com.yhchat.canary.proto.user.info
 
 /**
@@ -76,36 +74,6 @@ class UserRepository @Inject constructor(
         }
     }
 
-    suspend fun saveUserRemarks(
-        friendId: String,
-        name: String,
-        phone: String,
-        others: List<RemarkExtraEntry>
-    ): Result<Unit> {
-        return try {
-            val token = getToken() ?: return Result.failure(Exception("未登录"))
-            val request = SaveUserRemarkRequest(
-                friendId = friendId,
-                name = name,
-                phone = phone,
-                others = RemarkInfoJsonAdapter.encode(others)
-            )
-            val response = apiService.saveUserRemarks(token, request)
-            if (response.isSuccessful) {
-                val body = response.body()
-                if (body != null && body.code == 1) {
-                    Result.success(Unit)
-                } else {
-                    Result.failure(Exception(body?.message ?: "备注保存失败"))
-                }
-            } else {
-                Result.failure(Exception("备注保存失败: ${response.code()}"))
-            }
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-    
     /**
      * 保存用户资料到缓存
      */
@@ -799,74 +767,6 @@ class UserRepository @Inject constructor(
             }
         } catch (e: Exception) {
             Log.e("UserRepository", "修改头像异常", e)
-            Result.failure(e)
-        }
-    }
-    
-    /**
-     * 获取用户详细信息
-     */
-    suspend fun getUserDetail(token: String, requestBody: RequestBody): Result<UserDetail> {
-        return try {
-            val response = apiService.getUserDetail(token, requestBody)
-            
-            if (response.isSuccessful) {
-                val responseBytes = response.body()?.bytes() ?: return Result.failure(Exception("响应为空"))
-                val getUserResponse = get_user.parseFrom(responseBytes)
-                
-                if (getUserResponse.status.code == 1) {
-                    val data = getUserResponse.data
-                    
-                    // 解析备注信息
-                    val remarkInfo = if (data.hasRemarkInfo()) {
-                        RemarkInfo(
-                            remarkName = data.remarkInfo.remarkName,
-                            phoneNumber = data.remarkInfo.phoneNumber,
-                            extraRemark = data.remarkInfo.extraRemark,
-                            extraRemarks = RemarkInfoJsonAdapter.parse(data.remarkInfo.extraRemark)
-                        )
-                    } else null
-                    
-                    // 解析个人资料信息
-                    val profileInfo = if (data.hasProfileInfo()) {
-                        ProfileInfo(
-                            lastActiveTime = data.profileInfo.lastActiveTime,
-                            introduction = data.profileInfo.introduction,
-                            gender = data.profileInfo.gender,
-                            birthday = data.profileInfo.birthday,
-                            city = data.profileInfo.city,
-                            district = data.profileInfo.district,
-                            address = data.profileInfo.address
-                        )
-                    } else null
-                    
-                    val userDetail = UserDetail(
-                        id = data.id,
-                        name = data.name,
-                        nameId = data.nameId,
-                        avatarUrl = data.avatarUrl,
-                        avatarId = data.avatarId,
-                        medalList = data.medalList.map { 
-                            MedalInfo(it.id, it.name, it.sort)
-                        },
-                        registerTime = data.registerTime,
-                        banTime = data.banTime,
-                        onlineDay = data.onlineDay,
-                        continuousOnlineDay = data.continuousOnlineDay,
-                        isVip = data.isVip,
-                        vipExpiredTime = data.vipExpiredTime,
-                        remarkInfo = remarkInfo,
-                        profileInfo = profileInfo,
-                        ipGeo = data.ipGeo
-                    )
-                    Result.success(userDetail)
-                } else {
-                    Result.failure(Exception(getUserResponse.status.msg))
-                }
-            } else {
-                Result.failure(Exception("网络请求失败: ${response.code()}"))
-            }
-        } catch (e: Exception) {
             Result.failure(e)
         }
     }
