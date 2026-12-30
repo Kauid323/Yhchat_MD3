@@ -38,10 +38,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.yhchat.canary.data.api.ApiClient
-import com.yhchat.canary.data.di.RepositoryFactory
+import com.yhchat.canary.data.endpoint.instruction.CreateInstruction
+import com.yhchat.canary.data.endpoint.instruction.EditInstruction
+import com.yhchat.canary.data.endpoint.instruction.GetInstructionList
 import com.yhchat.canary.data.model.BotInstruction
-import com.yhchat.canary.data.model.BotInstructionRequest
+import com.yhchat.canary.data.model.CreateInstructionRequest
+import com.yhchat.canary.data.model.EditInstructionRequest
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -59,9 +61,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
+import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
+import javax.inject.Inject
 
+@AndroidEntryPoint
 class InstructionEditActivity : TransitionActivity() {
+    @Inject lateinit var getInstructionList: GetInstructionList
+    @Inject lateinit var createInstruction: CreateInstruction
+    @Inject lateinit var editInstruction: EditInstruction
     
     companion object {
         private const val EXTRA_BOT_ID = "bot_id"
@@ -98,6 +106,9 @@ class InstructionEditActivity : TransitionActivity() {
                     botId = botId,
                     botName = botName,
                     instructionId = instructionId,
+                    getInstructionList = getInstructionList,
+                    createInstruction = createInstruction,
+                    editInstruction = editInstruction,
                     onBackClick = { finish() },
                     onSaveSuccess = { finish() }
                 )
@@ -112,6 +123,9 @@ fun InstructionEditScreen(
     botId: String,
     botName: String,
     instructionId: Int?,
+    getInstructionList: GetInstructionList,
+    createInstruction: CreateInstruction,
+    editInstruction: EditInstruction,
     onBackClick: () -> Unit,
     onSaveSuccess: () -> Unit
 ) {
@@ -138,15 +152,9 @@ fun InstructionEditScreen(
             isLoading = true
             error = null
             
-            val api = ApiClient.apiService
-            val token = RepositoryFactory.getTokenRepository(context).getTokenSync()
-            
-            if (token != null) {
-                runCatching {
-                    api.getBotInstructionList(token, BotInstructionRequest(botId))
-                }.onSuccess { response ->
-                    if (response.body()?.code == 1) {
-                        val foundInstruction = response.body()?.data?.list?.find { it.id == instructionId }
+            getInstructionList(botId).fold(
+                onSuccess = { instructions ->
+                        val foundInstruction = instructions.find { it.id == instructionId }
                         if (foundInstruction != null) {
                             instruction = foundInstruction
                             name = foundInstruction.name
@@ -158,18 +166,13 @@ fun InstructionEditScreen(
                         } else {
                             error = "指令不存在"
                         }
-                    } else {
-                        error = response.body()?.msg ?: "加载失败"
-                    }
                     isLoading = false
-                }.onFailure { e ->
-                    error = e.message ?: "未知错误"
+                },
+                onFailure = { e ->
+                    error = e.message ?: "加载失败"
                     isLoading = false
                 }
-            } else {
-                error = "未登录"
-                isLoading = false
-            }
+            )
         }
     }
     
@@ -186,16 +189,10 @@ fun InstructionEditScreen(
         
         scope.launch {
             isSaving = true
-            val api = ApiClient.apiService
-            val token = RepositoryFactory.getTokenRepository(context).getTokenSync()
-            
-            if (token != null) {
-                val customJson = if (instructionType == 5) buildCustomJson(customFields) else null
-                runCatching {
-                    if (isEdit && instruction != null) {
-                        api.editBotInstruction(
-                            token,
-                            com.yhchat.canary.data.model.EditInstructionRequest(
+            val customJson = if (instructionType == 5) buildCustomJson(customFields) else null
+            val result = if (isEdit && instruction != null) {
+                editInstruction(
+                            EditInstructionRequest(
                                 id = instruction!!.id,
                                 botId = botId,
                                 name = name,
@@ -207,9 +204,8 @@ fun InstructionEditScreen(
                             )
                         )
                     } else {
-                        api.createBotInstruction(
-                            token,
-                            com.yhchat.canary.data.model.CreateInstructionRequest(
+                        createInstruction(
+                            CreateInstructionRequest(
                                 botId = botId,
                                 name = name,
                                 desc = desc,
@@ -220,30 +216,21 @@ fun InstructionEditScreen(
                             )
                         )
                     }
-                }.onSuccess { response ->
-                    if (response.body()?.code == 1) {
+            result.fold(
+                onSuccess = {
                         Toast.makeText(
                             context, 
                             if (isEdit) "编辑成功" else "创建成功", 
                             Toast.LENGTH_SHORT
                         ).show()
                         onSaveSuccess()
-                    } else {
-                        Toast.makeText(
-                            context,
-                            response.body()?.message ?: "操作失败",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
                     isSaving = false
-                }.onFailure { e ->
+                },
+                onFailure = { e ->
                     Toast.makeText(context, "网络错误: ${e.message}", Toast.LENGTH_SHORT).show()
                     isSaving = false
                 }
-            } else {
-                isSaving = false
-                Toast.makeText(context, "未登录", Toast.LENGTH_SHORT).show()
-            }
+            )
         }
     }
     
@@ -592,4 +579,3 @@ private fun CustomFieldEditCard(
         }
     }
 }
-

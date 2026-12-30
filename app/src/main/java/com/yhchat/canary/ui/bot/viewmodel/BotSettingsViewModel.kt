@@ -10,15 +10,21 @@ import com.yhchat.canary.data.model.BotEventEditRequest
 import com.yhchat.canary.data.model.BotIdRequest
 import com.yhchat.canary.data.model.BotInstruction
 import com.yhchat.canary.data.model.BotInstructionRequest
+import com.yhchat.canary.data.endpoint.instruction.GetInstructionList
 import com.yhchat.canary.data.repository.BotRepository
 import com.yhchat.canary.data.repository.TokenRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-class BotSettingsViewModel : ViewModel() {
+@HiltViewModel
+class BotSettingsViewModel @Inject constructor(
+    private val getInstructionList: GetInstructionList
+) : ViewModel() {
     private val apiService = ApiClient.apiService
     private val webApiService = ApiClient.webApiService
 
@@ -102,18 +108,12 @@ class BotSettingsViewModel : ViewModel() {
                 }
             }
 
-            runCatching {
-                apiService.getBotInstructionList(userToken, BotInstructionRequest(botId))
-            }.onSuccess { resp ->
-                _uiState.update {
-                    it.copy(
-                        instructions = if (resp.body()?.code == 1) resp.body()?.data?.list ?: emptyList() else emptyList(),
-                        isLoadingInstructions = false
-                    )
-                }
-            }.onFailure {
-                _uiState.update { it.copy(isLoadingInstructions = false) }
-            }
+            getInstructionList(botId).fold(
+                onSuccess = { instructions ->
+                    _uiState.update { it.copy(instructions = instructions, isLoadingInstructions = false) }
+                },
+                onFailure = { _uiState.update { it.copy(isLoadingInstructions = false) } }
+            )
         }
     }
 

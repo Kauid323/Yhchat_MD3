@@ -45,7 +45,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.yhchat.canary.ui.base.BaseActivity
 import com.yhchat.canary.ui.settings.SettingsCustomItem
 import com.yhchat.canary.ui.settings.SettingsGroup
@@ -64,7 +64,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
+import dagger.hilt.android.AndroidEntryPoint
 
+@AndroidEntryPoint
 class BotSettingsActivity : BaseActivity() {
     companion object {
         private const val EXTRA_BOT_ID = "extra_bot_id"
@@ -113,7 +115,7 @@ private fun BotSettingsScreen(
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    val viewModel: BotSettingsViewModel = viewModel()
+    val viewModel: BotSettingsViewModel = hiltViewModel()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
     LaunchedEffect(botId) {

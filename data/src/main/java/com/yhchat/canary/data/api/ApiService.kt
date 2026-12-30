@@ -263,15 +263,6 @@ interface ApiService {
     ): Response<com.yhchat.canary.data.model.BotDetailResponse>
     
     /**
-     * 创建机器人指令
-     */
-    @POST("v1/instruction/create")
-    suspend fun createBotInstruction(
-        @Header("token") token: String,
-        @Body request: com.yhchat.canary.data.model.CreateInstructionRequest
-    ): Response<com.yhchat.canary.data.model.BaseResponse>
-    
-    /**
      * 获取机器人私聊指令（ProtoBuf）
      * POST /v1/instruction/list
      */
