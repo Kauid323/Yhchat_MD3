@@ -8,7 +8,11 @@ import com.yhchat.canary.data.model.UserProfile
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -20,6 +24,26 @@ class AccountStore @Inject constructor(
 ) {
     private val storage = SecureTokenStorage.getInstance(context)
     private val accountLock = Mutex()
+
+    init {
+        // Preserve an active session in the account list after upgrading from the legacy repository.
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching {
+                val userId = storage.getUserId()?.takeIf { it.isNotBlank() } ?: return@runCatching
+                val session = storage.session(userId)
+                if (dao.getAccount(userId) == null && storage.isCurrent(session)) {
+                    dao.insertAccount(
+                        SavedAccount(
+                            userId = userId,
+                            name = "User $userId",
+                            avatarUrl = null,
+                            displayId = userId
+                        )
+                    )
+                }
+            }
+        }
+    }
 
     fun observe(): Flow<List<SavedAccount>> = dao.getAllAccounts()
 
