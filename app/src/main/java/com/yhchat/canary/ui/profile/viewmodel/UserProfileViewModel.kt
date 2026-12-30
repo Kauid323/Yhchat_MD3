@@ -7,7 +7,7 @@ import com.yhchat.canary.data.endpoint.group.ListGroupMembers
 import com.yhchat.canary.data.endpoint.friend.ApplyFriend
 import com.yhchat.canary.data.endpoint.user.GetUserHomepage
 import com.yhchat.canary.data.model.UserHomepageInfo
-import com.yhchat.canary.data.repository.TokenRepository
+import com.yhchat.canary.data.store.AccountStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,7 +24,7 @@ import javax.inject.Inject
 class UserProfileViewModel @Inject constructor(
     private val applyFriend: ApplyFriend,
     private val getUserHomepage: GetUserHomepage,
-    private val tokenRepository: TokenRepository,
+    private val accountStore: AccountStore,
     private val getGroupInfo: GetGroupInfo,
     private val listGroupMembers: ListGroupMembers,
     private val groupRepository: com.yhchat.canary.data.repository.GroupRepository
@@ -223,7 +223,7 @@ class UserProfileViewModel @Inject constructor(
             getGroupInfo(groupId).fold(
                 onSuccess = { groupInfo ->
                     groupInfoCache[groupId] = groupInfo
-                    val currentUserId = tokenRepository.getUserIdSync()
+                    val currentUserId = accountStore.currentUserId()
                     val isOwner = groupInfo.ownerId == currentUserId || groupInfo.permissionLevel.toInt() == 100
                     
                     
