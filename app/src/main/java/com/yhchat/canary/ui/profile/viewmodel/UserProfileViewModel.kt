@@ -3,7 +3,10 @@ package com.yhchat.canary.ui.profile
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.endpoint.group.GetGroupInfo
+import com.yhchat.canary.data.endpoint.group.GagGroupMember
 import com.yhchat.canary.data.endpoint.group.ListGroupMembers
+import com.yhchat.canary.data.endpoint.group.RemoveGroupMember
+import com.yhchat.canary.data.endpoint.group.SetGroupMemberRole
 import com.yhchat.canary.data.endpoint.friend.ApplyFriend
 import com.yhchat.canary.data.endpoint.user.GetUserHomepage
 import com.yhchat.canary.data.model.UserHomepageInfo
@@ -27,7 +30,9 @@ class UserProfileViewModel @Inject constructor(
     private val accountStore: AccountStore,
     private val getGroupInfo: GetGroupInfo,
     private val listGroupMembers: ListGroupMembers,
-    private val groupRepository: com.yhchat.canary.data.repository.GroupRepository
+    private val removeGroupMember: RemoveGroupMember,
+    private val gagGroupMember: GagGroupMember,
+    private val setGroupMemberRole: SetGroupMemberRole
 ) : ViewModel() {
     
     // UI状态
@@ -134,7 +139,7 @@ class UserProfileViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isProcessingMemberAction = true, error = null)
             
-            groupRepository.removeMember(groupId, userId).fold(
+            removeGroupMember(groupId, userId).fold(
                 onSuccess = {
                     _uiState.value = _uiState.value.copy(
                         isProcessingMemberAction = false,
@@ -158,7 +163,7 @@ class UserProfileViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isProcessingMemberAction = true, error = null)
             
-            groupRepository.gagMember(groupId, userId, gagTime).fold(
+            gagGroupMember(groupId, userId, gagTime).fold(
                 onSuccess = {
                     val message = when (gagTime) {
                         0 -> "已取消禁言"
@@ -191,7 +196,7 @@ class UserProfileViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isProcessingMemberAction = true, error = null)
             
-            groupRepository.setMemberRole(groupId, userId, userLevel).fold(
+            setGroupMemberRole(groupId, userId, userLevel).fold(
                 onSuccess = {
                     val message = when (userLevel) {
                         0 -> "已卸任管理员"

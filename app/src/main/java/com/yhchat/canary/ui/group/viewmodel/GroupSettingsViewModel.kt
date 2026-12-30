@@ -6,12 +6,14 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.endpoint.group.EditGroup
+import com.yhchat.canary.data.endpoint.group.EditAutoDeleteMessage
+import com.yhchat.canary.data.endpoint.group.EditGroupKeyword
 import com.yhchat.canary.data.endpoint.group.GetGroupInfo
+import com.yhchat.canary.data.endpoint.group.SetGroupMessageTypeLimit
 import com.yhchat.canary.data.endpoint.group.SetGroupUploadRestriction
-import com.yhchat.canary.data.api.ApiClient
+import com.yhchat.canary.data.endpoint.misc.GetQiniuImageToken
 import com.yhchat.canary.data.model.GroupDetail
-import com.yhchat.canary.data.repository.GroupRepository
-import com.yhchat.canary.data.repository.TokenRepository
+import com.yhchat.canary.data.store.AccountStore
 import com.yhchat.canary.utils.ImageUploadUtil
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,9 +61,12 @@ data class GroupSettingsUiState(
 class GroupSettingsViewModel @Inject constructor(
     private val getGroupInfo: GetGroupInfo,
     private val editGroup: EditGroup,
+    private val editAutoDeleteMessage: EditAutoDeleteMessage,
+    private val editGroupKeyword: EditGroupKeyword,
+    private val setGroupMessageTypeLimit: SetGroupMessageTypeLimit,
     private val setGroupUploadRestriction: SetGroupUploadRestriction,
-    private val groupRepository: GroupRepository,
-    private val tokenRepository: TokenRepository
+    private val getQiniuImageToken: GetQiniuImageToken,
+    private val accountStore: AccountStore
 ) : ViewModel() {
     
     private val tag = "GroupSettingsViewModel"
@@ -108,7 +113,7 @@ class GroupSettingsViewModel @Inject constructor(
         val keyword = _uiState.value.keywordInput
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isSettingKeyword = true)
-            groupRepository.editGroupKeyword(groupId, keyword).fold(
+            editGroupKeyword(groupId, keyword).fold(
                 onSuccess = {
                     _uiState.value = _uiState.value.copy(
                         isSettingKeyword = false,
@@ -130,7 +135,7 @@ class GroupSettingsViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isSettingAutoDeleteMessage = true)
 
-            groupRepository.editAutoDeleteMessage(groupId, autoDeleteMessage).fold(
+            editAutoDeleteMessage(groupId, autoDeleteMessage).fold(
                 onSuccess = {
                     _uiState.value = _uiState.value.copy(
                         isSettingAutoDeleteMessage = false,
@@ -306,17 +311,9 @@ class GroupSettingsViewModel @Inject constructor(
             )
 
             try {
-                val userToken = tokenRepository.getTokenSync().orEmpty()
-                if (userToken.isEmpty()) {
-                    throw Exception("未登录")
-                }
-
-                val tokenResponse = ApiClient.apiService.getQiniuImageToken(userToken)
-                if (!tokenResponse.isSuccessful || tokenResponse.body()?.data == null) {
-                    throw Exception("获取上传token失败")
-                }
-
-                val uploadToken = tokenResponse.body()!!.data.token
+                val ownerId = accountStore.currentUserId()?.takeIf { it.isNotBlank() }
+                    ?: throw Exception("未登录")
+                val uploadToken = getQiniuImageToken(ownerId).getOrThrow()
                 val uploadResult = ImageUploadUtil.uploadImage(context, imageUri, uploadToken)
 
                 uploadResult.fold(
@@ -446,7 +443,7 @@ class GroupSettingsViewModel @Inject constructor(
             
             val typeString = selectedTypes.sorted().joinToString(",")
             
-            groupRepository.setMessageTypeLimit(groupInfo.groupId, typeString).fold(
+            setGroupMessageTypeLimit(groupInfo.groupId, typeString).fold(
                 onSuccess = {
                     _uiState.value = _uiState.value.copy(
                         isSettingMessageTypeLimit = false,
@@ -470,6 +467,6 @@ class GroupSettingsViewModel @Inject constructor(
      * 获取当前用户ID
      */
     fun getCurrentUserId(): String {
-        return tokenRepository.getUserIdSync() ?: ""
+        return accountStore.currentUserId() ?: ""
     }
 }

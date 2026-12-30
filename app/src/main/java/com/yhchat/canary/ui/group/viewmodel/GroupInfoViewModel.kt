@@ -4,10 +4,13 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.endpoint.group.GetGroupInfo
+import com.yhchat.canary.data.endpoint.group.GagGroupMember
 import com.yhchat.canary.data.endpoint.group.ListGroupMembers
+import com.yhchat.canary.data.endpoint.group.RemoveGroupMember
+import com.yhchat.canary.data.endpoint.group.SetGroupMemberRole
+import com.yhchat.canary.data.endpoint.group.TransferGroupOwner
 import com.yhchat.canary.data.model.GroupDetail
 import com.yhchat.canary.data.model.GroupMemberInfo
-import com.yhchat.canary.data.repository.GroupRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -34,7 +37,10 @@ data class GroupInfoUiState(
 class GroupInfoViewModel @Inject constructor(
     private val getGroupInfo: GetGroupInfo,
     private val listGroupMembers: ListGroupMembers,
-    private val groupRepository: GroupRepository
+    private val removeGroupMember: RemoveGroupMember,
+    private val gagGroupMember: GagGroupMember,
+    private val setGroupMemberRole: SetGroupMemberRole,
+    private val transferGroupOwner: TransferGroupOwner
 ) : ViewModel() {
     
     private val tag = "GroupInfoViewModel"
@@ -256,7 +262,7 @@ class GroupInfoViewModel @Inject constructor(
     fun removeMember(groupId: String, userId: String) {
         viewModelScope.launch {
             
-            groupRepository.removeMember(groupId, userId).fold(
+            removeGroupMember(groupId, userId).fold(
                 onSuccess = {
                     _uiState.value = _uiState.value.copy(
                         successMessage = "已踢出该成员"
@@ -280,7 +286,7 @@ class GroupInfoViewModel @Inject constructor(
     fun gagMember(groupId: String, userId: String, gagTime: Int) {
         viewModelScope.launch {
             
-            groupRepository.gagMember(groupId, userId, gagTime).fold(
+            gagGroupMember(groupId, userId, gagTime).fold(
                 onSuccess = {
                     val message = when (gagTime) {
                         0 -> "已取消禁言"
@@ -313,7 +319,7 @@ class GroupInfoViewModel @Inject constructor(
     fun setMemberRole(groupId: String, userId: String, userLevel: Int) {
         viewModelScope.launch {
             
-            groupRepository.setMemberRole(groupId, userId, userLevel).fold(
+            setGroupMemberRole(groupId, userId, userLevel).fold(
                 onSuccess = {
                     val message = when (userLevel) {
                         0 -> "已卸任管理员"
@@ -342,7 +348,7 @@ class GroupInfoViewModel @Inject constructor(
     fun transferGroupOwner(groupId: String, userId: String) {
         viewModelScope.launch {
 
-            groupRepository.transferGroupOwner(groupId, userId).fold(
+            transferGroupOwner(groupId, userId).fold(
                 onSuccess = {
                     _uiState.value = _uiState.value.copy(
                         successMessage = "已转让群主"

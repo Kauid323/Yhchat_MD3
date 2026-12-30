@@ -17,7 +17,7 @@ class GetQiniuImageToken @Inject constructor(private val client: YhClient) {
 
     private val api = client.endpoint(Api::class.java)
 
-    internal suspend operator fun invoke(ownerId: String): Result<String> =
+    suspend operator fun invoke(ownerId: String): Result<String> =
         client.authenticated(ownerId, { api.call(it) }) { response ->
             requireSuccess(response.code, response.msg, "获取图片上传凭证失败")
             requireNotNull(response.data?.token?.takeIf { it.isNotBlank() }) { "图片上传凭证为空" }

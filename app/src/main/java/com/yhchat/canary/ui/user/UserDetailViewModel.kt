@@ -4,13 +4,15 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.endpoint.community.ListBoardsByCreate
 import com.yhchat.canary.data.endpoint.group.ListGroupMembers
+import com.yhchat.canary.data.endpoint.group.GagGroupMember
+import com.yhchat.canary.data.endpoint.group.RemoveGroupMember
+import com.yhchat.canary.data.endpoint.group.SetGroupMemberRole
 import com.yhchat.canary.data.endpoint.user.GetUserDetail
 import com.yhchat.canary.data.endpoint.user.SaveUserRemarks
 import com.yhchat.canary.data.model.BoardsByCreateItem
 import com.yhchat.canary.data.model.GroupMemberInfo
 import com.yhchat.canary.data.model.RemarkExtraEntry
 import com.yhchat.canary.data.model.UserDetail
-import com.yhchat.canary.data.repository.GroupRepository
 import com.yhchat.canary.data.sync.ContactSync
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -73,7 +75,9 @@ class UserDetailViewModel @javax.inject.Inject constructor(
     private val listBoardsByCreate: ListBoardsByCreate,
     private val contacts: ContactSync,
     private val listGroupMembers: ListGroupMembers,
-    private val groupRepository: GroupRepository,
+    private val removeGroupMember: RemoveGroupMember,
+    private val gagGroupMember: GagGroupMember,
+    private val setGroupMemberRole: SetGroupMemberRole,
     private val stickerCatalogRepository: com.yhchat.canary.data.repository.StickerCatalogRepository
 ) : ViewModel() {
 
@@ -393,7 +397,7 @@ class UserDetailViewModel @javax.inject.Inject constructor(
     fun setMemberRole(groupId: String, userId: String, role: Int) {
         viewModelScope.launch {
             _uiState.update { it.copy(isProcessingMemberAction = true) }
-            groupRepository.setMemberRole(groupId, userId, role)
+            setGroupMemberRole(groupId, userId, role)
             _uiState.update {
                 it.copy(
                     isProcessingMemberAction = false,
@@ -406,7 +410,7 @@ class UserDetailViewModel @javax.inject.Inject constructor(
     fun removeMember(groupId: String, userId: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(isProcessingMemberAction = true) }
-            groupRepository.removeMember(groupId, userId)
+            removeGroupMember(groupId, userId)
             _uiState.update {
                 it.copy(
                     isProcessingMemberAction = false,
@@ -419,7 +423,7 @@ class UserDetailViewModel @javax.inject.Inject constructor(
     fun gagMember(groupId: String, userId: String, gagTime: Int) {
         viewModelScope.launch {
             _uiState.update { it.copy(isProcessingMemberAction = true) }
-            groupRepository.gagMember(groupId, userId, gagTime)
+            gagGroupMember(groupId, userId, gagTime)
             _uiState.update {
                 it.copy(
                     isProcessingMemberAction = false,
