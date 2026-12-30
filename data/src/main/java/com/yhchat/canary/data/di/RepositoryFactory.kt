@@ -13,7 +13,6 @@ import com.yhchat.canary.data.repository.CommunityRepository
 import com.yhchat.canary.data.repository.DiskRepository
 import com.yhchat.canary.data.repository.DraftRepository
 import com.yhchat.canary.data.repository.ExpressionRepository
-import com.yhchat.canary.data.repository.FriendRepository
 import com.yhchat.canary.data.repository.GroupRepository
 import com.yhchat.canary.data.repository.LakesideRepository
 import com.yhchat.canary.data.repository.NavigationRepository
@@ -59,8 +58,6 @@ object RepositoryFactory {
         CommunityRepository(apiService)
     }
 
-    // FriendRepository需要通过函数创建，因为需要context来获取tokenRepository
-
     // BotRepository 需要通过函数创建，因为需要 context 来获取 tokenRepository
     
     /**
@@ -68,13 +65,6 @@ object RepositoryFactory {
      */
     fun getCommunityRepository(context: Context): CommunityRepository {
         return communityRepository
-    }
-    
-    /**
-     * 获取好友仓库实例
-     */
-    fun getFriendRepository(context: Context): FriendRepository {
-        return FriendRepository(apiService, getTokenRepository(context))
     }
     
     /**

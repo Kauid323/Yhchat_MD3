@@ -4,9 +4,9 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.api.BotGroupPermissionItem
+import com.yhchat.canary.data.di.EndpointAccess
 import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.repository.BotRepository
-import com.yhchat.canary.data.repository.FriendRepository
 import com.yhchat.canary.data.repository.GroupRepository
 import com.yhchat.canary.proto.group.Bot_data
 import com.yhchat.canary.ui.contacts.Contact
@@ -19,7 +19,7 @@ class GroupBotManagementViewModel(application: Application) : AndroidViewModel(a
     private val appContext = application.applicationContext
     private val groupRepository: GroupRepository = RepositoryFactory.getGroupRepository(appContext)
     private val botRepository: BotRepository = RepositoryFactory.getBotRepository(appContext)
-    private val friendRepository: FriendRepository = RepositoryFactory.getFriendRepository(appContext)
+    private val contacts = EndpointAccess.from(appContext).contactSync()
 
     private val _uiState = MutableStateFlow(GroupBotManagementUiState())
     val uiState: StateFlow<GroupBotManagementUiState> = _uiState.asStateFlow()
@@ -90,33 +90,14 @@ class GroupBotManagementViewModel(application: Application) : AndroidViewModel(a
 
     fun loadMyBots() {
         viewModelScope.launch {
-            try {
-                friendRepository.getAddressBookList().fold(
-                    onSuccess = { addressBookList ->
-                        val botsList = mutableListOf<Contact>()
-                        addressBookList.dataList.forEach { data ->
-                            if (data.listName == "机器人") {
-                                data.dataList.forEach { botData ->
-                                    botsList.add(
-                                        Contact(
-                                            chatId = botData.chatId,
-                                            name = botData.name,
-                                            avatarUrl = botData.avatarUrl,
-                                            permissionLevel = botData.permissonLevel
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                        _uiState.value = _uiState.value.copy(myBots = botsList)
-                    },
-                    onFailure = { error ->
-                        _uiState.value = _uiState.value.copy(userMessage = error.message ?: "加载机器人失败")
-                    }
-                )
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(userMessage = e.message ?: "加载机器人失败")
-            }
+            contacts.invitableBots().fold(
+                onSuccess = { bots ->
+                    _uiState.value = _uiState.value.copy(myBots = bots)
+                },
+                onFailure = { error ->
+                    _uiState.value = _uiState.value.copy(userMessage = error.message ?: "加载机器人失败")
+                }
+            )
         }
     }
 

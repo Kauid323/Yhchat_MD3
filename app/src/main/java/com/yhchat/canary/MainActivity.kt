@@ -655,7 +655,6 @@ class MainActivity : BaseActivity() {
                                                                         communityRepository = RepositoryFactory.getCommunityRepository(this@MainActivity),
                                                                         tokenRepository = RepositoryFactory.getTokenRepository(this@MainActivity),
                                                                         userRepository = RepositoryFactory.getUserRepository(this@MainActivity),
-                                                                        friendRepository = RepositoryFactory.getFriendRepository(this@MainActivity)
                                                                     )
                                                                 }
                                                                 PostDetailScreen(

@@ -2,6 +2,7 @@ package com.yhchat.canary.data.sync
 
 import android.content.Context
 import com.yhchat.canary.data.endpoint.friend.ApplyFriend
+import com.yhchat.canary.data.endpoint.friend.DeleteFriend
 import com.yhchat.canary.data.endpoint.friend.HandleFriendRequest
 import com.yhchat.canary.data.endpoint.friend.ListAddressBook
 import com.yhchat.canary.data.endpoint.friend.ListFriendRequests
@@ -21,6 +22,8 @@ class ContactSync @Inject constructor(
     private val listRequests: ListFriendRequests,
     private val handleFriend: HandleFriendRequest,
     private val handleInvite: HandleGroupInvite,
+    private val deleteFriend: DeleteFriend,
+    private val conversations: ConversationSync,
     private val applyFriend: ApplyFriend
 ) {
     private val storage = SecureTokenStorage.getInstance(context)
@@ -29,6 +32,22 @@ class ContactSync @Inject constructor(
     private val ownerId = storage.getUserId()
 
     suspend fun directory() = listAddressBook(ownerId.orEmpty())
+
+    suspend fun invitableBots() = listAddressBook(ownerId.orEmpty(), forGroupInvite = true).map { it.bots }
+
+    suspend fun add(chatId: String, chatType: Int, remark: String): Result<Unit> =
+        applyFriend(chatId, chatType, remark, ownerId.orEmpty())
+
+    suspend fun delete(chatId: String, chatType: Int): Result<Unit> =
+        deleteFriend(chatId, chatType, ownerId.orEmpty())
+
+    suspend fun cachedNoNotify(chatId: String, chatType: Int): Boolean {
+        val id = ownerId?.takeIf { it.isNotBlank() && it == storage.getUserId() } ?: return false
+        return conversations.cachedNoNotify(id, chatId, chatType) && id == storage.getUserId()
+    }
+
+    suspend fun setNoNotify(chatId: String, enabled: Boolean): Result<Unit> =
+        conversations.setNoNotify(ownerId.orEmpty(), chatId, enabled)
 
     suspend fun requests(): Result<FriendRequestPage> = listRequests(ownerId.orEmpty())
 

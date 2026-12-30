@@ -94,6 +94,16 @@ class ConversationStore @Inject constructor(@ApplicationContext private val cont
         details.value = userId to rows.associate { it.chatId to Details(it.timestampMs, it.avatarId, it.atData) }
     }
 
+    internal suspend fun cachedNoNotify(userId: String, chatId: String, chatType: Int): Boolean =
+        database(userId).cachedConversationDao().getConversation(chatId)
+            ?.takeIf { it.chatType == chatType }?.doNotDisturb == 1
+
+    internal suspend fun setNoNotify(userId: String, chatId: String, enabled: Boolean) {
+        database(userId).cachedConversationDao().updateDoNotDisturb(
+            chatId, if (enabled) 1 else 0, System.currentTimeMillis()
+        )
+    }
+
     internal suspend fun markRead(userId: String, chatId: String, through: Long) {
         database(userId).cachedConversationDao().markAsRead(chatId, through, System.currentTimeMillis())
     }

@@ -34,8 +34,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import coil.compose.AsyncImage
+import com.yhchat.canary.data.di.EndpointAccess
 import com.yhchat.canary.data.di.RepositoryFactory
-import com.yhchat.canary.data.repository.FriendRepository
+import com.yhchat.canary.data.sync.ContactSync
 import com.yhchat.canary.data.repository.GroupRepository
 import com.yhchat.canary.ui.contacts.Contact
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -271,14 +272,14 @@ private fun FriendInviteItem(
  * 邀请对话框ViewModel
  */
 class InviteDialogViewModel : ViewModel() {
-    private lateinit var friendRepository: FriendRepository
+    private lateinit var contacts: ContactSync
     private lateinit var groupRepository: GroupRepository
     
     private val _uiState = MutableStateFlow(InviteDialogUiState())
     val uiState: StateFlow<InviteDialogUiState> = _uiState.asStateFlow()
     
     fun init(context: Context) {
-        friendRepository = RepositoryFactory.getFriendRepository(context)
+        contacts = EndpointAccess.from(context).contactSync()
         groupRepository = RepositoryFactory.getGroupRepository(context)
     }
     
@@ -286,28 +287,11 @@ class InviteDialogViewModel : ViewModel() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
             
-            friendRepository.getAddressBookList().fold(
+            contacts.directory().fold(
                 onSuccess = { data ->
-                    // 提取好友列表
-                    val friends = mutableListOf<Contact>()
-                    data.dataList.forEach { group ->
-                        if (group.listName == "好友" || group.listName == "用户") {
-                            group.dataList.forEach { item ->
-                                friends.add(
-                                    Contact(
-                                        chatId = item.chatId,
-                                        name = item.name,
-                                        avatarUrl = item.avatarUrl,
-                                        chatType = 1
-                                    )
-                                )
-                            }
-                        }
-                    }
-                    
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
-                        friends = friends
+                        friends = data.friends
                     )
                 },
                 onFailure = { error ->

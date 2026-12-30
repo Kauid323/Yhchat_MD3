@@ -9,10 +9,8 @@ import com.yhchat.canary.data.model.RemarkExtraEntry
 import com.yhchat.canary.data.model.RemarkInfo
 import com.yhchat.canary.data.model.RemarkInfoJsonAdapter
 import com.yhchat.canary.data.model.UserDetail
-import com.yhchat.canary.data.repository.CacheRepository
 import com.yhchat.canary.data.repository.CommunityRepository
-import com.yhchat.canary.data.endpoint.friend.ApplyFriend
-import com.yhchat.canary.data.repository.FriendRepository
+import com.yhchat.canary.data.sync.ContactSync
 import com.yhchat.canary.data.repository.GroupRepository
 import com.yhchat.canary.data.repository.TokenRepository
 import com.yhchat.canary.data.repository.UserRepository
@@ -79,11 +77,9 @@ class UserDetailViewModel @javax.inject.Inject constructor(
     private val tokenRepository: TokenRepository,
     private val userRepository: UserRepository,
     private val communityRepository: CommunityRepository,
-    private val friendRepository: FriendRepository,
-    private val applyFriend: ApplyFriend,
+    private val contacts: ContactSync,
     private val listGroupMembers: ListGroupMembers,
     private val groupRepository: GroupRepository,
-    private val cacheRepository: CacheRepository,
     private val stickerCatalogRepository: com.yhchat.canary.data.repository.StickerCatalogRepository
 ) : ViewModel() {
 
@@ -263,18 +259,16 @@ class UserDetailViewModel @javax.inject.Inject constructor(
                 val localToken = tokenRepository.getTokenSync() ?: ""
                 _uiState.update { it.copy(token = localToken) }
 
-                val cachedConversation = cacheRepository
-                    .getCachedConversationsSync()
-                    .firstOrNull { it.chatId == userId && it.chatType == 1 }
-                _uiState.update { it.copy(isNoNotify = cachedConversation?.doNotDisturb == 1) }
-
-                _uiState.update { it.copy(isCheckingAddressBook = true) }
-                friendRepository.getAddressBookList().fold(
+                val muted = contacts.cachedNoNotify(userId, 1)
+                _uiState.update { it.copy(isNoNotify = muted, isCheckingAddressBook = true) }
+                contacts.directory().fold(
                     onSuccess = { addressBook ->
-                        val allIds = addressBook.dataList.flatMap { it.dataList }.map { it.chatId }.toSet()
+                        val friend = addressBook.friends.firstOrNull { it.chatId == userId }
                         _uiState.update {
                             it.copy(
-                                isInAddressBook = allIds.contains(userId),
+                                isInAddressBook = friend != null,
+                                isNoNotify = if (it.isSettingNoNotify || it.isNoNotify != muted) it.isNoNotify
+                                    else friend?.noDisturb ?: muted,
                                 isCheckingAddressBook = false
                             )
                         }
@@ -367,6 +361,8 @@ class UserDetailViewModel @javax.inject.Inject constructor(
                         it.copy(targetUserPermission = allMembers.find { m -> m.userId == userId }?.permissionLevel ?: 0)
                     }
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -382,7 +378,7 @@ class UserDetailViewModel @javax.inject.Inject constructor(
         viewModelScope.launch {
             if (_uiState.value.isAddingFriend) return@launch
             _uiState.update { it.copy(isAddingFriend = true, actionMessage = null) }
-            val message = applyFriend(userId, 1, remark).fold(
+            val message = contacts.add(userId, 1, remark).fold(
                 onSuccess = { "好友申请已发送" },
                 onFailure = { it.message ?: "好友申请失败" }
             )
@@ -392,16 +388,10 @@ class UserDetailViewModel @javax.inject.Inject constructor(
 
     fun setNoNotify(userId: String, checked: Boolean) {
         viewModelScope.launch {
+            if (_uiState.value.isSettingNoNotify) return@launch
             _uiState.update { it.copy(isNoNotify = checked, isSettingNoNotify = true) }
-            friendRepository.setNoNotify(
-                chatId = userId,
-                noNotify = if (checked) 1 else 0
-            ).fold(
+            contacts.setNoNotify(userId, checked).fold(
                 onSuccess = {
-                    cacheRepository.updateConversationDoNotDisturb(
-                        chatId = userId,
-                        doNotDisturb = if (checked) 1 else 0
-                    )
                     _uiState.update {
                         it.copy(
                             isSettingNoNotify = false,
@@ -463,7 +453,7 @@ class UserDetailViewModel @javax.inject.Inject constructor(
 
     fun deleteFriend(userId: String) {
         viewModelScope.launch {
-            userRepository.deleteFriend(userId, 1).fold(
+            contacts.delete(userId, 1).fold(
                 onSuccess = {
                     _uiState.update {
                         it.copy(

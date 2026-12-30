@@ -1108,30 +1108,6 @@ interface ApiService {
         @Header("token") token: String
     ): Response<com.yhchat.canary.data.model.RecommendBotListResponse>
 
-    /**
-     * 删除好友/群聊/机器人
-     */
-    @POST("v1/friend/delete-friend")
-    suspend fun deleteFriend(
-        @Header("token") token: String,
-        @Body request: DeleteFriendRequest
-    ): Response<com.yhchat.canary.data.model.BaseResponse>
-    
-    /**
-     * 获取所有聊天对象（通讯录）- 使用protobuf
-     */
-    @POST("v1/friend/address-book-list")
-    suspend fun getAddressBookList(
-        @Header("token") token: String,
-        @Body request: okhttp3.RequestBody
-    ): Response<okhttp3.ResponseBody>
-
-    @POST("v1/friend/no-notify")
-    suspend fun setNoNotify(
-        @Header("token") token: String,
-        @Body request: NoNotifyRequest
-    ): Response<ApiStatus>
-    
     // ========== 表情相关API ==========
     
     /**
@@ -1386,16 +1362,6 @@ interface ApiService {
         @Header("token") token: String,
         @Body request: EditBotSubscribedLinkRequest
     ): Response<com.yhchat.canary.data.model.BaseResponse>
-    
-    /**
-     * 停用/启用机器人
-     * POST /v1/bot/stop-bot
-     */
-    @POST("v1/bot/stop-bot")
-    suspend fun stopBot(
-        @Header("token") token: String,
-        @Body request: okhttp3.RequestBody
-    ): Response<okhttp3.ResponseBody>
     
     /**
      * 获取 WebDAV 挂载点列表
@@ -1720,13 +1686,6 @@ data class EditAutoDeleteMessageRequest(
     val groupId: String,
     @SerializedName("autoDeleteMessage")
     val autoDeleteMessage: Int
-)
-
-data class NoNotifyRequest(
-    @SerializedName("chatId")
-    val chatId: String,
-    @SerializedName("noNotify")
-    val noNotify: Int
 )
 
 /**

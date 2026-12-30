@@ -74,10 +74,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.yhchat.canary.data.di.EndpointAccess
 import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.model.GroupDetail
 import com.yhchat.canary.data.model.GroupMemberInfo
-import com.yhchat.canary.data.repository.CacheRepository
+import com.yhchat.canary.data.sync.ContactSync
 import com.yhchat.canary.ui.components.ImageUtils
 import com.yhchat.canary.ui.components.LinkText
 import com.yhchat.canary.ui.components.TopBarActionButton
@@ -141,6 +142,7 @@ fun GroupInfoScreenRoot(
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     val context = LocalContext.current
+    val contacts = remember(context, groupId) { EndpointAccess.from(context).contactSync() }
     val scope = rememberCoroutineScope()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var showShareDialog by remember { mutableStateOf(false) }
@@ -219,6 +221,7 @@ fun GroupInfoScreenRoot(
 
                     uiState.groupInfo != null -> {
                         GroupInfoContent(
+                            contacts = contacts,
                             groupId = groupId,
                             groupName = groupName,
                             context = context,
@@ -298,20 +301,15 @@ fun GroupInfoScreenRoot(
             groupName = groupName,
             onConfirm = {
                 scope.launch {
-                    try {
-                        val userRepository = RepositoryFactory.getUserRepository(context)
-                        userRepository.deleteFriend(groupId, 2).fold(
-                            onSuccess = { _: Boolean ->
-                                android.widget.Toast.makeText(context, "已退出群聊", android.widget.Toast.LENGTH_SHORT).show()
-                                onBackClick()
-                            },
-                            onFailure = { error: Throwable ->
-                                android.widget.Toast.makeText(context, "退出失败：${error.message}", android.widget.Toast.LENGTH_SHORT).show()
-                            }
-                        )
-                    } catch (e: Exception) {
-                        android.widget.Toast.makeText(context, "退出失败：${e.message}", android.widget.Toast.LENGTH_SHORT).show()
-                    }
+                    contacts.delete(groupId, 2).fold(
+                        onSuccess = {
+                            android.widget.Toast.makeText(context, "已退出群聊", android.widget.Toast.LENGTH_SHORT).show()
+                            onBackClick()
+                        },
+                        onFailure = { error ->
+                            android.widget.Toast.makeText(context, "退出失败：${error.message}", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    )
                 }
                 showExitGroupDialog = false
             },
@@ -322,6 +320,7 @@ fun GroupInfoScreenRoot(
 
 @Composable
 private fun GroupInfoContent(
+    contacts: ContactSync,
     groupId: String,
     groupName: String,
     context: android.content.Context,
@@ -415,14 +414,8 @@ private fun GroupInfoContent(
                                 isNoNotify = checked
                                 isSettingNoNotify = true
                                 scope.launch {
-                                    val friendRepository = RepositoryFactory.getFriendRepository(context)
-                                    friendRepository.setNoNotify(
-                                        chatId = groupId,
-                                        noNotify = if (checked) 1 else 0
-                                    ).fold(
+                                    contacts.setNoNotify(groupId, checked).fold(
                                         onSuccess = {
-                                            CacheRepository(context.applicationContext)
-                                                .updateConversationDoNotDisturb(groupId, if (checked) 1 else 0)
                                             android.widget.Toast.makeText(context, "设置成功", android.widget.Toast.LENGTH_SHORT).show()
                                         },
                                         onFailure = { error ->

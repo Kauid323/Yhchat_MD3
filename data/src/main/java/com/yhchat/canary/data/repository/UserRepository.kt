@@ -870,27 +870,4 @@ class UserRepository @Inject constructor(
             Result.failure(e)
         }
     }
-    
-    suspend fun deleteFriend(chatId: String, chatType: Int): Result<Boolean> {
-        return try {
-            val token = getToken() ?: return Result.failure(Exception("未登录"))
-            val request = DeleteFriendRequest(chatId = chatId, chatType = chatType)
-            val response = apiService.deleteFriend(token, request)
-            
-            if (response.isSuccessful) {
-                response.body()?.let { body ->
-                    if (body.code == 1) {
-                        Result.success(true)
-                    } else {
-                        Result.failure(Exception(body.message ?: "删除失败"))
-                    }
-                } ?: Result.failure(Exception("响应为空"))
-            } else {
-                Result.failure(Exception("网络请求失败: ${response.code()}"))
-            }
-        } catch (e: Exception) {
-            Log.e("UserRepository", "删除好友/群聊/机器人异常", e)
-            Result.failure(e)
-        }
-    }
 }

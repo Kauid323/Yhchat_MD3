@@ -28,6 +28,8 @@ class YhClient @Inject constructor(
     private val storage by lazy { SecureTokenStorage.getInstance(context) }
     private val retrofit by lazy { ApiClient.authenticatedRetrofit { storage.isCurrent(it) } }
 
+    internal fun currentUserId(): String? = storage.getUserId()
+
     internal fun <T : Any> endpoint(type: Class<T>): T = retrofit.create(type)
 
     // Public lookups use chat-web-go, never the account interceptor or a session tag.

@@ -10,10 +10,8 @@ import com.yhchat.canary.data.model.CommunityBoard
 import com.yhchat.canary.data.model.CommunityComment
 import com.yhchat.canary.data.model.CommunityPost
 import com.yhchat.canary.data.repository.CommunityRepository
-import com.yhchat.canary.data.repository.FriendRepository
 import com.yhchat.canary.data.repository.TokenRepository
 import com.yhchat.canary.data.repository.UserRepository
-import com.yhchat.canary.proto.user.address_book_list
 import com.yhchat.canary.utils.ImageUploadUtil
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -33,7 +31,6 @@ class PostDetailViewModel @Inject constructor(
     private val communityRepository: CommunityRepository,
     private val tokenRepository: TokenRepository,
     private val userRepository: UserRepository,
-    private val friendRepository: com.yhchat.canary.data.repository.FriendRepository
 ) : ViewModel() {
     
     private val _postDetailState = MutableStateFlow(PostDetailState())
@@ -900,13 +897,6 @@ class PostDetailViewModel @Inject constructor(
                 )
             }
         }
-    }
-    
-    /**
-     * 获取通讯录列表
-     */
-    suspend fun getAddressBookList(): Result<address_book_list> {
-        return friendRepository.getAddressBookList()
     }
 }
 

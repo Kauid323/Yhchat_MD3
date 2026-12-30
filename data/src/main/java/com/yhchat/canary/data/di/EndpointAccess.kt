@@ -1,6 +1,7 @@
 package com.yhchat.canary.data.di
 
 import android.content.Context
+import com.yhchat.canary.data.endpoint.bot.SetBotStopped
 import com.yhchat.canary.data.endpoint.conversation.ListConversations
 import com.yhchat.canary.data.endpoint.friend.ApplyFriend
 import com.yhchat.canary.data.endpoint.group.GetGroupInfo
@@ -19,6 +20,7 @@ interface EndpointAccess {
     fun listConversations(): ListConversations
     fun applyFriend(): ApplyFriend
     fun contactSync(): ContactSync
+    fun setBotStopped(): SetBotStopped
     fun getGroupInfo(): GetGroupInfo
     fun listGroupMembers(): ListGroupMembers
     fun createShare(): CreateShare

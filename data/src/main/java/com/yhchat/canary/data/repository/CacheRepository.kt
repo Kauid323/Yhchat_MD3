@@ -84,13 +84,6 @@ class CacheRepository @Inject constructor(
         }
     }
 
-    /**
-     * 更新会话免打扰状态
-     */
-    suspend fun updateConversationDoNotDisturb(chatId: String, doNotDisturb: Int) {
-        conversationDao.updateDoNotDisturb(chatId, doNotDisturb, System.currentTimeMillis())
-    }
-    
     // ========== 消息缓存 ==========
     
     /**

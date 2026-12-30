@@ -7,9 +7,6 @@ import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.di.EndpointAccess
 import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.repository.BotRepository
-import com.yhchat.canary.data.repository.CacheRepository
-import com.yhchat.canary.data.repository.FriendRepository
-import com.yhchat.canary.data.repository.UserRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -30,16 +27,7 @@ class BotDetailViewModel(application: Application) : AndroidViewModel(applicatio
     private val botRepository: BotRepository by lazy {
         RepositoryFactory.getBotRepository(application)
     }
-    private val friendRepository: FriendRepository by lazy {
-        RepositoryFactory.getFriendRepository(application)
-    }
-    private val userRepository: UserRepository by lazy {
-        RepositoryFactory.getUserRepository(application)
-    }
-    private val cacheRepository: CacheRepository by lazy {
-        CacheRepository(application)
-    }
-    private val applyFriend = EndpointAccess.from(application).applyFriend()
+    private val contacts = EndpointAccess.from(application).contactSync()
     
     private val _uiState = MutableStateFlow(BotDetailUiState())
     val uiState: StateFlow<BotDetailUiState> = _uiState.asStateFlow()
@@ -110,25 +98,23 @@ class BotDetailViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun loadInteractionState(botId: String) {
         viewModelScope.launch {
-            val cachedConversation = cacheRepository
-                .getCachedConversationsSync()
-                .firstOrNull { it.chatId == botId && it.chatType == 3 }
+            val muted = contacts.cachedNoNotify(botId, 3)
 
             _uiState.update {
                 it.copy(
-                    isNoNotify = cachedConversation?.doNotDisturb == 1,
+                    isNoNotify = muted,
                     isCheckingAddressBook = true
                 )
             }
 
-            friendRepository.getAddressBookList().fold(
+            contacts.directory().fold(
                 onSuccess = { addressBook ->
-                    val isInAddressBook = addressBook.dataList.any { group ->
-                        group.dataList.any { item -> item.chatId == botId }
-                    }
+                    val bot = addressBook.bots.firstOrNull { it.chatId == botId }
                     _uiState.update {
                         it.copy(
-                            isInAddressBook = isInAddressBook,
+                            isInAddressBook = bot != null,
+                            isNoNotify = if (it.isSettingNoNotify || it.isNoNotify != muted) it.isNoNotify
+                                else bot?.noDisturb ?: muted,
                             isCheckingAddressBook = false
                         )
                     }
@@ -150,7 +136,7 @@ class BotDetailViewModel(application: Application) : AndroidViewModel(applicatio
             if (_uiState.value.isAddingBot) return@launch
             _uiState.update { it.copy(isAddingBot = true) }
 
-            val result = applyFriend(botId, 3, "添加机器人")
+            val result = contacts.add(botId, 3, "添加机器人")
             if (result.isSuccess) {
                 _uiState.update {
                     it.copy(
@@ -175,15 +161,8 @@ class BotDetailViewModel(application: Application) : AndroidViewModel(applicatio
             if (_uiState.value.isSettingNoNotify) return@launch
             _uiState.update { it.copy(isNoNotify = checked, isSettingNoNotify = true) }
 
-            friendRepository.setNoNotify(
-                chatId = botId,
-                noNotify = if (checked) 1 else 0
-            ).fold(
+            contacts.setNoNotify(botId, checked).fold(
                 onSuccess = {
-                    cacheRepository.updateConversationDoNotDisturb(
-                        chatId = botId,
-                        doNotDisturb = if (checked) 1 else 0
-                    )
                     _uiState.update {
                         it.copy(
                             isSettingNoNotify = false,
@@ -206,7 +185,7 @@ class BotDetailViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun deleteBot(botId: String) {
         viewModelScope.launch {
-            userRepository.deleteFriend(botId, 3).fold(
+            contacts.delete(botId, 3).fold(
                 onSuccess = {
                     _uiState.update {
                         it.copy(

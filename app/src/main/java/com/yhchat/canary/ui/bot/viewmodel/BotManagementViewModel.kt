@@ -3,32 +3,32 @@ package com.yhchat.canary.ui.bot
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.yhchat.canary.data.api.ApiClient
+import com.yhchat.canary.data.di.EndpointAccess
 import com.yhchat.canary.data.di.RepositoryFactory
+import com.yhchat.canary.data.endpoint.bot.SetBotStopped
 import com.yhchat.canary.data.model.CreatedBot
-import com.yhchat.canary.data.model.DeleteFriendRequest
 import com.yhchat.canary.data.repository.BotRepository
-import com.yhchat.canary.data.repository.TokenRepository
-import com.yhchat.canary.proto.bot.bot_stop
-import com.yhchat.canary.proto.bot.bot_stop_send
+import com.yhchat.canary.data.sync.ContactSync
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.RequestBody.Companion.toRequestBody
 
 class BotManagementViewModel : ViewModel() {
-    private lateinit var tokenRepository: TokenRepository
+    private lateinit var contacts: ContactSync
+    private lateinit var setBotStopped: SetBotStopped
     private lateinit var botRepository: BotRepository
 
     private val _uiState = MutableStateFlow(BotManagementUiState())
     val uiState: StateFlow<BotManagementUiState> = _uiState.asStateFlow()
 
     fun init(context: Context) {
+        if (::contacts.isInitialized) return
         val appContext = context.applicationContext
-        tokenRepository = RepositoryFactory.getTokenRepository(appContext)
+        val endpoints = EndpointAccess.from(appContext)
+        contacts = endpoints.contactSync()
+        setBotStopped = endpoints.setBotStopped()
         botRepository = RepositoryFactory.getBotRepository(appContext)
     }
 
@@ -67,37 +67,17 @@ class BotManagementViewModel : ViewModel() {
 
     fun toggleBotStop(botId: String) {
         if (_uiState.value.isStoppingBot) return
-        val operation = if (_uiState.value.botIsStop) 0 else 1
+        val stopped = !_uiState.value.botIsStop
         _uiState.update { it.copy(isStoppingBot = true, error = null, actionMessage = null) }
         viewModelScope.launch {
             try {
-                val userToken = tokenRepository.getTokenSync()
-                check(!userToken.isNullOrBlank()) { "未登录，请重新登录后操作" }
-                val request = bot_stop_send.newBuilder()
-                    .setBotId(botId)
-                    .setOperation(operation.toLong())
-                    .build()
-                val requestBody = request.toByteArray()
-                    .toRequestBody("application/x-protobuf".toMediaType())
-                val response = ApiClient.apiService.stopBot(userToken, requestBody)
-                if (!response.isSuccessful) {
-                    response.errorBody()?.close()
-                    error("请求失败: HTTP ${response.code()}")
-                }
-                val bytes = response.body()?.use { it.bytes() }
-                check(bytes != null && bytes.isNotEmpty()) { "服务器响应为空，无法确认操作结果" }
-                val result = bot_stop.parseFrom(bytes)
-                check(result.hasStatus()) { "服务器响应缺少操作状态，无法确认操作结果" }
-                val status = result.status
-                check(status.code == 1) {
-                    status.msg.takeIf { it.isNotBlank() } ?: "机器人操作失败（状态码 ${status.code}）"
-                }
+                setBotStopped(botId, stopped).getOrThrow()
                 // 接口已经确认成功，直接应用目标状态，避免紧接着读取到旧缓存又把开关改回去。
                 _uiState.update {
                     it.copy(
-                        botIsStop = operation == 1,
+                        botIsStop = stopped,
                         error = null,
-                        actionMessage = if (operation == 1) "机器人停用成功" else "机器人启用成功"
+                        actionMessage = if (stopped) "机器人停用成功" else "机器人启用成功"
                     )
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -113,19 +93,11 @@ class BotManagementViewModel : ViewModel() {
     }
 
     fun deleteBot(botId: String) {
+        if (_uiState.value.isDeletingBot) return
+        _uiState.update { it.copy(isDeletingBot = true, error = null) }
         viewModelScope.launch {
-            val userToken = tokenRepository.getTokenSync() ?: return@launch
-            _uiState.update { it.copy(isDeletingBot = true, error = null) }
-
-            val request = DeleteFriendRequest(
-                chatId = botId,
-                chatType = 3
-            )
-
-            runCatching {
-                ApiClient.apiService.deleteFriend(userToken, request)
-            }.onSuccess { resp ->
-                if (resp.body()?.code == 1) {
+            contacts.delete(botId, 3).fold(
+                onSuccess = {
                     _uiState.update {
                         it.copy(
                             isDeletingBot = false,
@@ -133,17 +105,13 @@ class BotManagementViewModel : ViewModel() {
                             deleteSuccess = true
                         )
                     }
-                } else {
+                },
+                onFailure = { error ->
                     _uiState.update {
-                        it.copy(
-                            isDeletingBot = false,
-                            error = resp.body()?.message ?: "删除失败"
-                        )
+                        it.copy(isDeletingBot = false, error = error.message ?: "删除失败")
                     }
                 }
-            }.onFailure { error ->
-                _uiState.update { it.copy(isDeletingBot = false, error = error.message) }
-            }
+            )
         }
     }
 

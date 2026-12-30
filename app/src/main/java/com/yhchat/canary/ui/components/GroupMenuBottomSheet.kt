@@ -49,9 +49,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.lifecycleScope
+import com.yhchat.canary.data.di.EndpointAccess
 import com.yhchat.canary.ui.disk.GroupDiskActivity
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /**
@@ -73,6 +74,8 @@ fun GroupMenuBottomSheet(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val contacts = remember(context, groupId) { EndpointAccess.from(context).contactSync() }
+    val hostScope = LocalLifecycleOwner.current.lifecycleScope
     var showReportDialog by remember { mutableStateOf(false) }
     var showShareDialog by remember { mutableStateOf(false) }
     var showInviteDialog by remember { mutableStateOf(false) }
@@ -230,15 +233,8 @@ fun GroupMenuBottomSheet(
             onConfirm = {
                 showExitGroupDialog = false
                 onDismiss()
-                // 调用退出群聊API
-                val db = com.yhchat.canary.data.local.AppDatabase.getDatabase(context)
-                val tokenRepository = com.yhchat.canary.data.repository.TokenRepository(db.userTokenDao(), context)
-                val userRepository = com.yhchat.canary.data.repository.UserRepository(
-                    com.yhchat.canary.data.api.ApiClient.apiService,
-                    tokenRepository
-                )
-                CoroutineScope(Dispatchers.Main).launch {
-                    userRepository.deleteFriend(groupId, 2).fold(
+                hostScope.launch {
+                    contacts.delete(groupId, 2).fold(
                         onSuccess = {
                             Toast.makeText(context, "已退出群聊", Toast.LENGTH_SHORT).show()
                             // 返回到主界面

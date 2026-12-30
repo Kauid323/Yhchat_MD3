@@ -24,7 +24,7 @@ class ListAddressBook @Inject constructor(private val client: YhClient) {
 
     private val api = client.endpoint(Api::class.java)
 
-    suspend operator fun invoke(expectedUserId: String? = null): Result<ContactDirectory> =
+    suspend operator fun invoke(expectedUserId: String? = null, forGroupInvite: Boolean = false): Result<ContactDirectory> =
         client.protobuf(expectedUserId, { session ->
             // No hash: an unchanged partial response must not look like an empty address book.
             api.call(session, AddressBookRequest.getDefaultInstance().protobufBody())
@@ -42,7 +42,8 @@ class ListAddressBook @Inject constructor(private val client: YhClient) {
                     section.title == "机器人" -> 3
                     else -> return@forEach
                 }
-                val contacts = section.listList.map { item ->
+                val contacts = section.listList.mapNotNull { item ->
+                    if (forGroupInvite && resolvedType == 3 && item.typ == 1L) return@mapNotNull null
                     Contact(
                         chatId = item.id,
                         name = item.name.ifBlank { item.nickname },

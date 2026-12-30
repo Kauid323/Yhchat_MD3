@@ -237,7 +237,6 @@ class PostDetailActivity : BaseActivity() {
                         communityRepository = RepositoryFactory.getCommunityRepository(this@PostDetailActivity),
                         tokenRepository = RepositoryFactory.getTokenRepository(this@PostDetailActivity),
                         userRepository = RepositoryFactory.getUserRepository(this@PostDetailActivity),
-                        friendRepository = RepositoryFactory.getFriendRepository(this@PostDetailActivity)
                     )
                 }
                 

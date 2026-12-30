@@ -4,11 +4,13 @@ import com.yhchat.canary.data.core.network.YhClient
 import com.yhchat.canary.data.endpoint.conversation.DismissNotification
 import com.yhchat.canary.data.endpoint.conversation.ListConversations
 import com.yhchat.canary.data.endpoint.conversation.RemoveConversation
+import com.yhchat.canary.data.endpoint.friend.SetNoNotify
 import com.yhchat.canary.data.endpoint.sticky.AddSticky
 import com.yhchat.canary.data.endpoint.sticky.DeleteSticky
 import com.yhchat.canary.data.endpoint.sticky.ListSticky
 import com.yhchat.canary.data.model.StickyData
 import com.yhchat.canary.data.store.ConversationStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
@@ -26,6 +28,8 @@ class ConversationSync @Inject constructor(
 ) {
     private val dismiss = DismissNotification(client)
     private val remove = RemoveConversation(client)
+    private val noNotify = SetNoNotify(client)
+    private val notificationChanges = Mutex()
     private val writes = Mutex()
     private val revisions = mutableMapOf<String, Long>()
 
@@ -50,6 +54,31 @@ class ConversationSync @Inject constructor(
         if (pinned) addSticky(userId, chatId, chatType).getOrThrow()
         else deleteSticky(userId, chatId, chatType).getOrThrow()
     }
+
+    internal suspend fun cachedNoNotify(userId: String, chatId: String, chatType: Int): Boolean = try {
+        store.cachedNoNotify(userId, chatId, chatType)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        false
+    }
+
+    internal suspend fun setNoNotify(userId: String, chatId: String, enabled: Boolean): Result<Unit> =
+        notificationChanges.withLock {
+            noNotify(chatId, enabled, userId).onSuccess {
+                writes.withLock {
+                    advance(userId)
+                    try {
+                        store.setNoNotify(userId, chatId, enabled)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // The server already confirmed the change. The next refresh repairs Room.
+                        android.util.Log.w("ConversationSync", "免打扰已设置，等待刷新会话缓存")
+                    }
+                }
+            }
+        }
 
     suspend fun markRead(userId: String, chatId: String, through: Long) {
         dismiss(chatId, userId).getOrThrow()
