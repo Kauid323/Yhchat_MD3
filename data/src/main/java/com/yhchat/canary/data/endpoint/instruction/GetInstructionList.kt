@@ -22,10 +22,13 @@ class GetInstructionList @Inject constructor(private val client: YhClient) {
     }
 
     private val api = client.endpoint(Api::class.java)
-    private val ownerId = client.currentUserId().orEmpty()
+    private val version = client.sessionVersion()
 
     suspend operator fun invoke(botId: String): Result<List<BotInstruction>> =
-        client.authenticated(ownerId, { session -> api.call(session, BotInstructionRequest(botId)) }) { body ->
+        client.authenticated(null, { session ->
+            check(session.version == version) { "当前账号已切换，请重新打开页面" }
+            api.call(session, BotInstructionRequest(botId))
+        }) { body ->
             requireSuccess(body.code, body.msg, "获取机器人指令失败")
             body.data?.list.orEmpty()
         }

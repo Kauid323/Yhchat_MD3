@@ -21,10 +21,13 @@ class CreateInstruction @Inject constructor(private val client: YhClient) {
     }
 
     private val api = client.endpoint(Api::class.java)
-    private val ownerId = client.currentUserId().orEmpty()
+    private val version = client.sessionVersion()
 
     suspend operator fun invoke(request: CreateInstructionRequest): Result<Unit> =
-        client.authenticated(ownerId, { session -> api.call(session, request) }) { body ->
+        client.authenticated(null, { session ->
+            check(session.version == version) { "当前账号已切换，请重新打开页面" }
+            api.call(session, request)
+        }) { body ->
             requireSuccess(body.code, body.message, "创建机器人指令失败")
         }
 }

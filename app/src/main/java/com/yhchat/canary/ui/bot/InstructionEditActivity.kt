@@ -31,19 +31,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.yhchat.canary.data.endpoint.instruction.CreateInstruction
-import com.yhchat.canary.data.endpoint.instruction.EditInstruction
-import com.yhchat.canary.data.endpoint.instruction.GetInstructionList
-import com.yhchat.canary.data.model.BotInstruction
-import com.yhchat.canary.data.model.CreateInstructionRequest
-import com.yhchat.canary.data.model.EditInstructionRequest
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -62,14 +57,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 import dagger.hilt.android.AndroidEntryPoint
-import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 @AndroidEntryPoint
 class InstructionEditActivity : TransitionActivity() {
-    @Inject lateinit var getInstructionList: GetInstructionList
-    @Inject lateinit var createInstruction: CreateInstruction
-    @Inject lateinit var editInstruction: EditInstruction
     
     companion object {
         private const val EXTRA_BOT_ID = "bot_id"
@@ -90,14 +80,18 @@ class InstructionEditActivity : TransitionActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         
-        val botId = intent.getStringExtra(EXTRA_BOT_ID) ?: run {
+        val botId = intent.getStringExtra(EXTRA_BOT_ID)?.takeIf { it.isNotBlank() } ?: run {
             Toast.makeText(this, "参数错误", Toast.LENGTH_SHORT).show()
             finish()
             return
         }
         val botName = intent.getStringExtra(EXTRA_BOT_NAME) ?: "机器人"
         val instructionId = if (intent.hasExtra(EXTRA_INSTRUCTION_ID)) {
-            intent.getIntExtra(EXTRA_INSTRUCTION_ID, -1).takeIf { it != -1 }
+            intent.getIntExtra(EXTRA_INSTRUCTION_ID, -1).takeIf { it >= 0 } ?: run {
+                Toast.makeText(this, "指令参数错误", Toast.LENGTH_SHORT).show()
+                finish()
+                return
+            }
         } else null
         
         setContent {
@@ -106,9 +100,6 @@ class InstructionEditActivity : TransitionActivity() {
                     botId = botId,
                     botName = botName,
                     instructionId = instructionId,
-                    getInstructionList = getInstructionList,
-                    createInstruction = createInstruction,
-                    editInstruction = editInstruction,
                     onBackClick = { finish() },
                     onSaveSuccess = { finish() }
                 )
@@ -123,114 +114,26 @@ fun InstructionEditScreen(
     botId: String,
     botName: String,
     instructionId: Int?,
-    getInstructionList: GetInstructionList,
-    createInstruction: CreateInstruction,
-    editInstruction: EditInstruction,
     onBackClick: () -> Unit,
     onSaveSuccess: () -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val viewModel: InstructionEditViewModel = hiltViewModel()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val isEdit = instructionId != null
-    
-    var instruction by remember { mutableStateOf<BotInstruction?>(null) }
-    var isLoading by remember { mutableStateOf(isEdit) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var isSaving by remember { mutableStateOf(false) }
-    
-    // 表单字段
-    var name by remember { mutableStateOf("") }
-    var desc by remember { mutableStateOf("") }
-    var instructionType by remember { mutableStateOf(1) }
-    var hintText by remember { mutableStateOf("") }
-    var defaultText by remember { mutableStateOf("") }
-    var customFields by remember { mutableStateOf<List<InstructionFormField>>(emptyList()) }
-    
-    // 加载指令详情（编辑模式）
-    LaunchedEffect(instructionId) {
-        if (instructionId != null) {
-            isLoading = true
-            error = null
-            
-            getInstructionList(botId).fold(
-                onSuccess = { instructions ->
-                        val foundInstruction = instructions.find { it.id == instructionId }
-                        if (foundInstruction != null) {
-                            instruction = foundInstruction
-                            name = foundInstruction.name
-                            desc = foundInstruction.desc ?: ""
-                            instructionType = foundInstruction.instructionType
-                            hintText = foundInstruction.hintText ?: ""
-                            defaultText = foundInstruction.defaultText ?: ""
-                            customFields = parseCustomFields(foundInstruction.customJson)
-                        } else {
-                            error = "指令不存在"
-                        }
-                    isLoading = false
-                },
-                onFailure = { e ->
-                    error = e.message ?: "加载失败"
-                    isLoading = false
-                }
-            )
+    val draft = uiState.draft
+
+    LaunchedEffect(botId, instructionId) { viewModel.load(botId, instructionId) }
+    LaunchedEffect(uiState.saved) {
+        if (uiState.saved) {
+            Toast.makeText(context, if (isEdit) "编辑成功" else "创建成功", Toast.LENGTH_SHORT).show()
+            onSaveSuccess()
         }
     }
-    
-    // 保存指令
-    fun saveInstruction() {
-        if (name.isBlank()) {
-            Toast.makeText(context, "请输入指令名称", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (instructionType == 5 && customFields.isEmpty()) {
-            Toast.makeText(context, "请至少添加一个自定义字段", Toast.LENGTH_SHORT).show()
-            return
-        }
-        
-        scope.launch {
-            isSaving = true
-            val customJson = if (instructionType == 5) buildCustomJson(customFields) else null
-            val result = if (isEdit && instruction != null) {
-                editInstruction(
-                            EditInstructionRequest(
-                                id = instruction!!.id,
-                                botId = botId,
-                                name = name,
-                                desc = desc.takeIf { it.isNotBlank() },
-                                type = instructionType,
-                                hintText = hintText.takeIf { it.isNotBlank() },
-                                defaultText = defaultText.takeIf { it.isNotBlank() },
-                                customJson = customJson
-                            )
-                        )
-                    } else {
-                        createInstruction(
-                            CreateInstructionRequest(
-                                botId = botId,
-                                name = name,
-                                desc = desc,
-                                type = instructionType,
-                                hintText = hintText.takeIf { it.isNotBlank() },
-                                defaultText = defaultText.takeIf { it.isNotBlank() },
-                                customJson = customJson
-                            )
-                        )
-                    }
-            result.fold(
-                onSuccess = {
-                        Toast.makeText(
-                            context, 
-                            if (isEdit) "编辑成功" else "创建成功", 
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        onSaveSuccess()
-                    isSaving = false
-                },
-                onFailure = { e ->
-                    Toast.makeText(context, "网络错误: ${e.message}", Toast.LENGTH_SHORT).show()
-                    isSaving = false
-                }
-            )
+    LaunchedEffect(uiState.message) {
+        uiState.message?.let {
+            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+            viewModel.consumeMessage()
         }
     }
     
@@ -253,10 +156,10 @@ fun InstructionEditScreen(
                 },
                 actions = {
                     Button(
-                        onClick = { saveInstruction() },
-                        enabled = !isSaving && !isLoading
+                        onClick = viewModel::save,
+                        enabled = uiState.canSave
                     ) {
-                        if (isSaving) {
+                        if (uiState.isSaving) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp
@@ -279,7 +182,7 @@ fun InstructionEditScreen(
                 .padding(padding)
         ) {
             when {
-                isLoading -> {
+                uiState.isLoading -> {
                     Box(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
@@ -288,7 +191,7 @@ fun InstructionEditScreen(
                     }
                 }
                 
-                error != null -> {
+                uiState.error != null -> {
                     Box(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
@@ -297,7 +200,7 @@ fun InstructionEditScreen(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = error!!,
+                                text = uiState.error.orEmpty(),
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.error
                             )
@@ -336,8 +239,8 @@ fun InstructionEditScreen(
                                 
                                 // 指令名称
                                 OutlinedTextField(
-                                    value = name,
-                                    onValueChange = { name = it },
+                                    value = draft.name,
+                                    onValueChange = { value -> viewModel.updateDraft { copy(name = value) } },
                                     label = { Text("指令名称") },
                                     modifier = Modifier.fillMaxWidth(),
                                     singleLine = true
@@ -345,8 +248,8 @@ fun InstructionEditScreen(
                                 
                                 // 指令描述
                                 OutlinedTextField(
-                                    value = desc,
-                                    onValueChange = { desc = it },
+                                    value = draft.desc,
+                                    onValueChange = { value -> viewModel.updateDraft { copy(desc = value) } },
                                     label = { Text("指令描述") },
                                     modifier = Modifier.fillMaxWidth(),
                                     minLines = 2,
@@ -364,18 +267,18 @@ fun InstructionEditScreen(
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             FilterChip(
-                                                selected = instructionType == 1,
-                                                onClick = { instructionType = 1 },
+                                                selected = draft.instructionType == 1,
+                                                onClick = { viewModel.updateDraft { copy(instructionType = 1) } },
                                                 label = { Text("普通指令") }
                                             )
                                             FilterChip(
-                                                selected = instructionType == 2,
-                                                onClick = { instructionType = 2 },
+                                                selected = draft.instructionType == 2,
+                                                onClick = { viewModel.updateDraft { copy(instructionType = 2) } },
                                                 label = { Text("直发指令") }
                                             )
                                             FilterChip(
-                                                selected = instructionType == 5,
-                                                onClick = { instructionType = 5 },
+                                                selected = draft.instructionType == 5,
+                                                onClick = { viewModel.updateDraft { copy(instructionType = 5) } },
                                                 label = { Text("自定义输入") }
                                             )
                                         }
@@ -383,10 +286,10 @@ fun InstructionEditScreen(
                                 }
                                 
                                 // 对于普通指令和自定义输入指令，显示额外字段
-                                if (instructionType == 1 || instructionType == 5) {
+                                if (draft.instructionType == 1 || draft.instructionType == 5) {
                                     OutlinedTextField(
-                                        value = hintText,
-                                        onValueChange = { hintText = it },
+                                        value = draft.hintText,
+                                        onValueChange = { value -> viewModel.updateDraft { copy(hintText = value) } },
                                         label = { Text("输入框提示文字") },
                                         placeholder = { Text("例如: 请输入内容...") },
                                         modifier = Modifier.fillMaxWidth(),
@@ -394,8 +297,8 @@ fun InstructionEditScreen(
                                     )
                                     
                                     OutlinedTextField(
-                                        value = defaultText,
-                                        onValueChange = { defaultText = it },
+                                        value = draft.defaultText,
+                                        onValueChange = { value -> viewModel.updateDraft { copy(defaultText = value) } },
                                         label = { Text("输入框默认文字") },
                                         modifier = Modifier.fillMaxWidth(),
                                         singleLine = true
@@ -405,7 +308,7 @@ fun InstructionEditScreen(
                         }
                         
                         // 自定义字段配置（仅自定义输入指令）
-                        if (instructionType == 5) {
+                        if (draft.instructionType == 5) {
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(12.dp)
@@ -445,7 +348,9 @@ fun InstructionEditScreen(
                                                     DropdownMenuItem(
                                                         text = { Text(type.displayName) },
                                                         onClick = {
-                                                            customFields = customFields + InstructionFormField(type = type)
+                                                            viewModel.updateDraft {
+                                                                copy(customFields = this.customFields + InstructionFormField(type = type))
+                                                            }
                                                             showAddFieldMenu = false
                                                         }
                                                     )
@@ -454,23 +359,27 @@ fun InstructionEditScreen(
                                         }
                                     }
                                     
-                                    if (customFields.isEmpty()) {
+                                    if (draft.customFields.isEmpty()) {
                                         Text(
                                             text = "点击右上角 + 添加字段",
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     } else {
-                                        customFields.forEachIndexed { index, field ->
+                                        draft.customFields.forEachIndexed { index, field ->
                                             CustomFieldEditCard(
                                                 field = field,
-                                                onUpdate = { updated -> 
-                                                    customFields = customFields.mapIndexed { i, f -> 
-                                                        if (i == index) updated else f 
+                                                onUpdate = { updated ->
+                                                    viewModel.updateDraft {
+                                                        copy(customFields = this.customFields.mapIndexed { i, f ->
+                                                            if (i == index) updated else f
+                                                        })
                                                     }
                                                 },
-                                                onRemove = { 
-                                                    customFields = customFields.filterIndexed { i, _ -> i != index }
+                                                onRemove = {
+                                                    viewModel.updateDraft {
+                                                        copy(customFields = this.customFields.filterIndexed { i, _ -> i != index })
+                                                    }
                                                 }
                                             )
                                         }

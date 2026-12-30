@@ -8,6 +8,7 @@ import com.yhchat.canary.data.model.BotInstruction
 import com.yhchat.canary.data.model.EditInstructionRequest
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,10 +22,12 @@ class InstructionManagementViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(InstructionManagementUiState())
+    private var refresh: Job? = null
     val uiState: StateFlow<InstructionManagementUiState> = _uiState.asStateFlow()
 
     fun loadInstructions(botId: String) {
-        viewModelScope.launch {
+        refresh?.cancel()
+        refresh = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
 
             getInstructionList(botId).fold(
