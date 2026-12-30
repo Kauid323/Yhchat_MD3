@@ -59,6 +59,7 @@ import com.yhchat.canary.data.model.BotSettingType
 import com.yhchat.canary.data.model.controlType
 import com.yhchat.canary.ui.base.BaseActivity
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
+import dagger.hilt.android.AndroidEntryPoint
 
 /**
  * 机器人设置表单页。
@@ -68,6 +69,7 @@ import com.yhchat.canary.ui.theme.YhchatCanaryTheme
  *
  * 对应入口：群聊机器人管理页里，`Bot_data.setting` 非空的机器人才会显示"设置"按钮。
  */
+@AndroidEntryPoint
 class BotSettingFormActivity : BaseActivity() {
 
     private val viewModel: BotSettingFormViewModel by viewModels()

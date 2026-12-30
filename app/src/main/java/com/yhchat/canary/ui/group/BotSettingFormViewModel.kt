@@ -1,18 +1,19 @@
 package com.yhchat.canary.ui.group
 
-import android.app.Application
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.yhchat.canary.data.di.RepositoryFactory
+import com.yhchat.canary.data.endpoint.bot.GetBotUserSettings
+import com.yhchat.canary.data.endpoint.bot.SendBotSettings
 import com.yhchat.canary.data.model.BotSettingItem
 import com.yhchat.canary.data.model.BotSettingSubmit
 import com.yhchat.canary.data.model.BotSettingType
 import com.yhchat.canary.data.model.controlType
-import com.yhchat.canary.data.repository.GroupRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import javax.inject.Inject
 
 /**
  * 机器人设置表单的 ViewModel。
@@ -25,10 +26,11 @@ import kotlinx.coroutines.launch
  * 编辑值单独存一份而不是原地改 [BotSettingItem]，是因为保存失败时要能回滚 ——
  * 原地改的话原值就丢了，用户改了半天一点就全白改。
  */
-class BotSettingFormViewModel(application: Application) : AndroidViewModel(application) {
-
-    private val groupRepository: GroupRepository =
-        RepositoryFactory.getGroupRepository(application.applicationContext)
+@HiltViewModel
+class BotSettingFormViewModel @Inject constructor(
+    private val getBotUserSettings: GetBotUserSettings,
+    private val sendBotSettings: SendBotSettings
+) : ViewModel() {
 
     private val _uiState = MutableStateFlow(BotSettingFormUiState())
     val uiState: StateFlow<BotSettingFormUiState> = _uiState.asStateFlow()
@@ -37,7 +39,7 @@ class BotSettingFormViewModel(application: Application) : AndroidViewModel(appli
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
 
-            groupRepository.getBotUserSettings(botId = botId, chatId = groupId).fold(
+            getBotUserSettings(botId = botId, groupId = groupId).fold(
                 onSuccess = { items ->
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
@@ -169,7 +171,7 @@ class BotSettingFormViewModel(application: Application) : AndroidViewModel(appli
                 }
             }
 
-            groupRepository.saveBotSettings(
+            sendBotSettings(
                 botId = botId,
                 groupId = groupId,
                 items = submits
