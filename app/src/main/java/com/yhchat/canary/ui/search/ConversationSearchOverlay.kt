@@ -66,8 +66,7 @@ fun ConversationSearchOverlay(
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var targets by remember { mutableStateOf(emptySet<SendToChatTarget>()) }
     var types by remember { mutableStateOf(emptySet<Int>()) }
-    var sheet by remember { mutableIntStateOf(0) } // 1 filters, 2 conversations
-    var pickerDraft by remember { mutableStateOf(emptySet<SendToChatTarget>()) }
+    var showFilters by remember { mutableStateOf(false) }
     val result by viewModel.state.collectAsState()
     val contacts by contactsViewModel.uiState.collectAsState()
     val contactMap = remember(contacts) {
@@ -84,7 +83,7 @@ fun ConversationSearchOverlay(
         progress.animateTo(if (closing) 0f else 1f, tween(if (closing) 220 else 350))
         if (closing) onDismiss() else focusRequester.requestFocus()
     }
-    BackHandler(enabled = sheet == 0) { closing = true }
+    BackHandler(enabled = !showFilters) { closing = true }
     LaunchedEffect(query, targets, types, tab) {
         // Cancel stale results immediately, then debounce the new request.
         viewModel.search("", emptySet(), emptySet())
@@ -110,7 +109,7 @@ fun ConversationSearchOverlay(
             }
             SecondaryTabRow(selectedTabIndex = tab) {
                 Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("搜索会话") })
-                Tab(selected = tab == 1, onClick = { tab = 1; sheet = 1 }, text = {
+                Tab(selected = tab == 1, onClick = { focusManager.clearFocus(); tab = 1; showFilters = true }, text = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("全局聊天记录")
                         Icon(Icons.Default.KeyboardArrowDown, "筛选", Modifier.size(20.dp))
@@ -160,45 +159,63 @@ fun ConversationSearchOverlay(
             }
         }
     }
-    if (sheet != 0) {
+    if (showFilters) {
+        var showPicker by remember { mutableStateOf(false) }
         ModalBottomSheet(
-            onDismissRequest = { sheet = 0 },
+            onDismissRequest = { showFilters = false },
             sheetState = rememberBottomSheetState(
-            initialValue = SheetValue.Hidden,
-            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
-        ),
-            sheetMaxWidth = if (sheet == 2) androidx.compose.ui.unit.Dp.Unspecified else BottomSheetDefaults.SheetMaxWidth,
-            shape = if (sheet == 2) androidx.compose.ui.graphics.RectangleShape else BottomSheetDefaults.ExpandedShape,
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            dragHandle = { if (sheet != 2) BottomSheetDefaults.DragHandle() },
-            contentWindowInsets = { if (sheet == 2) WindowInsets(0, 0, 0, 0) else BottomSheetDefaults.modalWindowInsets }
+                initialValue = SheetValue.Hidden,
+                enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+            ),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         ) {
-            if (sheet == 2) {
-                Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                        TextButton(onClick = { pickerDraft = emptySet() }, enabled = pickerDraft.isNotEmpty()) { Text("清空") }
-                        TextButton(onClick = { targets = pickerDraft; sheet = 1 }) { Text("确定 (${pickerDraft.size})") }
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("聊天记录筛选", style = MaterialTheme.typography.titleLarge)
+                FilledTonalButton(onClick = { showPicker = true }) { Text("添加会话（已选 ${targets.size}）") }
+                Text("消息类型")
+                val choices = listOf(0 to "全部", 1 to "文本", 2 to "图片", 3 to "Markdown", 4 to "文件", 5 to "表单", 6 to "文章", 7 to "表情", 8 to "HTML", 11 to "语音", 13 to "语音通话")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    choices.forEach { (value, label) ->
+                        FilterChip(selected = if (value == 0) types.isEmpty() else value in types,
+                            onClick = { types = when { value == 0 -> emptySet(); value in types -> types - value; else -> types + value } },
+                            label = { Text(label) })
+                    }
+                }
+                Button(onClick = { showFilters = false }, Modifier.fillMaxWidth()) { Text("完成") }
+            }
+        }
+
+        // Keep the filter sheet and its scroll position underneath the independent picker.
+        if (showPicker) {
+            var draft by remember { mutableStateOf(targets) }
+            ModalBottomSheet(
+                onDismissRequest = { showPicker = false },
+                sheetState = rememberBottomSheetState(
+                    initialValue = SheetValue.Hidden,
+                    enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+                ),
+                sheetMaxWidth = androidx.compose.ui.unit.Dp.Unspecified,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            ) {
+                Column(Modifier.fillMaxWidth().fillMaxHeight(0.94f).imePadding()) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { showPicker = false }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回筛选")
+                        }
+                        Text("添加会话", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                        TextButton(onClick = { draft = emptySet() }, enabled = draft.isNotEmpty()) { Text("清空") }
+                        TextButton(onClick = {
+                            targets = draft
+                            showPicker = false
+                        }) { Text("确定 (${draft.size})") }
                     }
                     ConversationPicker(
-                        pickerDraft, { pickerDraft = it }, Modifier.weight(1f),
+                        selected = draft,
+                        onSelectionChange = { draft = it },
+                        modifier = Modifier.weight(1f),
                         viewModel = contactsViewModel,
                         showSelectionSummary = false
                     )
-                }
-            } else {
-                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("聊天记录筛选", style = MaterialTheme.typography.titleLarge)
-                    FilledTonalButton(onClick = { pickerDraft = targets; sheet = 2 }) { Text("选择会话（${targets.size}）") }
-                    Text("消息类型")
-                    val choices = listOf(0 to "全部", 1 to "文本", 2 to "图片", 3 to "Markdown", 4 to "文件", 5 to "表单", 6 to "文章", 7 to "表情", 8 to "HTML", 11 to "语音", 13 to "语音通话")
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        choices.forEach { (value, label) ->
-                            FilterChip(selected = if (value == 0) types.isEmpty() else value in types,
-                                onClick = { types = when { value == 0 -> emptySet(); value in types -> types - value; else -> types + value } },
-                                label = { Text(label) })
-                        }
-                    }
-                    Button(onClick = { sheet = 0 }, Modifier.fillMaxWidth()) { Text("完成") }
                 }
             }
         }
