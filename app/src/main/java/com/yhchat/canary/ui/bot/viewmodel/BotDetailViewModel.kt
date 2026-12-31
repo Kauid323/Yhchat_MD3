@@ -1,34 +1,36 @@
 package com.yhchat.canary.ui.bot
 
-import android.app.Application
 import android.util.Log
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.yhchat.canary.data.di.EndpointAccess
-import com.yhchat.canary.data.di.RepositoryFactory
-import com.yhchat.canary.data.repository.BotRepository
+import com.yhchat.canary.data.endpoint.bot.GetBotInfo
+import com.yhchat.canary.data.endpoint.bot.GetBotBoard
+import com.yhchat.canary.data.endpoint.bot.llm.CleanBotContext
+import com.yhchat.canary.data.sync.ContactSync
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import com.yhchat.canary.proto.bot.board
-import com.yhchat.canary.proto.bot.bot_info
+import com.yhchat.canary.data.model.BotBoardEntry
+import com.yhchat.canary.data.model.BotProfile
 
 /**
  * 机器人详细信息 ViewModel
  */
-class BotDetailViewModel(application: Application) : AndroidViewModel(application) {
+@HiltViewModel
+class BotDetailViewModel @Inject constructor(
+    private val getBotInfo: GetBotInfo,
+    private val getBotBoard: GetBotBoard,
+    private val cleanBotContext: CleanBotContext,
+    private val contacts: ContactSync
+) : ViewModel() {
     
     companion object {
         private const val TAG = "BotDetailViewModel"
     }
-    
-    private val botRepository: BotRepository by lazy {
-        RepositoryFactory.getBotRepository(application)
-    }
-    private val contacts = EndpointAccess.from(application).contactSync()
-    private val cleanBotContext = EndpointAccess.from(application).cleanBotContext()
     
     private val _uiState = MutableStateFlow(BotDetailUiState())
     val uiState: StateFlow<BotDetailUiState> = _uiState.asStateFlow()
@@ -44,7 +46,7 @@ class BotDetailViewModel(application: Application) : AndroidViewModel(applicatio
             )
             
             
-            val result = botRepository.getBotInfo(botId)
+            val result = getBotInfo(botId)
             
             result.fold(
                 onSuccess = { botInfo ->
@@ -76,7 +78,7 @@ class BotDetailViewModel(application: Application) : AndroidViewModel(applicatio
             )
             
             
-            val result = botRepository.getBotBoard(chatId, chatType)
+            val result = getBotBoard(chatId, chatType)
             
             result.fold(
                 onSuccess = { board ->
@@ -244,10 +246,10 @@ class BotDetailViewModel(application: Application) : AndroidViewModel(applicatio
  */
 data class BotDetailUiState(
     val isLoading: Boolean = false,
-    val botInfo: bot_info? = null,
+    val botInfo: BotProfile? = null,
     val error: String? = null,
     val isBoardLoading: Boolean = false,
-    val boardInfo: board? = null,
+    val boardInfo: List<BotBoardEntry>? = null,
     val boardError: String? = null,
     val isInAddressBook: Boolean = false,
     val isCheckingAddressBook: Boolean = true,

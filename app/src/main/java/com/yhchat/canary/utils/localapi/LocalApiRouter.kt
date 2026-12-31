@@ -201,15 +201,13 @@ class LocalApiRouter(private val context: Context) {
         val botId = request.param("botId") ?: request.param("bot_id")
             ?: return fail("缺少 botId")
 
-        val botRepository = RepositoryFactory.getBotRepository(appContext)
-        val info = botRepository.getBotInfoSimple(botId)
+        val info = EndpointAccess.from(appContext).getBotInfo().invoke(botId)
             .getOrElse { return fail(it.message ?: "获取机器人详情失败") }
 
         return ok(
             mapOf(
                 "botId" to info.botId,
-                // BotInfo 里的显示名字段叫 nickname，不是 name
-                "name" to info.nickname,
+                "name" to info.name,
                 "avatarUrl" to info.avatarUrl,
                 "introduction" to info.introduction
             )

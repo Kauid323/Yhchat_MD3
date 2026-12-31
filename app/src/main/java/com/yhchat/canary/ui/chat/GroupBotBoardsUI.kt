@@ -50,7 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.yhchat.canary.data.model.BotLlmParamValue
-import com.yhchat.canary.proto.bot.board
+import com.yhchat.canary.data.model.BotBoardEntry
 import com.yhchat.canary.data.model.GroupBot
 import com.yhchat.canary.ui.components.ImageUtils
 import com.yhchat.canary.ui.components.MarkdownText
@@ -58,7 +58,7 @@ import com.yhchat.canary.ui.components.htmltext.HtmlTextMessage
 
 @Composable
 fun BotBoardContent(
-    boardData: board.Board_data,
+    boardData: BotBoardEntry,
     onImageClick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -209,7 +209,7 @@ fun BotLlmParamsDialog(
 @Composable
 fun GroupBotBoardsSection(
     groupBots: List<GroupBot>,
-    groupBotBoards: Map<String, board.Board_data>,
+    groupBotBoards: Map<String, BotBoardEntry>,
     botLlmRefParams: Map<String, String>,
     botLlmParamValues: Map<String, List<BotLlmParamValue>>,
     onOpenBotLlmParams: (String) -> Unit,
@@ -405,7 +405,7 @@ fun GroupBotBoardsSection(
 
 @Composable
 private fun BotBoardContentScrollable(
-    boardData: board.Board_data,
+    boardData: BotBoardEntry,
     selectedBotId: String?,
     onImageClick: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -429,7 +429,7 @@ private fun BotBoardContentScrollable(
 
 private fun boardContentIdentity(
     selectedBotId: String?,
-    boardData: board.Board_data
+    boardData: BotBoardEntry
 ): String {
     return buildString {
         append(selectedBotId.orEmpty())

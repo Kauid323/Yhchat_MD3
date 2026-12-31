@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.di.EndpointAccess
 import com.yhchat.canary.data.di.RepositoryFactory
+import com.yhchat.canary.data.endpoint.bot.GetBotInfo
 import com.yhchat.canary.data.endpoint.bot.SetBotStopped
 import com.yhchat.canary.data.model.CreatedBot
 import com.yhchat.canary.data.repository.BotRepository
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 class BotManagementViewModel : ViewModel() {
+    private lateinit var getBotInfo: GetBotInfo
     private lateinit var contacts: ContactSync
     private lateinit var setBotStopped: SetBotStopped
     private lateinit var botRepository: BotRepository
@@ -27,6 +29,7 @@ class BotManagementViewModel : ViewModel() {
         if (::contacts.isInitialized) return
         val appContext = context.applicationContext
         val endpoints = EndpointAccess.from(appContext)
+        getBotInfo = endpoints.getBotInfo()
         contacts = endpoints.contactSync()
         setBotStopped = endpoints.setBotStopped()
         botRepository = RepositoryFactory.getBotRepository(appContext)
@@ -46,12 +49,12 @@ class BotManagementViewModel : ViewModel() {
                     }
                 )
 
-                botRepository.getBotInfo(botId).fold(
+                getBotInfo(botId).fold(
                     onSuccess = { botInfo ->
                         _uiState.update {
                             it.copy(
                                 isLoading = false,
-                                botIsStop = botInfo.data.isStop == 1L
+                                botIsStop = botInfo.stopped
                             )
                         }
                     },
@@ -59,6 +62,8 @@ class BotManagementViewModel : ViewModel() {
                         _uiState.update { state -> state.copy(isLoading = false) }
                     }
                 )
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 _uiState.update { it.copy(isLoading = false, error = e.message) }
             }

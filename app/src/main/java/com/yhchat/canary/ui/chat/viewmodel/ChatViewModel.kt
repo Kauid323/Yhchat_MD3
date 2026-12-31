@@ -28,6 +28,8 @@ import com.yhchat.canary.data.model.SplitUploadProgress
 import com.yhchat.canary.data.model.MsgForwardReceive
 import com.yhchat.canary.data.model.SendMessagePayload
 import com.yhchat.canary.data.model.SendMessageMedia
+import com.yhchat.canary.data.endpoint.bot.GetBotInfo
+import com.yhchat.canary.data.endpoint.bot.GetBotBoard
 import com.yhchat.canary.data.endpoint.bot.llm.GetBotLlmRefParams
 import com.yhchat.canary.data.endpoint.msg.SendMessage
 import com.yhchat.canary.data.endpoint.msg.RecallMessage
@@ -42,8 +44,8 @@ import com.yhchat.canary.data.repository.MessageRepository
 import com.yhchat.canary.data.repository.ChatMessagePagingSource
 import com.yhchat.canary.data.websocket.MessageEvent
 import com.yhchat.canary.data.websocket.WebSocketManager
-import com.yhchat.canary.proto.bot.board
-import com.yhchat.canary.proto.bot.bot_info
+import com.yhchat.canary.data.model.BotBoardEntry
+import com.yhchat.canary.data.model.BotProfile
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -70,10 +72,10 @@ data class ChatUiState(
     val groupInfo: GroupDetail? = null,
     val groupMembers: Map<String, GroupMemberInfo> = emptyMap(),  // 群成员信息：chatId -> GroupMemberInfo
     val groupMemberCount: Int = 0,
-    val botInfo: bot_info? = null,
-    val botBoard: board? = null,  // 机器人看板（单个机器人聊天）
+    val botInfo: BotProfile? = null,
+    val botBoard: BotBoardEntry? = null,  // 机器人看板（单个机器人聊天）
     val groupBots: List<GroupBot> = emptyList(),  // 群聊中的机器人列表
-    val groupBotBoards: Map<String, board.Board_data> = emptyMap(),  // 群聊机器人看板：botId -> board_data
+    val groupBotBoards: Map<String, BotBoardEntry> = emptyMap(),  // 群聊机器人看板：botId -> board_data
     val botLlmRefParams: List<BotLlmRefParamItem> = emptyList(),
     val botLlmParamValues: Map<String, List<BotLlmParamValue>> = emptyMap(),
     val chatBackgroundUrl: String? = null,  // 聊天背景图片URL
@@ -116,7 +118,8 @@ class ChatViewModel @Inject constructor(
     private val listGroupBots: ListGroupBots,
     private val sendMenuEvent: SendMenuEvent,
     private val readPositionStore: ReadPositionStore,
-    private val botRepository: com.yhchat.canary.data.repository.BotRepository,
+    private val getBotInfo: GetBotInfo,
+    private val getBotBoard: GetBotBoard,
     private val draftStore: com.yhchat.canary.data.local.DraftStore
 ) : ViewModel() {
     
@@ -408,6 +411,8 @@ class ChatViewModel @Inject constructor(
         messageJumpTarget = null
         _uiState.value = _uiState.value.copy(
             groupBots = emptyList(),
+            botInfo = null,
+            botBoard = null,
             groupBotBoards = emptyMap(),
             menuButtons = emptyList(),
             scrollToMsgId = null,
@@ -692,10 +697,9 @@ class ChatViewModel @Inject constructor(
         val generation = chatGeneration
         viewModelScope.launch {
             // 使用chatType=2获取群聊的看板
-            botRepository.getBotBoard(chatId, 2).fold(
-                onSuccess = { boardResponse ->
+            getBotBoard(chatId, 2).fold(
+                onSuccess = { boardsDataList ->
                     if (generation != chatGeneration) return@launch
-                    val boardsDataList = boardResponse.boardList
                     val boardsMap = boardsDataList.associateBy { it.botId }
                     _uiState.value = _uiState.value.copy(groupBotBoards = boardsMap)
                 },
@@ -1369,7 +1373,7 @@ class ChatViewModel @Inject constructor(
     }
 
     private fun buildDefaultBotSender(chatId: String, recvId: String?): com.yhchat.canary.data.model.MessageSender {
-        val botInfo = uiState.value.botInfo?.data
+        val botInfo = uiState.value.botInfo
         val resolvedName = botInfo?.name?.takeIf { it.isNotBlank() } ?: "机器人"
         val resolvedAvatar = botInfo?.avatarUrl.orEmpty()
         // 机器人会话里，发送者始终应是 botId 本身；recvId 只是消息接收者，不能拿来当 sender。
@@ -2246,11 +2250,14 @@ class ChatViewModel @Inject constructor(
      * 加载机器人信息
      */
     fun loadBotInfo(botId: String) {
+        val generation = chatGeneration
         viewModelScope.launch {
-            botRepository.getBotInfo(botId).fold(
+            val result = getBotInfo(botId)
+            if (generation != chatGeneration || currentChatId != botId || currentChatType != 3) return@launch
+            result.fold(
                 onSuccess = { botInfo ->
                     _uiState.value = _uiState.value.copy(botInfo = botInfo)
-                    Log.d(tag, "机器人信息加载成功: ${botInfo.data.name}")
+                    Log.d(tag, "机器人信息加载成功: ${botInfo.name}")
                 },
                 onFailure = { error ->
                     Log.e(tag, "加载机器人信息失败", error)
@@ -2263,13 +2270,13 @@ class ChatViewModel @Inject constructor(
      * 加载机器人看板
      */
     fun loadBotBoard(chatId: String, chatType: Int) {
+        val generation = chatGeneration
         viewModelScope.launch {
-            botRepository.getBotBoard(chatId, chatType).fold(
-                onSuccess = { board ->
-                    // 单个机器人私聊时，boardList应该只有一个元素
-                    if (board.boardCount > 0) {
-                        _uiState.value = _uiState.value.copy(botBoard = board)
-                    }
+            val result = getBotBoard(chatId, chatType)
+            if (generation != chatGeneration || currentChatId != chatId || currentChatType != chatType) return@launch
+            result.fold(
+                onSuccess = { boards ->
+                    _uiState.value = _uiState.value.copy(botBoard = boards.firstOrNull())
                 },
                 onFailure = { error ->
                     _uiState.value = _uiState.value.copy(error = "加载机器人看板失败: ${error.message}")

@@ -39,7 +39,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModelProvider
+import androidx.activity.viewModels
+import dagger.hilt.android.AndroidEntryPoint
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.yhchat.canary.ui.components.ImageUtils
@@ -57,6 +58,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 
+@AndroidEntryPoint
 class BotEditActivity : TransitionActivity() {
     
     companion object {
@@ -72,7 +74,7 @@ class BotEditActivity : TransitionActivity() {
         }
     }
     
-    private lateinit var viewModel: BotEditViewModel
+    private val viewModel: BotEditViewModel by viewModels()
     
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -85,9 +87,6 @@ class BotEditActivity : TransitionActivity() {
             finish()
             return
         }
-        
-        viewModel = ViewModelProvider(this, ViewModelProvider.AndroidViewModelFactory.getInstance(application))
-            .get(BotEditViewModel::class.java)
         
         setContent {
             YhchatCanaryTheme {
@@ -123,7 +122,7 @@ private fun BotEditScreen(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         uri?.let {
-            viewModel.uploadAvatar(context, it)
+            viewModel.uploadAvatar(it)
         }
     }
     
@@ -158,7 +157,7 @@ private fun BotEditScreen(
                     // 保存按钮
                     IconButton(
                         onClick = { viewModel.saveBotInfo() },
-                        enabled = !uiState.isSaving && !uiState.isLoading
+                        enabled = uiState.loaded && !uiState.isSaving && !uiState.isLoading && !uiState.isUploading
                     ) {
                         if (uiState.isSaving) {
                             CircularProgressIndicator(
@@ -188,6 +187,12 @@ private fun BotEditScreen(
                 contentAlignment = Alignment.Center
             ) {
                 CircularProgressIndicator()
+            }
+        } else if (!uiState.loaded) {
+            Box(Modifier.fillMaxSize().padding(paddingValues), contentAlignment = Alignment.Center) {
+                androidx.compose.material3.TextButton(onClick = { viewModel.loadBotInfo(botId) }) {
+                    Text("加载失败，点击重试")
+                }
             }
         } else {
             Column(
@@ -233,7 +238,7 @@ private fun BotEditScreen(
                                 modifier = Modifier
                                     .size(120.dp)
                                     .clip(CircleShape)
-                                    .clickable {
+                                    .clickable(enabled = !uiState.isUploading && !uiState.isSaving) {
                                         imagePickerLauncher.launch("image/*")
                                     },
                                 contentScale = ContentScale.Crop
@@ -243,7 +248,7 @@ private fun BotEditScreen(
                             Surface(
                                 modifier = Modifier
                                     .size(36.dp)
-                                    .clickable {
+                                    .clickable(enabled = !uiState.isUploading && !uiState.isSaving) {
                                         imagePickerLauncher.launch("image/*")
                                 },
                                 shape = CircleShape,

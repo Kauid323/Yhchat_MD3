@@ -3,7 +3,7 @@ package com.yhchat.canary.data.di
 import android.content.Context
 import com.yhchat.canary.data.core.session.SessionOwner
 import com.yhchat.canary.data.endpoint.bot.SetBotStopped
-import com.yhchat.canary.data.endpoint.bot.llm.CleanBotContext
+import com.yhchat.canary.data.endpoint.bot.GetBotInfo
 import com.yhchat.canary.data.endpoint.conversation.ListConversations
 import com.yhchat.canary.data.endpoint.friend.ApplyFriend
 import com.yhchat.canary.data.endpoint.group.GetGroupInfo
@@ -29,7 +29,7 @@ import dagger.hilt.components.SingletonComponent
 @EntryPoint
 @InstallIn(SingletonComponent::class)
 interface EndpointAccess {
-    fun cleanBotContext(): CleanBotContext
+    fun getBotInfo(): GetBotInfo
     fun sessionOwner(): SessionOwner
     fun recallMessage(): RecallMessage
     fun sendMessage(): SendMessage

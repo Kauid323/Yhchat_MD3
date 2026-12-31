@@ -4,7 +4,6 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.di.EndpointAccess
-import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.model.BotInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -13,7 +12,7 @@ import kotlinx.coroutines.launch
 
 class BotInfoViewModel(application: Application) : AndroidViewModel(application) {
     
-    private val botRepository = RepositoryFactory.getBotRepository(application)
+    private val getBotInfo = EndpointAccess.from(application).getBotInfo()
     private val applyFriend = EndpointAccess.from(application).applyFriend()
     
     private val _uiState = MutableStateFlow(BotInfoUiState())
@@ -23,13 +22,13 @@ class BotInfoViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
             
-            val result = botRepository.getBotInfoSimple(botId)
+            val result = getBotInfo(botId)
             
             result.fold(
                 onSuccess = { botInfo ->
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
-                        botInfo = botInfo,
+                        botInfo = botInfo.asBotInfo(),
                         error = null
                     )
                 },

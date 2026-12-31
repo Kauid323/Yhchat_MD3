@@ -198,7 +198,7 @@ fun ChatTopAppBar(
                                 val botInfo = uiState.botInfo
                                 if (botInfo != null) {
                                     Text(
-                                        text = "${botInfo.data.headcount} 人使用",
+                                        text = "${botInfo.headcount} 人使用",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = topBarContentColor,
                                         maxLines = 1
@@ -327,7 +327,7 @@ fun ChatTopAppBar(
                         val botInfo = uiState.botInfo
                         if (botInfo != null) {
                             Text(
-                                text = "${botInfo.data.headcount} 人使用",
+                                text = "${botInfo.headcount} 人使用",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = topBarContentColor,
                                 maxLines = 1

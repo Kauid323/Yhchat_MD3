@@ -29,7 +29,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModelProvider
+import androidx.activity.viewModels
+import dagger.hilt.android.AndroidEntryPoint
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.yhchat.canary.ui.base.BaseActivity
@@ -61,8 +62,8 @@ import com.yhchat.canary.ui.components.SheetMenuGroup
 import com.yhchat.canary.ui.components.SheetMenuItem
 import com.yhchat.canary.ui.components.TopBarActionButton
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
-import com.yhchat.canary.proto.bot.board
-import com.yhchat.canary.proto.bot.bot_info
+import com.yhchat.canary.data.model.BotBoardEntry
+import com.yhchat.canary.data.model.BotProfile
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -78,9 +79,10 @@ private fun TextUnit.scaledOrUnspecified(multiplier: Float): TextUnit {
 /**
  * 机器人详细信息 Activity
  */
+@AndroidEntryPoint
 class BotDetailActivity : BaseActivity() {
     
-    private lateinit var viewModel: BotDetailViewModel
+    private val viewModel: BotDetailViewModel by viewModels()
     
     companion object {
         const val EXTRA_BOT_ID = "extra_bot_id"
@@ -109,11 +111,6 @@ class BotDetailActivity : BaseActivity() {
             finish()
             return
         }
-        
-        viewModel = ViewModelProvider(
-            this,
-            ViewModelProvider.AndroidViewModelFactory.getInstance(application)
-        ).get(BotDetailViewModel::class.java)
         
         setContent {
             YhchatCanaryTheme {
@@ -262,7 +259,7 @@ private fun BotDetailScreen(
                             val intent = Intent(context, com.yhchat.canary.ui.chat.ChatActivity::class.java).apply {
                                 putExtra("chatId", botId)
                                 putExtra("chatType", 3)
-                                putExtra("chatName", uiState.botInfo?.data?.name ?: botName)
+                                putExtra("chatName", uiState.botInfo?.name ?: botName)
                             }
                             context.startActivity(intent)
                         } else {
@@ -341,7 +338,7 @@ private fun BotDetailScreen(
                                 context,
                                 botId,
                                 3,
-                                uiState.botInfo?.data?.name ?: botName
+                                uiState.botInfo?.name ?: botName
                             )
                         }
                     )
@@ -371,7 +368,7 @@ private fun BotDetailScreen(
                                 BotManagementActivity.start(
                                     context,
                                     botId,
-                                    uiState.botInfo?.data?.name ?: botName
+                                    uiState.botInfo?.name ?: botName
                                 )
                             }
                         )
@@ -532,8 +529,8 @@ private fun BotDetailScreen(
 
 @Composable
 private fun BotDetailContent(
-    botInfo: bot_info,
-    boardInfo: board?,
+    botInfo: BotProfile,
+    boardInfo: List<BotBoardEntry>?,
     isBoardLoading: Boolean,
     modifier: Modifier = Modifier,
     listState: androidx.compose.foundation.lazy.LazyListState,
@@ -573,17 +570,17 @@ private fun BotDetailContent(
                             shadowElevation = 0.dp,
                         ) {
                             AsyncImage(
-                                model = if (botInfo.data.avatarUrl.isNotBlank()) {
+                                model = if (botInfo.avatarUrl.isNotBlank()) {
                                     ImageUtils.createBotImageRequest(
                                         context = LocalContext.current,
-                                        url = botInfo.data.avatarUrl
+                                        url = botInfo.avatarUrl
                                     )
                                 } else null,
                                 contentDescription = "机器人头像",
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .clickable(enabled = botInfo.data.avatarUrl.isNotBlank()) {
-                                        onAvatarClick(botInfo.data.avatarUrl)
+                                    .clickable(enabled = botInfo.avatarUrl.isNotBlank()) {
+                                        onAvatarClick(botInfo.avatarUrl)
                                     },
                                 contentScale = ContentScale.Crop
                             )
@@ -591,18 +588,18 @@ private fun BotDetailContent(
                         Spacer(modifier = Modifier.width(16.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = botInfo.data.name,
+                                text = botInfo.name,
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.Bold
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "ID: ${botInfo.data.botId}",
+                                text = "ID: ${botInfo.botId}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.clickable {
                                     val clipboardManager = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                    clipboardManager.setPrimaryClip(android.content.ClipData.newPlainText("botId", botInfo.data.botId))
+                                    clipboardManager.setPrimaryClip(android.content.ClipData.newPlainText("botId", botInfo.botId))
                                     Toast.makeText(context, "已复制机器人ID", Toast.LENGTH_SHORT).show()
                                 }
                             )
@@ -630,15 +627,15 @@ private fun BotDetailContent(
                             Text("机器人信息")
                         }
                         Icon(
-                            imageVector = if (botInfo.data.isStop == 0L) Icons.Default.CheckCircle else Icons.Default.Cancel,
+                            imageVector = if (!botInfo.stopped) Icons.Default.CheckCircle else Icons.Default.Cancel,
                             contentDescription = null,
-                            tint = if (botInfo.data.isStop == 0L) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                            tint = if (!botInfo.stopped) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = if (botInfo.data.isStop == 0L) "正常运行" else "已停用",
+                            text = if (!botInfo.stopped) "正常运行" else "已停用",
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (botInfo.data.isStop == 0L) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                            color = if (!botInfo.stopped) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                             fontWeight = FontWeight.Medium
                         )
                     }
@@ -646,12 +643,12 @@ private fun BotDetailContent(
             }
         }
 
-        if (botInfo.data.introduction.isNotBlank()) {
+        if (botInfo.introduction.isNotBlank()) {
             item {
                 BotInfoSectionCard(title = "机器人简介") {
                     androidx.compose.foundation.text.selection.SelectionContainer {
                         Text(
-                            text = botInfo.data.introduction,
+                            text = botInfo.introduction,
                             style = MaterialTheme.typography.bodyLarge,
                             lineHeight = MaterialTheme.typography.bodyLarge.lineHeight.scaledOrUnspecified(1.45f)
                         )
@@ -669,7 +666,7 @@ private fun BotDetailContent(
                     EnhancedStatisticItem(
                         icon = Icons.Default.People,
                         label = "使用人数",
-                        value = botInfo.data.headcount.toString(),
+                        value = botInfo.headcount.toString(),
                         modifier = Modifier.weight(1f)
                     )
                     VerticalDivider(
@@ -681,7 +678,7 @@ private fun BotDetailContent(
                     EnhancedStatisticItem(
                         icon = Icons.Default.CalendarToday,
                         label = "创建时间",
-                        value = formatDate(botInfo.data.createTime),
+                        value = formatDate(botInfo.createTime),
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -690,19 +687,19 @@ private fun BotDetailContent(
 
         item {
             BotInfoSectionCard(title = "详细信息") {
-                DetailItem(Icons.Default.Person, "创建者ID", botInfo.data.createBy)
-                DetailItem(if (botInfo.data.private == 1L) Icons.Default.Lock else Icons.Default.Public, "可见性", if (botInfo.data.private == 1L) "私有" else "公开")
-                DetailItem(if (botInfo.data.isStop == 0L) Icons.Default.CheckCircle else Icons.Default.Cancel, "运行状态", if (botInfo.data.isStop == 0L) "正常运行" else "已停用")
-                DetailItem(if (botInfo.data.alwaysAgree == 1L) Icons.Default.Check else Icons.Default.Close, "自动加群", if (botInfo.data.alwaysAgree == 1L) "是" else "否")
-                DetailItem(if (botInfo.data.doNotDisturb == 1L) Icons.Default.NotificationsOff else Icons.Default.Notifications, "免打扰", if (botInfo.data.doNotDisturb == 1L) "是" else "否")
-                DetailItem(if (botInfo.data.top == 1L) Icons.Default.PushPin else Icons.Default.Remove, "置顶", if (botInfo.data.top == 1L) "是" else "否")
-                DetailItem(if (botInfo.data.groupLimit == 1L) Icons.Default.Block else Icons.Default.GroupAdd, "限制进群", if (botInfo.data.groupLimit == 1L) "是" else "否")
+                DetailItem(Icons.Default.Person, "创建者ID", botInfo.createBy)
+                DetailItem(if (botInfo.isPrivate) Icons.Default.Lock else Icons.Default.Public, "可见性", if (botInfo.isPrivate) "私有" else "公开")
+                DetailItem(if (!botInfo.stopped) Icons.Default.CheckCircle else Icons.Default.Cancel, "运行状态", if (!botInfo.stopped) "正常运行" else "已停用")
+                DetailItem(if (botInfo.alwaysAgree) Icons.Default.Check else Icons.Default.Close, "自动加群", if (botInfo.alwaysAgree) "是" else "否")
+                DetailItem(if (botInfo.doNotDisturb) Icons.Default.NotificationsOff else Icons.Default.Notifications, "免打扰", if (botInfo.doNotDisturb) "是" else "否")
+                DetailItem(if (botInfo.pinned) Icons.Default.PushPin else Icons.Default.Remove, "置顶", if (botInfo.pinned) "是" else "否")
+                DetailItem(if (botInfo.groupLimit) Icons.Default.Block else Icons.Default.GroupAdd, "限制进群", if (botInfo.groupLimit) "是" else "否")
             }
         }
 
-        if (boardInfo != null && boardInfo.boardCount > 0) {
-            val boardData = boardInfo.getBoardList().firstOrNull()
-            if (boardData != null && boardData.content.isNotBlank()) {
+        if (!boardInfo.isNullOrEmpty()) {
+            val boardData = boardInfo.first()
+            if (boardData.content.isNotBlank()) {
                 item {
                     BotInfoSectionCard(title = "看板信息") {
                         Surface(
@@ -796,7 +793,7 @@ private fun BotInfoSectionCard(
 
 @Composable
 private fun BotInfoDialog(
-    botInfo: bot_info,
+    botInfo: BotProfile,
     onDismiss: () -> Unit
 ) {
     AlertDialog(
@@ -806,17 +803,17 @@ private fun BotInfoDialog(
                 Text("确定")
             }
         },
-        title = { Text(botInfo.data.name) },
+        title = { Text(botInfo.name) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                InfoRow("机器人ID", botInfo.data.botId)
-                InfoRow("创建者ID", botInfo.data.createBy)
-                InfoRow("创建时间", formatDate(botInfo.data.createTime))
-                InfoRow("使用人数", botInfo.data.headcount.toString())
-                InfoRow("可见性", if (botInfo.data.private == 1L) "私有" else "公开")
-                InfoRow("运行状态", if (botInfo.data.isStop == 0L) "正常运行" else "已停用")
-                InfoRow("自动加群", if (botInfo.data.alwaysAgree == 1L) "是" else "否")
-                InfoRow("限制进群", if (botInfo.data.groupLimit == 1L) "是" else "否")
+                InfoRow("机器人ID", botInfo.botId)
+                InfoRow("创建者ID", botInfo.createBy)
+                InfoRow("创建时间", formatDate(botInfo.createTime))
+                InfoRow("使用人数", botInfo.headcount.toString())
+                InfoRow("可见性", if (botInfo.isPrivate) "私有" else "公开")
+                InfoRow("运行状态", if (!botInfo.stopped) "正常运行" else "已停用")
+                InfoRow("自动加群", if (botInfo.alwaysAgree) "是" else "否")
+                InfoRow("限制进群", if (botInfo.groupLimit) "是" else "否")
             }
         }
     )

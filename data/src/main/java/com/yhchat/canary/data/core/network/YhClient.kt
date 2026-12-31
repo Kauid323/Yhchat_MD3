@@ -88,9 +88,17 @@ class YhClient @Inject constructor(
         owner: SessionOwner,
         failure: String,
         request: suspend (AccountSession) -> Response<ResponseBody>
-    ): Result<Unit> = authenticated(owner, request) { body ->
-        val response = ThinResponse.parser().parseFrom(body.byteStream())
+    ): Result<Unit> = protobuf(owner, request, ThinResponse.parser()) { response ->
         requireSuccess(response.header.codeValue, response.header.message, failure)
+    }
+
+    internal suspend fun <Wire : MessageLite, T> protobuf(
+        owner: SessionOwner,
+        request: suspend (AccountSession) -> Response<ResponseBody>,
+        parser: Parser<Wire>,
+        decode: (Wire) -> T
+    ): Result<T> = authenticated(owner, request) { body ->
+        decode(parser.parseFrom(body.byteStream()))
     }
 
     internal suspend fun <Wire : MessageLite, T> protobuf(

@@ -21,7 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.yhchat.canary.data.model.BotLlmParamValue
-import com.yhchat.canary.proto.bot.board
+import com.yhchat.canary.data.model.BotBoardEntry
 import com.yhchat.canary.data.model.GroupBot
 import com.yhchat.canary.ui.chat.BotBoardContent
 import com.yhchat.canary.ui.chat.ChatUiState
@@ -46,9 +46,8 @@ fun SingleBotBoardSection(
     var showBotBoard by remember { mutableStateOf(false) }
 
     if (chatType == 3 && botBoardEnabled) {
-        val botBoard = uiState.botBoard
         val llmItem = uiState.botLlmRefParams.firstOrNull { it.botId == chatId }
-        val boardData = remember(botBoard) { botBoard?.getBoardList()?.firstOrNull() }
+        val boardData = uiState.botBoard
         val hasBoardContent = boardData?.content?.isNotBlank() == true
         if (hasBoardContent || llmItem != null) {
                 Column(
@@ -134,7 +133,7 @@ fun SingleBotBoardSection(
 fun GroupBotBoardsSection(
     chatType: Int,
     groupBots: List<GroupBot>,
-    groupBotBoards: Map<String, board.Board_data>,
+    groupBotBoards: Map<String, BotBoardEntry>,
     botLlmRefParams: Map<String, String>,
     botLlmParamValues: Map<String, List<BotLlmParamValue>>,
     onOpenBotLlmParams: (String) -> Unit,

@@ -83,24 +83,6 @@ interface ApiService {
     // ========== 机器人相关API（使用protobuf） ==========
     
     /**
-     * 获取机器人详细信息 - 使用protobuf
-     */
-    @POST("v1/bot/bot-info")
-    suspend fun getBotInfo(
-        @Header("token") token: String,
-        @Body body: okhttp3.RequestBody
-    ): Response<okhttp3.ResponseBody>
-    
-    /**
-     * 获取机器人看板 - 使用protobuf
-     */
-    @POST("v1/bot/board")
-    suspend fun getBotBoard(
-        @Header("token") token: String,
-        @Body body: okhttp3.RequestBody
-    ): Response<okhttp3.ResponseBody>
-
-    /**
      * 获取机器人使用的用户列表 - ProtoBuf
      */
     @POST("v1/bot/follower-list")
@@ -181,15 +163,6 @@ interface ApiService {
     suspend fun editBotEventSettings(
         @Header("token") token: String,
         @Body request: com.yhchat.canary.data.model.BotEventEditRequest
-    ): Response<com.yhchat.canary.data.model.BaseResponse>
-    
-    /**
-     * 编辑机器人信息
-     */
-    @POST("v1/bot/web-edit-bot")
-    suspend fun editBot(
-        @Header("token") token: String,
-        @Body request: EditBotRequest
     ): Response<com.yhchat.canary.data.model.BaseResponse>
     
     /**
@@ -1473,26 +1446,6 @@ data class QiniuVideoInfo(
     
     @SerializedName("height")
     val height: Int = 0
-)
-
-/**
- * 编辑机器人请求
- */
-data class EditBotRequest(
-    @SerializedName("botId")
-    val botId: String,
-    
-    @SerializedName("nickname")
-    val nickname: String,
-    
-    @SerializedName("introduction")
-    val introduction: String,
-    
-    @SerializedName("avatarUrl")
-    val avatarUrl: String,
-    
-    @SerializedName("private")
-    val private: Int
 )
 
 // ========== 群组标签相关数据模型 ==========
