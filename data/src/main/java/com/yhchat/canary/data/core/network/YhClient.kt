@@ -74,14 +74,22 @@ class YhClient @Inject constructor(
         requireSuccess(body.code, body.message, failure)
     }
 
+    // Forms must not follow a re-login, even when the new account has the same user ID.
+    internal suspend fun <Body : Any, T> authenticated(
+        owner: SessionOwner,
+        request: suspend (AccountSession) -> Response<Body>,
+        decode: (Body) -> T
+    ): Result<T> = authenticated(owner.currentUserId(), { session ->
+        check(session.version == owner.version) { "当前账号已切换，请重新打开页面" }
+        request(session)
+    }, decode)
+
     internal suspend fun protobufCommand(
         owner: SessionOwner,
         failure: String,
         request: suspend (AccountSession) -> Response<ResponseBody>
-    ): Result<Unit> = protobuf(owner.currentUserId(), { session ->
-        check(session.version == owner.version) { "当前账号已切换，请重新打开页面" }
-        request(session)
-    }, ThinResponse.parser()) { response ->
+    ): Result<Unit> = authenticated(owner, request) { body ->
+        val response = ThinResponse.parser().parseFrom(body.byteStream())
         requireSuccess(response.header.codeValue, response.header.message, failure)
     }
 

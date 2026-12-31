@@ -28,6 +28,7 @@ class BotDetailViewModel(application: Application) : AndroidViewModel(applicatio
         RepositoryFactory.getBotRepository(application)
     }
     private val contacts = EndpointAccess.from(application).contactSync()
+    private val cleanBotContext = EndpointAccess.from(application).cleanBotContext()
     
     private val _uiState = MutableStateFlow(BotDetailUiState())
     val uiState: StateFlow<BotDetailUiState> = _uiState.asStateFlow()
@@ -208,7 +209,7 @@ class BotDetailViewModel(application: Application) : AndroidViewModel(applicatio
             if (_uiState.value.isClearingContext) return@launch
             _uiState.update { it.copy(isClearingContext = true) }
 
-            botRepository.cleanBotContext(botId).fold(
+            cleanBotContext(botId).fold(
                 onSuccess = {
                     _uiState.update {
                         it.copy(

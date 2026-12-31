@@ -61,6 +61,7 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonParser
 import com.yhchat.canary.ui.base.BaseActivity
 import com.yhchat.canary.ui.bot.viewmodel.BotLlmSettingsViewModel
+import dagger.hilt.android.AndroidEntryPoint
 import com.yhchat.canary.ui.bot.viewmodel.ParamVariableType
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -84,6 +85,7 @@ import com.yhchat.canary.ui.settings.SettingsGroup
 import com.yhchat.canary.ui.settings.SettingsSwitchItem
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 
+@AndroidEntryPoint
 class BotLlmSettingsActivity : BaseActivity() {
     companion object {
         private const val EXTRA_BOT_ID = "extra_bot_id"
@@ -528,9 +530,6 @@ private fun BotLlmSettingsScreen(
     var isParamDialogVisible by remember { mutableStateOf(false) }
     var editingParam by remember { mutableStateOf<ParamVariableUi?>(null) }
 
-    LaunchedEffect(Unit) {
-        viewModel.init(context)
-    }
     LaunchedEffect(botId) {
         viewModel.load(botId)
     }

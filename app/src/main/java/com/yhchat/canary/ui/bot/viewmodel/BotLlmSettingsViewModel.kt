@@ -1,15 +1,17 @@
 package com.yhchat.canary.ui.bot.viewmodel
 
-import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
-import com.yhchat.canary.data.di.RepositoryFactory
+import com.yhchat.canary.data.endpoint.bot.llm.GetBotLlmSettings
+import com.yhchat.canary.data.endpoint.bot.llm.ListBotLlmModels
+import com.yhchat.canary.data.endpoint.bot.llm.SaveBotLlmSettings
 import com.yhchat.canary.data.model.BotLlmGroup
 import com.yhchat.canary.data.model.BotLlmModel
 import com.yhchat.canary.data.model.BotLlmSaveRequest
-import com.yhchat.canary.data.repository.BotRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,18 +19,16 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.random.Random
 
-class BotLlmSettingsViewModel : ViewModel() {
-    private lateinit var botRepository: BotRepository
+@HiltViewModel
+class BotLlmSettingsViewModel @Inject constructor(
+    private val listModels: ListBotLlmModels,
+    private val getSettings: GetBotLlmSettings,
+    private val saveSettingsEndpoint: SaveBotLlmSettings
+) : ViewModel() {
     private val gson = Gson()
 
     private val _uiState = MutableStateFlow(BotLlmSettingsUiState())
     val uiState: StateFlow<BotLlmSettingsUiState> = _uiState.asStateFlow()
-
-    fun init(context: Context) {
-        if (this::botRepository.isInitialized) return
-        val appContext = context.applicationContext
-        botRepository = RepositoryFactory.getBotRepository(appContext)
-    }
 
     fun load(botId: String) {
         if (botId.isBlank()) return
@@ -48,7 +48,7 @@ class BotLlmSettingsViewModel : ViewModel() {
 
     fun saveSettings() {
         val current = _uiState.value
-        if (current.botId.isBlank() || !this::botRepository.isInitialized) return
+        if (current.botId.isBlank() || current.isSaving || current.isLoading) return
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true, error = null) }
             val request = BotLlmSaveRequest(
@@ -65,7 +65,7 @@ class BotLlmSettingsViewModel : ViewModel() {
                 isNeedReply = if (current.isNeedReply) 1 else 0,
                 historyCount = current.historyCountInput.toIntOrNull() ?: 0
             )
-            botRepository.saveBotLlmSettings(request)
+            saveSettingsEndpoint(request)
                 .onSuccess {
                     _uiState.update {
                         it.copy(
@@ -182,9 +182,8 @@ class BotLlmSettingsViewModel : ViewModel() {
     }
 
     private suspend fun fetchModelListInternal() {
-        if (!this::botRepository.isInitialized) return
         _uiState.update { it.copy(isRefreshingModels = true) }
-        botRepository.getBotLlmModelList()
+        listModels()
             .onSuccess { groups ->
                 _uiState.update { state ->
                     alignSelection(
@@ -206,8 +205,7 @@ class BotLlmSettingsViewModel : ViewModel() {
     }
 
     private suspend fun fetchSettingsInternal(botId: String) {
-        if (!this::botRepository.isInitialized) return
-        botRepository.getBotLlmSettings(botId)
+        getSettings(botId)
             .onSuccess { data ->
                 _uiState.update { state ->
                     alignSelection(

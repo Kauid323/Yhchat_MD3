@@ -28,6 +28,7 @@ import com.yhchat.canary.data.model.SplitUploadProgress
 import com.yhchat.canary.data.model.MsgForwardReceive
 import com.yhchat.canary.data.model.SendMessagePayload
 import com.yhchat.canary.data.model.SendMessageMedia
+import com.yhchat.canary.data.endpoint.bot.llm.GetBotLlmRefParams
 import com.yhchat.canary.data.endpoint.msg.SendMessage
 import com.yhchat.canary.data.endpoint.msg.RecallMessage
 import com.yhchat.canary.data.endpoint.msg.RecallMessagesBatch
@@ -101,6 +102,7 @@ private data class ChatPagingRequest(
 class ChatViewModel @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val messageRepository: MessageRepository,
+    private val getBotLlmRefParams: GetBotLlmRefParams,
     private val sendMessageEndpoint: SendMessage,
     private val recallMessageEndpoint: RecallMessage,
     private val recallMessagesBatchEndpoint: RecallMessagesBatch,
@@ -502,7 +504,7 @@ class ChatViewModel @Inject constructor(
     private fun loadBotLlmRefParams(chatId: String, chatType: Int) {
         val requestGeneration = chatGeneration
         viewModelScope.launch {
-            botRepository.getBotLlmRefParams(chatId, chatType).fold(
+            getBotLlmRefParams(chatId, chatType).fold(
                 onSuccess = { list ->
                     if (requestGeneration != chatGeneration || currentChatId != chatId || currentChatType != chatType) {
                         return@fold
