@@ -172,29 +172,6 @@ interface ApiService {
         @Body request: ReportRequest
     ): Response<com.yhchat.canary.data.model.BaseResponse>
     
-    // ==================== 贴纸功能相关API ====================
-    /**
-     * 添加表情至表情包
-     */
-    @POST("v1/sticker/add-sticker")
-    suspend fun addSticker(
-        @Header("token") token: String,
-        @Body request: AddStickerRequest
-    ): Response<BaseResponse>
-
-    /**
-     * 获取表情上传 token
-     */
-    @GET("v1/misc/qiniu-token-sticker")
-    suspend fun getQiniuStickerToken(
-        @Header("token") token: String
-    ): Response<QiniuTokenResponse>
-
-    @GET("v1/misc/qiniu-token-expression")
-    suspend fun getQiniuExpressionToken(
-        @Header("token") token: String
-    ): Response<QiniuTokenResponse>
-    
     // ==================== 金币系统相关API ====================
     /**
      * 商品获取

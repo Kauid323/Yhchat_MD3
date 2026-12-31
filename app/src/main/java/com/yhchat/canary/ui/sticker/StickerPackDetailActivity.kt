@@ -159,7 +159,6 @@ fun StickerPackDetailScreen(
         if (uri != null) {
             Toast.makeText(context, "正在上传并添加表情...", Toast.LENGTH_SHORT).show()
             viewModel.uploadAndAddSticker(
-                context = context,
                 imageUri = uri,
                 stickerPackId = stickerPackId,
                 onSuccess = {

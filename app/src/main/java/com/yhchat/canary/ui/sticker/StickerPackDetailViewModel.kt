@@ -1,6 +1,5 @@
 package com.yhchat.canary.ui.sticker
 
-import android.content.Context
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -14,7 +13,7 @@ import com.yhchat.canary.data.endpoint.sticker.RenameSticker
 import com.yhchat.canary.data.endpoint.sticker.RenameStickerPack
 import com.yhchat.canary.data.model.StickerItem
 import com.yhchat.canary.data.model.StickerPackDetailData
-import com.yhchat.canary.data.repository.StickerRepository
+import com.yhchat.canary.data.sync.StickerUploadSync
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -40,7 +39,7 @@ data class StickerPackDetailUiState(
 
 @HiltViewModel
 class StickerPackDetailViewModel @Inject constructor(
-    private val stickerRepository: StickerRepository,
+    private val uploads: StickerUploadSync,
     private val getPackDetail: GetStickerPackDetail,
     private val addPack: AddStickerPack,
     private val renameStickerPackEndpoint: RenameStickerPack,
@@ -202,7 +201,6 @@ class StickerPackDetailViewModel @Inject constructor(
      * 上传并添加表情
      */
     fun uploadAndAddSticker(
-        context: Context,
         imageUri: Uri,
         stickerPackId: String,
         stickerName: String? = null,
@@ -214,13 +212,13 @@ class StickerPackDetailViewModel @Inject constructor(
                 onFailure("登录已失效，请重新打开页面")
                 return@launch
             }
+            val packId = stickerPackId.toLongOrNull() ?: run {
+                onFailure("表情包 ID 无效")
+                return@launch
+            }
+            if (_uiState.value.isUploading) return@launch
             _uiState.value = _uiState.value.copy(isUploading = true)
-            stickerRepository.uploadAndAddSticker(
-                context = context,
-                imageUri = imageUri,
-                packId = stickerPackId.toLong(),
-                stickerName = stickerName
-            ).fold(
+            uploads.add(imageUri, packId, stickerName).fold(
                 onSuccess = {
                     _uiState.value = _uiState.value.copy(isUploading = false)
                     loadStickerPackDetail(stickerPackId)

@@ -4,6 +4,7 @@ import android.content.Context
 import com.google.protobuf.MessageLite
 import com.google.protobuf.Parser
 import com.yhchat.canary.data.api.ApiClient
+import com.yhchat.canary.data.api.QiniuTokenResponse
 import com.yhchat.canary.data.core.session.AccountSession
 import com.yhchat.canary.data.core.session.SessionOwner
 import com.yhchat.canary.data.local.SecureTokenStorage
@@ -48,6 +49,24 @@ class YhClient @Inject constructor(
     internal fun sessionVersion(): Long = storage.version()
 
     internal fun <T : Any> endpoint(type: Class<T>): T = retrofit.create(type)
+
+    internal fun <T : Any> qiniuEndpoint(type: Class<T>): T = ApiClient.qiniuRetrofit.create(type)
+
+    internal suspend fun <Body : Any, T> qiniu(
+        owner: SessionOwner,
+        request: suspend () -> Response<Body>,
+        decode: (Body) -> T
+    ): Result<T> = execute(request, decode) {
+        check(owner.currentUserId() != null) { "当前账号已切换，请重新打开页面" }
+    }
+
+    internal suspend fun uploadTicket(
+        owner: SessionOwner,
+        request: suspend (AccountSession) -> Response<QiniuTokenResponse>
+    ): Result<String> = authenticated(owner, request) { response ->
+        requireSuccess(response.code, response.msg, "获取上传凭证失败")
+        requireNotNull(response.data?.token?.takeIf { it.isNotBlank() }) { "上传凭证为空" }
+    }
 
     internal fun <T : Any> loginEndpoint(type: Class<T>): T = ApiClient.loginRetrofit.create(type)
 

@@ -3,6 +3,7 @@ package com.yhchat.canary.data.api
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.yhchat.canary.data.core.session.AccountSession
+import com.yhchat.canary.data.core.session.SessionOwner
 import com.yhchat.canary.data.core.network.PendingLogin
 import java.io.IOException
 import okhttp3.OkHttpClient
@@ -55,6 +56,33 @@ object ApiClient {
     }
 
     internal fun <T : Any> publicWebEndpoint(type: Class<T>): T = webRetrofit.create(type)
+
+    // Storage has its own transport. Never send login headers or follow a redirect with a ticket.
+    internal val qiniuRetrofit: Retrofit by lazy {
+        val storage = okHttpClient.newBuilder()
+            .connectTimeout(45, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
+            .writeTimeout(45, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .retryOnConnectionFailure(false)
+            .addInterceptor { chain ->
+                val request = chain.request()
+                val url = request.url
+                val query = request.method == "GET" && url.host == "api.qiniu.com" && url.encodedPath == "/v4/query"
+                val upload = request.method == "POST" && url.encodedPath == "/" &&
+                    (url.host.endsWith(".qiniup.com") || url.host.endsWith(".qbox.me"))
+                if (!url.isHttps || url.port != 443 || (!query && !upload) ||
+                    request.header("token") != null || request.tag(AccountSession::class.java) != null
+                ) throw IOException("无效的存储请求")
+                if (request.tag(SessionOwner::class.java)?.currentUserId() == null) {
+                    throw IOException("当前账号已切换，请重新打开页面")
+                }
+                chain.proceed(request)
+            }
+            .build()
+        retrofit.newBuilder().baseUrl("https://api.qiniu.com/").client(storage).build()
+    }
 
     // Never attach the active account to a sign-in, registration or captcha request.
     internal val loginRetrofit: Retrofit by lazy {

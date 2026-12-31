@@ -11,7 +11,6 @@ import com.yhchat.canary.data.repository.ExpressionRepository
 import com.yhchat.canary.data.repository.LakesideRepository
 import com.yhchat.canary.data.repository.NavigationRepository
 import com.yhchat.canary.data.repository.ReportRepository
-import com.yhchat.canary.data.repository.StickerRepository
 import com.yhchat.canary.data.repository.TokenRepository
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
@@ -104,16 +103,6 @@ object RepositoryFactory {
      */
     fun getReportRepository(context: Context): ReportRepository {
         return ReportRepository(
-            apiService = apiService,
-            tokenRepository = getTokenRepository(context)
-        )
-    }
-    
-    /**
-     * 获取贴纸仓库实例
-     */
-    fun getStickerRepository(context: Context): StickerRepository {
-        return StickerRepository(
             apiService = apiService,
             tokenRepository = getTokenRepository(context)
         )
