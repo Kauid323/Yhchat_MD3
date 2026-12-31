@@ -6,6 +6,8 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.core.session.SessionOwner
+import com.yhchat.canary.data.endpoint.sticker.AddStickerPack
+import com.yhchat.canary.data.endpoint.sticker.GetStickerPackDetail
 import com.yhchat.canary.data.endpoint.sticker.DeleteStickerPack
 import com.yhchat.canary.data.endpoint.sticker.RemoveSticker
 import com.yhchat.canary.data.endpoint.sticker.RenameSticker
@@ -17,6 +19,8 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -37,6 +41,8 @@ data class StickerPackDetailUiState(
 @HiltViewModel
 class StickerPackDetailViewModel @Inject constructor(
     private val stickerRepository: StickerRepository,
+    private val getPackDetail: GetStickerPackDetail,
+    private val addPack: AddStickerPack,
     private val renameStickerPackEndpoint: RenameStickerPack,
     private val deleteStickerPackEndpoint: DeleteStickerPack,
     private val renameStickerEndpoint: RenameSticker,
@@ -45,6 +51,7 @@ class StickerPackDetailViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val tag = "StickerPackDetailVM"
+    private var loading: Job? = null
 
     private val _uiState = MutableStateFlow(StickerPackDetailUiState())
     val uiState: StateFlow<StickerPackDetailUiState> = _uiState.asStateFlow()
@@ -53,7 +60,8 @@ class StickerPackDetailViewModel @Inject constructor(
      * 加载表情包详情并判断是否为当前用户创建
      */
     fun loadStickerPackDetail(stickerPackId: String) {
-        viewModelScope.launch {
+        loading?.cancel()
+        loading = viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
             
             try {
@@ -61,7 +69,7 @@ class StickerPackDetailViewModel @Inject constructor(
                     _uiState.value = StickerPackDetailUiState(error = "登录已失效，请重新打开页面")
                     return@launch
                 }
-                val result = stickerRepository.getStickerPackDetail(stickerPackId.toLong())
+                val result = getPackDetail(stickerPackId.toLong())
                 if (owner.currentUserId() != currentUid) {
                     _uiState.value = StickerPackDetailUiState(error = "账号已切换，请重新打开页面")
                     return@launch
@@ -87,6 +95,8 @@ class StickerPackDetailViewModel @Inject constructor(
                         )
                     }
                 )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 Log.e(tag, "Exception loading sticker pack", e)
                 _uiState.value = _uiState.value.copy(
@@ -111,7 +121,7 @@ class StickerPackDetailViewModel @Inject constructor(
                     onFailure?.invoke("登录已失效，请重新打开页面")
                     return@launch
                 }
-                val result = stickerRepository.addStickerPack(stickerPackId.toLong())
+                val result = addPack(stickerPackId.toLong())
                 result.fold(
                     onSuccess = {
                         onSuccess?.invoke()
@@ -123,6 +133,8 @@ class StickerPackDetailViewModel @Inject constructor(
                         onFailure?.invoke(msg)
                     }
                 )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 Log.e(tag, "Exception adding sticker pack", e)
                 val msg = e.message ?: "添加异常"

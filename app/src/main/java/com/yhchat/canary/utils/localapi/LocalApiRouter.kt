@@ -247,8 +247,7 @@ class LocalApiRouter(private val context: Context) {
             ?: request.param("pack_id")?.toLongOrNull()
             ?: return fail("缺少 packId（应为数字）")
 
-        val stickerRepository = RepositoryFactory.getStickerRepository(appContext)
-        val detail = stickerRepository.getStickerPackDetail(packId)
+        val detail = EndpointAccess.from(appContext).getStickerPackDetail().invoke(packId)
             .getOrElse { return fail(it.message ?: "获取表情包失败") }
 
         val pack = detail.stickerPack

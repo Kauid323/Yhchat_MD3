@@ -1,10 +1,17 @@
 package com.yhchat.canary.ui.sticker
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.model.StickerPack
-import com.yhchat.canary.data.repository.StickerRepository
+import com.yhchat.canary.data.endpoint.sticker.CreateStickerPack
+import com.yhchat.canary.data.endpoint.sticker.ListStickerPacks
+import com.yhchat.canary.data.endpoint.sticker.RemoveStickerPack
+import com.yhchat.canary.data.endpoint.sticker.SortStickerPacks
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,17 +25,29 @@ data class StickerPackManagerUiState(
     val error: String? = null
 )
 
-class StickerPackManagerViewModel(
-    private val repository: StickerRepository
+@HiltViewModel
+class StickerPackManagerViewModel @Inject constructor(
+    private val listPacks: ListStickerPacks,
+    private val removePack: RemoveStickerPack,
+    private val sortPacks: SortStickerPacks,
+    private val createPack: CreateStickerPack
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(StickerPackManagerUiState())
     val uiState: StateFlow<StickerPackManagerUiState> = _uiState.asStateFlow()
 
+    private val writes = Mutex()
+    private var loading: Job? = null
+
+    init {
+        loadStickerPacks()
+    }
+
     fun loadStickerPacks() {
-        viewModelScope.launch {
+        loading?.cancel()
+        loading = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
-            repository.getStickerPackList().fold(
+            listPacks().fold(
                 onSuccess = { packs ->
                     _uiState.update {
                         it.copy(
@@ -52,20 +71,17 @@ class StickerPackManagerViewModel(
 
     fun removeStickerPack(packId: Long, onSuccess: () -> Unit, onFailure: (String) -> Unit) {
         viewModelScope.launch {
-            repository.removeStickerPack(packId).fold(
-                onSuccess = {
-                    _uiState.update {
-                        it.copy(stickerPacks = it.stickerPacks.filterNot { pack -> pack.id == packId })
-                    }
-                    syncSortOrder(
-                        onSuccess = onSuccess,
-                        onFailure = onFailure
-                    )
-                },
-                onFailure = { error ->
-                    onFailure(error.message ?: "移除失败")
-                }
-            )
+            writes.withLock {
+                removePack(packId).fold(
+                    onSuccess = {
+                        _uiState.update { state ->
+                            state.copy(stickerPacks = state.stickerPacks.filterNot { it.id == packId })
+                        }
+                        saveOrder(onSuccess, onFailure)
+                    },
+                    onFailure = { onFailure(it.message ?: "移除失败") }
+                )
+            }
         }
     }
 
@@ -83,32 +99,34 @@ class StickerPackManagerViewModel(
 
     fun syncSortOrder(onSuccess: (() -> Unit)? = null, onFailure: ((String) -> Unit)? = null) {
         viewModelScope.launch {
-            val currentPacks = uiState.value.stickerPacks
-            if (currentPacks.isEmpty()) return@launch
-
-            _uiState.update { it.copy(isSavingOrder = true, error = null) }
-            val sortList = currentPacks.mapIndexed { index, pack ->
-                pack.id to (currentPacks.size - index)
-            }
-
-            repository.sortStickerPacks(sortList).fold(
-                onSuccess = {
-                    _uiState.update { it.copy(isSavingOrder = false) }
-                    onSuccess?.invoke()
-                },
-                onFailure = { error ->
-                    val message = error.message ?: "排序失败"
-                    _uiState.update { it.copy(isSavingOrder = false, error = message) }
-                    onFailure?.invoke(message)
-                    loadStickerPacks()
-                }
-            )
+            writes.withLock { saveOrder(onSuccess, onFailure) }
         }
+    }
+
+    private suspend fun saveOrder(onSuccess: (() -> Unit)?, onFailure: ((String) -> Unit)?) {
+        val ids = uiState.value.stickerPacks.map { it.id }
+        if (ids.isEmpty()) {
+            onSuccess?.invoke()
+            return
+        }
+        _uiState.update { it.copy(isSavingOrder = true, error = null) }
+        sortPacks(ids).fold(
+            onSuccess = {
+                _uiState.update { it.copy(isSavingOrder = false) }
+                onSuccess?.invoke()
+            },
+            onFailure = { error ->
+                val message = error.message ?: "排序失败"
+                _uiState.update { it.copy(isSavingOrder = false, error = message) }
+                onFailure?.invoke(message)
+                if (ids == uiState.value.stickerPacks.map { it.id }) loadStickerPacks()
+            }
+        )
     }
 
     fun createStickerPack(name: String, onSuccess: (Long) -> Unit, onFailure: (String) -> Unit) {
         viewModelScope.launch {
-            repository.createStickerPack(name).fold(
+            writes.withLock { createPack(name) }.fold(
                 onSuccess = { packId ->
                     loadStickerPacks()
                     onSuccess(packId)
@@ -118,15 +136,5 @@ class StickerPackManagerViewModel(
                 }
             )
         }
-    }
-
-    companion object {
-        fun factory(repository: StickerRepository): ViewModelProvider.Factory =
-            object : ViewModelProvider.Factory {
-                @Suppress("UNCHECKED_CAST")
-                override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return StickerPackManagerViewModel(repository) as T
-                }
-            }
     }
 }

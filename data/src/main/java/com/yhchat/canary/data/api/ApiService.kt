@@ -174,59 +174,6 @@ interface ApiService {
     
     // ==================== 贴纸功能相关API ====================
     /**
-     * 获取收藏表情包
-     */
-    @POST("v1/sticker/list")
-    suspend fun getStickerPackList(
-        @Header("token") token: String
-    ): Response<StickerPackListResponse>
-    
-    /**
-     * 查看表情包详情
-     */
-    @POST("v1/sticker/detail")
-    suspend fun getStickerPackDetail(
-        @Header("token") token: String,
-        @Body request: StickerPackActionRequest
-    ): Response<StickerPackDetailResponse>
-    
-    /**
-     * 添加表情包
-     */
-    @POST("v1/sticker/add")
-    suspend fun addStickerPack(
-        @Header("token") token: String,
-        @Body request: StickerPackActionRequest
-    ): Response<com.yhchat.canary.data.model.BaseResponse>
-    
-    /**
-     * 移除收藏表情包
-     */
-    @POST("v1/sticker/remove-sticker-pack")
-    suspend fun removeStickerPack(
-        @Header("token") token: String,
-        @Body request: StickerPackActionRequest
-    ): Response<com.yhchat.canary.data.model.BaseResponse>
-    
-    /**
-     * 更改收藏表情包的排序
-     */
-    @POST("v1/sticker/sort")
-    suspend fun sortStickerPacks(
-        @Header("token") token: String,
-        @Body request: StickerPackSortRequest
-    ): Response<com.yhchat.canary.data.model.BaseResponse>
-
-    /**
-     * 创建表情包
-     */
-    @POST("v1/sticker/create-pack")
-    suspend fun createStickerPack(
-        @Header("token") token: String,
-        @Body request: CreateStickerPackRequest
-    ): Response<CreateStickerPackResponse>
-
-    /**
      * 添加表情至表情包
      */
     @POST("v1/sticker/add-sticker")
@@ -569,26 +516,6 @@ interface ApiService {
     suspend fun addExpression(
         @Header("token") token: String,
         @Body request: AddExpressionRequest
-    ): Response<ApiStatus>
-    
-    // ========== 表情包相关API ==========
-    
-    /**
-     * 获取表情包详情
-     */
-    @POST("v1/sticker/detail")
-    suspend fun getStickerPackDetail(
-        @Header("token") token: String,
-        @Body request: StickerPackDetailRequest
-    ): Response<Map<String, Any>>
-    
-    /**
-     * 添加表情包到收藏
-     */
-    @POST("v1/sticker/add")
-    suspend fun addStickerPack(
-        @Header("token") token: String,
-        @Body request: AddStickerPackRequest
     ): Response<ApiStatus>
     
     // ========== Misc相关API ==========

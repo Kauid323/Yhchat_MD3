@@ -52,7 +52,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,9 +67,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
-import com.yhchat.canary.data.di.RepositoryFactory
+import dagger.hilt.android.AndroidEntryPoint
 import com.yhchat.canary.data.model.StickerPack
 import com.yhchat.canary.ui.base.SystemBarUtils
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
@@ -78,6 +77,7 @@ import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.ReorderableCollectionItemScope
 import sh.calvin.reorderable.rememberReorderableLazyListState
 
+@AndroidEntryPoint
 class StickerPackManagerActivity : TransitionActivity() {
     companion object {
         fun start(context: Context) {
@@ -90,14 +90,10 @@ class StickerPackManagerActivity : TransitionActivity() {
         enableEdgeToEdge()
         SystemBarUtils.setupTransparentSystemBars(this)
 
-        val repository = RepositoryFactory.getStickerRepository(this)
-
         setContent {
             YhchatCanaryTheme {
                 SystemBarUtils.SetSystemNavigationBarColor(this@StickerPackManagerActivity)
-                val managerViewModel: StickerPackManagerViewModel = viewModel(
-                    factory = StickerPackManagerViewModel.factory(repository)
-                )
+                val managerViewModel: StickerPackManagerViewModel = hiltViewModel()
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
@@ -128,10 +124,6 @@ private fun StickerPackManagerScreen(
     var showCreateDialog by remember { mutableStateOf(false) }
     var createPackName by remember { mutableStateOf("") }
     var isCreating by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        viewModel.loadStickerPacks()
-    }
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
 

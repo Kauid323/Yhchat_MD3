@@ -61,7 +61,8 @@ import com.yhchat.canary.data.model.Expression
 import com.yhchat.canary.data.model.StickerItem
 import com.yhchat.canary.data.model.StickerPack
 import com.yhchat.canary.data.repository.ExpressionRepository
-import com.yhchat.canary.data.repository.StickerRepository
+import com.yhchat.canary.data.di.EndpointAccess
+import com.yhchat.canary.data.endpoint.sticker.ListStickerPacks
 import com.yhchat.canary.ui.sticker.StickerPackManagerActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -522,14 +523,14 @@ private fun ExpressionPickerTabItem(
  */
 class ExpressionPickerViewModel : ViewModel() {
     private lateinit var expressionRepository: ExpressionRepository
-    private lateinit var stickerRepository: StickerRepository
+    private lateinit var listPacks: ListStickerPacks
     
     private val _uiState = MutableStateFlow(ExpressionPickerUiState())
     val uiState: StateFlow<ExpressionPickerUiState> = _uiState.asStateFlow()
     
     fun init(context: Context) {
         expressionRepository = RepositoryFactory.getExpressionRepository(context)
-        stickerRepository = RepositoryFactory.getStickerRepository(context)
+        listPacks = EndpointAccess.from(context).listStickerPacks()
     }
     
     fun loadExpressions() {
@@ -556,7 +557,7 @@ class ExpressionPickerViewModel : ViewModel() {
     fun loadStickerPacks() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoadingStickerPacks = true, stickerPacksError = null)
-            stickerRepository.getStickerPackList().fold(
+            listPacks().fold(
                 onSuccess = { stickerPacks ->
                     _uiState.value = _uiState.value.copy(
                         stickerPacks = stickerPacks,
