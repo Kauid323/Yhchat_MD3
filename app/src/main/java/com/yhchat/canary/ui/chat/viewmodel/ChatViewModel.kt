@@ -30,6 +30,7 @@ import com.yhchat.canary.data.model.SendMessagePayload
 import com.yhchat.canary.data.model.SendMessageMedia
 import com.yhchat.canary.data.endpoint.bot.GetBotInfo
 import com.yhchat.canary.data.endpoint.bot.GetBotBoard
+import com.yhchat.canary.data.endpoint.chatbackground.ListChatBackgrounds
 import com.yhchat.canary.data.endpoint.bot.llm.GetBotLlmRefParams
 import com.yhchat.canary.data.endpoint.msg.SendMessage
 import com.yhchat.canary.data.endpoint.msg.RecallMessage
@@ -120,6 +121,7 @@ class ChatViewModel @Inject constructor(
     private val readPositionStore: ReadPositionStore,
     private val getBotInfo: GetBotInfo,
     private val getBotBoard: GetBotBoard,
+    private val listBackgrounds: ListChatBackgrounds,
     private val draftStore: com.yhchat.canary.data.local.DraftStore
 ) : ViewModel() {
     
@@ -131,6 +133,7 @@ class ChatViewModel @Inject constructor(
     private var currentChatType: Int = 1
     private var currentUserId: String = ""
     private var chatGeneration: Long = 0L
+    private var backgroundJob: Job? = null
     private var messageJumpJob: Job? = null
     private var messageJumpTarget: Pair<String, Long>? = null
     private var webSocketCollectorJob: kotlinx.coroutines.Job? = null
@@ -411,6 +414,7 @@ class ChatViewModel @Inject constructor(
         messageJumpTarget = null
         _uiState.value = _uiState.value.copy(
             groupBots = emptyList(),
+            chatBackgroundUrl = null,
             botInfo = null,
             botBoard = null,
             groupBotBoards = emptyMap(),
@@ -445,6 +449,7 @@ class ChatViewModel @Inject constructor(
         // 清除该会话的通知历史
         webSocketManager.clearNotificationHistory(chatId, chatType)
 
+        loadChatBackground(chatId)
         loadBotLlmRefParams(chatId, chatType)
         
         // 如果是群聊，加载群成员信息、机器人列表和菜单按钮
@@ -2288,32 +2293,17 @@ class ChatViewModel @Inject constructor(
     /**
      * 加载聊天背景
      */
-    fun loadChatBackground(context: android.content.Context, chatId: String) {
-        viewModelScope.launch {
-            try {
-                val chatBackgroundRepository = com.yhchat.canary.data.di.RepositoryFactory.getChatBackgroundRepository(context)
-                
-                // 获取背景列表
-                chatBackgroundRepository.getChatBackgroundList().fold(
-                    onSuccess = { backgrounds ->
-                        // 查找特定聊天背景，如果没有则查找全局背景
-                        val specificBg = backgrounds.find { it.chatId == chatId }
-                        val globalBg = backgrounds.find { it.chatId == "all" }
-                        val backgroundUrl = specificBg?.imgUrl ?: globalBg?.imgUrl
-                        
-                        _uiState.value = _uiState.value.copy(chatBackgroundUrl = backgroundUrl)
-                        Log.d(tag, "聊天背景加载成功: $backgroundUrl")
-                    },
-                    onFailure = { error ->
-                        Log.e(tag, "加载聊天背景失败", error)
-                    }
-                )
-            } catch (e: Exception) {
-                Log.e(tag, "加载聊天背景异常", e)
-            }
+    private fun loadChatBackground(chatId: String) {
+        backgroundJob?.cancel()
+        backgroundJob = viewModelScope.launch {
+            listBackgrounds().onSuccess { backgrounds ->
+                val url = backgrounds.find { it.chatId == chatId }?.imgUrl
+                    ?: backgrounds.find { it.chatId == "all" }?.imgUrl
+                _uiState.value = _uiState.value.copy(chatBackgroundUrl = url)
+            }.onFailure { Log.w(tag, "加载聊天背景失败") }
         }
     }
-    
+
     /**
      * 保存当前读取位置（退出聊天时调用）
      */

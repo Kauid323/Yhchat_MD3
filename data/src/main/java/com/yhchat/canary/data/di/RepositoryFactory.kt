@@ -4,10 +4,8 @@ import android.content.Context
 import androidx.room.Room
 import com.yhchat.canary.data.api.ApiService
 import com.yhchat.canary.data.repository.CacheRepository
-import com.yhchat.canary.data.repository.ChatBackgroundRepository
 import com.yhchat.canary.data.repository.CoinRepository
 import com.yhchat.canary.data.repository.CommunityRepository
-import com.yhchat.canary.data.repository.DiskRepository
 import com.yhchat.canary.data.repository.DraftRepository
 import com.yhchat.canary.data.repository.ExpressionRepository
 import com.yhchat.canary.data.repository.LakesideRepository
@@ -112,30 +110,10 @@ object RepositoryFactory {
     }
     
     /**
-     * 获取聊天背景仓库实例
-     */
-    fun getChatBackgroundRepository(context: Context): ChatBackgroundRepository {
-        return ChatBackgroundRepository(
-            apiService = apiService,
-            tokenRepository = getTokenRepository(context)
-        )
-    }
-    
-    /**
      * 获取贴纸仓库实例
      */
     fun getStickerRepository(context: Context): StickerRepository {
         return StickerRepository(
-            apiService = apiService,
-            tokenRepository = getTokenRepository(context)
-        )
-    }
-    
-    /**
-     * 获取云盘仓库实例
-     */
-    fun getDiskRepository(context: Context): DiskRepository {
-        return DiskRepository(
             apiService = apiService,
             tokenRepository = getTokenRepository(context)
         )

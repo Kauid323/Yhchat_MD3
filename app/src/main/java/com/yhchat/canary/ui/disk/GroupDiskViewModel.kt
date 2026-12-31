@@ -1,232 +1,105 @@
 package com.yhchat.canary.ui.disk
 
-import android.content.Context
 import android.net.Uri
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.yhchat.canary.data.di.RepositoryFactory
+import com.yhchat.canary.data.endpoint.disk.CreateDiskFolder
+import com.yhchat.canary.data.endpoint.disk.ListDiskFiles
+import com.yhchat.canary.data.endpoint.disk.RemoveDiskFile
+import com.yhchat.canary.data.endpoint.disk.RenameDiskFile
 import com.yhchat.canary.data.model.DiskFile
-import com.yhchat.canary.data.repository.DiskRepository
+import com.yhchat.canary.utils.upload.DiskUploadSync
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-class GroupDiskViewModel : ViewModel() {
-    private lateinit var diskRepository: DiskRepository
-    private lateinit var apiService: com.yhchat.canary.data.api.ApiService
-
+@HiltViewModel
+class GroupDiskViewModel @Inject constructor(
+    savedState: SavedStateHandle,
+    private val listFiles: ListDiskFiles,
+    private val create: CreateDiskFolder,
+    private val rename: RenameDiskFile,
+    private val remove: RemoveDiskFile,
+    private val uploads: DiskUploadSync
+) : ViewModel() {
+    private val groupId = checkNotNull(savedState.get<String>(GroupDiskActivity.EXTRA_GROUP_ID))
     private val _uiState = MutableStateFlow(GroupDiskUiState())
-    val uiState: StateFlow<GroupDiskUiState> = _uiState.asStateFlow()
+    val uiState = _uiState.asStateFlow()
+    private var listing: Job? = null
 
-    fun init(context: Context) {
-        diskRepository = RepositoryFactory.getDiskRepository(context)
-        apiService = RepositoryFactory.apiService
+    init {
+        loadFiles()
     }
 
-    fun loadFiles(groupId: String, folderId: Long = 0) {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-
-            diskRepository.getFileList(
-                chatId = groupId,
-                chatType = 2,
-                folderId = folderId
-            ).fold(
-                onSuccess = { files ->
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        files = files,
-                        currentFolderId = folderId
-                    )
-                },
-                onFailure = { error ->
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = error.message
-                    )
-                }
+    fun loadFiles() {
+        listing?.cancel()
+        val folderId = uiState.value.currentFolderId
+        _uiState.update { it.copy(isLoading = true, error = null) }
+        listing = viewModelScope.launch {
+            listFiles(groupId, chatType = 2, folderId = folderId).fold(
+                onSuccess = { files -> _uiState.update { it.copy(isLoading = false, files = files) } },
+                onFailure = { error -> _uiState.update {
+                    it.copy(isLoading = false, error = error.message ?: "获取文件列表失败")
+                } }
             )
         }
     }
 
-    fun createFolder(groupId: String, folderName: String) {
+    fun createFolder(folderName: String) = write { folderId ->
+        create(groupId, chatType = 2, folderName = folderName, parentFolderId = folderId)
+    }
+
+    fun uploadFile(fileUri: Uri) = write(uploading = true) { folderId ->
+        uploads.upload(groupId, folderId, fileUri)
+    }
+
+    fun renameFile(fileId: Long, objectType: Int, newName: String) = write {
+        rename(fileId, objectType, newName)
+    }
+
+    fun deleteFile(fileId: Long, objectType: Int) = write { remove(fileId, objectType) }
+
+    private fun write(uploading: Boolean = false, action: suspend (Long) -> Result<Unit>) {
+        if (uploading && uiState.value.isUploading) return
+        val folderId = uiState.value.currentFolderId
+        if (uploading) _uiState.update { it.copy(isUploading = true, error = null) }
         viewModelScope.launch {
-            diskRepository.createFolder(
-                chatId = groupId,
-                chatType = 2,
-                folderName = folderName,
-                parentFolderId = uiState.value.currentFolderId
-            ).fold(
+            val result = action(folderId)
+            if (uploading) _uiState.update { it.copy(isUploading = false) }
+            result.fold(
                 onSuccess = {
-                    _uiState.value = _uiState.value.copy(operationSuccess = true)
+                    _uiState.update { it.copy(operationSuccess = true) }
+                    if (uiState.value.currentFolderId == folderId) loadFiles()
                 },
-                onFailure = { error ->
-                    _uiState.value = _uiState.value.copy(error = error.message)
-                }
-            )
-        }
-    }
-
-    fun uploadFile(context: Context, fileUri: Uri, groupId: String) {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isUploading = true, error = null)
-
-            try {
-                val tag = "GroupDiskUpload"
-
-                val tokenRepo = RepositoryFactory.getTokenRepository(context)
-                val userToken = tokenRepo.getTokenSync()
-                if (userToken.isNullOrEmpty()) {
-                    throw Exception("用户未登录")
-                }
-
-                val tokenResponse = apiService.getQiniuFileToken(userToken)
-                if (!tokenResponse.isSuccessful || tokenResponse.body()?.code != 1) {
-                    throw Exception("获取上传token失败: ${tokenResponse.body()?.msg}")
-                }
-
-                val qiniuToken = tokenResponse.body()?.data?.token
-                    ?: throw Exception("上传token为空")
-
-                val fileName = getFileNameFromUri(context, fileUri) ?: "未命名文件"
-
-                val uploadResult = com.yhchat.canary.utils.FileUploadUtil.uploadFile(
-                    context = context,
-                    fileUri = fileUri,
-                    uploadToken = qiniuToken
-                )
-
-                uploadResult.fold(
-                    onSuccess = { uploadResponse ->
-
-                        val fileMd5 = uploadResponse.key.substringAfter("disk/").substringBefore(".")
-
-                        val uploadFileRequest = com.yhchat.canary.data.model.UploadFileRequest(
-                            chatId = groupId,
-                            chatType = 2,
-                            fileSize = uploadResponse.fsize,
-                            fileName = fileName,
-                            fileMd5 = fileMd5,
-                            fileEtag = uploadResponse.hash,
-                            qiniuKey = uploadResponse.key,
-                            folderId = _uiState.value.currentFolderId
-                        )
-
-                        val recordResponse = apiService.uploadFileToDisk(userToken, uploadFileRequest)
-                        if (recordResponse.isSuccessful && recordResponse.body()?.code == 1) {
-
-                            _uiState.value = _uiState.value.copy(
-                                isUploading = false,
-                                operationSuccess = true
-                            )
-                        } else {
-                            android.util.Log.e(tag, "❌ 文件上传记录失败: ${recordResponse.body()?.message}")
-                            throw Exception("文件上传记录失败: ${recordResponse.body()?.message}")
-                        }
-                    },
-                    onFailure = { error ->
-                        android.util.Log.e(tag, "❌ 七牛云上传失败", error)
-                        throw error
-                    }
-                )
-            } catch (e: Exception) {
-                android.util.Log.e("GroupDiskUpload", "❌ 上传失败", e)
-                _uiState.value = _uiState.value.copy(
-                    isUploading = false,
-                    error = "上传失败: ${e.message}"
-                )
-            }
-        }
-    }
-
-    private fun getFileNameFromUri(context: Context, uri: Uri): String? {
-        var fileName: String? = null
-
-        try {
-            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val nameIndex = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                    if (nameIndex >= 0) {
-                        fileName = cursor.getString(nameIndex)
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            android.util.Log.w("GroupDiskUpload", "⚠️ 无法从ContentResolver获取文件名", e)
-        }
-
-        if (fileName == null) {
-            uri.lastPathSegment?.let { segment ->
-                fileName = if (segment.contains('/')) {
-                    segment.substringAfterLast('/')
-                } else if (segment.contains(':')) {
-                    segment.substringAfterLast(':')
-                } else {
-                    segment
-                }
-            }
-        }
-
-        return fileName
-    }
-
-    fun renameFile(fileId: Long, objectType: Int, newName: String) {
-        viewModelScope.launch {
-            diskRepository.renameFile(fileId, objectType, newName).fold(
-                onSuccess = {
-                    _uiState.value = _uiState.value.copy(operationSuccess = true)
-                },
-                onFailure = { error ->
-                    _uiState.value = _uiState.value.copy(error = error.message)
-                }
-            )
-        }
-    }
-
-    fun deleteFile(fileId: Long, objectType: Int) {
-        viewModelScope.launch {
-            diskRepository.removeFile(fileId, objectType).fold(
-                onSuccess = {
-                    _uiState.value = _uiState.value.copy(operationSuccess = true)
-                },
-                onFailure = { error ->
-                    _uiState.value = _uiState.value.copy(error = error.message)
-                }
+                onFailure = { error -> _uiState.update { it.copy(error = error.message ?: "操作失败") } }
             )
         }
     }
 
     fun resetOperationSuccess() {
-        _uiState.value = _uiState.value.copy(operationSuccess = false)
+        _uiState.update { it.copy(operationSuccess = false) }
     }
 
     fun enterFolder(folderId: Long, folderName: String) {
-        val newBreadcrumbs = _uiState.value.breadcrumbs.toMutableList()
-        newBreadcrumbs.add(Breadcrumb(folderId, folderName))
-
-        _uiState.value = _uiState.value.copy(
-            currentFolderId = folderId,
-            breadcrumbs = newBreadcrumbs
-        )
+        open(uiState.value.breadcrumbs + Breadcrumb(folderId, folderName))
     }
 
     fun navigateToFolder(folderId: Long) {
-        if (folderId == 0L) {
-            _uiState.value = _uiState.value.copy(
-                currentFolderId = 0,
-                breadcrumbs = emptyList()
-            )
-        } else {
-            val breadcrumbIndex = _uiState.value.breadcrumbs.indexOfFirst { it.id == folderId }
-            if (breadcrumbIndex != -1) {
-                val newBreadcrumbs = _uiState.value.breadcrumbs.take(breadcrumbIndex + 1)
-                _uiState.value = _uiState.value.copy(
-                    currentFolderId = folderId,
-                    breadcrumbs = newBreadcrumbs
-                )
-            }
+        val path = uiState.value.breadcrumbs
+        val index = path.indexOfFirst { it.id == folderId }
+        if (folderId == 0L) open(emptyList()) else if (index >= 0) open(path.take(index + 1))
+    }
+
+    private fun open(path: List<Breadcrumb>) {
+        _uiState.update {
+            it.copy(currentFolderId = path.lastOrNull()?.id ?: 0L, breadcrumbs = path, files = emptyList())
         }
+        loadFiles()
     }
 }
 

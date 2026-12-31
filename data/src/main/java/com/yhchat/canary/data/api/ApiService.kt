@@ -172,24 +172,6 @@ interface ApiService {
         @Body request: ReportRequest
     ): Response<com.yhchat.canary.data.model.BaseResponse>
     
-    // ==================== 聊天背景相关API ====================
-    /**
-     * 设置聊天背景
-     */
-    @POST("v1/chat-background/edit")
-    suspend fun setChatBackground(
-        @Header("token") token: String,
-        @Body request: SetChatBackgroundRequest
-    ): Response<com.yhchat.canary.data.model.BaseResponse>
-    
-    /**
-     * 获取背景设置列表
-     */
-    @POST("v1/chat-background/list")
-    suspend fun getChatBackgroundList(
-        @Header("token") token: String
-    ): Response<ChatBackgroundListResponse>
-    
     // ==================== 贴纸功能相关API ====================
     /**
      * 获取收藏表情包
@@ -301,52 +283,6 @@ interface ApiService {
     suspend fun getQiniuExpressionToken(
         @Header("token") token: String
     ): Response<QiniuTokenResponse>
-    
-    // ==================== 云盘/文件存储相关API ====================
-    /**
-     * 创建群网盘文件夹
-     */
-    @POST("v1/disk/create-folder")
-    suspend fun createFolder(
-        @Header("token") token: String,
-        @Body request: CreateFolderRequest
-    ): Response<com.yhchat.canary.data.model.BaseResponse>
-    
-    /**
-     * 获取群网盘文件列表
-     */
-    @POST("v1/disk/file-list")
-    suspend fun getFileList(
-        @Header("token") token: String,
-        @Body request: GetFileListRequest
-    ): Response<FileListResponse>
-    
-    /**
-     * 上传文件到群网盘
-     */
-    @POST("v1/disk/upload-file")
-    suspend fun uploadFileToDisk(
-        @Header("token") token: String,
-        @Body request: UploadFileRequest
-    ): Response<com.yhchat.canary.data.model.BaseResponse>
-    
-    /**
-     * 更改文件名
-     */
-    @POST("v1/disk/rename")
-    suspend fun renameFile(
-        @Header("token") token: String,
-        @Body request: RenameFileRequest
-    ): Response<com.yhchat.canary.data.model.BaseResponse>
-    
-    /**
-     * 删除文件
-     */
-    @POST("v1/disk/remove")
-    suspend fun removeFile(
-        @Header("token") token: String,
-        @Body request: RemoveFileRequest
-    ): Response<com.yhchat.canary.data.model.BaseResponse>
     
     // ==================== 金币系统相关API ====================
     /**
@@ -698,15 +634,6 @@ interface ApiService {
      */
     @GET("v1/misc/qiniu-token")
     suspend fun getQiniuImageToken(
-        @Header("token") token: String
-    ): Response<QiniuTokenResponse>
-    
-    /**
-     * 获取文件上传token
-     * GET /v1/misc/qiniu-token2
-     */
-    @GET("v1/misc/qiniu-token2")
-    suspend fun getQiniuFileToken(
         @Header("token") token: String
     ): Response<QiniuTokenResponse>
     

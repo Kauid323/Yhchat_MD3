@@ -481,11 +481,6 @@ fun ChatScreen(
         }
     }
 
-    // 加载聊天背景
-    LaunchedEffect(chatId) {
-        viewModel.loadChatBackground(context, chatId)
-    }
-
     LaunchedEffect(liveEnabled, chatId) {
         if (!liveEnabled) return@LaunchedEffect
 

@@ -82,10 +82,12 @@ import com.yhchat.canary.data.model.DiskFile
 import com.yhchat.canary.ui.base.BaseActivity
 import com.yhchat.canary.ui.disk.webdav.WebDAVBrowserActivity
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
+import dagger.hilt.android.AndroidEntryPoint
 
 /**
  * 群网盘Activity
  */
+@AndroidEntryPoint
 class GroupDiskActivity : BaseActivity() {
     private val viewModel: GroupDiskViewModel by viewModels()
     
@@ -139,11 +141,6 @@ fun GroupDiskScreen(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     val context = LocalContext.current
     
-    LaunchedEffect(Unit) {
-        viewModel.init(context)
-        viewModel.loadFiles(groupId, 0)
-    }
-    
     val uiState by viewModel.uiState.collectAsState()
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
@@ -151,11 +148,6 @@ fun GroupDiskScreen(
     var showFileMenu by remember { mutableStateOf(false) }
     var showDownloadConfirmDialog by remember { mutableStateOf(false) }
     var fileToDownload by remember { mutableStateOf<DiskFile?>(null) }
-    
-    // 监听当前文件夹变化，重新加载
-    LaunchedEffect(uiState.currentFolderId) {
-        viewModel.loadFiles(groupId, uiState.currentFolderId)
-    }
     
     // 处理安卓返回键
     BackHandler {
@@ -185,7 +177,7 @@ fun GroupDiskScreen(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         uri?.let {
-            viewModel.uploadFile(context, it, groupId)
+            viewModel.uploadFile(it)
         }
     }
     
@@ -242,7 +234,7 @@ fun GroupDiskScreen(
         floatingActionButton = {
             if (!uiState.isLoading && !uiState.isUploading) {
                 FloatingActionButton(
-                    onClick = { viewModel.loadFiles(groupId) }
+                    onClick = { viewModel.loadFiles() }
                 ) {
                     Icon(Icons.Default.Refresh, "刷新")
                 }
@@ -357,7 +349,7 @@ fun GroupDiskScreen(
                                 text = uiState.error ?: "加载失败",
                                 color = MaterialTheme.colorScheme.error
                             )
-                            Button(onClick = { viewModel.loadFiles(groupId) }) {
+                            Button(onClick = { viewModel.loadFiles() }) {
                                 Text("重试")
                             }
                         }
@@ -437,7 +429,7 @@ fun GroupDiskScreen(
     if (showCreateFolderDialog) {
         CreateFolderDialog(
             onConfirm = { folderName ->
-                viewModel.createFolder(groupId, folderName)
+                viewModel.createFolder(folderName)
                 showCreateFolderDialog = false
             },
             onDismiss = { showCreateFolderDialog = false }
@@ -504,7 +496,6 @@ fun GroupDiskScreen(
         if (uiState.operationSuccess) {
             Toast.makeText(context, "操作成功", Toast.LENGTH_SHORT).show()
             viewModel.resetOperationSuccess()
-            viewModel.loadFiles(groupId)
         }
     }
 }

@@ -37,7 +37,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
+import dagger.hilt.android.AndroidEntryPoint
 import coil.compose.AsyncImage
 import com.yhchat.canary.data.model.ChatBackground
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -68,6 +69,7 @@ import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 /**
  * 聊天背景设置Activity
  */
+@AndroidEntryPoint
 class ChatBackgroundActivity : BaseActivity() {
     
     companion object {
@@ -112,13 +114,7 @@ fun ChatBackgroundScreen(
 ) {
     val context = LocalContext.current
     var previewUrl by rememberSaveable { mutableStateOf<String?>(null) }
-    val viewModel: ChatBackgroundViewModel = viewModel()
-    
-    LaunchedEffect(Unit) {
-        viewModel.init(context)
-        viewModel.loadBackgrounds()
-    }
-    
+    val viewModel: ChatBackgroundViewModel = hiltViewModel()
     val uiState by viewModel.uiState.collectAsState()
     
     // 图片选择器
@@ -126,7 +122,7 @@ fun ChatBackgroundScreen(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         uri?.let {
-            viewModel.uploadAndSetBackground(context, it, chatId)
+            viewModel.uploadAndSetBackground(it, chatId)
         }
     }
     
@@ -147,7 +143,7 @@ fun ChatBackgroundScreen(
                 actions = {
                     IconButton(
                         onClick = { imagePickerLauncher.launch("image/*") },
-                        enabled = !uiState.isUploading
+                        enabled = !uiState.isUploading && !uiState.isLoading
                     ) {
                         Icon(
                             imageVector = Icons.Default.Add,
@@ -247,7 +243,7 @@ fun ChatBackgroundScreen(
                                     background = currentBg,
                                     onPreview = { previewUrl = it.imgUrl },
                                     onAdjust = { WallpaperDisplayActivity.start(context, it.imgUrl) },
-                                    onDelete = { viewModel.deleteBackground(it, chatId) }
+                                    onDelete = { viewModel.deleteBackground(it.chatId) }
                                 )
                             }
                         }
@@ -268,7 +264,7 @@ fun ChatBackgroundScreen(
                                     background = globalBg,
                                     onPreview = { previewUrl = it.imgUrl },
                                     onAdjust = { WallpaperDisplayActivity.start(context, it.imgUrl) },
-                                    onDelete = { viewModel.deleteBackground(it, "all") }
+                                    onDelete = { viewModel.deleteBackground(it.chatId) }
                                 )
                             }
                         }
@@ -291,7 +287,7 @@ fun ChatBackgroundScreen(
                                     background = background,
                                     onPreview = { previewUrl = it.imgUrl },
                                     onAdjust = { WallpaperDisplayActivity.start(context, it.imgUrl) },
-                                    onDelete = { viewModel.deleteBackground(background, background.chatId) }
+                                    onDelete = { viewModel.deleteBackground(it.chatId) }
                                 )
                             }
                         }

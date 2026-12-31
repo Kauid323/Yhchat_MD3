@@ -1,153 +1,73 @@
 package com.yhchat.canary.ui.background
 
-import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.yhchat.canary.data.di.RepositoryFactory
+import com.yhchat.canary.data.endpoint.chatbackground.EditChatBackground
+import com.yhchat.canary.data.endpoint.chatbackground.ListChatBackgrounds
 import com.yhchat.canary.data.model.ChatBackground
-import com.yhchat.canary.data.repository.ChatBackgroundRepository
-import com.yhchat.canary.data.repository.TokenRepository
-import com.yhchat.canary.utils.ImageUploadUtil
+import com.yhchat.canary.utils.upload.AttachmentUploader
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-class ChatBackgroundViewModel : ViewModel() {
-    private lateinit var backgroundRepository: ChatBackgroundRepository
-    private lateinit var tokenRepository: TokenRepository
-    private lateinit var apiService: com.yhchat.canary.data.api.ApiService
-
+@HiltViewModel
+class ChatBackgroundViewModel @Inject constructor(
+    private val listBackgrounds: ListChatBackgrounds,
+    private val editBackground: EditChatBackground,
+    private val uploads: AttachmentUploader
+) : ViewModel() {
     private val _uiState = MutableStateFlow(ChatBackgroundUiState())
-    val uiState: StateFlow<ChatBackgroundUiState> = _uiState.asStateFlow()
+    val uiState = _uiState.asStateFlow()
 
-    fun init(context: Context) {
-        backgroundRepository = RepositoryFactory.getChatBackgroundRepository(context)
-        tokenRepository = RepositoryFactory.getTokenRepository(context)
-        apiService = RepositoryFactory.apiService
+    init {
+        loadBackgrounds()
     }
 
     fun loadBackgrounds() {
+        if (uiState.value.isLoading || uiState.value.isUploading) return
+        _uiState.update { it.copy(isLoading = true, error = null) }
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-
-            backgroundRepository.getChatBackgroundList().fold(
-                onSuccess = { backgrounds ->
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        backgrounds = backgrounds
-                    )
-                },
-                onFailure = { error ->
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = error.message
-                    )
-                }
+            listBackgrounds().fold(
+                onSuccess = { rows -> _uiState.update { it.copy(isLoading = false, backgrounds = rows) } },
+                onFailure = { error -> _uiState.update {
+                    it.copy(isLoading = false, error = error.message ?: "获取背景列表失败")
+                } }
             )
         }
     }
 
-    fun uploadAndSetBackground(context: Context, imageUri: Uri, chatId: String) {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isUploading = true, error = null)
-
-            try {
-                val userToken = tokenRepository.getTokenSync()
-                if (userToken.isNullOrEmpty()) {
-                    _uiState.value = _uiState.value.copy(
-                        isUploading = false,
-                        error = "用户未登录"
-                    )
-                    return@launch
-                }
-
-                val tokenResponse = apiService.getQiniuImageToken(userToken)
-                if (!tokenResponse.isSuccessful || tokenResponse.body() == null) {
-                    _uiState.value = _uiState.value.copy(
-                        isUploading = false,
-                        error = "获取上传token失败: ${tokenResponse.code()}"
-                    )
-                    return@launch
-                }
-
-                val qiniuData = tokenResponse.body()!!.data
-                val uploadToken = qiniuData.token
-
-                ImageUploadUtil.uploadImage(context, imageUri, uploadToken).fold(
-                    onSuccess = { uploadResponse ->
-                        backgroundRepository.setChatBackground(
-                            chatId = chatId,
-                            backgroundUrl = uploadResponse.key
-                        ).fold(
-                            onSuccess = {
-                                _uiState.value = _uiState.value.copy(
-                                    isUploading = false,
-                                    setSuccess = true
-                                )
-                                loadBackgrounds()
-                            },
-                            onFailure = { error ->
-                                _uiState.value = _uiState.value.copy(
-                                    isUploading = false,
-                                    error = "设置背景失败: ${error.message}"
-                                )
-                            }
-                        )
-                    },
-                    onFailure = { error ->
-                        _uiState.value = _uiState.value.copy(
-                            isUploading = false,
-                            error = "上传图片失败: ${error.message}"
-                        )
-                    }
-                )
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    isUploading = false,
-                    error = "操作失败: ${e.message}"
-                )
-            }
-        }
+    fun uploadAndSetBackground(imageUri: Uri, chatId: String) = write(uploading = true) {
+        uploads.image(imageUri).fold(
+            onSuccess = { editBackground.set(chatId, it.key) },
+            onFailure = { Result.failure(it) }
+        )
     }
 
-    fun deleteBackground(background: ChatBackground, chatId: String) {
+    fun deleteBackground(chatId: String) = write(uploading = false) { editBackground.clear(chatId) }
+
+    private fun write(uploading: Boolean, action: suspend () -> Result<Unit>) {
+        if (uiState.value.isLoading || uiState.value.isUploading) return
+        _uiState.update { it.copy(isLoading = !uploading, isUploading = uploading, error = null) }
         viewModelScope.launch {
-            try {
-                _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-
-                val result = backgroundRepository.setChatBackground(
-                    chatId = chatId,
-                    backgroundUrl = ""
-                )
-
-                result.fold(
-                    onSuccess = {
-                        _uiState.value = _uiState.value.copy(
-                            isLoading = false,
-                            setSuccess = true
-                        )
-                        loadBackgrounds()
-                    },
-                    onFailure = { exception ->
-                        _uiState.value = _uiState.value.copy(
-                            isLoading = false,
-                            error = "删除背景失败: ${exception.message}"
-                        )
-                    }
-                )
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(
+            val result = action()
+            _uiState.update {
+                it.copy(
                     isLoading = false,
-                    error = "删除背景失败: ${e.message}"
+                    isUploading = false,
+                    setSuccess = result.isSuccess,
+                    error = result.exceptionOrNull()?.let { e -> e.message ?: "设置背景失败" }
                 )
             }
+            if (result.isSuccess) loadBackgrounds()
         }
     }
 
     fun resetSetSuccess() {
-        _uiState.value = _uiState.value.copy(setSuccess = false)
+        _uiState.update { it.copy(setSuccess = false) }
     }
 }
 
