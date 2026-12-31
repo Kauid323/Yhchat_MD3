@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import com.yhchat.canary.ui.components.rememberSharedPreferences
 import com.yhchat.canary.ui.conversation.ConversationSort
 import com.yhchat.canary.ui.conversation.rememberConversationSort
+import com.yhchat.canary.ui.conversation.rememberPinDragEnabled
 import sh.calvin.reorderable.ReorderableCollectionItemScope
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
@@ -34,7 +35,7 @@ import sh.calvin.reorderable.rememberReorderableLazyListState
 internal fun ConversationSortSettings(quickAccess: Boolean = false) {
     val settings = rememberConversationSort()
     val prefs = rememberSharedPreferences(ConversationSort.PREFS)
-    val dragEnabled by rememberBooleanPreference(ConversationSort.PREFS, "pin_drag_enabled", true)
+    val dragEnabled by rememberPinDragEnabled()
     val showPins by rememberBooleanPreference(ConversationSort.PREFS, "show_sticky_conversations", true)
     val order = settings.order
     fun move(from: Int, to: Int) {
@@ -61,7 +62,7 @@ internal fun ConversationSortSettings(quickAccess: Boolean = false) {
                     else -> "关闭后使用服务器顺序，保留本机排序"
                 },
                 checked = dragEnabled, enabled = showPins,
-                onCheckedChange = { prefs.edit().putBoolean("pin_drag_enabled", it).apply() }
+                onCheckedChange = { prefs.edit().putBoolean(ConversationSort.PIN_DRAG, it).apply() }
             )
         }
         add {

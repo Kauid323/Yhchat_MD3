@@ -232,7 +232,7 @@ fun ConversationScreen(
     val gestures = remember(overlay, viewModel, pinRowState, rtl) {
         ConversationGestures(overlay, viewModel, pinRowState, rtl)
     }
-    val pinDragEnabled by rememberBooleanPreference("display_settings", "pin_drag_enabled", true)
+    val pinDragEnabled by rememberPinDragEnabled()
     val stickyData by (if (pinDragEnabled) viewModel.stickyData else viewModel.serverStickyData).collectAsStateWithLifecycle()
     var showSorting by rememberSaveable { mutableStateOf(false) }
     val stickyLoading by viewModel.stickyLoading.collectAsStateWithLifecycle()

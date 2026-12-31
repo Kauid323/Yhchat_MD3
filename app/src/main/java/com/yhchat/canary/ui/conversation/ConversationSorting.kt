@@ -18,6 +18,7 @@ internal data class ConversationSort(
 ) {
     companion object {
         const val PREFS = "display_settings"
+        const val PIN_DRAG = "pin_drag_enabled"
         const val ENABLED = "conversation_sort_enabled"
         const val ORDER = "conversation_sort_order"
         const val DISABLED = "conversation_sort_disabled"
@@ -25,8 +26,12 @@ internal data class ConversationSort(
 }
 
 @Composable
+internal fun rememberPinDragEnabled() =
+    rememberBooleanPreference(ConversationSort.PREFS, ConversationSort.PIN_DRAG, false)
+
+@Composable
 internal fun rememberConversationSort(): ConversationSort {
-    val enabled by rememberBooleanPreference(ConversationSort.PREFS, ConversationSort.ENABLED, true)
+    val enabled by rememberBooleanPreference(ConversationSort.PREFS, ConversationSort.ENABLED, false)
     val order by rememberStringPreference(ConversationSort.PREFS, ConversationSort.ORDER, "")
     val disabled by rememberStringPreference(ConversationSort.PREFS, ConversationSort.DISABLED, "")
     return remember(enabled, order, disabled) {
