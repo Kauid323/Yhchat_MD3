@@ -4,7 +4,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.endpoint.beta.GetBetaInfo
-import com.yhchat.canary.data.endpoint.user.ChangeInviteCode
+import com.yhchat.canary.data.endpoint.user.invite.ChangeInviteCode
 import com.yhchat.canary.data.endpoint.user.EditNickname
 import com.yhchat.canary.data.endpoint.user.GetUserData
 import com.yhchat.canary.data.endpoint.user.SaveUserData
@@ -12,7 +12,6 @@ import com.yhchat.canary.data.model.SaveUserDataRequest
 import com.yhchat.canary.data.model.UserData
 import com.yhchat.canary.data.model.UserProfile
 import com.yhchat.canary.data.sync.ProfileSync
-import com.yhchat.canary.utils.upload.uploadAvatar
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -245,11 +244,11 @@ class ProfileViewModel @javax.inject.Inject constructor(
     /**
      * 修改用户头像
      */
-    fun changeAvatar(context: android.content.Context, imageUri: android.net.Uri) {
+    fun changeAvatar(imageUri: android.net.Uri) {
         if (_changeAvatarState.value.isLoading) return
         viewModelScope.launch {
             _changeAvatarState.value = ChangeAvatarState(isLoading = true)
-            profileSync.uploadAvatar(context, imageUri).fold(
+            profileSync.changeAvatar(imageUri).fold(
                 onSuccess = {
                     _changeAvatarState.value = ChangeAvatarState(isSuccess = true)
                     loadUserProfile(forceRefresh = true)

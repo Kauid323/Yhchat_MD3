@@ -4,8 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.model.BaMember
 import com.yhchat.canary.data.model.CommunityBoard
-import com.yhchat.canary.data.repository.CommunityRepository
-import com.yhchat.canary.data.repository.TokenRepository
+import com.yhchat.canary.data.core.session.SessionOwner
+import com.yhchat.canary.data.endpoint.community.ba.GetBoardInfo
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -50,8 +50,8 @@ data class BoardInfoState(
 
 @HiltViewModel
 class BoardInfoViewModel @Inject constructor(
-    private val communityRepository: CommunityRepository,
-    private val tokenRepository: TokenRepository
+    private val owner: SessionOwner,
+    private val getBoardInfo: GetBoardInfo
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(BoardInfoState())
@@ -63,13 +63,13 @@ class BoardInfoViewModel @Inject constructor(
      * currentUserId 每次刷新都重新读一次：账号切换后如果沿用旧值，
      * 管理按钮会出现在不该出现的账号上。
      */
-    fun load(token: String, boardId: Int) {
+    fun load(boardId: Int) {
         viewModelScope.launch {
             _state.value = _state.value.copy(isLoading = true, error = null)
 
-            val myId = runCatching { tokenRepository.getUserIdSync() }.getOrNull().orEmpty()
+            val myId = owner.currentUserId().orEmpty()
 
-            communityRepository.getBoardInfo(token, boardId)
+            getBoardInfo(boardId)
                 .onSuccess { response ->
                     val data = response.data
                     _state.value = BoardInfoState(

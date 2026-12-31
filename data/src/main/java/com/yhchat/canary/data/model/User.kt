@@ -760,23 +760,6 @@ data class SaveUserRemarkRequest(
 )
 
 /**
- * 七牛云音频上传 token 响应
- */
-data class QiniuTokenResponse(
-    @SerializedName("code")
-    val code: Int,
-    @SerializedName("data")
-    val data: QiniuTokenData,
-    @SerializedName("msg")
-    val msg: String
-)
-
-data class QiniuTokenData(
-    @SerializedName("token")
-    val token: String
-)
-
-/**
  * 七牛云上传域名查询响应
  */
 data class QiniuHostsResponse(
@@ -798,30 +781,6 @@ data class QiniuHost(
 data class QiniuUploadDomains(
     @SerializedName("domains")
     val domains: List<String>
-)
-
-/**
- * 七牛云上传响应
- */
-data class QiniuUploadResponse(
-    @SerializedName("key")
-    val key: String,
-    @SerializedName("hash")
-    val hash: String,
-    @SerializedName("fsize")
-    val fsize: Long,
-    @SerializedName("avinfo")
-    val avinfo: QiniuAudioInfo?
-)
-
-data class QiniuAudioInfo(
-    @SerializedName("format")
-    val format: QiniuAudioFormat?
-)
-
-data class QiniuAudioFormat(
-    @SerializedName("duration")
-    val duration: String?
 )
 
 /**

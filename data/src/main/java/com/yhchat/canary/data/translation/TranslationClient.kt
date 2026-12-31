@@ -1,21 +1,26 @@
 package com.yhchat.canary.data.translation
 
-import com.yhchat.canary.data.translation.chat.chatCompletions
-import com.yhchat.canary.data.translation.messages.messages
-import com.yhchat.canary.data.translation.models.listModels
-import com.yhchat.canary.data.translation.responses.responses
+import com.yhchat.canary.data.core.network.YhClient
+import com.yhchat.canary.data.core.network.translationEndpoint
+import com.yhchat.canary.data.endpoint.translation.chat.chatCompletions
+import com.yhchat.canary.data.endpoint.translation.messages.messages
+import com.yhchat.canary.data.endpoint.translation.models.listModels
+import com.yhchat.canary.data.endpoint.translation.responses.responses
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
-class TranslationClient @Inject constructor(private val store: TranslationStore) {
+class TranslationClient @Inject constructor(
+    private val store: TranslationStore,
+    private val client: YhClient
+) {
     suspend fun listModels(
         provider: TranslationProvider,
         apiKey: String? = null
     ): Result<List<String>> = store.checked("无法读取加密翻译设置") {
         val key = store.snapshot().keyFor(provider, apiKey)
-        attempt { TranslationHttp(store.owner, provider, key).listModels() }.getOrThrow()
+        attempt { client.translationEndpoint(store.owner, provider, key).listModels() }.getOrThrow()
     }
 
     suspend fun translate(text: String): Result<TranslationResult> = store.checked("无法读取加密翻译设置") {
@@ -27,7 +32,7 @@ class TranslationClient @Inject constructor(private val store: TranslationStore)
         for (provider in saved.config.providers) {
             if (!provider.enabled || provider.model.isBlank()) continue
             val result = attempt {
-                val api = TranslationHttp(store.owner, provider, saved.keyFor(provider))
+                val api = client.translationEndpoint(store.owner, provider, saved.keyFor(provider))
                 val translated = when (provider.protocol) {
                     TranslationProtocol.CHAT_COMPLETIONS -> api.chatCompletions(instructions, text)
                     TranslationProtocol.RESPONSES -> api.responses(instructions, text)

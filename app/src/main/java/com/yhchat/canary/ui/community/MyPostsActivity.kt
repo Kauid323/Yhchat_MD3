@@ -31,32 +31,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.lifecycle.viewmodel.compose.viewModel
-import com.yhchat.canary.data.di.RepositoryFactory
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.yhchat.canary.ui.base.BaseActivity
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
+import dagger.hilt.android.AndroidEntryPoint
 
 /**
  * 我的文章Activity
  */
+@AndroidEntryPoint
 class MyPostsActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         
-        val token = intent.getStringExtra("token") ?: ""
-        
         setContent {
             YhchatCanaryTheme {
-                val viewModel: CommunityViewModel = viewModel {
-                    CommunityViewModel(
-                        communityRepository = RepositoryFactory.getCommunityRepository(this@MyPostsActivity)
-                    )
-                }
-                
                 MyPostsScreen(
-                    token = token,
-                    viewModel = viewModel,
+                    viewModel = hiltViewModel(),
                     onBackClick = { finish() }
                 )
             }
@@ -67,24 +59,13 @@ class MyPostsActivity : BaseActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MyPostsScreen(
-    token: String,
     viewModel: CommunityViewModel,
     onBackClick: () -> Unit,
+    draftViewModel: CommunityDraftViewModel = hiltViewModel(),
     onPostNavigate: ((postId: Int, postTitle: String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val myPostListState by viewModel.myPostListState.collectAsState()
-
-    // 草稿 ViewModel 由这里自己取，而不是让调用方传。
-    //
-    // 原来想过写成 `draftViewModel?.draftBoxState?.collectAsState() ?: remember {...}`，
-    // 但那样 remember 处于条件分支里 —— 参数为 null 时每次重组都会新建状态对象，
-    // 且 Compose 不允许在条件里调用 remember。改成无条件取，调用方零负担。
-    val draftViewModel: CommunityDraftViewModel = viewModel {
-        CommunityDraftViewModel(
-            communityRepository = RepositoryFactory.getCommunityRepository(context)
-        )
-    }
     val draftBoxState by draftViewModel.draftBoxState.collectAsState()
     
     // 搜索状态
@@ -120,18 +101,14 @@ fun MyPostsScreen(
     val draftEditorLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
     ) {
-        if (token.isNotEmpty()) {
-            draftViewModel.loadDrafts(token)
-            viewModel.refreshMyPostList(token)
-        }
+        draftViewModel.loadDrafts()
+        viewModel.refreshMyPostList()
     }
 
     // 加载数据
-    LaunchedEffect(token) {
-        if (token.isNotEmpty()) {
-            viewModel.loadMyPostList(token)
-            draftViewModel.loadDrafts(token)
-        }
+    LaunchedEffect(viewModel, draftViewModel) {
+        viewModel.loadMyPostList()
+        draftViewModel.loadDrafts()
     }
     
     Scaffold(
@@ -188,10 +165,7 @@ fun MyPostsScreen(
 
                     IconButton(
                         onClick = {
-                            val intent = android.content.Intent(context, BlockedUsersActivity::class.java).apply {
-                                putExtra("token", token)
-                            }
-                            context.startActivity(intent)
+                            context.startActivity(android.content.Intent(context, BlockedUsersActivity::class.java))
                         }
                     ) {
                         Icon(
@@ -208,8 +182,8 @@ fun MyPostsScreen(
         PullToRefreshBox(
             isRefreshing = myPostListState.isRefreshing,
             onRefresh = {
-                viewModel.refreshMyPostList(token)
-                draftViewModel.loadDrafts(token)
+                viewModel.refreshMyPostList()
+                draftViewModel.loadDrafts()
             },
             modifier = Modifier
                 .fillMaxSize()
@@ -222,8 +196,8 @@ fun MyPostsScreen(
                 postsLoading = myPostListState.isLoading,
                 error = myPostListState.error ?: draftBoxState.error,
                 searchQuery = searchQuery,
-                onDraftClick = { draft -> openDraftEditor(context, token, draft, draftEditorLauncher) },
-                onDraftDelete = { draft -> draftViewModel.deleteDraft(token, draft.id) },
+                onDraftClick = { draft -> openDraftEditor(context, draft, draftEditorLauncher) },
+                onDraftDelete = { draft -> draftViewModel.deleteDraft(draft.id) },
                 deletingDraftId = draftBoxState.deletingDraftId,
                 onPostClick = { post ->
                     if (onPostNavigate != null) {
@@ -231,7 +205,6 @@ fun MyPostsScreen(
                     } else {
                         val intent = android.content.Intent(context, PostDetailActivity::class.java).apply {
                             putExtra("post_id", post.id)
-                            putExtra("token", token)
                         }
                         context.startActivity(intent)
                     }
@@ -239,7 +212,6 @@ fun MyPostsScreen(
                 onPostEdit = { post ->
                     val intent = android.content.Intent(context, CreatePostActivity::class.java).apply {
                         putExtra("post_id", post.id)
-                        putExtra("token", token)
                         putExtra("original_title", post.title)
                         putExtra("original_content", post.content)
                         putExtra("content_type", post.contentType)
@@ -248,7 +220,7 @@ fun MyPostsScreen(
                     draftEditorLauncher.launch(intent)
                 },
                 onDeletePost = { postId ->
-                    viewModel.deletePost(token, postId)
+                    viewModel.deletePost(postId)
                 }
             )
         }
@@ -267,14 +239,12 @@ fun MyPostsScreen(
  */
 private fun openDraftEditor(
     context: android.content.Context,
-    token: String,
     draft: com.yhchat.canary.data.model.Draft,
     launcher: androidx.activity.result.ActivityResultLauncher<android.content.Intent>? = null
 ) {
     val intent = android.content.Intent(context, CreatePostActivity::class.java).apply {
         putExtra("board_id", draft.boardId)
         putExtra("board_name", draft.boardName)
-        putExtra("token", token)
         putExtra("draft_id", draft.id)
         putExtra("draft_title", draft.title)
         putExtra("draft_content", draft.content)

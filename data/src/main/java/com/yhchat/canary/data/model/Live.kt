@@ -122,15 +122,9 @@ data class LiveHangUpRequest(
     val roomId: String
 )
 
-data class LiveRoomLaunchPayload(
-    val roomId: String,
-    val chatId: String,
-    val roomTitle: String,
-    val joinToken: String,
-    val roomInfo: LiveRoomInfo,
-    val roomAvatarUrl: String = "",
-    val hostNickname: String = "",
-    val userToken: String,
-    val currentUserId: String,
-    val autoMic: Boolean = false
-)
+/** Only this opaque, process-local reference may cross the Activity boundary. */
+class LiveRoomLaunchPayload internal constructor(val launchId: String) {
+    companion object {
+        const val EXTRA_LAUNCH_ID = "live_launch_id"
+    }
+}

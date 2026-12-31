@@ -1,20 +1,19 @@
 package com.yhchat.canary.data.local
 
 import android.content.Context
-import android.content.SharedPreferences
+import com.yhchat.canary.data.core.session.SessionOwner
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
-import javax.inject.Singleton
 
 /**
  * 聊天草稿存储
  * 用于保存用户在聊天输入框中未发送的内容，按用户账号隔离
  */
-@Singleton
 class DraftStore @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext context: Context,
+    private val owner: SessionOwner
 ) {
-    private val prefs: SharedPreferences = context.getSharedPreferences(
+    private val prefs = context.getSharedPreferences(
         "chat_draft_prefs",
         Context.MODE_PRIVATE
     )
@@ -26,13 +25,24 @@ class DraftStore @Inject constructor(
      * @param content 草稿内容
      */
     fun saveDraft(chatId: String, chatType: Int, content: String) {
-        val key = getKey(chatId, chatType)
+        val key = getKey(chatId, chatType) ?: return
+        val pending = pendingKey(chatId) ?: return
+        val editor = prefs.edit().remove(pending)
         if (content.isNotEmpty()) {
-            prefs.edit().putString(key, content).apply()
+            editor.putString(key, content).apply()
         } else {
-            clearDraft(chatId, chatType)
+            editor.remove(key).apply()
         }
     }
+
+    // MsgInput contains no chat type. Do not borrow the foreground conversation's type.
+    // An empty remote input is an explicit clear, not a missing update.
+    fun saveRemoteDraft(chatId: String, content: String) {
+        val pending = pendingKey(chatId) ?: return
+        prefs.edit().putString(pending, content).apply()
+    }
+
+    private fun pendingKey(chatId: String) = owner.currentUserId()?.let { "remote_${it.length}:${it}:$chatId" }
     
     /**
      * 获取草稿
@@ -41,7 +51,9 @@ class DraftStore @Inject constructor(
      * @return 草稿内容，如果没有则返回 null
      */
     fun getDraft(chatId: String, chatType: Int): String? {
-        val key = getKey(chatId, chatType)
+        val key = getKey(chatId, chatType) ?: return null
+        val pending = pendingKey(chatId) ?: return null
+        prefs.getString(pending, null)?.let { return it }
         return prefs.getString(key, null)
     }
     
@@ -49,15 +61,15 @@ class DraftStore @Inject constructor(
      * 清除草稿
      */
     fun clearDraft(chatId: String, chatType: Int) {
-        val key = getKey(chatId, chatType)
-        prefs.edit().remove(key).apply()
+        saveDraft(chatId, chatType, "")
     }
     
     /**
      * 生成唯一的key（附带用户ID实现隔离）
      */
-    private fun getKey(chatId: String, chatType: Int): String {
-        val userId = SecureTokenStorage.getInstance(context).getUserId() ?: "default"
+    private fun getKey(chatId: String, chatType: Int): String? {
+        // Never let a delayed save from an old chat write to the newly active account.
+        val userId = owner.currentUserId() ?: return null
         return "${userId}_${chatType}_${chatId}"
     }
 }

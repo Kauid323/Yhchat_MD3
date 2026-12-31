@@ -65,14 +65,12 @@ class BlockedUsersActivity : BaseActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         
-        val token = intent.getStringExtra("token") ?: ""
         
         setContent {
             YhchatCanaryTheme {
                 val viewModel: BlockedUsersViewModel = hiltViewModel()
                 
                 BlockedUsersScreen(
-                    token = token,
                     viewModel = viewModel,
                     onBackClick = { finish() }
                 )
@@ -87,7 +85,6 @@ class BlockedUsersActivity : BaseActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BlockedUsersScreen(
-    token: String,
     viewModel: BlockedUsersViewModel,
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -97,10 +94,8 @@ fun BlockedUsersScreen(
     val unblockState by viewModel.unblockState.collectAsState()
     
     // 加载数据
-    LaunchedEffect(token) {
-        if (token.isNotEmpty()) {
-            viewModel.loadBlockedUsers(token)
-        }
+    LaunchedEffect(viewModel) {
+        viewModel.loadBlockedUsers()
     }
     
     Scaffold(
@@ -172,7 +167,7 @@ fun BlockedUsersScreen(
                             )
                         },
                         onUnblockClick = {
-                            viewModel.unblockUser(token, user.userId)
+                            viewModel.unblockUser(user.userId)
                         },
                         isUnblocking = unblockState.isLoading && unblockState.userId == user.userId
                     )
@@ -182,7 +177,7 @@ fun BlockedUsersScreen(
                 if (blockedUsersState.users.isNotEmpty() && blockedUsersState.hasMore) {
                     item {
                         Button(
-                            onClick = { viewModel.loadMoreBlockedUsers(token) },
+                            onClick = { viewModel.loadMoreBlockedUsers() },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(vertical = 16.dp),

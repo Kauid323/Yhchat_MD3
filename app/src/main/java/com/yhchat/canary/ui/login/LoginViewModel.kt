@@ -213,13 +213,7 @@ class LoginViewModel @Inject constructor(
         submit { login.email(email, password) }
     }
 
-    fun loginWithToken(input: String) {
-        if (input.isBlank()) {
-            _uiState.value = _uiState.value.copy(error = "请输入Token")
-            return
-        }
-        submit { login.manual(input) }
-    }
+    fun loginManually(action: LoginSync.ManualSignIn) = submit { login.manual(action) }
 
     private var submitting = false
 

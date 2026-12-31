@@ -59,10 +59,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
 import com.yhchat.canary.crash.CrashHandler
 import com.yhchat.canary.R
+import com.yhchat.canary.data.store.UpdateStore
 import com.yhchat.canary.ui.base.BaseActivity
 import com.yhchat.canary.ui.chat.ChatActivity
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
@@ -84,7 +85,7 @@ class AppInfoActivity : BaseActivity() {
         const val DEVELOPER_URL_1 = "https://github.com/Kauid323/"
         const val DEVELOPER_URL_2 = "yunhu://chat-add?id=8516939&type=user"
         const val GITHUB_REPO_URL = "https://github.com/Kauid323/Yhchat_md3"
-        const val DEFAULT_VERSION_TAG = com.yhchat.canary.data.repository.UpdateRepository.DEFAULT_VERSION_TAG
+        const val DEFAULT_VERSION_TAG = UpdateStore.DEFAULT_VERSION_TAG
         const val IS_LATEST_BUILD_PREVIEW = false
 
         fun start(context: Context) {
@@ -98,7 +99,7 @@ class AppInfoActivity : BaseActivity() {
         enableEdgeToEdge()
         setContent {
             YhchatCanaryTheme {
-                val updateViewModel: UpdateViewModel = viewModel()
+                val updateViewModel: UpdateViewModel = hiltViewModel()
                 
                 SettingsHighlightProvider(
                     intent.getStringExtra(SettingsHighlightExtra),
@@ -739,4 +740,3 @@ private fun VersionSettingDialog(
         }
     )
 }
-

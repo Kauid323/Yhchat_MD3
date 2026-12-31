@@ -4,11 +4,23 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.model.CommunityBoard
 import com.yhchat.canary.data.model.CommunityPost
-import com.yhchat.canary.data.repository.CommunityRepository
+import com.yhchat.canary.data.endpoint.community.ba.CreateBoard
+import com.yhchat.canary.data.endpoint.community.ba.DeleteBoard
+import com.yhchat.canary.data.endpoint.community.ba.EditBoard
+import com.yhchat.canary.data.endpoint.community.ba.GetBaFollowerList
+import com.yhchat.canary.data.endpoint.community.ba.GetBoardList
+import com.yhchat.canary.data.endpoint.community.ba.ManageBoard
+import com.yhchat.canary.data.endpoint.community.posts.DeletePost
+import com.yhchat.canary.data.endpoint.community.posts.GetCollectPostList
+import com.yhchat.canary.data.endpoint.community.posts.GetMyPostList
+import com.yhchat.canary.data.endpoint.community.posts.GetPostList
+import com.yhchat.canary.data.endpoint.community.posts.GetRecommendPostList
+import com.yhchat.canary.utils.upload.AttachmentUploader
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -18,7 +30,18 @@ import javax.inject.Inject
  */
 @HiltViewModel
 class CommunityViewModel @Inject constructor(
-    private val communityRepository: CommunityRepository
+    private val uploads: AttachmentUploader,
+    private val createBoardEndpoint: CreateBoard,
+    private val deleteBoardEndpoint: DeleteBoard,
+    private val deletePostEndpoint: DeletePost,
+    private val editBoardEndpoint: EditBoard,
+    private val getBaFollowerList: GetBaFollowerList,
+    private val getBoardList: GetBoardList,
+    private val getCollectPostList: GetCollectPostList,
+    private val getMyPostList: GetMyPostList,
+    private val getPostList: GetPostList,
+    private val getRecommendPostList: GetRecommendPostList,
+    private val manageBoardEndpoint: ManageBoard
 ) : ViewModel() {
     
     // 分区列表状态
@@ -44,10 +67,6 @@ class CommunityViewModel @Inject constructor(
     private val _collectPostListState = MutableStateFlow(CollectPostListState())
     val collectPostListState: StateFlow<CollectPostListState> = _collectPostListState.asStateFlow()
     
-    // 文章列表状态
-    private val _postListState = MutableStateFlow(CommunityPostListState())
-    val postListState: StateFlow<CommunityPostListState> = _postListState.asStateFlow()
-
     private val _recommendPostListState = MutableStateFlow(RecommendPostListState())
     val recommendPostListState: StateFlow<RecommendPostListState> = _recommendPostListState.asStateFlow()
 
@@ -56,9 +75,9 @@ class CommunityViewModel @Inject constructor(
     
     private val _oldestPostListState = MutableStateFlow(CommunityPostListState())
     val oldestPostListState: StateFlow<CommunityPostListState> = _oldestPostListState.asStateFlow()
-    private var oldestPostJob: kotlinx.coroutines.Job? = null
+    private var oldestPostJob: Job? = null
 
-    fun loadOldestPostList(token: String, page: Int = 1, isRefresh: Boolean = false) {
+    fun loadOldestPostList(page: Int = 1, isRefresh: Boolean = false) {
         val current = _oldestPostListState.value
         if (page > 1 && (current.isLoading || current.isRefreshing || !current.hasMore)) return
         oldestPostJob?.cancel()
@@ -66,7 +85,7 @@ class CommunityViewModel @Inject constructor(
             isLoading = !isRefresh, isRefreshing = isRefresh, error = null
         )
         oldestPostJob = viewModelScope.launch {
-            val result = communityRepository.getPostList(token = token, baId = 1, typ = 3, size = 20, page = page)
+            val result = getPostList(baId = 1, typ = 3, size = 20, page = page)
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             result.onSuccess { response ->
                 val posts = (if (page == 1) response.data.posts else current.posts + response.data.posts).distinctBy { it.id }
@@ -83,61 +102,48 @@ class CommunityViewModel @Inject constructor(
         }
     }
 
-    fun loadMoreOldestPosts(token: String) {
-        loadOldestPostList(token, page = _oldestPostListState.value.currentPage + 1)
+    fun loadMoreOldestPosts() {
+        loadOldestPostList(page = _oldestPostListState.value.currentPage + 1)
     }
 
-    // 文章详情状态
-    private val _postDetailState = MutableStateFlow(PostDetailState())
-    val postDetailState: StateFlow<PostDetailState> = _postDetailState.asStateFlow()
-    
-    // 评论列表状态
-    private val _commentListState = MutableStateFlow(CommentListState())
-    val commentListState: StateFlow<CommentListState> = _commentListState.asStateFlow()
-    
-    /**
-     * 加载分区列表 - 加载所有分区
-     */
-    fun loadBoardList(token: String) {
-        viewModelScope.launch {
-            _boardListState.value = _boardListState.value.copy(isLoading = true, error = null)
-            
-            // 使用大的size参数来获取所有分区
-            communityRepository.getBoardList(
-                token = token,
-                typ = 2,
-                size = 1000, // 设置足够大的数量来获取所有分区
-                page = 1
-            ).fold(
-                onSuccess = { response ->
-                    _boardListState.value = _boardListState.value.copy(
-                        isLoading = false,
-                        boards = response.data.boards,
-                        total = response.data.total,
-                        currentPage = 1,
-                        hasMore = false // 已加载全部，不需要更多
-                    )
-                },
-                onFailure = { error ->
-                    _boardListState.value = _boardListState.value.copy(
-                        isLoading = false,
-                        error = error.message ?: "加载分区列表失败"
-                    )
-                }
+    // One in-flight request per board tab; refreshing a tab replaces only its own request.
+    private val boardJobs = mutableMapOf<Int, Job>()
+
+    private fun loadBoards(typ: Int, state: MutableStateFlow<BoardListState>, refresh: Boolean = false) {
+        boardJobs[typ]?.cancel()
+        state.value = state.value.copy(isLoading = !refresh, isRefreshing = refresh, error = null)
+        boardJobs[typ] = viewModelScope.launch {
+            val result = getBoardList(typ = typ, size = 1000, page = 1)
+            coroutineContext.ensureActive()
+            state.value = result.fold(
+                onSuccess = { BoardListState(boards = it.data.boards, total = it.data.total, hasMore = false) },
+                onFailure = { state.value.copy(isLoading = false, isRefreshing = false, error = it.message ?: "加载分区列表失败") }
             )
         }
     }
 
-    fun loadRecommendPostList(token: String, page: Int = 1, isRefresh: Boolean = false) {
-        viewModelScope.launch {
+    fun loadBoardList() = loadBoards(2, _boardListState)
+    fun refreshBoardList() = loadBoards(2, _boardListState, refresh = true)
+    fun loadFollowingBoardList() = loadBoards(1, _followingBoardListState)
+    fun refreshFollowingBoardList() = loadBoards(1, _followingBoardListState, refresh = true)
+    fun loadCreatedBoardList() = loadBoards(3, _createdBoardListState)
+    fun refreshCreatedBoardList() = loadBoards(3, _createdBoardListState, refresh = true)
+    fun loadAllBoardList() = loadBoards(4, _allBoardListState)
+    fun refreshAllBoardList() = loadBoards(4, _allBoardListState, refresh = true)
+
+    private var recommendPostJob: Job? = null
+
+    fun loadRecommendPostList(page: Int = 1, isRefresh: Boolean = false) {
+        if (page > 1 && recommendPostJob?.isActive == true) return
+        recommendPostJob?.cancel()
+        recommendPostJob = viewModelScope.launch {
             if (isRefresh) {
-                _recommendPostListState.value = _recommendPostListState.value.copy(isRefreshing = true, error = null)
+                _recommendPostListState.value = _recommendPostListState.value.copy(isRefreshing = true, isLoading = false, error = null)
             } else {
-                _recommendPostListState.value = _recommendPostListState.value.copy(isLoading = true, error = null)
+                _recommendPostListState.value = _recommendPostListState.value.copy(isLoading = true, isRefreshing = false, error = null)
             }
 
-            communityRepository.getRecommendPostList(
-                token = token,
+            getRecommendPostList(
                 size = 20,
                 page = page
             ).fold(
@@ -153,7 +159,7 @@ class CommunityViewModel @Inject constructor(
                         posts = newPosts,
                         total = response.data.total,
                         currentPage = page,
-                        hasMore = newPosts.size < response.data.total,
+                        hasMore = response.data.posts.isNotEmpty() && newPosts.size < response.data.total,
                         error = null
                     )
                 },
@@ -168,14 +174,18 @@ class CommunityViewModel @Inject constructor(
         }
     }
 
-    fun loadMoreRecommendPosts(token: String) {
+    fun loadMoreRecommendPosts() {
         val current = _recommendPostListState.value
-        if (current.isLoading || !current.hasMore) return
-        loadRecommendPostList(token, page = current.currentPage + 1, isRefresh = false)
+        if (current.isLoading || current.isRefreshing || !current.hasMore) return
+        loadRecommendPostList(page = current.currentPage + 1, isRefresh = false)
     }
 
-    fun loadLatestPostList(token: String, page: Int = 1, isRefresh: Boolean = false) {
-        viewModelScope.launch {
+    private var latestPostJob: Job? = null
+
+    fun loadLatestPostList(page: Int = 1, isRefresh: Boolean = false) {
+        if (page > 1 && latestPostJob?.isActive == true) return
+        latestPostJob?.cancel()
+        latestPostJob = viewModelScope.launch {
             if (isRefresh) {
                 _latestPostListState.value = _latestPostListState.value.copy(
                     isRefreshing = true,
@@ -190,8 +200,7 @@ class CommunityViewModel @Inject constructor(
                 )
             }
 
-            communityRepository.getPostList(
-                token = token,
+            getPostList(
                 baId = 0,
                 typ = 4,
                 size = 20,
@@ -209,7 +218,7 @@ class CommunityViewModel @Inject constructor(
                         posts = newPosts,
                         total = response.data.total,
                         currentPage = page,
-                        hasMore = newPosts.size < response.data.total,
+                        hasMore = response.data.posts.isNotEmpty() && newPosts.size < response.data.total,
                         error = null
                     )
                 },
@@ -224,29 +233,32 @@ class CommunityViewModel @Inject constructor(
         }
     }
 
-    fun loadMoreLatestPosts(token: String) {
+    fun loadMoreLatestPosts() {
         val current = _latestPostListState.value
-        if (current.isLoading || !current.hasMore) return
-        loadLatestPostList(token, page = current.currentPage + 1, isRefresh = false)
+        if (current.isLoading || current.isRefreshing || !current.hasMore) return
+        loadLatestPostList(page = current.currentPage + 1, isRefresh = false)
     }
 
-    fun refreshLatestPostList(token: String) {
-        loadLatestPostList(token, page = 1, isRefresh = true)
+    fun refreshLatestPostList() {
+        loadLatestPostList(page = 1, isRefresh = true)
     }
 
     /**
      * 加载我的收藏文章列表
      */
-    fun loadCollectPostList(token: String, page: Int = 1, isRefresh: Boolean = false) {
-        viewModelScope.launch {
+    private var collectPostJob: Job? = null
+
+    fun loadCollectPostList(page: Int = 1, isRefresh: Boolean = false) {
+        if (page > 1 && collectPostJob?.isActive == true) return
+        collectPostJob?.cancel()
+        collectPostJob = viewModelScope.launch {
             if (isRefresh) {
-                _collectPostListState.value = _collectPostListState.value.copy(isRefreshing = true, error = null)
+                _collectPostListState.value = _collectPostListState.value.copy(isRefreshing = true, isLoading = false, error = null)
             } else {
-                _collectPostListState.value = _collectPostListState.value.copy(isLoading = true, error = null)
+                _collectPostListState.value = _collectPostListState.value.copy(isLoading = true, isRefreshing = false, error = null)
             }
 
-            communityRepository.getCollectPostList(
-                token = token,
+            getCollectPostList(
                 size = 20,
                 page = page
             ).fold(
@@ -263,7 +275,7 @@ class CommunityViewModel @Inject constructor(
                         posts = newPosts,
                         total = response.data.total,
                         currentPage = page,
-                        hasMore = newPosts.size < response.data.total
+                        hasMore = response.data.posts.isNotEmpty() && newPosts.size < response.data.total
                     )
                 },
                 onFailure = { error ->
@@ -277,25 +289,23 @@ class CommunityViewModel @Inject constructor(
         }
     }
 
-    fun loadMoreCollectPosts(token: String) {
+    fun loadMoreCollectPosts() {
         val current = _collectPostListState.value
-        if (current.isLoading || !current.hasMore) return
-        loadCollectPostList(token, page = current.currentPage + 1, isRefresh = false)
+        if (current.isLoading || current.isRefreshing || !current.hasMore) return
+        loadCollectPostList(page = current.currentPage + 1, isRefresh = false)
     }
 
-    fun refreshCollectPostList(token: String) {
-        loadCollectPostList(token, page = 1, isRefresh = true)
+    fun refreshCollectPostList() {
+        loadCollectPostList(page = 1, isRefresh = true)
     }
 
     fun loadBaFollowerTotal(
-        token: String,
         baId: Int,
         onSuccess: (Int) -> Unit,
         onError: (String) -> Unit
     ) {
         viewModelScope.launch {
-            communityRepository.getBaFollowerList(
-                token = token,
+            getBaFollowerList(
                 baId = baId,
                 size = 1,
                 page = 1,
@@ -312,7 +322,6 @@ class CommunityViewModel @Inject constructor(
     }
 
     fun editBoard(
-        token: String,
         baId: Int,
         name: String,
         avatar: String,
@@ -320,15 +329,14 @@ class CommunityViewModel @Inject constructor(
         onError: (String) -> Unit
     ) {
         viewModelScope.launch {
-            communityRepository.editBoard(
-                token = token,
+            editBoardEndpoint(
                 baId = baId,
                 name = name,
                 avatar = avatar
             ).fold(
                 onSuccess = {
                     onSuccess()
-                    refreshCreatedBoardList(token)
+                    refreshCreatedBoardList()
                 },
                 onFailure = { error ->
                     onError(error.message ?: "编辑分区失败")
@@ -338,19 +346,17 @@ class CommunityViewModel @Inject constructor(
     }
 
     fun deleteBoard(
-        token: String,
         baId: Int,
         onSuccess: () -> Unit,
         onError: (String) -> Unit
     ) {
         viewModelScope.launch {
-            communityRepository.deleteBoard(
-                token = token,
+            deleteBoardEndpoint(
                 baId = baId
             ).fold(
                 onSuccess = {
                     onSuccess()
-                    refreshCreatedBoardList(token)
+                    refreshCreatedBoardList()
                 },
                 onFailure = { error ->
                     onError(error.message ?: "删除分区失败")
@@ -359,141 +365,22 @@ class CommunityViewModel @Inject constructor(
         }
     }
 
-    fun loadCreatedBoardList(token: String) {
-        viewModelScope.launch {
-            _createdBoardListState.value = _createdBoardListState.value.copy(isLoading = true, error = null)
-
-            communityRepository.getBoardList(
-                token = token,
-                typ = 3,
-                size = 1000,
-                page = 1
-            ).fold(
-                onSuccess = { response ->
-                    _createdBoardListState.value = _createdBoardListState.value.copy(
-                        isLoading = false,
-                        boards = response.data.boards,
-                        total = response.data.total,
-                        currentPage = 1,
-                        hasMore = false
-                    )
-                },
-                onFailure = { error ->
-                    _createdBoardListState.value = _createdBoardListState.value.copy(
-                        isLoading = false,
-                        error = error.message ?: "加载我创建的分区失败"
-                    )
-                }
-            )
-        }
-    }
-
-    fun refreshCreatedBoardList(token: String) {
-        viewModelScope.launch {
-            _createdBoardListState.value = _createdBoardListState.value.copy(isRefreshing = true, error = null)
-
-            communityRepository.getBoardList(
-                token = token,
-                typ = 3,
-                size = 1000,
-                page = 1
-            ).fold(
-                onSuccess = { response ->
-                    _createdBoardListState.value = _createdBoardListState.value.copy(
-                        isRefreshing = false,
-                        boards = response.data.boards,
-                        total = response.data.total,
-                        currentPage = 1,
-                        hasMore = false
-                    )
-                },
-                onFailure = { error ->
-                    _createdBoardListState.value = _createdBoardListState.value.copy(
-                        isRefreshing = false,
-                        error = error.message ?: "刷新我创建的分区失败"
-                    )
-                }
-            )
-        }
-    }
-    
-    /**
-     * 加载关注的分区列表
-     */
-    fun loadFollowingBoardList(token: String) {
-        viewModelScope.launch {
-            _followingBoardListState.value = _followingBoardListState.value.copy(isLoading = true, error = null)
-            
-            communityRepository.getFollowingBoardList(
-                token = token,
-                typ = 1,
-                size = 1000,
-                page = 1
-            ).fold(
-                onSuccess = { response ->
-                    _followingBoardListState.value = _followingBoardListState.value.copy(
-                        isLoading = false,
-                        boards = response.data.boards,
-                        total = response.data.total,
-                        currentPage = 1,
-                        hasMore = false
-                    )
-                },
-                onFailure = { error ->
-                    _followingBoardListState.value = _followingBoardListState.value.copy(
-                        isLoading = false,
-                        error = error.message ?: "加载关注分区列表失败"
-                    )
-                }
-            )
-        }
-    }
-    
-    /**
-     * 加载全部分区列表
-     */
-    fun loadAllBoardList(token: String) {
-        viewModelScope.launch {
-            _allBoardListState.value = _allBoardListState.value.copy(isLoading = true, error = null)
-            
-            communityRepository.getFollowingBoardList(
-                token = token,
-                typ = 4, // 使用typ=4获取全部分区
-                size = 1000,
-                page = 1
-            ).fold(
-                onSuccess = { response ->
-                    _allBoardListState.value = _allBoardListState.value.copy(
-                        isLoading = false,
-                        boards = response.data.boards,
-                        total = response.data.total,
-                        currentPage = 1,
-                        hasMore = false
-                    )
-                },
-                onFailure = { error ->
-                    _allBoardListState.value = _allBoardListState.value.copy(
-                        isLoading = false,
-                        error = error.message ?: "加载全部分区列表失败"
-                    )
-                }
-            )
-        }
-    }
-    
     /**
      * 加载我的文章列表（一次性加载全部）
      */
-    fun loadMyPostList(token: String, page: Int = 1, isRefresh: Boolean = false) {
-        viewModelScope.launch {
+    private var myPostJob: Job? = null
+
+    fun loadMyPostList(page: Int = 1, isRefresh: Boolean = false) {
+        if (page > 1 && myPostJob?.isActive == true) return
+        myPostJob?.cancel()
+        myPostJob = viewModelScope.launch {
             if (isRefresh) {
-                _myPostListState.value = _myPostListState.value.copy(isRefreshing = true, error = null)
+                _myPostListState.value = _myPostListState.value.copy(isRefreshing = true, isLoading = false, error = null)
             } else {
-                _myPostListState.value = _myPostListState.value.copy(isLoading = true, error = null)
+                _myPostListState.value = _myPostListState.value.copy(isLoading = true, isRefreshing = false, error = null)
             }
             
-            communityRepository.getMyPostList(
-                token = token,
+            getMyPostList(
                 size = 9000,  // 一次性加载所有文章
                 page = page
             ).fold(
@@ -517,207 +404,12 @@ class CommunityViewModel @Inject constructor(
         }
     }
     
-    
-    /**
-     * 加载文章列表
-     */
-    fun loadPostList(token: String, baId: Int, page: Int = 1) {
-        viewModelScope.launch {
-            _postListState.value = _postListState.value.copy(
-                isLoading = true, 
-                error = null,
-                boardId = baId
-            )
-            
-            communityRepository.getPostList(
-                token = token,
-                baId = baId,
-                typ = 1,
-                size = 20,
-                page = page
-            ).fold(
-                onSuccess = { response ->
-                    _postListState.value = _postListState.value.copy(
-                        isLoading = false,
-                        posts = response.data.posts,
-                        total = response.data.total,
-                        currentPage = page,
-                        hasMore = page * 20 < response.data.total
-                    )
-                },
-                onFailure = { error ->
-                    _postListState.value = _postListState.value.copy(
-                        isLoading = false,
-                        error = error.message ?: "加载文章列表失败"
-                    )
-                }
-            )
-        }
-    }
-    
-    /**
-     * 加载更多文章
-     */
-    fun loadMorePosts(token: String) {
-        val currentState = _postListState.value
-        if (currentState.isLoading || !currentState.hasMore || currentState.boardId == null) return
-        
-        loadPostList(token, currentState.boardId, currentState.currentPage + 1)
-    }
-    
-    /**
-     * 加载文章详情
-     */
-    fun loadPostDetail(token: String, postId: Int) {
-        viewModelScope.launch {
-            _postDetailState.value = _postDetailState.value.copy(isLoading = true, error = null)
-            
-            communityRepository.getPostDetail(token, postId).fold(
-                onSuccess = { response ->
-                    _postDetailState.value = _postDetailState.value.copy(
-                        isLoading = false,
-                        post = response.data.post,
-                        board = response.data.board,
-                        isAdmin = response.data.isAdmin
-                    )
-                },
-                onFailure = { error ->
-                    _postDetailState.value = _postDetailState.value.copy(
-                        isLoading = false,
-                        error = error.message ?: "加载文章详情失败"
-                    )
-                }
-            )
-        }
-    }
-    
-    /**
-     * 加载评论列表
-     */
-    fun loadCommentList(token: String, postId: Int, page: Int = 1) {
-        viewModelScope.launch {
-            _commentListState.value = _commentListState.value.copy(
-                isLoading = true, 
-                error = null
-            )
-            
-            communityRepository.getCommentList(
-                token = token,
-                postId = postId,
-                size = 10,
-                page = page
-            ).fold(
-                onSuccess = { response ->
-                    _commentListState.value = _commentListState.value.copy(
-                        isLoading = false,
-                        comments = response.data.comments,
-                        total = response.data.total,
-                        isAdmin = response.data.isAdmin,
-                        currentPage = page,
-                        hasMore = page * 10 < response.data.total
-                    )
-                },
-                onFailure = { error ->
-                    _commentListState.value = _commentListState.value.copy(
-                        isLoading = false,
-                        error = error.message ?: "加载评论列表失败"
-                    )
-                }
-            )
-        }
-    }
-    
-    /**
-     * 点赞文章
-     */
-    fun likePost(token: String, postId: Int) {
-        viewModelScope.launch {
-            communityRepository.likePost(token, postId).fold(
-                onSuccess = {
-                    // 更新本地状态
-                    updatePostLikeStatus(postId, true)
-                },
-                onFailure = { error ->
-                    _postDetailState.value = _postDetailState.value.copy(
-                        error = error.message ?: "点赞失败"
-                    )
-                }
-            )
-        }
-    }
-    
-    /**
-     * 收藏文章
-     */
-    fun collectPost(token: String, postId: Int) {
-        viewModelScope.launch {
-            communityRepository.collectPost(token, postId).fold(
-                onSuccess = {
-                    // 更新本地状态
-                    updatePostCollectStatus(postId, true)
-                },
-                onFailure = { error ->
-                    _postDetailState.value = _postDetailState.value.copy(
-                        error = error.message ?: "收藏失败"
-                    )
-                }
-            )
-        }
-    }
-    
-    /**
-     * 评论文章
-     */
-    fun commentPost(token: String, postId: Int, content: String, commentId: Int = 0) {
-        viewModelScope.launch {
-            communityRepository.commentPost(token, postId, content, commentId).fold(
-                onSuccess = {
-                    // 重新加载评论列表
-                    loadCommentList(token, postId)
-                },
-                onFailure = { error ->
-                    _commentListState.value = _commentListState.value.copy(
-                        error = error.message ?: "评论失败"
-                    )
-                }
-            )
-        }
-    }
-    
-    /**
-     * 更新文章点赞状态
-     */
-    private fun updatePostLikeStatus(postId: Int, isLiked: Boolean) {
-        val currentState = _postDetailState.value
-        currentState.post?.let { post ->
-            val updatedPost = post.copy(
-                isLiked = if (isLiked) "1" else "0",
-                likeNum = if (isLiked) post.likeNum + 1 else post.likeNum - 1
-            )
-            _postDetailState.value = currentState.copy(post = updatedPost)
-        }
-    }
-    
-    /**
-     * 更新文章收藏状态
-     */
-    private fun updatePostCollectStatus(postId: Int, isCollected: Boolean) {
-        val currentState = _postDetailState.value
-        currentState.post?.let { post ->
-            val updatedPost = post.copy(
-                isCollected = if (isCollected) 1 else 0,
-                collectNum = if (isCollected) post.collectNum + 1 else post.collectNum - 1
-            )
-            _postDetailState.value = currentState.copy(post = updatedPost)
-        }
-    }
-    
     /**
      * 删除文章
      */
-    fun deletePost(token: String, postId: Int) {
+    fun deletePost(postId: Int) {
         viewModelScope.launch {
-            communityRepository.deletePost(token, postId).fold(
+            deletePostEndpoint(postId).fold(
                 onSuccess = {
                     // 删除成功，从列表中移除该文章
                     val currentPosts = _myPostListState.value.posts
@@ -739,158 +431,31 @@ class CommunityViewModel @Inject constructor(
     /**
      * 刷新我的文章列表
      */
-    fun refreshMyPostList(token: String) {
-        loadMyPostList(token, page = 1, isRefresh = true)
+    fun refreshMyPostList() {
+        loadMyPostList(page = 1, isRefresh = true)
     }
-    
-    /**
-     * 刷新分区列表
-     */
-    fun refreshBoardList(token: String) {
-        viewModelScope.launch {
-            _boardListState.value = _boardListState.value.copy(isRefreshing = true, error = null)
-            
-            communityRepository.getBoardList(
-                token = token,
-                typ = 2,
-                size = 1000,
-                page = 1
-            ).fold(
-                onSuccess = { response ->
-                    _boardListState.value = _boardListState.value.copy(
-                        isRefreshing = false,
-                        boards = response.data.boards,
-                        total = response.data.total,
-                        currentPage = 1,
-                        hasMore = false
-                    )
-                },
-                onFailure = { error ->
-                    _boardListState.value = _boardListState.value.copy(
-                        isRefreshing = false,
-                        error = error.message ?: "刷新分区列表失败"
-                    )
-                }
-            )
-        }
-    }
-    
-    /**
-     * 刷新关注分区列表
-     */
-    fun refreshFollowingBoardList(token: String) {
-        viewModelScope.launch {
-            _followingBoardListState.value = _followingBoardListState.value.copy(isRefreshing = true, error = null)
-            
-            communityRepository.getFollowingBoardList(
-                token = token,
-                typ = 1,
-                size = 1000,
-                page = 1
-            ).fold(
-                onSuccess = { response ->
-                    _followingBoardListState.value = _followingBoardListState.value.copy(
-                        isRefreshing = false,
-                        boards = response.data.boards,
-                        total = response.data.total,
-                        currentPage = 1,
-                        hasMore = false
-                    )
-                },
-                onFailure = { error ->
-                    _followingBoardListState.value = _followingBoardListState.value.copy(
-                        isRefreshing = false,
-                        error = error.message ?: "刷新关注分区列表失败"
-                    )
-                }
-            )
-        }
-    }
-    
-    /**
-     * 刷新全部分区列表
-     */
-    fun refreshAllBoardList(token: String) {
-        viewModelScope.launch {
-            _allBoardListState.value = _allBoardListState.value.copy(isRefreshing = true, error = null)
-            
-            communityRepository.getFollowingBoardList(
-                token = token,
-                typ = 4, // 使用typ=4获取全部分区
-                size = 1000,
-                page = 1
-            ).fold(
-                onSuccess = { response ->
-                    _allBoardListState.value = _allBoardListState.value.copy(
-                        isRefreshing = false,
-                        boards = response.data.boards,
-                        total = response.data.total,
-                        currentPage = 1,
-                        hasMore = false
-                    )
-                },
-                onFailure = { error ->
-                    _allBoardListState.value = _allBoardListState.value.copy(
-                        isRefreshing = false,
-                        error = error.message ?: "刷新全部分区列表失败"
-                    )
-                }
-            )
-        }
-    }
-    
-    /**
-     * 关注/取消关注分区
-     */
-    fun followBoard(token: String, boardId: Int) {
-        viewModelScope.launch {
-            communityRepository.followBoard(token, boardId).fold(
-                onSuccess = {
-                    // 重新加载关注分区列表
-                    loadFollowingBoardList(token)
-                },
-                onFailure = { error ->
-                    _followingBoardListState.value = _followingBoardListState.value.copy(
-                        error = error.message ?: "关注操作失败"
-                    )
-                }
-            )
-        }
-    }
-    
-    /**
-     * 清除错误
-     */
+
     /**
      * 创建分区
      */
-    fun createBoard(token: String, name: String, avatar: String, onSuccess: (Int) -> Unit, onError: (String) -> Unit) {
+    fun createBoard(name: String, avatar: String, onSuccess: (Int) -> Unit, onError: (String) -> Unit) {
         viewModelScope.launch {
-            try {
-                communityRepository.createBoard(token, name, avatar).fold(
-                    onSuccess = { response ->
-                        if (response.code == 1) {
-                            onSuccess(response.data.id)
-                            // 刷新分区列表
-                            loadBoardList(token)
-                            loadAllBoardList(token)
-                            loadCreatedBoardList(token)
-                        } else {
-                            onError(response.msg)
-                        }
-                    },
-                    onFailure = { error ->
-                        onError(error.message ?: "创建分区失败")
-                    }
-                )
-            } catch (e: Exception) {
-                onError("创建分区失败: ${e.message}")
-            }
+            createBoardEndpoint(name, avatar).fold(
+                onSuccess = { response ->
+                    onSuccess(response.data.id)
+                    loadBoardList()
+                    loadAllBoardList()
+                    loadCreatedBoardList()
+                },
+                onFailure = { onError(it.message ?: "创建分区失败") }
+            )
         }
     }
 
+    suspend fun uploadBoardAvatar(uri: android.net.Uri): Result<String> =
+        uploads.image(uri).map { "https://chat-img.jwznb.com/${it.key}" }
+
     fun manageBoard(
-        token: String,
         baId: Int,
         visibleRange: Int,
         publishAuthority: Int,
@@ -898,15 +463,14 @@ class CommunityViewModel @Inject constructor(
         onError: (String) -> Unit
     ) {
         viewModelScope.launch {
-            communityRepository.manageBoard(
-                token = token,
+            manageBoardEndpoint(
                 baId = baId,
                 visibleRange = visibleRange,
                 publishAuthority = publishAuthority
             ).fold(
                 onSuccess = {
                     onSuccess()
-                    refreshCreatedBoardList(token)
+                    refreshCreatedBoardList()
                 },
                 onFailure = { error ->
                     onError(error.message ?: "管理分区失败")
@@ -922,11 +486,8 @@ class CommunityViewModel @Inject constructor(
         _createdBoardListState.value = _createdBoardListState.value.copy(error = null)
         _myPostListState.value = _myPostListState.value.copy(error = null)
         _collectPostListState.value = _collectPostListState.value.copy(error = null)
-        _postListState.value = _postListState.value.copy(error = null)
         _recommendPostListState.value = _recommendPostListState.value.copy(error = null)
         _latestPostListState.value = _latestPostListState.value.copy(error = null)
-        _postDetailState.value = _postDetailState.value.copy(error = null)
-        _commentListState.value = _commentListState.value.copy(error = null)
     }
 }
 
@@ -964,9 +525,6 @@ data class BoardListState(
     val error: String? = null
 )
 
-/**
- * 社区文章列表状态
- */
 /**
  * 我的文章列表状态
  */

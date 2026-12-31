@@ -42,15 +42,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.yhchat.canary.data.model.MyTaskInfo
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
+import dagger.hilt.android.AndroidEntryPoint
 
 /**
  * 金币明细Activity
  */
+@AndroidEntryPoint
 class CoinDetailActivity : TransitionActivity() {
     private val viewModel: CoinDetailViewModel by viewModels()
 
@@ -76,10 +77,8 @@ fun CoinDetailScreen(
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     
     LaunchedEffect(Unit) {
-        viewModel.init(context)
         viewModel.loadTaskInfo()
     }
     

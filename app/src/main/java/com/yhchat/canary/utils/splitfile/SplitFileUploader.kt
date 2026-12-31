@@ -2,11 +2,11 @@ package com.yhchat.canary.utils.splitfile
 
 import android.content.Context
 import android.net.Uri
-import android.util.Log
 import com.yhchat.canary.data.model.SplitFileManifest
 import com.yhchat.canary.data.model.SplitPartEntry
 import com.yhchat.canary.data.model.SplitUploadProgress
-import com.yhchat.canary.utils.FileUploadUtil
+import com.yhchat.canary.data.sync.UploadSync
+import com.yhchat.canary.utils.upload.SplitAttachmentResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -21,10 +21,10 @@ import java.io.FileOutputStream
  * ## 流程
  * ```
  * 1. 边读边切：把源文件按 chunkSize 切成临时块文件（流式，不整块进内存）
- * 2. 逐块上传：每块走已有的 FileUploadUtil.uploadFile（七牛）
+ * 2. 逐块上传：每块与最后的清单复用同一个 SDK 上传批次
  * 3. 收集响应：把每块的 key / hash / size 按序记下来
  * 4. 生成清单：把 parts 按 index 排序、包进协议头，写成 .splitfiles 文件
- * 5. 清理临时块文件
+ * 5. 上传清单，清理临时文件
  * ```
  *
  * ## 为什么块文件要落到磁盘而不是内存
@@ -34,29 +34,25 @@ import java.io.FileOutputStream
  */
 object SplitFileUploader {
 
-    private const val TAG = "SplitFileUploader"
-
     /**
      * 上传文件并生成清单。
      *
      * @param chunkSize 分块大小，默认 32MB
      * @param onProgress 进度回调，在 IO 线程调用
-     * @return 生成的 `.splitfiles` 文件；失败返回异常
+     * @return 已上传的 `.splitfiles` 清单信息；失败交给上传批次统一处理
      */
     suspend fun splitAndUpload(
         context: Context,
         fileUri: Uri,
-        uploadToken: String,
-        manifestDirectory: File,
+        batch: UploadSync.FileBatch,
+        originalName: String,
         chunkSize: Long = SplitFileManifest.DEFAULT_CHUNK_SIZE,
-        originalName: String? = null,
-        mime: String? = null,
-        checkCurrent: suspend () -> Unit = {},
         onProgress: (SplitUploadProgress) -> Unit = {}
-    ): Result<File> = withContext(Dispatchers.IO) {
+    ): SplitAttachmentResult.Manifest = withContext(Dispatchers.IO) {
+        require(chunkSize > 0) { "无效的分块大小" }
         val coroutine = currentCoroutineContext()
-        val workDir = File(manifestDirectory, "parts")
-        check(workDir.mkdir()) { "无法创建分块缓存" }
+        val workDir = File(context.cacheDir, "split_manifest_${java.util.UUID.randomUUID()}")
+        check(workDir.mkdir()) { "无法创建分块清单缓存" }
 
         val chunkFiles = mutableListOf<File>()
 
@@ -64,12 +60,7 @@ object SplitFileUploader {
             onProgress(SplitUploadProgress(stage = SplitUploadProgress.Stage.Preparing))
 
             // ---- 1. 切块 ----
-            val inputStream = context.contentResolver.openInputStream(fileUri)
-                ?: return@withContext Result.failure(Exception("无法读取文件"))
-
-            val fileName = originalName
-                ?: queryDisplayName(context, fileUri)
-                ?: "unnamed_file"
+            val inputStream = checkNotNull(context.contentResolver.openInputStream(fileUri)) { "无法读取文件" }
 
             val totalSize = inputStream.use { input ->
                 var index = 0
@@ -94,8 +85,9 @@ object SplitFileUploader {
                     openNewChunk()
                     while (true) {
                         coroutine.ensureActive()
-                        val read = input.read(buffer)
-                        if (read <= 0) break
+                        val read = input.read(buffer, 0, minOf(buffer.size.toLong(), chunkSize - chunkWritten).toInt())
+                        if (read < 0) break
+                        if (read == 0) continue
                         written += read
                         chunkOut!!.write(buffer, 0, read)
                         chunkWritten += read
@@ -113,9 +105,7 @@ object SplitFileUploader {
                 written
             }
 
-            if (chunkFiles.isEmpty() || totalSize <= 0L) {
-                return@withContext Result.failure(Exception("文件为空"))
-            }
+            check(chunkFiles.isNotEmpty() && totalSize > 0L) { "文件为空" }
 
             val totalChunks = chunkFiles.size
 
@@ -123,7 +113,7 @@ object SplitFileUploader {
             val parts = mutableListOf<SplitPartEntry>()
             chunkFiles.forEachIndexed { index, chunkFile ->
                 coroutine.ensureActive()
-                checkCurrent()
+                batch.checkCurrent()
                 onProgress(
                     SplitUploadProgress(
                         currentChunk = index,
@@ -132,28 +122,20 @@ object SplitFileUploader {
                     )
                 )
 
-                val uploadResult = FileUploadUtil.uploadFile(
-                    context = context,
-                    fileUri = Uri.fromFile(chunkFile),
-                    uploadToken = uploadToken,
-                    onProgress = { fraction ->
-                        onProgress(
-                            SplitUploadProgress(
-                                currentChunk = index,
-                                totalChunks = totalChunks,
-                                chunkFraction = fraction,
-                                stage = SplitUploadProgress.Stage.Uploading
-                            )
+                val uploaded = batch.upload(chunkFile) { fraction ->
+                    onProgress(
+                        SplitUploadProgress(
+                            currentChunk = index,
+                            totalChunks = totalChunks,
+                            chunkFraction = fraction,
+                            stage = SplitUploadProgress.Stage.Uploading
                         )
-                    }
-                )
-
-                val uploaded = uploadResult.getOrElse { e ->
-                    Log.e(TAG, "第 ${index} 块上传失败", e)
-                    return@withContext Result.failure(
-                        Exception("第 ${index + 1}/$totalChunks 块上传失败: ${e.message}")
                     )
+                }.getOrElse { error ->
+                    if (error is CancellationException) throw error
+                    throw IllegalStateException("第 ${index + 1}/$totalChunks 块上传失败", error)
                 }
+                check(uploaded.fsize == chunkFile.length()) { "上传分块大小不符" }
 
                 parts += SplitPartEntry(
                     index = index,
@@ -176,16 +158,19 @@ object SplitFileUploader {
             )
 
             val manifest = SplitFileManifest(
-                fileName = fileName,
+                fileName = originalName,
                 totalSize = totalSize,
                 chunkSize = chunkSize,
                 count = parts.size,
-                mime = mime ?: context.contentResolver.getType(fileUri),
+                mime = context.contentResolver.getType(fileUri),
                 // 按 index 显式排序：虽然上传是按序的，但显式保证一次不亏
                 parts = parts.sortedBy { it.index }
             )
 
-            val manifestFile = writeManifest(manifestDirectory, manifest)
+            batch.checkCurrent()
+            val manifestFile = writeManifest(workDir, manifest)
+            val upload = batch.upload(manifestFile).getOrThrow()
+            batch.checkCurrent()
 
             onProgress(
                 SplitUploadProgress(
@@ -195,15 +180,9 @@ object SplitFileUploader {
                 )
             )
 
-            Result.success(manifestFile)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            Log.e(TAG, "分块上传失败", e)
-            Result.failure(e)
+            SplitAttachmentResult.Manifest(manifestFile.name, upload)
         } finally {
             // 清理：无论成功失败，临时目录都要删掉
-            chunkFiles.forEach { runCatching { it.delete() } }
             runCatching { workDir.deleteRecursively() }
         }
     }
@@ -223,19 +202,6 @@ object SplitFileUploader {
         val outFile = File(directory, "$baseName${SplitFileManifest.FILE_EXTENSION}")
         outFile.writeText(json, Charsets.UTF_8)
         return outFile
-    }
-
-    private fun queryDisplayName(context: Context, uri: Uri): String? {
-        return try {
-            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                val nameIndex = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                if (cursor.moveToFirst() && nameIndex >= 0) {
-                    cursor.getString(nameIndex)
-                } else null
-            }
-        } catch (e: Exception) {
-            null
-        }
     }
 
     /**

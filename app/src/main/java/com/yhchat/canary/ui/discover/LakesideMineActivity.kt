@@ -33,21 +33,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
-import com.yhchat.canary.data.di.RepositoryFactory
+import androidx.hilt.navigation.compose.hiltViewModel
+import dagger.hilt.android.AndroidEntryPoint
 import com.yhchat.canary.ui.base.SystemBarUtils
 import com.yhchat.canary.ui.base.TransitionActivity
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 
+@AndroidEntryPoint
 class LakesideMineActivity : TransitionActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         SystemBarUtils.setupTransparentSystemBars(this)
         setContent {
-            val model: LakesideMineViewModel = viewModel {
-                LakesideMineViewModel(RepositoryFactory.getLakesideRepository(applicationContext))
-            }
+            val model: LakesideMineViewModel = hiltViewModel()
             YhchatCanaryTheme { LakesideMineScreen(model, onBack = { finish() }) }
         }
     }

@@ -4,7 +4,7 @@ import android.content.Context
 import android.net.Uri
 import com.yhchat.canary.data.model.SplitUploadProgress
 import com.yhchat.canary.data.model.SendMessagePayload
-import com.yhchat.canary.utils.FileUploadUtil
+import com.yhchat.canary.data.sync.UploadSync
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -16,9 +16,8 @@ import java.util.UUID
 /** Sends only the compact v2 protocol; v1 remains receive-only. */
 object RickkobeSplitUploader {
     suspend fun upload(
-        context: Context, uri: Uri, name: String, token: String, chunkSize: Long,
+        context: Context, uri: Uri, name: String, batch: UploadSync.FileBatch, chunkSize: Long,
         send: suspend (SendMessagePayload) -> Unit,
-        checkCurrent: suspend () -> Unit,
         onProgress: (SplitUploadProgress) -> Unit
     ) = withContext(Dispatchers.IO) {
         require(RickkobeSplitProtocol.safeName(name)) { "文件名不符合 Yunhu-rickkobe 协议" }
@@ -49,7 +48,7 @@ object RickkobeSplitUploader {
             val mime = context.contentResolver.getType(uri).orEmpty().takeIf { it.length <= 160 && it.none { c -> c == '\r' || c == '\n' || c == '\u0000' } }
                 ?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
             val manifest = RickkobeSplitProtocol.Manifest(id, name, source.length(), mime, chunk, count, hex(sha.digest()), hex(md5.digest()))
-            checkCurrent()
+            batch.checkCurrent()
             send(SendMessagePayload(contentType = 1, text = RickkobeSplitProtocol.serialize(manifest)))
             source.inputStream().use { input ->
                 repeat(count) { index ->
@@ -67,20 +66,21 @@ object RickkobeSplitUploader {
                         }
                     }
                     val partName = RickkobeSplitProtocol.partName(id, index, hex(digest.digest()))
-                    checkCurrent()
+                    batch.checkCurrent()
                     onProgress(SplitUploadProgress(index, count, stage = SplitUploadProgress.Stage.Uploading))
-                    val uploaded = FileUploadUtil.uploadFile(context, Uri.fromFile(piece), token, resourceKey = partName, onProgress = { fraction ->
+                    val uploaded = batch.upload(piece, resourceKey = partName) { fraction ->
                         onProgress(SplitUploadProgress(index, count, fraction, SplitUploadProgress.Stage.Uploading))
-                    }).getOrThrow()
+                    }.getOrThrow()
                     coroutine.ensureActive()
                     check(uploaded.fsize == piece.length()) { "上传分块大小不符" }
-                    checkCurrent()
+                    batch.checkCurrent()
                     send(SendMessagePayload(
                         contentType = 4, fileName = partName, fileKey = uploaded.key, fileSize = uploaded.fsize
                     ))
                     check(piece.delete()) { "无法清理已发送分块" }
                 }
             }
+            batch.checkCurrent()
             onProgress(SplitUploadProgress(count, count, stage = SplitUploadProgress.Stage.Done))
         } finally {
             folder.deleteRecursively()

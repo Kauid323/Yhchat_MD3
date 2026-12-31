@@ -1,9 +1,12 @@
 package com.yhchat.canary.ui.community
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.yhchat.canary.data.repository.CommunityRepository
-import com.yhchat.canary.data.repository.TokenRepository
+import com.yhchat.canary.data.core.session.SessionOwner
+import com.yhchat.canary.data.endpoint.community.posts.EditPost
+import com.yhchat.canary.data.sync.CommunityDraftSync
+import com.yhchat.canary.utils.upload.AttachmentUploader
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -16,8 +19,10 @@ import javax.inject.Inject
  */
 @HiltViewModel
 class CreatePostViewModel @Inject constructor(
-    private val communityRepository: CommunityRepository,
-    private val tokenRepository: TokenRepository
+    private val drafts: CommunityDraftSync,
+    private val edit: EditPost,
+    private val uploads: AttachmentUploader,
+    private val owner: SessionOwner
 ) : ViewModel() {
     
     private val _createPostState = MutableStateFlow(CreatePostState())
@@ -27,33 +32,29 @@ class CreatePostViewModel @Inject constructor(
      * 创建文章
      */
     fun createPost(
-        token: String,
         boardId: Int,
         title: String,
         content: String,
         contentType: Int,
-        groupId: String = ""
+        groupId: String = "",
+        draftId: String? = null
     ) {
+        if (_createPostState.value.isLoading || _createPostState.value.isSuccess) return
+        _createPostState.value = CreatePostState(isLoading = true)
         viewModelScope.launch {
-            _createPostState.value = _createPostState.value.copy(
-                isLoading = true,
-                error = null,
-                isSuccess = false
-            )
-            
-            communityRepository.createPost(
-                token = token,
+            drafts.publish(
+                draftId = draftId.orEmpty(),
                 boardId = boardId,
                 title = title,
                 content = content,
                 contentType = contentType,
                 groupId = groupId
             )
-                .onSuccess { response ->
+                .onSuccess { postId ->
                     _createPostState.value = CreatePostState(
                         isLoading = false,
                         isSuccess = true,
-                        postId = response.data.postId,
+                        postId = postId,
                         error = null
                     )
                 }
@@ -66,22 +67,14 @@ class CreatePostViewModel @Inject constructor(
         }
     }
     
-    fun editPost(token: String, postId: Int, title: String, content: String, contentType: Int) {
-        if (_createPostState.value.isLoading) return
+    fun editPost(postId: Int, title: String, content: String, contentType: Int) {
+        if (_createPostState.value.isLoading || _createPostState.value.isSuccess) return
         _createPostState.value = CreatePostState(isLoading = true)
         viewModelScope.launch {
-            try {
-                val response = communityRepository.editPost(token, postId, title, content, contentType)
-                _createPostState.value = if (response.code == 1) {
-                    CreatePostState(isSuccess = true, postId = postId)
-                } else {
-                    CreatePostState(error = response.msg ?: "编辑文章失败")
-                }
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                _createPostState.value = CreatePostState(error = error.message ?: "编辑文章失败")
-            }
+            _createPostState.value = edit(postId, title, content, contentType).fold(
+                onSuccess = { CreatePostState(isSuccess = true, postId = postId) },
+                onFailure = { CreatePostState(error = it.message ?: "编辑文章失败") }
+            )
         }
     }
 
@@ -99,21 +92,9 @@ class CreatePostViewModel @Inject constructor(
     private val _insertImagesState = MutableStateFlow(InsertImagesState())
     val insertImagesState: StateFlow<InsertImagesState> = _insertImagesState.asStateFlow()
 
-    /**
-     * 上传选中的图片并返回它们的 Markdown 语法。
-     *
-     * 为什么是一次性传多个、一次性回调：多选场景下如果逐张回调，
-     * 用户会看到正文里图片一个个冒出来、顺序还可能乱。
-     * 全部传完再按选择顺序一次性插入，正文更整洁。
-     *
-     * @param onAllUploaded 全部成功后回调 Markdown 片段列表（顺序与入参一致）
-     */
-    fun uploadImages(
-        context: android.content.Context,
-        uriList: List<android.net.Uri>,
-        onAllUploaded: (List<String>) -> Unit
-    ) {
-        if (uriList.isEmpty()) return
+    /** Maintain picker order and deliver one Markdown insertion without retaining the editor. */
+    fun uploadImages(uriList: List<Uri>) {
+        if (uriList.isEmpty() || _insertImagesState.value.isUploading) return
 
         viewModelScope.launch {
             _insertImagesState.value = InsertImagesState(
@@ -126,34 +107,25 @@ class CreatePostViewModel @Inject constructor(
             val failed = mutableListOf<String>()
 
             for ((index, uri) in uriList.withIndex()) {
-                val result = uploadSingleImage(context, uri)
-                result.fold(
-                    onSuccess = { key ->
-                        // 和 Disk 那边的拼法保持一致：图床前缀 + key
-                        snippets += "![图片](${IMAGE_BASE_URL}$key)"
-                        _insertImagesState.value = _insertImagesState.value.copy(
-                            uploaded = index + 1
-                        )
-                    },
-                    onFailure = { e ->
-                        failed += e.message ?: "未知错误"
-                        _insertImagesState.value = _insertImagesState.value.copy(
-                            uploaded = index + 1
-                        )
-                    }
-                )
+                val result = uploads.image(uri)
+                if (owner.currentUserId() == null) {
+                    _insertImagesState.value = InsertImagesState()
+                    _createPostState.value = _createPostState.value.copy(error = "当前账号已切换，请重新打开页面")
+                    return@launch
+                }
+                result.onSuccess { snippets += "![图片]($IMAGE_BASE_URL${it.key})" }
+                    .onFailure { failed += it.message ?: "未知错误" }
+                _insertImagesState.value = _insertImagesState.value.copy(uploaded = index + 1)
             }
 
             _insertImagesState.value = InsertImagesState(
                 isUploading = false,
                 total = uriList.size,
                 uploaded = uriList.size,
-                failedCount = failed.size
+                failedCount = failed.size,
+                pendingMarkdown = snippets.joinToString("\n")
             )
 
-            if (snippets.isNotEmpty()) {
-                onAllUploaded(snippets)
-            }
             if (failed.isNotEmpty()) {
                 _createPostState.value = _createPostState.value.copy(
                     error = if (snippets.isEmpty()) {
@@ -166,23 +138,8 @@ class CreatePostViewModel @Inject constructor(
         }
     }
 
-    /** 上传单张图片，返回七牛 key */
-    private suspend fun uploadSingleImage(
-        context: android.content.Context,
-        uri: android.net.Uri
-    ): Result<String> {
-        // token 可能已过期，每张都重新取一次太浪费，用当前登录态取一次即可
-        val token = tokenRepository.getTokenSync()
-            ?: return Result.failure(Exception("未登录"))
-
-        val uploadToken = communityRepository.getQiniuImageToken(token)
-            .getOrElse { return Result.failure(Exception("获取上传凭证失败: ${it.message}")) }
-
-        return com.yhchat.canary.utils.ImageUploadUtil.uploadImage(
-            context = context,
-            imageUri = uri,
-            uploadToken = uploadToken
-        ).map { it.key }
+    fun imagesInserted() {
+        _insertImagesState.value = _insertImagesState.value.copy(pendingMarkdown = "")
     }
 
     companion object {
@@ -198,7 +155,8 @@ data class InsertImagesState(
     val isUploading: Boolean = false,
     val total: Int = 0,
     val uploaded: Int = 0,
-    val failedCount: Int = 0
+    val failedCount: Int = 0,
+    val pendingMarkdown: String = ""
 ) {
     val fraction: Float
         get() = if (total <= 0) 0f else (uploaded.toFloat() / total).coerceIn(0f, 1f)

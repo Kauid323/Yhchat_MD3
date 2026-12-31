@@ -45,7 +45,19 @@ class LoginSync @Inject constructor(
         registration(mobile, captcha, UUID.randomUUID().toString(), nickname, inviteCode).getOrThrow()
     }
 
-    suspend fun manual(input: String) = signIn { PendingLogin(input.trim()) }
+    /** The input field creates this single-use action. Its contents are private to the SDK. */
+    class ManualSignIn(input: String) {
+        private var value: String? = input.trim()
+
+        @Synchronized
+        internal fun consume(): PendingLogin {
+            val current = checkNotNull(value) { "请重新输入登录凭据" }
+            value = null
+            return PendingLogin(current)
+        }
+    }
+
+    suspend fun manual(action: ManualSignIn) = signIn { action.consume() }
 
     suspend fun restore(): String? {
         val version = storage.version()

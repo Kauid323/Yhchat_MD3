@@ -58,7 +58,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.yhchat.canary.data.model.GroupMemberInfo
-import com.yhchat.canary.data.repository.TagMemberInfo
 import com.yhchat.canary.ui.components.ImageUtils
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 import com.yhchat.canary.ui.user.UserDetailActivity
@@ -259,7 +258,7 @@ fun GroupTagDetailScreen(
 
 @Composable
 fun AddMemberToTagDialog(
-    currentMembers: List<TagMemberInfo>,
+    currentMembers: List<GroupMemberInfo>,
     groupMembers: List<GroupMemberInfo>,
     searchQuery: String,
     isLoadingGroupMembers: Boolean,
@@ -436,7 +435,7 @@ fun AddMemberToTagDialog(
 
 @Composable
 fun TagMemberCard(
-    member: TagMemberInfo,
+    member: GroupMemberInfo,
     onClick: () -> Unit,
     onRemoveClick: () -> Unit
 ) {

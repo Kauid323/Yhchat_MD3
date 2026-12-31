@@ -46,10 +46,7 @@ import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,14 +60,16 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.yhchat.canary.crash.CrashHandler
-import com.yhchat.canary.data.api.ApiClient
-import com.yhchat.canary.data.di.RepositoryFactory
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dagger.hilt.android.AndroidEntryPoint
 import com.yhchat.canary.data.model.BotBanner
 import com.yhchat.canary.data.model.BotNewItem
 import com.yhchat.canary.ui.components.ImageUtils
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 import kotlinx.coroutines.delay
 
+@AndroidEntryPoint
 class BotListActivity : TransitionActivity() {
     
     companion object {
@@ -100,59 +99,16 @@ fun BotListScreen(
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var bots by remember { mutableStateOf<List<BotNewItem>>(emptyList()) }
-    var banners by remember { mutableStateOf<List<BotBanner>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
-    
+    val viewModel: BotStoreViewModel = hiltViewModel()
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val bots = state.bots
+    val banners = state.banners
+    val isLoading = state.loading
+    val error = state.error
+
     // 布局设置
     val layoutPrefs = remember { context.getSharedPreferences("layout_settings", android.content.Context.MODE_PRIVATE) }
     val showBanner = layoutPrefs.getBoolean("discover_show_banner", true)
-    
-    // 加载Banner和机器人列表
-    LaunchedEffect(Unit) {
-        isLoading = true
-        error = null
-        
-        val api = ApiClient.apiService
-        val token = RepositoryFactory.getTokenRepository(context).getTokenSync()
-        
-        if (token != null) {
-            // 并行加载Banner和机器人列表
-            runCatching {
-                val bannerResponse = api.getBotBanner(token)
-                val botListResponse = api.getBotNewList(token)
-                
-                // 处理Banner响应
-                if (bannerResponse.isSuccessful) {
-                    val body = bannerResponse.body()
-                    if (body?.code == 1) {
-                        banners = body.data?.banners ?: emptyList()
-                    }
-                }
-                
-                // 处理机器人列表响应
-                if (botListResponse.isSuccessful) {
-                    val body = botListResponse.body()
-                    if (body?.code == 1) {
-                        bots = body.data?.bots ?: emptyList()
-                    } else {
-                        error = body?.msg ?: "加载失败"
-                    }
-                } else {
-                    error = "网络请求失败: ${botListResponse.code()}"
-                }
-                isLoading = false
-            }.onFailure { e ->
-                error = e.message ?: "未知错误"
-                isLoading = false
-            }
-        } else {
-            error = "未登录"
-            isLoading = false
-        }
-    }
     
     Scaffold(
         topBar = {
@@ -203,7 +159,7 @@ fun BotListScreen(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = error!!,
+                                text = error,
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.error
                             )

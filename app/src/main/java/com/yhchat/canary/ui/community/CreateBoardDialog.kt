@@ -48,7 +48,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import com.yhchat.canary.utils.ImageUploadUtil
 import kotlinx.coroutines.launch
 
 /**
@@ -56,7 +55,6 @@ import kotlinx.coroutines.launch
  */
 @Composable
 fun CreateBoardDialog(
-    token: String,
     viewModel: CommunityViewModel,
     context: android.content.Context,
     onDismiss: () -> Unit
@@ -76,28 +74,10 @@ fun CreateBoardDialog(
             coroutineScope.launch {
                 isLoading = true
                 try {
-                    // 首先获取上传token
-                    val uploadToken = ImageUploadUtil.getQiniuUploadToken(context, token)
-                    if (uploadToken.isNotEmpty()) {
-                        // 上传图片
-                        val uploadResult = ImageUploadUtil.uploadImage(context, selectedUri, uploadToken)
-                        if (uploadResult.isSuccess) {
-                            val response = uploadResult.getOrNull()
-                            if (response != null) {
-                                // 构建完整的图片URL
-                                avatarUrl = "https://chat-img.jwznb.com/${response.key}"
-                                errorMessage = ""
-                            } else {
-                                errorMessage = "上传响应为空"
-                            }
-                        } else {
-                            errorMessage = "图片上传失败: ${uploadResult.exceptionOrNull()?.message}"
-                        }
-                    } else {
-                        errorMessage = "获取上传token失败"
-                    }
-                } catch (e: Exception) {
-                    errorMessage = "图片上传失败: ${e.message}"
+                    viewModel.uploadBoardAvatar(selectedUri).fold(
+                        onSuccess = { avatarUrl = it; errorMessage = "" },
+                        onFailure = { errorMessage = it.message ?: "图片上传失败" }
+                    )
                 } finally {
                     isLoading = false
                 }
@@ -244,7 +224,6 @@ fun CreateBoardDialog(
                             
                             isLoading = true
                             viewModel.createBoard(
-                                token = token,
                                 name = boardName,
                                 avatar = avatarUrl,
                                 onSuccess = { boardId ->
@@ -255,7 +234,6 @@ fun CreateBoardDialog(
                                     val intent = Intent(context, BoardDetailActivity::class.java).apply {
                                         putExtra("board_id", boardId)
                                         putExtra("board_name", boardName)
-                                        putExtra("token", token)
                                     }
                                     context.startActivity(intent)
                                 },

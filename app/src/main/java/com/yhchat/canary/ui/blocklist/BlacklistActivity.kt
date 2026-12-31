@@ -8,6 +8,8 @@ import com.yhchat.canary.ui.base.TransitionActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import dagger.hilt.android.AndroidEntryPoint
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -76,18 +78,17 @@ import java.util.Locale
 /**
  * 黑名单管理Activity
  */
+@AndroidEntryPoint
 class BlacklistActivity : TransitionActivity() {
-    
-    private val viewModel: BlacklistViewModel by lazy {
-        BlacklistViewModel(this)
-    }
+
+    private val viewModel: BlacklistViewModel by viewModels()
     
     // 文件选择器 - 导出
     private val exportLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
         uri?.let {
-            viewModel.exportBlocklist(this, it)
+            viewModel.exportBlocklist(it)
         }
     }
     
@@ -307,8 +308,8 @@ fun BlacklistScreen(
     importDialogState?.let { state ->
         ImportModeDialog(
             onDismiss = { viewModel.dismissImportDialog() },
-            onMerge = { viewModel.importBlocklist(context, state.uri, mergeMode = true) },
-            onReplace = { viewModel.importBlocklist(context, state.uri, mergeMode = false) }
+            onMerge = { viewModel.importBlocklist(state.uri, mergeMode = true) },
+            onReplace = { viewModel.importBlocklist(state.uri, mergeMode = false) }
         )
     }
 }
@@ -552,4 +553,3 @@ private fun formatTime(timestamp: Long): String {
     val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
     return sdf.format(Date(timestamp))
 }
-

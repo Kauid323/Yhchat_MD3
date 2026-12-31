@@ -1,6 +1,7 @@
 package com.yhchat.canary.data.websocket
 
 import android.util.Log
+import com.yhchat.canary.data.core.session.SessionOwner
 import com.yhchat.canary.data.store.MessageWriter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -8,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -52,9 +54,8 @@ class WebSocketManager @Inject constructor(
     /**
      * 发送草稿同步
      */
-    fun sendDraftInput(chatId: String, input: String) {
-        webSocketService.sendDraftInput(chatId, input)
-    }
+    fun sendDraftInput(owner: SessionOwner, chatId: String, input: String): Boolean =
+        webSocketService.sendDraftInput(owner, chatId, input)
     
     /**
      * 获取连接状态流
@@ -66,14 +67,14 @@ class WebSocketManager @Inject constructor(
     /**
      * 获取消息事件流 - 供UI监听
      */
-    fun getMessageEvents(): SharedFlow<MessageEvent> {
+    fun getMessageEvents(): Flow<MessageEvent> {
         return webSocketService.messageEvents
     }
     
     /**
      * 获取草稿更新流 - 供聊天界面UI监听（多端同步）
      */
-    fun getDraftUpdates(): SharedFlow<DraftUpdate> {
+    fun getDraftUpdates(): Flow<DraftUpdate> {
         return webSocketService.draftUpdates
     }
     

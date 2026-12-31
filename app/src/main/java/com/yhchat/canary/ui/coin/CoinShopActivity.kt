@@ -49,10 +49,12 @@ import coil.compose.AsyncImage
 import com.yhchat.canary.data.model.Product
 import com.yhchat.canary.ui.base.BaseActivity
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
+import dagger.hilt.android.AndroidEntryPoint
 
 /**
  * 金币商城Activity
  */
+@AndroidEntryPoint
 class CoinShopActivity : BaseActivity() {
     private val viewModel: CoinShopViewModel by viewModels()
 
@@ -80,7 +82,6 @@ fun CoinShopScreen(
     val context = LocalContext.current
     
     LaunchedEffect(Unit) {
-        viewModel.init(context)
         viewModel.loadProducts()
     }
     

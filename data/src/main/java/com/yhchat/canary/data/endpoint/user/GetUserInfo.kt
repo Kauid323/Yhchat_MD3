@@ -4,6 +4,7 @@ import com.yhchat.canary.data.core.network.PendingLogin
 import com.yhchat.canary.data.core.network.YhClient
 import com.yhchat.canary.data.core.network.requireSuccess
 import com.yhchat.canary.data.core.session.AccountSession
+import com.yhchat.canary.data.core.session.SessionOwner
 import com.yhchat.canary.data.model.UserProfile
 import com.yhchat.canary.proto.yh.UserInfoResponse
 import okhttp3.ResponseBody
@@ -31,9 +32,9 @@ class GetUserInfo @Inject constructor(private val client: YhClient) {
             UserInfoResponse.parseFrom(body.byteStream()).toUserProfile()
         }
 
-    internal suspend operator fun invoke(ownerId: String): Result<UserProfile> =
-        client.protobuf(ownerId, { api.call(it) }, UserInfoResponse.parser()) { response ->
-            response.toUserProfile().also { check(it.userId == ownerId) { "用户资料与当前账号不匹配" } }
+    internal suspend operator fun invoke(owner: SessionOwner): Result<UserProfile> =
+        client.protobuf(owner, api::call, UserInfoResponse.parser()) { response ->
+            response.toUserProfile().also { check(it.userId == owner.currentUserId()) { "用户资料与当前账号不匹配" } }
         }
 }
 

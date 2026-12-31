@@ -1,19 +1,31 @@
 package com.yhchat.canary.ui.community
 
-import android.content.Context
 import android.net.Uri
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.yhchat.canary.data.core.session.SessionOwner
+import com.yhchat.canary.data.endpoint.community.SubmitCommunityReport
+import com.yhchat.canary.data.endpoint.community.ba.GetBoardList
+import com.yhchat.canary.data.endpoint.community.comment.CommentPost
+import com.yhchat.canary.data.endpoint.community.comment.DeleteComment
+import com.yhchat.canary.data.endpoint.community.comment.GetCommentList
+import com.yhchat.canary.data.endpoint.community.comment.GetCommentReplyList
+import com.yhchat.canary.data.endpoint.community.comment.LikeComment
+import com.yhchat.canary.data.endpoint.community.posts.CollectPost
+import com.yhchat.canary.data.endpoint.community.posts.DeletePost
+import com.yhchat.canary.data.endpoint.community.posts.GetPostDetail
+import com.yhchat.canary.data.endpoint.community.posts.LikePost
+import com.yhchat.canary.data.endpoint.community.posts.MovePost
+import com.yhchat.canary.data.endpoint.community.posts.RewardPost
+import com.yhchat.canary.data.endpoint.community.posts.SetPostSticky
+import com.yhchat.canary.data.model.ApiStatus
 import com.yhchat.canary.data.model.CommunityBoard
 import com.yhchat.canary.data.model.CommunityComment
 import com.yhchat.canary.data.model.CommunityPost
-import com.yhchat.canary.data.repository.CommunityRepository
-import com.yhchat.canary.data.repository.TokenRepository
-import com.yhchat.canary.utils.ImageUploadUtil
+import com.yhchat.canary.utils.upload.AttachmentUploader
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,11 +39,24 @@ import javax.inject.Inject
  */
 @HiltViewModel
 class PostDetailViewModel @Inject constructor(
-    private val communityRepository: CommunityRepository,
-    private val tokenRepository: TokenRepository,
+    private val owner: SessionOwner,
+    private val getPostDetail: GetPostDetail,
+    private val getCommentList: GetCommentList,
+    private val getCommentReplyList: GetCommentReplyList,
+    private val sendComment: CommentPost,
+    private val removeComment: DeleteComment,
+    private val toggleCommentLike: LikeComment,
+    private val togglePostLike: LikePost,
+    private val toggleCollection: CollectPost,
+    private val sendReward: RewardPost,
+    private val removePost: DeletePost,
+    private val getBoardList: GetBoardList,
+    private val moveToBoard: MovePost,
+    private val setPostSticky: SetPostSticky,
+    private val report: SubmitCommunityReport,
+    private val uploads: AttachmentUploader
 ) : ViewModel() {
-    
-    private val ownerId = tokenRepository.getUserIdSync()?.takeIf { it.isNotBlank() }
+
     private val _postDetailState = MutableStateFlow(PostDetailState())
     val postDetailState: StateFlow<PostDetailState> = _postDetailState.asStateFlow()
     
@@ -66,17 +91,17 @@ class PostDetailViewModel @Inject constructor(
     private val _commentSending = MutableStateFlow(false)
     val commentSending: StateFlow<Boolean> = _commentSending.asStateFlow()
     
-    private var postDetailJob: kotlinx.coroutines.Job? = null
+    private var postDetailJob: Job? = null
+    private var commentListJob: Job? = null
 
     /** 编辑保存后只刷新正文详情，不重置评论、滚动位置或显示加载占位。 */
     fun refreshPostAfterEdit(postId: Int) {
         postDetailJob?.cancel()
         postDetailJob = viewModelScope.launch {
             try {
-                val token = tokenRepository.getTokenSync()
-                check(!token.isNullOrBlank() && postId > 0) { "无法刷新文章，请重新登录后重试" }
+                check(postId > 0) { "无效的文章 ID" }
                 _postDetailState.update { it.copy(isLoading = false, isRefreshing = false, error = null) }
-                val response = communityRepository.getPostDetail(token, postId).getOrThrow()
+                val response = getPostDetail(postId).getOrThrow()
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 _postDetailState.update {
                     it.copy(
@@ -96,43 +121,16 @@ class PostDetailViewModel @Inject constructor(
         }
     }
 
-    /** 详情和后续编辑等操作共用这次读取的凭据。 */
-    suspend fun loadPostDetailWithToken(postId: Int, isRefresh: Boolean = false): String {
-        if (_postDetailState.value.post == null) {
-            _postDetailState.update { it.copy(isLoading = true, error = null) }
-        }
-        val token = try {
-            tokenRepository.getTokenSync()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            _postDetailState.update {
-                it.copy(isLoading = false, isRefreshing = false, error = "获取登录信息失败，请重试")
-            }
-            return ""
-        }
-        if (token.isNullOrBlank() || postId <= 0) {
-            val error = if (postId <= 0) "无效的文章 ID" else "请先登录后再查看文章"
-            _postDetailState.update { it.copy(isLoading = false, isRefreshing = false, error = error) }
-            return ""
-        }
-        loadPostDetail(token, postId, isRefresh)
-        return token
-    }
-
-    /**
-     * 加载文章详情
-     */
-    fun loadPostDetail(token: String, postId: Int, isRefresh: Boolean = false) {
+    fun loadPostDetail(postId: Int, isRefresh: Boolean = false) {
         postDetailJob?.cancel()
+        if (owner.currentUserId() == null || postId <= 0) {
+            val error = if (postId <= 0) "无效的文章 ID" else "请先登录后再查看文章"
+            _postDetailState.value = PostDetailState(error = error)
+            return
+        }
         postDetailJob = viewModelScope.launch {
-            if (isRefresh) {
-                _postDetailState.value = _postDetailState.value.copy(isRefreshing = true, error = null)
-            } else {
-                _postDetailState.value = _postDetailState.value.copy(isLoading = true, error = null)
-            }
-            
-            communityRepository.getPostDetail(token, postId)
+            _postDetailState.update { it.copy(isLoading = !isRefresh, isRefreshing = isRefresh, error = null) }
+            getPostDetail(postId)
                 .onSuccess { response ->
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     // Author controls need only the signed-in ID, not a second profile request.
@@ -140,12 +138,12 @@ class PostDetailViewModel @Inject constructor(
                         post = response.data.post,
                         board = response.data.board,
                         isAdmin = response.data.isAdmin,
-                        currentUserId = ownerId?.takeIf { it == tokenRepository.getUserIdSync() }
+                        currentUserId = owner.currentUserId()
                     )
                     
                     // 同时加载评论列表(仅在初次加载或非刷新时)
                     if (!isRefresh || _commentListState.value.comments.isEmpty()) {
-                        loadCommentListWithToken(postId)
+                        loadCommentList(postId)
                     }
                 }
                 .onFailure { error ->
@@ -159,42 +157,20 @@ class PostDetailViewModel @Inject constructor(
         }
     }
     
-    /**
-     * 使用TokenRepository加载评论列表
-     */
-    fun loadCommentListWithToken(postId: Int, page: Int = 1) {
+    private fun loadCommentList(postId: Int, page: Int = 1) {
+        if (page > 1 && commentListJob?.isActive == true) return
+        commentListJob?.cancel()
         if (page == 1 && replyStatePostId != postId) {
             replyStatePostId = postId
             replyRequestVersion += 1
             pendingReplyRefreshes.clear()
             _commentReplyStates.value = emptyMap()
         }
-        viewModelScope.launch {
-            try {
-                val token = tokenRepository.getTokenSync()
-                if (token != null) {
-                    loadCommentList(token, postId, page)
-                } else {
-                    _commentListState.value = _commentListState.value.copy(error = "未登录")
-                }
-            } catch (e: Exception) {
-                _commentListState.value = _commentListState.value.copy(error = "获取登录信息失败: ${e.message}")
-            }
-        }
-    }
-
-    /**
-     * 加载评论列表
-     */
-    fun loadCommentList(token: String, postId: Int, page: Int = 1) {
-        viewModelScope.launch {
-            if (page == 1) {
-                _commentListState.value = _commentListState.value.copy(isLoading = true, error = null)
-            }
-            
+        commentListJob = viewModelScope.launch {
+            _commentListState.update { it.copy(isLoading = true, error = null) }
             val likeVersion = commentLikeVersion
             val pendingLikes = pendingCommentLikes.toSet()
-            communityRepository.getCommentList(token, postId, page = page)
+            getCommentList(postId, page = page)
                 .onSuccess { response ->
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     val incoming = reconcileCommentLikes(response.data.comments, likeVersion, pendingLikes)
@@ -240,7 +216,7 @@ class PostDetailViewModel @Inject constructor(
     /**
      * 按父楼层加载楼中楼回复。各楼层独立分页，loading 在启动协程前同步置位，避免快速点击重复请求。
      */
-    fun loadCommentRepliesWithToken(
+    fun loadCommentReplies(
         postId: Int,
         parentCommentId: Int,
         refresh: Boolean = false,
@@ -271,14 +247,12 @@ class PostDetailViewModel @Inject constructor(
 
         viewModelScope.launch {
             try {
-                val token = tokenRepository.getTokenSync()
-                check(!token.isNullOrBlank()) { "未登录" }
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 if (requestVersion != replyRequestVersion || replyStatePostId != postId) return@launch
 
                 val likeVersion = commentLikeVersion
                 val pendingLikes = pendingCommentLikes.toSet()
-                val response = communityRepository.getCommentReplyList(token, parentCommentId, page = page)
+                val response = getCommentReplyList(parentCommentId, page = page)
                     .getOrThrow()
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 if (requestVersion != replyRequestVersion || replyStatePostId != postId) return@launch
@@ -321,71 +295,14 @@ class PostDetailViewModel @Inject constructor(
                         states + (parentCommentId to latest.copy(isLoading = false))
                     }
                     if (pendingReplyRefreshes.remove(parentCommentId)) {
-                        loadCommentRepliesWithToken(postId, parentCommentId, refresh = true)
+                        loadCommentReplies(postId, parentCommentId, refresh = true)
                     }
                 }
             }
         }
     }
 
-    /**
-     * 使用TokenRepository点赞文章
-     */
-    fun likePostWithToken(postId: Int) {
-        viewModelScope.launch {
-            try {
-                val token = tokenRepository.getTokenSync()
-                if (token != null) {
-                    likePost(token, postId)
-                } else {
-                    _postDetailState.value = _postDetailState.value.copy(error = "未登录")
-                }
-            } catch (e: Exception) {
-                _postDetailState.value = _postDetailState.value.copy(error = "获取登录信息失败: ${e.message}")
-            }
-        }
-    }
-
-    /**
-     * 使用TokenRepository收藏文章
-     */
-    fun collectPostWithToken(postId: Int) {
-        viewModelScope.launch {
-            try {
-                val token = tokenRepository.getTokenSync()
-                if (token != null) {
-                    collectPost(token, postId)
-                } else {
-                    _postDetailState.value = _postDetailState.value.copy(error = "未登录")
-                }
-            } catch (e: Exception) {
-                _postDetailState.value = _postDetailState.value.copy(error = "获取登录信息失败: ${e.message}")
-            }
-        }
-    }
-
-    /**
-     * 使用TokenRepository打赏文章
-     */
-    fun rewardPostWithToken(postId: Int, amount: Double) {
-        viewModelScope.launch {
-            try {
-                val token = tokenRepository.getTokenSync()
-                if (token != null) {
-                    rewardPost(token, postId, amount)
-                } else {
-                    _postDetailState.value = _postDetailState.value.copy(error = "未登录")
-                }
-            } catch (e: Exception) {
-                _postDetailState.value = _postDetailState.value.copy(error = "获取登录信息失败: ${e.message}")
-            }
-        }
-    }
-
-    /**
-     * 使用TokenRepository评论文章
-     */
-    fun commentPostWithToken(
+    fun commentPost(
         postId: Int,
         content: String,
         commentId: Int = 0,
@@ -395,33 +312,16 @@ class PostDetailViewModel @Inject constructor(
         _commentSending.value = true
         _commentListState.update { it.copy(error = null) }
         viewModelScope.launch {
-            // 整个「取 token → 发请求 → 重载列表」算一次发送，所以状态包在最外层。
-            // 之前放在内层 commentPost 里，token 为 null 那条路不会把它置 true，
-            // 面板上的发送键就会一直不转、看起来像没反应。
             try {
-                val token = tokenRepository.getTokenSync()
-                if (token != null) {
-                    communityRepository.commentPost(token, postId, content, commentId)
-                        .onSuccess {
-                            // 刷新顶层评论计数，并按所属楼层刷新回复列表。
-                            loadCommentList(token, postId, 1)
-                            if (commentId > 0) {
-                                loadCommentRepliesWithToken(postId, commentId, refresh = true)
-                            }
-                            onSuccess()
-                        }
-                        .onFailure { error ->
-                            _commentListState.value =
-                                _commentListState.value.copy(error = error.message)
-                        }
-                } else {
-                    _commentListState.value = _commentListState.value.copy(error = "未登录")
-                }
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                sendComment(postId, content, commentId).getOrThrow()
+                // 刷新顶层评论计数，并按所属楼层刷新回复列表。
+                loadCommentList(postId)
+                if (commentId > 0) loadCommentReplies(postId, commentId, refresh = true)
+                onSuccess()
+            } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
-                _commentListState.value =
-                    _commentListState.value.copy(error = "获取登录信息失败: ${e.message}")
+                _commentListState.update { it.copy(error = e.message ?: "发送评论失败") }
             } finally {
                 // 放 finally：异常或取消也要把发送键放开
                 _commentSending.value = false
@@ -429,21 +329,11 @@ class PostDetailViewModel @Inject constructor(
         }
     }
 
-    /**
-     * 使用TokenRepository加载更多评论
-     */
-    fun loadMoreCommentsWithToken(postId: Int) {
-        val currentPage = _commentListState.value.currentPage
-        if (_commentListState.value.hasMore && !_commentListState.value.isLoading) {
-            loadCommentListWithToken(postId, currentPage + 1)
+    fun loadMoreComments(postId: Int) {
+        val state = _commentListState.value
+        if (state.hasMore && !state.isLoading) {
+            loadCommentList(postId, state.currentPage + 1)
         }
-    }
-
-    /**
-     * 使用TokenRepository点赞评论
-     */
-    fun likeCommentWithToken(postId: Int, commentId: Int) {
-        toggleCommentLike(commentId) { tokenRepository.getTokenSync() }
     }
 
     private fun findComment(commentId: Int): CommunityComment? {
@@ -534,7 +424,7 @@ class PostDetailViewModel @Inject constructor(
         }
     }
 
-    private fun toggleCommentLike(commentId: Int, tokenProvider: suspend () -> String?) {
+    fun likeComment(commentId: Int) {
         if (!pendingCommentLikes.add(commentId)) return
         val previous = findComment(commentId)
         if (previous == null) {
@@ -549,9 +439,7 @@ class PostDetailViewModel @Inject constructor(
 
         viewModelScope.launch {
             try {
-                val token = tokenProvider()
-                check(!token.isNullOrBlank()) { "未登录" }
-                communityRepository.likeComment(token, commentId).getOrThrow()
+                toggleCommentLike(commentId).getOrThrow()
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 recordCommentLike(commentId, optimisticLiked, optimisticCount)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -566,120 +454,29 @@ class PostDetailViewModel @Inject constructor(
         }
     }
 
+    fun likePost(postId: Int) = updatePost(postId) { togglePostLike(postId) }
 
-    /**
-     * 使用TokenRepository删除评论
-     */
-    fun deleteCommentWithToken(postId: Int, commentId: Int) {
-        viewModelScope.launch {
-            try {
-                val token = tokenRepository.getTokenSync()
-                if (token != null) {
-                    deleteComment(token, postId, commentId)
-                } else {
-                    _commentListState.value = _commentListState.value.copy(error = "未登录")
-                }
-            } catch (e: Exception) {
-                _commentListState.value = _commentListState.value.copy(error = "获取登录信息失败: ${e.message}")
-            }
-        }
-    }
+    fun collectPost(postId: Int) = updatePost(postId) { toggleCollection(postId) }
 
-    /**
-     * 点赞文章
-     */
-    fun likePost(token: String, postId: Int) {
+    fun rewardPost(postId: Int, amount: Double) = updatePost(postId) { sendReward(postId, amount) }
+
+    private fun updatePost(postId: Int, request: suspend () -> Result<ApiStatus>) {
         viewModelScope.launch {
-            communityRepository.likePost(token, postId)
-                .onSuccess {
-                    // 重新加载文章详情以获取最新状态
-                    loadPostDetail(token, postId)
-                }
+            request().onSuccess { loadPostDetail(postId) }
                 .onFailure { error ->
-                    _postDetailState.value = _postDetailState.value.copy(error = error.message)
+                    _postDetailState.update { it.copy(error = error.message ?: "操作失败") }
                 }
         }
-    }
-    
-    /**
-     * 收藏文章
-     */
-    fun collectPost(token: String, postId: Int) {
-        viewModelScope.launch {
-            communityRepository.collectPost(token, postId)
-                .onSuccess {
-                    // 重新加载文章详情以获取最新状态
-                    loadPostDetail(token, postId)
-                }
-                .onFailure { error ->
-                    _postDetailState.value = _postDetailState.value.copy(error = error.message)
-                }
-        }
-    }
-    
-    /**
-     * 打赏文章
-     */
-    fun rewardPost(token: String, postId: Int, amount: Double) {
-        viewModelScope.launch {
-            communityRepository.rewardPost(token, postId, amount)
-                .onSuccess {
-                    // 重新加载文章详情以获取最新状态
-                    loadPostDetail(token, postId)
-                }
-                .onFailure { error ->
-                    _postDetailState.value = _postDetailState.value.copy(error = error.message)
-                }
-        }
-    }
-    
-    /**
-     * 评论文章
-     */
-    fun commentPost(token: String, postId: Int, content: String, commentId: Int = 0) {
-        viewModelScope.launch {
-            _commentSending.value = true
-            try {
-                communityRepository.commentPost(token, postId, content, commentId)
-                    .onSuccess {
-                        // 重新加载评论列表
-                        loadCommentList(token, postId, 1)
-                    }
-                    .onFailure { error ->
-                        _commentListState.value = _commentListState.value.copy(error = error.message)
-                    }
-            } finally {
-                // 放在 finally：取消或异常也要把按钮放开，否则面板会一直卡在转圈
-                _commentSending.value = false
-            }
-        }
-    }
-    
-    /**
-     * 加载更多评论
-     */
-    fun loadMoreComments(token: String, postId: Int) {
-        val currentPage = _commentListState.value.currentPage
-        if (_commentListState.value.hasMore && !_commentListState.value.isLoading) {
-            loadCommentList(token, postId, currentPage + 1)
-        }
-    }
-    
-    /**
-     * 点赞评论
-     */
-    fun likeComment(token: String, postId: Int, commentId: Int) {
-        toggleCommentLike(commentId) { token }
     }
 
     /**
      * 删除评论
      */
-    fun deleteComment(token: String, postId: Int, commentId: Int) {
+    fun deleteComment(postId: Int, commentId: Int) {
         viewModelScope.launch {
-            communityRepository.deleteComment(token, commentId)
+            removeComment(commentId)
                 .onSuccess {
-                    loadCommentList(token, postId, 1)
+                    loadCommentList(postId)
                 }
                 .onFailure { error ->
                     _commentListState.value = _commentListState.value.copy(
@@ -690,18 +487,11 @@ class PostDetailViewModel @Inject constructor(
     }
     
     /**
-     * 使用TokenRepository刷新文章详情
-     */
-    fun refreshPostDetailWithToken(postId: Int) {
-        viewModelScope.launch { loadPostDetailWithToken(postId, isRefresh = true) }
-    }
-
-    /**
      * 删除文章
      */
-    fun deletePost(token: String, postId: Int, onSuccess: () -> Unit) {
+    fun deletePost(postId: Int, onSuccess: () -> Unit) {
         viewModelScope.launch {
-            communityRepository.deletePost(token, postId).fold(
+            removePost(postId).fold(
                 onSuccess = {
                     onSuccess()
                 },
@@ -715,128 +505,67 @@ class PostDetailViewModel @Inject constructor(
     }
 
     /**
-     * 刷新文章详情
-     */
-    fun refreshPostDetail(token: String, postId: Int) {
-        loadPostDetail(token, postId, isRefresh = true)
-    }
-    
-    /**
      * 清除错误信息
      */
     fun clearError() {
         _postDetailState.update { it.copy(error = null) }
     }
 
-    fun loadFollowingBoardsWithToken() {
+    fun loadFollowingBoards() {
+        if (_followingBoardListState.value.isLoading) return
+        _followingBoardListState.update { it.copy(isLoading = true, error = null) }
         viewModelScope.launch {
-            _followingBoardListState.value = _followingBoardListState.value.copy(isLoading = true, error = null)
-            try {
-                val token = tokenRepository.getTokenSync()
-                if (token.isNullOrBlank()) {
-                    _followingBoardListState.value = _followingBoardListState.value.copy(
-                        isLoading = false,
-                        error = "未登录"
+            getBoardList(typ = 1, size = 1000, page = 1).fold(
+                onSuccess = { response ->
+                    _followingBoardListState.value = BoardListState(
+                        boards = response.data.boards, total = response.data.total
                     )
-                    return@launch
-                }
-
-                communityRepository.getFollowingBoardList(
-                    token = token,
-                    typ = 1,
-                    size = 1000,
-                    page = 1
-                ).fold(
-                    onSuccess = { response ->
-                        _followingBoardListState.value = _followingBoardListState.value.copy(
-                            isLoading = false,
-                            boards = response.data.boards,
-                            total = response.data.total,
-                            currentPage = 1,
-                            hasMore = false,
-                            error = null
-                        )
-                    },
-                    onFailure = { error ->
-                        _followingBoardListState.value = _followingBoardListState.value.copy(
-                            isLoading = false,
-                            error = error.message ?: "加载关注分区失败"
-                        )
+                },
+                onFailure = { error ->
+                    _followingBoardListState.update {
+                        it.copy(isLoading = false, error = error.message ?: "加载关注分区失败")
                     }
-                )
-            } catch (e: Exception) {
-                _followingBoardListState.value = _followingBoardListState.value.copy(
-                    isLoading = false,
-                    error = "获取登录信息失败: ${e.message}"
-                )
-            }
+                }
+            )
         }
     }
 
-    fun movePostWithToken(
+    fun movePost(
         postId: Int,
         targetBaId: Int,
         onSuccess: () -> Unit,
         onError: (String) -> Unit
     ) {
         viewModelScope.launch {
-            try {
-                val token = tokenRepository.getTokenSync()
-                if (token.isNullOrBlank()) {
-                    onError("未登录")
-                    return@launch
-                }
-
-                communityRepository.movePost(token, postId, targetBaId).fold(
-                    onSuccess = {
-                        loadPostDetail(token, postId, isRefresh = true)
-                        onSuccess()
-                    },
-                    onFailure = { error ->
-                        val msg = error.message ?: "移动文章失败"
-                        _postDetailState.value = _postDetailState.value.copy(error = msg)
-                        onError(msg)
-                    }
-                )
-            } catch (e: Exception) {
-                onError("移动文章失败: ${e.message}")
-            }
+            moveToBoard(postId, targetBaId).fold(
+                onSuccess = {
+                    loadPostDetail(postId, isRefresh = true)
+                    onSuccess()
+                },
+                onFailure = { error -> onError(error.message ?: "移动文章失败") }
+            )
         }
     }
 
-    fun togglePostStickyWithToken(
+    fun togglePostSticky(
         postId: Int,
         sticky: Boolean,
         onSuccess: () -> Unit,
         onError: (String) -> Unit
     ) {
         viewModelScope.launch {
-            try {
-                val token = tokenRepository.getTokenSync()
-                if (token.isNullOrBlank()) {
-                    onError("未登录")
-                    return@launch
-                }
-
-                communityRepository.setPostSticky(token, postId).fold(
-                    onSuccess = {
-                        _postDetailState.value = _postDetailState.value.copy(
-                            post = _postDetailState.value.post?.copy(
-                                isSticky = if (sticky) 1 else 0
-                            )
-                        )
-                        loadPostDetail(token, postId, isRefresh = true)
-                        onSuccess()
-                    },
-                    onFailure = { error ->
-                        val msg = error.message ?: if (sticky) "置顶文章失败" else "取消置顶失败"
-                        _postDetailState.value = _postDetailState.value.copy(error = msg)
-                        onError(msg)
+            setPostSticky(postId).fold(
+                onSuccess = {
+                    _postDetailState.update { state ->
+                        state.copy(post = state.post?.copy(isSticky = if (sticky) 1 else 0))
                     }
-                )
-            } catch (e: Exception) {
-                onError((if (sticky) "置顶文章失败" else "取消置顶失败") + ": ${e.message}")
-            }
+                    loadPostDetail(postId, isRefresh = true)
+                    onSuccess()
+                },
+                onFailure = { error ->
+                    onError(error.message ?: if (sticky) "置顶文章失败" else "取消置顶失败")
+                }
+            )
         }
     }
 
@@ -845,47 +574,25 @@ class PostDetailViewModel @Inject constructor(
     }
 
     fun submitCommunityReport(
-        context: Context,
         typ: Int,
         id: Int,
         content: String,
         reason: String,
         imageUri: Uri?
     ) {
+        if (_communityReportState.value.isSubmitting) return
+        _communityReportState.value = CommunityReportState(isSubmitting = true)
         viewModelScope.launch {
-            _communityReportState.value = CommunityReportState(isSubmitting = true)
             try {
-                val token = tokenRepository.getTokenSync()
-                    ?: throw IllegalStateException("未登录")
-
-                var imageUrl: String? = null
-                if (imageUri != null) {
-                    val uploadToken = communityRepository.getQiniuImageToken(token).getOrElse { throw it }
-                    val uploadResult = ImageUploadUtil.uploadImage(
-                        context = context,
-                        imageUri = imageUri,
-                        uploadToken = uploadToken
-                    ).getOrElse { throw it }
-                    imageUrl = "https://chat-img.jwznb.com/${uploadResult.key}"
+                val imageUrl = imageUri?.let { uri ->
+                    val key = uploads.image(uri).getOrThrow().key
+                    "https://chat-img.jwznb.com/$key"
                 }
-
-                communityRepository.submitCommunityReport(
-                    token = token,
-                    typ = typ,
-                    id = id,
-                    content = content,
-                    reason = reason,
-                    url = imageUrl
-                ).fold(
-                    onSuccess = {
-                        _communityReportState.value = CommunityReportState(success = true)
-                    },
-                    onFailure = { error ->
-                        _communityReportState.value = CommunityReportState(
-                            error = error.message ?: "举报失败"
-                        )
-                    }
-                )
+                report(typ = typ, id = id, content = content, reason = reason, url = imageUrl).getOrThrow()
+                _communityReportState.value = CommunityReportState(success = true)
+            } catch (cancelled: CancellationException) {
+                _communityReportState.value = CommunityReportState()
+                throw cancelled
             } catch (e: Exception) {
                 _communityReportState.value = CommunityReportState(
                     error = e.message ?: "举报失败"

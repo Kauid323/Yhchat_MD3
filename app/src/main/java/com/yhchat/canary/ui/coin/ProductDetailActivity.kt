@@ -57,7 +57,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -65,10 +64,12 @@ import com.yhchat.canary.data.model.Product
 import com.yhchat.canary.ui.base.BaseActivity
 import com.yhchat.canary.ui.components.MarkdownText
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
+import dagger.hilt.android.AndroidEntryPoint
 
 /**
  * 商品详情Activity
  */
+@AndroidEntryPoint
 class ProductDetailActivity : BaseActivity() {
     private val viewModel: ProductDetailViewModel by viewModels()
     
@@ -118,10 +119,8 @@ fun ProductDetailScreen(
     onPurchaseSuccess: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     
     LaunchedEffect(productId) {
-        viewModel.init(context)
         viewModel.loadProductDetail(productId)
     }
     

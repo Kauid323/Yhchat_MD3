@@ -56,7 +56,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -85,9 +84,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
-import com.yhchat.canary.data.di.RepositoryFactory
+import dagger.hilt.android.AndroidEntryPoint
 import com.yhchat.canary.data.model.CommunityBoard
 import com.yhchat.canary.data.model.CommunityPost
 import com.yhchat.canary.ui.base.BaseActivity
@@ -107,6 +106,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 /**
  * 分区详情Activity - 显示某个分区的文章列表
  */
+@AndroidEntryPoint
 class BoardDetailActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -114,31 +114,14 @@ class BoardDetailActivity : BaseActivity() {
         
         val boardId = intent.getIntExtra("board_id", 0)
         val boardName = intent.getStringExtra("board_name") ?: "分区详情"
-        val tokenFromIntent = intent.getStringExtra("token") ?: ""
         
         setContent {
             YhchatCanaryTheme {
-                val tokenRepository = remember {
-                    RepositoryFactory.getTokenRepository(this@BoardDetailActivity)
-                }
-                val resolvedToken by produceState(initialValue = tokenFromIntent, key1 = tokenFromIntent) {
-                    if (tokenFromIntent.isNotBlank()) {
-                        value = tokenFromIntent
-                    } else {
-                        value = runCatching { tokenRepository.getTokenSync().orEmpty() }.getOrDefault("")
-                    }
-                }
-                val viewModel: BoardDetailViewModel = viewModel {
-                    BoardDetailViewModel(
-                        communityRepository = RepositoryFactory.getCommunityRepository(this@BoardDetailActivity),
-                        tokenRepository = RepositoryFactory.getTokenRepository(this@BoardDetailActivity)
-                    )
-                }
+                val viewModel: BoardDetailViewModel = hiltViewModel()
                 
                 BoardDetailScreen(
                     boardId = boardId,
                     boardName = boardName,
-                    token = resolvedToken,
                     viewModel = viewModel,
                     onBackClick = { finish() }
                 )
@@ -158,7 +141,6 @@ class BoardDetailActivity : BaseActivity() {
 fun BoardDetailScreen(
     boardId: Int,
     boardName: String,
-    token: String,
     viewModel: BoardDetailViewModel,
     onBackClick: () -> Unit,
     onPostNavigate: ((postId: Int, postTitle: String) -> Unit)? = null,
@@ -177,10 +159,10 @@ fun BoardDetailScreen(
     var selectedPost by remember { mutableStateOf<CommunityPost?>(null) }
 
     // 加载数据
-    LaunchedEffect(boardId, token) {
-        if (token.isNotEmpty() && boardId > 0) {
-            viewModel.loadBoardDetail(token, boardId)
-            viewModel.loadPostList(token, boardId)
+    LaunchedEffect(boardId) {
+        if (boardId > 0) {
+            viewModel.loadBoardDetail(boardId)
+            viewModel.loadPostList(boardId)
         }
     }
 
@@ -215,7 +197,6 @@ fun BoardDetailScreen(
             val intent = Intent(context, PostDetailActivity::class.java).apply {
                 putExtra("post_id", post.id)
                 putExtra("post_title", post.title)
-                putExtra("token", token)
             }
             context.startActivity(intent)
         }
@@ -244,8 +225,8 @@ fun BoardDetailScreen(
             PullToRefreshBox(
                 isRefreshing = boardDetailState.isLoading || postListState.isLoading,
                 onRefresh = {
-                    if (token.isNotBlank() && boardId > 0) {
-                        viewModel.refresh(token, boardId)
+                    if (boardId > 0) {
+                        viewModel.refresh(boardId)
                     }
                 },
                 state = rememberPullToRefreshState(),
@@ -284,13 +265,12 @@ fun BoardDetailScreen(
                                 context.startActivity(intent)
                             }
                         },
-                        onFollowClick = { viewModel.followBoard(token, boardId) },
+                        onFollowClick = { viewModel.followBoard(boardId) },
                         onInfoClick = {
                             BoardInfoActivity.start(
                                 context = context,
                                 boardId = boardId,
                                 boardName = board?.name ?: boardName,
-                                token = token
                             )
                         }
                     )
@@ -300,7 +280,7 @@ fun BoardDetailScreen(
                     BoardPostTabs(
                         typ = postListState.typ,
                         onSelect = { typ ->
-                            if (token.isNotBlank() && boardId > 0) viewModel.selectPostType(token, boardId, typ)
+                            if (boardId > 0) viewModel.selectPostType(boardId, typ)
                         },
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                     )
@@ -382,7 +362,7 @@ fun BoardDetailScreen(
                     item(key = "board_load_more") {
                         LaunchedEffect(postListState.typ, postListState.currentPage, postListState.isLoading) {
                             if (!postListState.isLoading && postListState.error == null) {
-                                viewModel.loadMorePosts(token, boardId)
+                                viewModel.loadMorePosts(boardId)
                             }
                         }
                         LoadMoreFooter(isLoading = postListState.isLoading)
@@ -462,7 +442,6 @@ fun BoardDetailScreen(
                         val intent = Intent(context, CreatePostActivity::class.java).apply {
                             putExtra("board_id", boardId)
                             putExtra("board_name", board?.name ?: boardName)
-                            putExtra("token", token)
                         }
                         context.startActivity(intent)
                     },
@@ -496,7 +475,7 @@ fun BoardDetailScreen(
                 TextButton(
                     onClick = {
                         selectedPost?.let { post ->
-                            viewModel.blockUser(token, post.senderId)
+                            viewModel.blockUser(post.senderId)
                         }
                         showBlockDialog = false
                         selectedPost = null

@@ -4,6 +4,7 @@ import com.yhchat.canary.data.core.network.YhClient
 import com.yhchat.canary.data.core.network.protobufBody
 import com.yhchat.canary.data.core.network.requireSuccess
 import com.yhchat.canary.data.core.session.AccountSession
+import com.yhchat.canary.data.core.session.SessionOwner
 import com.yhchat.canary.data.model.FriendRequestPage
 import com.yhchat.canary.data.model.FriendRequestRecord
 import com.yhchat.canary.proto.yh.FriendRequestListRequest
@@ -24,8 +25,8 @@ class ListFriendRequests @Inject constructor(private val client: YhClient) {
 
     private val api = client.endpoint(Api::class.java)
 
-    suspend operator fun invoke(expectedUserId: String): Result<FriendRequestPage> =
-        client.protobuf(expectedUserId, { session ->
+    suspend operator fun invoke(owner: SessionOwner): Result<FriendRequestPage> =
+        client.protobuf(owner, { session ->
             // Keep server-default pagination until the UI supports loading additional pages.
             api.call(session, FriendRequestListRequest.getDefaultInstance().protobufBody())
         }, FriendRequestListResponse.parser()) { response ->

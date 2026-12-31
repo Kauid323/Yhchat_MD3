@@ -26,8 +26,8 @@ interface CachedMessageDao {
     @Query("SELECT * FROM cached_messages WHERE msgId = :msgId")
     suspend fun getMessage(msgId: String): CachedMessage?
     
-    @Query("SELECT * FROM cached_messages WHERE msgId = :msgId")
-    suspend fun getMessageById(msgId: String): CachedMessage?
+    @Query("SELECT * FROM cached_messages WHERE msgId IN (:ids)")
+    suspend fun getByIds(ids: List<String>): List<CachedMessage>
     
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMessage(message: CachedMessage)

@@ -4,6 +4,7 @@ import com.yhchat.canary.data.core.network.YhClient
 import com.yhchat.canary.data.core.network.protobufBody
 import com.yhchat.canary.data.core.network.requireSuccess
 import com.yhchat.canary.data.core.session.AccountSession
+import com.yhchat.canary.data.core.session.SessionOwner
 import com.yhchat.canary.data.model.GroupMemberInfo
 import com.yhchat.canary.proto.yh.GroupMemberListRequest
 import com.yhchat.canary.proto.yh.GroupMemberListResponse
@@ -16,7 +17,10 @@ import retrofit2.http.POST
 import retrofit2.http.Tag
 import javax.inject.Inject
 
-class ListGroupMembers @Inject constructor(private val client: YhClient) {
+class ListGroupMembers @Inject constructor(
+    private val client: YhClient,
+    private val owner: SessionOwner
+) {
     internal interface Api {
         @POST("v1/group/list-member")
         suspend fun call(@Tag session: AccountSession, @Body body: RequestBody): Response<ResponseBody>
@@ -29,7 +33,7 @@ class ListGroupMembers @Inject constructor(private val client: YhClient) {
         size: Int = 50,
         page: Int = 1,
         keywords: String = ""
-    ): Result<List<GroupMemberInfo>> = client.protobuf(null, { session ->
+    ): Result<List<GroupMemberInfo>> = client.protobuf(owner, { session ->
         val request = GroupMemberListRequest.newBuilder()
             .setPagination(RequestPagination.newBuilder().setSize(size).setPage(page))
             .setGroupId(groupId)

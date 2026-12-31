@@ -3,6 +3,7 @@ package com.yhchat.canary.data.endpoint.group
 import com.google.gson.annotations.SerializedName
 import com.yhchat.canary.data.core.network.YhClient
 import com.yhchat.canary.data.core.session.AccountSession
+import com.yhchat.canary.data.core.session.SessionOwner
 import com.yhchat.canary.data.model.ApiStatus
 import retrofit2.Response
 import retrofit2.http.Body
@@ -10,7 +11,10 @@ import retrofit2.http.POST
 import retrofit2.http.Tag
 import javax.inject.Inject
 
-class EditAutoDeleteMessage @Inject constructor(private val client: YhClient) {
+class EditAutoDeleteMessage @Inject constructor(
+    private val client: YhClient,
+    private val owner: SessionOwner
+) {
     internal data class Request(
         @SerializedName("groupId") val groupId: String,
         @SerializedName("autoDeleteMessage") val seconds: Int
@@ -24,7 +28,7 @@ class EditAutoDeleteMessage @Inject constructor(private val client: YhClient) {
     private val api = client.endpoint(Api::class.java)
 
     suspend operator fun invoke(groupId: String, seconds: Int): Result<Unit> =
-        client.command(null, "设置群消息自动销毁时间失败") { session ->
+        client.command(owner, "设置群消息自动销毁时间失败") { session ->
             api.call(session, Request(groupId, seconds))
         }
 }

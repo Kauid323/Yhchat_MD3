@@ -73,9 +73,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
-import com.yhchat.canary.data.di.RepositoryFactory
+import dagger.hilt.android.AndroidEntryPoint
 import com.yhchat.canary.data.model.CommunityBoard
 import com.yhchat.canary.data.model.CommunityPost
 import com.yhchat.canary.ui.base.TransitionActivity
@@ -84,23 +84,19 @@ import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 /**
  * 搜索Activity
  */
+@AndroidEntryPoint
 class SearchActivity : TransitionActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         com.yhchat.canary.ui.base.SystemBarUtils.setupTransparentSystemBars(this)
         
-        val token = intent.getStringExtra("token") ?: ""
         
         setContent {
             YhchatCanaryTheme {
                 com.yhchat.canary.ui.base.SystemBarUtils.SetSystemNavigationBarColor(this@SearchActivity)
                 
-                val viewModel: SearchViewModel = viewModel {
-                    SearchViewModel(
-                        communityRepository = RepositoryFactory.getCommunityRepository(this@SearchActivity)
-                    )
-                }
+                val viewModel: SearchViewModel = hiltViewModel()
                 
                 MaterialExpressiveTheme(
                     colorScheme = MaterialTheme.colorScheme,
@@ -108,7 +104,6 @@ class SearchActivity : TransitionActivity() {
                     motionScheme = MotionScheme.expressive()
                 ) {
                     SearchScreen(
-                        token = token,
                         viewModel = viewModel,
                         onBackClick = { finish() }
                     )
@@ -123,7 +118,6 @@ class SearchActivity : TransitionActivity() {
  */
 @Composable
 private fun SearchScreen(
-    token: String,
     viewModel: SearchViewModel,
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -145,9 +139,9 @@ private fun SearchScreen(
     val submitSearch: () -> Unit = {
         if (canSearch) {
             if (selectedTab == 0) {
-                viewModel.search(token, query)
+                viewModel.search(query)
             } else {
-                viewModel.searchBoards(token, query)
+                viewModel.searchBoards(query)
             }
             keyboardController?.hide()
         }
@@ -160,7 +154,7 @@ private fun SearchScreen(
     val selectTab: (Int) -> Unit = { tab ->
         selectedTab = tab
         if (query.isNotBlank()) {
-            if (tab == 0) viewModel.search(token, query) else viewModel.searchBoards(token, query)
+            if (tab == 0) viewModel.search(query) else viewModel.searchBoards(query)
         }
     }
 
@@ -270,16 +264,14 @@ private fun SearchScreen(
                 ComprehensiveSearchResults(
                     searchState = searchState,
                     context = context,
-                    token = token,
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
                 BoardSearchResults(
                     searchState = searchState,
                     listState = boardListState,
-                    token = token,
                     context = context,
-                    onLoadMore = { viewModel.loadMoreBoards(token) },
+                    onLoadMore = { viewModel.loadMoreBoards() },
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -291,7 +283,6 @@ private fun SearchScreen(
 private fun ComprehensiveSearchResults(
     searchState: SearchState,
     context: android.content.Context,
-    token: String,
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
@@ -318,7 +309,6 @@ private fun ComprehensiveSearchResults(
                                 val intent = Intent(context, BoardDetailActivity::class.java).apply {
                                     putExtra("board_id", board.id)
                                     putExtra("board_name", board.name)
-                                    putExtra("token", token)
                                 }
                                 context.startActivity(intent)
                             }
@@ -349,7 +339,6 @@ private fun ComprehensiveSearchResults(
                                 val intent = Intent(context, PostDetailActivity::class.java).apply {
                                     putExtra("post_id", post.id)
                                     putExtra("post_title", post.title)
-                                    putExtra("token", token)
                                 }
                                 context.startActivity(intent)
                             }
@@ -408,7 +397,6 @@ private fun ComprehensiveSearchResults(
 private fun BoardSearchResults(
     searchState: SearchState,
     listState: androidx.compose.foundation.lazy.LazyListState,
-    token: String,
     context: android.content.Context,
     onLoadMore: () -> Unit,
     modifier: Modifier = Modifier
@@ -429,7 +417,6 @@ private fun BoardSearchResults(
                     val intent = Intent(context, BoardDetailActivity::class.java).apply {
                         putExtra("board_id", board.id)
                         putExtra("board_name", board.name)
-                        putExtra("token", token)
                     }
                     context.startActivity(intent)
                 }

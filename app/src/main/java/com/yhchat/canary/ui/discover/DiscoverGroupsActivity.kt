@@ -37,6 +37,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,7 +49,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import android.widget.Toast
-import com.yhchat.canary.data.di.RepositoryFactory
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dagger.hilt.android.AndroidEntryPoint
 import com.yhchat.canary.data.di.EndpointAccess
 import com.yhchat.canary.data.sync.ContactSync
 import com.yhchat.canary.data.model.RecommendGroup
@@ -56,11 +59,11 @@ import com.yhchat.canary.ui.chat.ChatActivity
 import com.yhchat.canary.ui.components.ImageUtils
 import com.yhchat.canary.ui.components.TopBarActionButton
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.*
 
+@AndroidEntryPoint
 class DiscoverGroupsActivity : TransitionActivity() {
     companion object {
         fun start(context: Context) {
@@ -88,92 +91,19 @@ fun DiscoverGroupsScreen(onBackClick: () -> Unit) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val discoverRepo = remember { RepositoryFactory.getDiscoverRepository(context) }
+    val viewModel: DiscoverGroupsViewModel = hiltViewModel()
     val contacts = remember(context) { EndpointAccess.from(context).contactSync() }
 
-    var categories by remember { mutableStateOf<List<String>>(emptyList()) }
-    var isLoadingCategories by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
-    
-    // 搜索状态
-    var isSearching by remember { mutableStateOf(false) }
-    var searchKeyword by remember { mutableStateOf("") }
-    var searchResults by remember { mutableStateOf<List<RecommendGroup>>(emptyList()) }
-    var isSearchLoading by remember { mutableStateOf(false) }
-    var searchError by remember { mutableStateOf<String?>(null) }
-
-    // 加载分类列表
-    LaunchedEffect(Unit) {
-        isLoadingCategories = true
-        error = null
-        discoverRepo.getGroupCategories().fold(
-            onSuccess = { cats ->
-                // 添加最新到第一个
-                categories = listOf("最新") + cats
-                isLoadingCategories = false
-            },
-            onFailure = { e ->
-                error = e.message
-                isLoadingCategories = false
-                categories = listOf("最新") // 先显示最新
-            }
-        )
-    }
-
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val categories = state.categories
+    val isLoadingCategories = state.loading
+    val error = state.error
+    var isSearching by rememberSaveable { mutableStateOf(false) }
+    var searchKeyword by rememberSaveable { mutableStateOf("") }
+    val searchResults = state.results
+    val isSearchLoading = state.searchLoading
+    val searchError = state.searchError
     val pagerState = rememberPagerState(pageCount = { categories.size })
-
-    // 搜索群聊函数
-    fun searchGroups(keyword: String) {
-        if (keyword.isBlank()) {
-            searchResults = emptyList()
-            return
-        }
-        
-        scope.launch {
-            isSearchLoading = true
-            searchError = null
-            
-            val apiService = com.yhchat.canary.data.api.ApiClient.apiService
-            val tokenRepo = RepositoryFactory.getTokenRepository(context)
-            val tokenFlow = tokenRepo.getToken()
-            val token = tokenFlow.first()?.token
-            
-            if (token != null) {
-                runCatching {
-                    apiService.searchRecommendGroups(
-                        token = token,
-                        request = com.yhchat.canary.data.model.SearchRecommendGroupRequest(
-                            keyword = keyword,
-                            categoryId = null
-                        )
-                    )
-                }.onSuccess { response ->
-                    if (response.isSuccessful && response.body()?.code == 1) {
-                        searchResults = response.body()?.data?.groups?.map { group ->
-                            RecommendGroup(
-                                chatId = group.groupId,
-                                banId = group.banId,
-                                nickname = group.name,
-                                introduction = group.introduction,
-                                avatarUrl = group.avatarUrl,
-                                headcount = group.headcount,
-                                createTime = group.createTime
-                            )
-                        } ?: emptyList()
-                    } else {
-                        searchError = response.body()?.msg ?: "搜索失败"
-                    }
-                    isSearchLoading = false
-                }.onFailure { e ->
-                    searchError = e.message ?: "网络错误"
-                    isSearchLoading = false
-                }
-            } else {
-                searchError = "未登录"
-                isSearchLoading = false
-            }
-        }
-    }
 
     Scaffold(
         topBar = {
@@ -189,8 +119,7 @@ fun DiscoverGroupsScreen(onBackClick: () -> Unit) {
                         if (isSearching) {
                             isSearching = false
                             searchKeyword = ""
-                            searchResults = emptyList()
-                            searchError = null
+                            viewModel.search("")
                         } else {
                             onBackClick()
                         }
@@ -213,7 +142,7 @@ fun DiscoverGroupsScreen(onBackClick: () -> Unit) {
                         TopBarActionButton(
                             icon = Icons.Default.Search,
                             contentDescription = "执行搜索",
-                            onClick = { searchGroups(searchKeyword) }
+                            onClick = { viewModel.search(searchKeyword) }
                         )
                     }
                 },
@@ -261,11 +190,11 @@ fun DiscoverGroupsScreen(onBackClick: () -> Unit) {
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
-                                    text = searchError ?: "搜索失败",
+                                    text = searchError,
                                     color = MaterialTheme.colorScheme.error
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
-                                Button(onClick = { searchGroups(searchKeyword) }) {
+                                Button(onClick = { viewModel.search(searchKeyword) }) {
                                     Text("重试")
                                 }
                             }
@@ -371,10 +300,7 @@ fun DiscoverGroupsScreen(onBackClick: () -> Unit) {
                     modifier = Modifier.fillMaxSize()
                 ) { page ->
                     val category = if (page == 0) "" else categories[page]
-                    GroupListPage(
-                        category = category,
-                        discoverRepo = discoverRepo
-                    )
+                    GroupListPage(category)
                 }
             }
 
@@ -390,67 +316,18 @@ fun DiscoverGroupsScreen(onBackClick: () -> Unit) {
 }
 
 @Composable
-fun GroupListPage(
-    category: String,
-    discoverRepo: com.yhchat.canary.data.repository.DiscoverRepository
-) {
+private fun GroupListPage(category: String) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val contacts = remember(context) { EndpointAccess.from(context).contactSync() }
-    var groups by remember { mutableStateOf<List<RecommendGroup>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
-    var isLoadingMore by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var selectedGroup by remember { mutableStateOf<RecommendGroup?>(null) }
-    var currentPage by remember { mutableStateOf(1) }
-    var hasMoreData by remember { mutableStateOf(true) }
-
-    // 加载更多数据
-    fun loadMoreGroups() {
-        if (isLoadingMore || !hasMoreData) return
-        
-        scope.launch {
-            isLoadingMore = true
-            discoverRepo.getRecommendGroups(
-                category = category, 
-                size = 20, 
-                page = currentPage + 1
-            ).fold(
-                onSuccess = { newGroups ->
-                    if (newGroups.isEmpty()) {
-                        hasMoreData = false
-                    } else {
-                        groups = groups + newGroups
-                        currentPage += 1
-                    }
-                    isLoadingMore = false
-                },
-                onFailure = { 
-                    isLoadingMore = false
-                }
-            )
-        }
-    }
-
-    // 初始加载
-    LaunchedEffect(category) {
-        isLoading = true
-        error = null
-        currentPage = 1
-        hasMoreData = true
-        groups = emptyList()
-        
-        discoverRepo.getRecommendGroups(category = category, size = 20, page = 1).fold(
-            onSuccess = { groupList ->
-                groups = groupList
-                isLoading = false
-                hasMoreData = groupList.size >= 20   },
-            onFailure = { e ->
-                error = e.message
-                isLoading = false
-            }
-        )
-    }
+    val viewModel: GroupCategoryViewModel = hiltViewModel(key = "discover-category:$category")
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val groups = state.groups
+    val isLoading = state.page == 0 && state.error == null
+    val isLoadingMore = state.loading && state.page > 0
+    val error = state.error
+    var selectedGroup by remember(category) { mutableStateOf<RecommendGroup?>(null) }
+    LaunchedEffect(viewModel, category) { viewModel.load(category, firstPage = true) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         when {
@@ -462,15 +339,15 @@ fun GroupListPage(
                     CircularProgressIndicator()
                 }
             }
-            error != null -> {
+            error != null && groups.isEmpty() -> {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = error ?: "加载失败",
-                        color = MaterialTheme.colorScheme.error
-                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(error, color = MaterialTheme.colorScheme.error)
+                        Button(onClick = { viewModel.load(category) }) { Text("重试") }
+                    }
                 }
             }
             groups.isEmpty() -> {
@@ -506,14 +383,18 @@ fun GroupListPage(
                                 CircularProgressIndicator(modifier = Modifier.size(24.dp))
                             }
                         }
-                    } else if (hasMoreData) {
+                    } else if (error != null) {
+                        item {
+                            Button(onClick = { viewModel.load(category) }) { Text("加载失败，点击重试") }
+                        }
+                    } else if (state.hasMore) {
                         // 触发加载更多的项目
                         item {
                             LaunchedEffect(Unit) {
-                                loadMoreGroups()
+                                viewModel.load(category)
                             }
                             // 占位符
-                     Spacer(modifier = Modifier.height(1.dp))
+                            Spacer(modifier = Modifier.height(1.dp))
                         }
                     } else {
                         // 没有更多数据的dialog

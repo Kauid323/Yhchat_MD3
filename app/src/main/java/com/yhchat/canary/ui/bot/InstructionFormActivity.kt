@@ -53,7 +53,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.di.EndpointAccess
 import com.yhchat.canary.data.model.Instruction
 import com.yhchat.canary.data.model.SendMessagePayload

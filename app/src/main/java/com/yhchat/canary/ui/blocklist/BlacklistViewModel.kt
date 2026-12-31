@@ -1,18 +1,20 @@
 package com.yhchat.canary.ui.blocklist
 
-import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.local.BlockedUser
-import com.yhchat.canary.data.repository.BlocklistRepository
+import com.yhchat.canary.data.store.BlocklistStore
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 
-class BlacklistViewModel(context: Context) : ViewModel() {
-    private val repository = BlocklistRepository(context)
+@HiltViewModel
+class BlacklistViewModel @Inject constructor(private val blocklist: BlocklistStore) : ViewModel() {
 
     private val _uiState = MutableStateFlow(BlacklistUiState())
     val uiState: StateFlow<BlacklistUiState> = _uiState.asStateFlow()
@@ -21,38 +23,33 @@ class BlacklistViewModel(context: Context) : ViewModel() {
     val importDialogState: StateFlow<ImportDialogState?> = _importDialogState.asStateFlow()
 
     init {
-        loadBlockedUsers()
-        loadSettings()
-    }
-
-    private fun loadSettings() {
-        _uiState.value = _uiState.value.copy(
-            blocklistEnabled = repository.isBlocklistEnabled()
-        )
-    }
-
-    fun setBlocklistEnabled(enabled: Boolean) {
-        repository.setBlocklistEnabled(enabled)
-        _uiState.value = _uiState.value.copy(
-            blocklistEnabled = enabled,
-            message = if (enabled) "黑名单已启用" else "黑名单已关闭"
-        )
-    }
-
-    fun loadBlockedUsers() {
         viewModelScope.launch {
-            repository.getAllBlockedUsers().collect { users ->
+            blocklist.observe().catch { error ->
+                _uiState.value = BlacklistUiState(isLoading = false, error = error.message)
+            }.collect { state ->
                 _uiState.value = _uiState.value.copy(
-                    blockedUsers = users,
+                    blockedUsers = state.users,
+                    blocklistEnabled = state.enabled,
                     isLoading = false
                 )
             }
         }
     }
 
+    fun setBlocklistEnabled(enabled: Boolean) {
+        blocklist.setEnabled(enabled).onSuccess {
+            _uiState.value = _uiState.value.copy(
+                blocklistEnabled = enabled,
+                message = if (enabled) "黑名单已启用" else "黑名单已关闭"
+            )
+        }.onFailure { error ->
+            _uiState.value = _uiState.value.copy(error = error.message)
+        }
+    }
+
     fun unblockUser(userId: String) {
         viewModelScope.launch {
-            repository.unblockUser(userId).fold(
+            blocklist.unblock(userId).fold(
                 onSuccess = {
                     _uiState.value = _uiState.value.copy(
                         message = "已移除屏蔽"
@@ -69,7 +66,7 @@ class BlacklistViewModel(context: Context) : ViewModel() {
 
     fun updateBlockedUser(user: BlockedUser) {
         viewModelScope.launch {
-            repository.updateBlockedUser(user).fold(
+            blocklist.update(user).fold(
                 onSuccess = {
                     _uiState.value = _uiState.value.copy(
                         message = "已更新"
@@ -92,20 +89,12 @@ class BlacklistViewModel(context: Context) : ViewModel() {
         _uiState.value = _uiState.value.copy(message = null)
     }
 
-    fun exportBlocklist(context: Context, uri: Uri) {
+    fun exportBlocklist(uri: Uri) {
         viewModelScope.launch {
-            try {
-                val json = repository.exportToJson()
-                context.contentResolver.openOutputStream(uri)?.use { output ->
-                    output.write(json.toByteArray())
-                }
-                _uiState.value = _uiState.value.copy(
-                    message = "导出成功"
-                )
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    error = "导出失败: ${e.message}"
-                )
+            blocklist.exportTo(uri).onSuccess {
+                _uiState.value = _uiState.value.copy(message = "导出成功")
+            }.onFailure { error ->
+                _uiState.value = _uiState.value.copy(error = "导出失败: ${error.message}")
             }
         }
     }
@@ -118,35 +107,14 @@ class BlacklistViewModel(context: Context) : ViewModel() {
         _importDialogState.value = null
     }
 
-    fun importBlocklist(context: Context, uri: Uri, mergeMode: Boolean) {
+    fun importBlocklist(uri: Uri, mergeMode: Boolean) {
         viewModelScope.launch {
-            try {
-                val json = context.contentResolver.openInputStream(uri)?.use { input ->
-                    input.readBytes().toString(Charsets.UTF_8)
-                }
-
-                if (json != null) {
-                    repository.importFromJson(json, mergeMode).fold(
-                        onSuccess = { count ->
-                            _uiState.value = _uiState.value.copy(
-                                message = "导入成功：$count 个用户"
-                            )
-                            dismissImportDialog()
-                        },
-                        onFailure = { error ->
-                            _uiState.value = _uiState.value.copy(
-                                error = "导入失败: ${error.message}"
-                            )
-                            dismissImportDialog()
-                        }
-                    )
-                }
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    error = "读取文件失败: ${e.message}"
-                )
-                dismissImportDialog()
+            blocklist.importFrom(uri, mergeMode).onSuccess { count ->
+                _uiState.value = _uiState.value.copy(message = "导入成功：$count 个用户")
+            }.onFailure { error ->
+                _uiState.value = _uiState.value.copy(error = "导入失败: ${error.message}")
             }
+            dismissImportDialog()
         }
     }
 }

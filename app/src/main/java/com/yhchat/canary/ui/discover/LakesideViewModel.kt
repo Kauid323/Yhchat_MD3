@@ -1,10 +1,14 @@
 package com.yhchat.canary.ui.discover
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.yhchat.canary.data.api.LakesideCard
-import com.yhchat.canary.data.api.LakesideListRequest
-import com.yhchat.canary.data.repository.LakesideRepository
+import com.yhchat.canary.data.endpoint.lakeside.GetLakesideDetail
+import com.yhchat.canary.data.endpoint.lakeside.ListLakesideCards
+import com.yhchat.canary.data.model.LakesideCard
+import com.yhchat.canary.data.model.LakesideListRequest
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,8 +30,9 @@ data class LakesideUiState(
 )
 
 /** Owns the feed and paging independently of the detail activity. */
-class LakesideViewModel(
-    private val repository: LakesideRepository
+@HiltViewModel
+class LakesideViewModel @Inject constructor(
+    private val listCards: ListLakesideCards
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(LakesideUiState())
     val uiState: StateFlow<LakesideUiState> = _uiState.asStateFlow()
@@ -95,7 +100,7 @@ class LakesideViewModel(
         ))
         page.job = viewModelScope.launch {
             try {
-                val result = repository.list(LakesideListRequest(tab = tab, cursor = cursor, size = 20))
+                val result = listCards(LakesideListRequest(tab = tab, cursor = cursor, size = 20)).getOrThrow()
                 ensureActive()
                 if (generation != page.generation) return@launch
                 val cards = if (append) previous.cards + result.list else result.list
@@ -125,10 +130,12 @@ internal sealed interface LakesideDetailState {
     data class Error(val message: String) : LakesideDetailState
 }
 
-internal class LakesideDetailViewModel(
-    private val cardId: String,
-    private val repository: LakesideRepository
+@HiltViewModel
+internal class LakesideDetailViewModel @Inject constructor(
+    savedState: SavedStateHandle,
+    private val getDetail: GetLakesideDetail
 ) : ViewModel() {
+    private val cardId = savedState.get<String>(LakesideDetailActivity.EXTRA_CARD_ID).orEmpty()
     private val _uiState = MutableStateFlow<LakesideDetailState>(LakesideDetailState.Loading)
     val uiState = _uiState.asStateFlow()
 
@@ -144,7 +151,8 @@ internal class LakesideDetailViewModel(
         _uiState.value = LakesideDetailState.Loading
         viewModelScope.launch {
             _uiState.value = try {
-                LakesideDetailState.Ready(repository.detail(cardId))
+                require(cardId.isNotBlank()) { "找不到这条湖畔内容" }
+                LakesideDetailState.Ready(getDetail(cardId).getOrThrow())
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (exception: Exception) {

@@ -3,7 +3,8 @@ package com.yhchat.canary.ui.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.model.UpdateInfo
-import com.yhchat.canary.data.repository.UpdateRepository
+import com.yhchat.canary.data.store.UpdateStore
+import com.yhchat.canary.data.sync.UpdateSync
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -16,7 +17,8 @@ import javax.inject.Inject
  */
 @HiltViewModel
 class UpdateViewModel @Inject constructor(
-    private val updateRepository: UpdateRepository
+    private val updates: UpdateSync,
+    private val store: UpdateStore
 ) : ViewModel() {
     
     private val _updateState = MutableStateFlow(UpdateState())
@@ -26,10 +28,10 @@ class UpdateViewModel @Inject constructor(
      * 检查更新
      */
     fun checkForUpdate(isLatestBuildPreview: Boolean = false) {
+        if (_updateState.value.isLoading) return
         viewModelScope.launch {
-            _updateState.value = _updateState.value.copy(isLoading = true, error = null)
-            
-            updateRepository.checkForUpdate(isLatestBuildPreview)
+            _updateState.value = UpdateState(isLoading = true)
+            updates.check(isLatestBuildPreview)
                 .onSuccess { updateInfo ->
                     _updateState.value = _updateState.value.copy(
                         isLoading = false,
@@ -40,7 +42,7 @@ class UpdateViewModel @Inject constructor(
                 .onFailure { error ->
                     _updateState.value = _updateState.value.copy(
                         isLoading = false,
-                        error = error.message
+                        error = error.message ?: "检查更新失败"
                     )
                 }
         }
@@ -52,7 +54,7 @@ class UpdateViewModel @Inject constructor(
      * 把当前应用版本写入本地，避免比较时总是落后
      */
     fun syncCurrentVersion(version: String) {
-        updateRepository.setCurrentVersion(version)
+        store.currentVersion = version
     }
     
     /**

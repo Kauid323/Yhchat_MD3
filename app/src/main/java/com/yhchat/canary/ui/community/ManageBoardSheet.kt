@@ -46,7 +46,6 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.yhchat.canary.data.model.CommunityBoard
-import com.yhchat.canary.utils.ImageUploadUtil
 import kotlinx.coroutines.launch
 
 /**
@@ -61,7 +60,6 @@ import kotlinx.coroutines.launch
  */
 @Composable
 fun ManageBoardSheet(
-    token: String,
     board: CommunityBoard,
     viewModel: CommunityViewModel,
     onDismiss: () -> Unit,
@@ -99,21 +97,10 @@ fun ManageBoardSheet(
             isUploadingAvatar = true
             editError = null
             try {
-                val uploadToken = ImageUploadUtil.getQiniuUploadToken(context, token)
-                if (uploadToken.isNotEmpty()) {
-                    ImageUploadUtil.uploadImage(context, selected, uploadToken).fold(
-                        onSuccess = { response ->
-                            editedAvatarUrl = "https://chat-img.jwznb.com/${response.key}"
-                        },
-                        onFailure = { e ->
-                            editError = e.message ?: "图片上传失败"
-                        }
-                    )
-                } else {
-                    editError = "获取上传token失败"
-                }
-            } catch (e: Exception) {
-                editError = e.message ?: "图片上传失败"
+                viewModel.uploadBoardAvatar(selected).fold(
+                    onSuccess = { editedAvatarUrl = it },
+                    onFailure = { editError = it.message ?: "图片上传失败" }
+                )
             } finally {
                 isUploadingAvatar = false
             }
@@ -123,7 +110,6 @@ fun ManageBoardSheet(
     // 关注人数单独一个接口，进弹窗时才拉
     LaunchedEffect(board.id) {
         viewModel.loadBaFollowerTotal(
-            token = token,
             baId = board.id,
             onSuccess = { total -> followersTotal = total },
             onError = { followersTotal = 0 }
@@ -211,7 +197,6 @@ fun ManageBoardSheet(
                             .clickable {
                                 FollowersListActivity.start(
                                     context = context,
-                                    token = token,
                                     baId = currentBoard.id,
                                     baName = currentBoard.name
                                 )
@@ -267,7 +252,6 @@ fun ManageBoardSheet(
                         }
                         isManaging = true
                         viewModel.editBoard(
-                            token = token,
                             baId = currentBoard.id,
                             name = name,
                             avatar = avatar,
@@ -368,7 +352,6 @@ fun ManageBoardSheet(
                 onClick = {
                     isManaging = true
                     viewModel.manageBoard(
-                        token = token,
                         baId = currentBoard.id,
                         visibleRange = visibleRange,
                         publishAuthority = publishAuthority,
@@ -445,7 +428,6 @@ fun ManageBoardSheet(
                             isDeletingBoard = true
                             deleteError = null
                             viewModel.deleteBoard(
-                                token = token,
                                 baId = currentBoard.id,
                                 onSuccess = {
                                     isDeletingBoard = false

@@ -62,9 +62,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
-import com.yhchat.canary.data.di.RepositoryFactory
+import dagger.hilt.android.AndroidEntryPoint
 import com.yhchat.canary.data.model.BaMember
 import com.yhchat.canary.data.model.CommunityBoard
 import com.yhchat.canary.ui.base.BaseActivity
@@ -78,24 +78,22 @@ import com.yhchat.canary.ui.theme.YhchatCanaryTheme
  * 和 [BoardDetailActivity] 分开：那个是「文章流」，这个是「这个分区是什么」——
  * 谁建的、谁在管、能不能发言。混在一页会让文章流永远排在一个巨大的信息块后面。
  */
+@AndroidEntryPoint
 class BoardInfoActivity : BaseActivity() {
 
     companion object {
         private const val EXTRA_BOARD_ID = "board_id"
         private const val EXTRA_BOARD_NAME = "board_name"
-        private const val EXTRA_TOKEN = "token"
 
         fun start(
             context: Context,
             boardId: Int,
             boardName: String,
-            token: String
         ) {
             context.startActivity(
                 Intent(context, BoardInfoActivity::class.java).apply {
                     putExtra(EXTRA_BOARD_ID, boardId)
                     putExtra(EXTRA_BOARD_NAME, boardName)
-                    putExtra(EXTRA_TOKEN, token)
                 }
             )
         }
@@ -107,28 +105,17 @@ class BoardInfoActivity : BaseActivity() {
 
         val boardId = intent.getIntExtra(EXTRA_BOARD_ID, 0)
         val boardName = intent.getStringExtra(EXTRA_BOARD_NAME).orEmpty()
-        val tokenFromIntent = intent.getStringExtra(EXTRA_TOKEN).orEmpty()
 
         setContent {
             YhchatCanaryTheme {
-                val infoViewModel: BoardInfoViewModel = viewModel {
-                    BoardInfoViewModel(
-                        communityRepository = RepositoryFactory.getCommunityRepository(this@BoardInfoActivity),
-                        tokenRepository = RepositoryFactory.getTokenRepository(this@BoardInfoActivity)
-                    )
-                }
+                val infoViewModel: BoardInfoViewModel = hiltViewModel()
                 // 管理弹窗要的是社区主 ViewModel（改分区/删分区都在它上面），
                 // 单独建一个实例，不和列表页共享状态，避免改完之后列表还显示旧名字
-                val manageViewModel: CommunityViewModel = viewModel {
-                    CommunityViewModel(
-                        communityRepository = RepositoryFactory.getCommunityRepository(this@BoardInfoActivity)
-                    )
-                }
+                val manageViewModel: CommunityViewModel = hiltViewModel()
 
                 BoardInfoScreen(
                     boardId = boardId,
                     boardName = boardName,
-                    token = tokenFromIntent,
                     viewModel = infoViewModel,
                     manageViewModel = manageViewModel,
                     onBack = { finish() }
@@ -142,7 +129,6 @@ class BoardInfoActivity : BaseActivity() {
 private fun BoardInfoScreen(
     boardId: Int,
     boardName: String,
-    token: String,
     viewModel: BoardInfoViewModel,
     manageViewModel: CommunityViewModel,
     onBack: () -> Unit
@@ -151,9 +137,9 @@ private fun BoardInfoScreen(
 
     var showManageSheet by remember { mutableStateOf(false) }
 
-    LaunchedEffect(boardId, token) {
-        if (boardId > 0 && token.isNotBlank()) {
-            viewModel.load(token, boardId)
+    LaunchedEffect(boardId) {
+        if (boardId > 0) {
+            viewModel.load(boardId)
         }
     }
 
@@ -196,7 +182,7 @@ private fun BoardInfoScreen(
                 state.error != null && state.board == null -> {
                     ErrorState(
                         message = state.error.orEmpty(),
-                        onRetry = { viewModel.load(token, boardId) },
+                        onRetry = { viewModel.load(boardId) },
                         modifier = Modifier.align(Alignment.Center)
                     )
                 }
@@ -215,7 +201,6 @@ private fun BoardInfoScreen(
     val board = state.board
     if (showManageSheet && board != null) {
         ManageBoardSheet(
-            token = token,
             board = board,
             viewModel = manageViewModel,
             onDismiss = { showManageSheet = false },

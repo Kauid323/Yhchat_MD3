@@ -73,9 +73,9 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.yhchat.canary.R
-import com.yhchat.canary.data.di.RepositoryFactory
+import dagger.hilt.android.AndroidEntryPoint
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.widthIn
@@ -111,6 +111,7 @@ private val MarkdownListWrapTransformation = VisualTransformation { original ->
 /**
  * 创建文章Activity
  */
+@AndroidEntryPoint
 class CreatePostActivity : TransitionActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -120,7 +121,6 @@ class CreatePostActivity : TransitionActivity() {
         val postId = intent.getIntExtra("post_id", 0)
         val boardId = intent.getIntExtra("board_id", 0)
         val boardName = intent.getStringExtra("board_name").orEmpty()
-        val token = intent.getStringExtra("token") ?: ""
         
         // 草稿相关参数
         val draftId = intent.getStringExtra("draft_id")
@@ -131,34 +131,18 @@ class CreatePostActivity : TransitionActivity() {
         setContent {
             YhchatCanaryTheme {
                 SetSystemNavigationBarColor()
-                val viewModel: CreatePostViewModel = viewModel {
-                    CreatePostViewModel(
-                        communityRepository = RepositoryFactory.getCommunityRepository(this@CreatePostActivity),
-                        tokenRepository = RepositoryFactory.getTokenRepository(this@CreatePostActivity)
-                    )
-                }
-                val draftViewModel: CommunityDraftViewModel = viewModel {
-                    CommunityDraftViewModel(
-                        communityRepository = RepositoryFactory.getCommunityRepository(this@CreatePostActivity)
-                    )
-                }
-                
                 CreatePostScreen(
                     postId = postId,
                     boardId = boardId,
                     boardName = boardName,
-                    token = token,
                     draftId = draftId,
-                    viewModel = viewModel,
-                    draftViewModel = draftViewModel,
+                    viewModel = hiltViewModel(),
+                    draftViewModel = hiltViewModel(),
                     onBackClick = { finish() },
                     onPostCreated = { setResult(RESULT_OK); finish() },
                     onDraftBoxClick = {
                         // 跳转到草稿箱Activity
-                        val intent = Intent(this@CreatePostActivity, DraftBoxActivity::class.java).apply {
-                            putExtra("token", token)
-                        }
-                        startActivity(intent)
+                        startActivity(Intent(this@CreatePostActivity, DraftBoxActivity::class.java))
                     },
                     draftTitle = draftTitle,
                     draftContent = draftContent,
@@ -231,7 +215,6 @@ class CreatePostActivity : TransitionActivity() {
 fun CreatePostScreen(
     boardId: Int,
     boardName: String,
-    token: String,
     draftId: String? = null,
     viewModel: CreatePostViewModel,
     draftViewModel: CommunityDraftViewModel,
@@ -250,17 +233,12 @@ fun CreatePostScreen(
     var content by remember { mutableStateOf(TextFieldValue(draftContent)) }
     var isMarkdownMode by remember { mutableStateOf(draftMarkdownMode) }
 
-    // 插图上传要 context。Compose 里必须从 LocalContext 取，
-    // 之前直接写了 `context = context`，但这个作用域里根本没有这个变量，
-    // Kotlin 就把它当成了对某个叫 context() 的函数的调用。
-    val context = androidx.compose.ui.platform.LocalContext.current
-
     // 输入框是否已获得焦点。Markdown 工具栏只在编辑正文时贴在框上面，
     // 没聚焦时它不该占着屏幕。
     var contentFocused by remember { mutableStateOf(false) }
 
     // 插图相关：点图片按钮时的光标位置、上传进度
-    var pendingInsertPosition by remember { mutableStateOf<Int?>(null) }
+    var pendingInsertPosition by rememberSaveable { mutableStateOf<Int?>(null) }
     val insertState by viewModel.insertImagesState.collectAsState()
 
     // Let the text field reveal the caret; never scroll to the document end on edits.
@@ -277,23 +255,17 @@ fun CreatePostScreen(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 9),
         onResult = { uris ->
             if (uris.isEmpty()) return@rememberLauncherForActivityResult
-            val anchor = pendingInsertPosition
-            viewModel.uploadImages(
-                context = context,
-                uriList = uris
-            ) { snippets ->
-                // 全部传完后一次性插入，避免正文里图片一个个冒出来打乱顺序
-                var updated = content
-                snippets.forEach { snippet ->
-                    updated = insertAtCursor(updated, snippet, anchor)
-                }
-                content = updated
-                pendingInsertPosition = null
-                // 插完把焦点还给输入框，方便继续写
-                contentFocused = true
-            }
+            viewModel.uploadImages(uris)
         }
     )
+    LaunchedEffect(insertState.pendingMarkdown) {
+        if (insertState.pendingMarkdown.isNotEmpty()) {
+            content = insertAtCursor(content, insertState.pendingMarkdown, pendingInsertPosition)
+            pendingInsertPosition = null
+            contentFocused = true
+            viewModel.imagesInserted()
+        }
+    }
     
     val createPostState by viewModel.createPostState.collectAsState()
     val draftSaveState by draftViewModel.draftSaveState.collectAsState()
@@ -303,25 +275,14 @@ fun CreatePostScreen(
     var pendingExitAfterDraftSave by remember { mutableStateOf(false) }
     val displayBoardName = boardName.ifBlank { "发布文章" }
 
-    // 本页有两种进入方式，靠 draftId 区分：
-    //   - 有 draftId：从「我的文章」点草稿进来，是在接着写草稿
-    //   - 无 draftId：从分区点「发布」进来，是全新发布
-    // 两个地方的区别只有三处：标题文案、发布后是否删原草稿、返回时草稿按钮的措辞。
-    // 集中成一个变量，避免这三处各判一次、以后改漏。
+    // 发布草稿时由同步层负责在发布成功后再删除原件。
     val isEditingPost = postId > 0
     val isEditingDraft = !isEditingPost && !draftId.isNullOrBlank()
     val hasChanges = if (isEditingPost) title != draftTitle || content.text != draftContent || isMarkdownMode != draftMarkdownMode else title.isNotBlank() || content.text.isNotBlank()
     
     // 监听创建结果
     LaunchedEffect(createPostState.isSuccess) {
-        if (createPostState.isSuccess) {
-            // 草稿发布成功后就删掉，否则「我的文章」里会同时出现
-            // 一条草稿和一条新发布的文章，看起来像发重了
-            if (isEditingDraft && draftId != null) {
-                draftViewModel.deleteDraft(token, draftId)
-            }
-            onPostCreated()
-        }
+        if (createPostState.isSuccess) onPostCreated()
     }
 
     LaunchedEffect(draftSaveState.savedDraft?.id, draftSaveState.error) {
@@ -444,9 +405,9 @@ fun CreatePostScreen(
                 IconButton(
                     onClick = {
                         if (title.isNotBlank() && content.text.isNotBlank()) {
-                            if (isEditingPost) viewModel.editPost(token, postId, title.trim(), content.text.trim(), if (isMarkdownMode) 2 else 1)
+                            if (isEditingPost) viewModel.editPost(postId, title.trim(), content.text.trim(), if (isMarkdownMode) 2 else 1)
                             else viewModel.createPost(
-                                token = token,
+                                draftId = draftId,
                                 boardId = boardId,
                                 title = title.trim(),
                                 content = content.text.trim(),
@@ -454,7 +415,8 @@ fun CreatePostScreen(
                             )
                         }
                     },
-                    enabled = title.isNotBlank() && content.text.isNotBlank() && !createPostState.isLoading
+                    enabled = title.isNotBlank() && content.text.isNotBlank() &&
+                        !createPostState.isLoading && !draftSaveState.isSaving && !insertState.isUploading
                 ) {
                     if (createPostState.isLoading) {
                         CircularProgressIndicator(
@@ -654,7 +616,8 @@ fun CreatePostScreen(
                     value = content,
                     onValueChange = { content = it },
                     visible = true,
-                    onPickImagesClick = {
+                    onPickImagesClick = pick@ {
+                        if (insertState.isUploading || createPostState.isLoading || draftSaveState.isSaving) return@pick
                         // 记下点按钮这一刻的光标位置。
                         // 图片是异步上传的，等传完光标可能已经变了（甚至失焦重置），
                         // 所以必须现在就把位置存下来，插入时按它来。
@@ -693,7 +656,6 @@ fun CreatePostScreen(
                         if (!draftSaveState.isSaving && (title.isNotBlank() || content.text.isNotBlank())) {
                             pendingExitAfterDraftSave = true
                             draftViewModel.saveDraft(
-                                token = token,
                                 boardId = boardId,
                                 boardName = boardName,
                                 title = title.trim(),
@@ -703,7 +665,7 @@ fun CreatePostScreen(
                             )
                         }
                     },
-                    enabled = !draftSaveState.isSaving
+                    enabled = !draftSaveState.isSaving && !createPostState.isLoading && !insertState.isUploading
                 ) {
                     if (draftSaveState.isSaving) {
                         CircularProgressIndicator(

@@ -1,9 +1,7 @@
 package com.yhchat.canary.ui.settings
 
-import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.animateDpAsState
@@ -49,30 +47,18 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yhchat.canary.data.model.NavigationItem
-import com.yhchat.canary.data.repository.NavigationRepository
+import com.yhchat.canary.ui.base.BaseActivity
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
+import dagger.hilt.android.AndroidEntryPoint
 import sh.calvin.reorderable.ReorderableCollectionItemScope
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
-import kotlin.system.exitProcess
 
-class NavigationSettingsActivity : com.yhchat.canary.ui.base.BaseActivity() {
-    private val navigationRepository by lazy {
-        com.yhchat.canary.data.di.RepositoryFactory.getNavigationRepository(this)
-    }
-    private val navigationSettingsViewModel by lazy {
-        NavigationSettingsViewModel(navigationRepository)
-    }
-
-    companion object {
-        fun start(context: Context, navigationRepository: NavigationRepository) {
-            val intent = Intent(context, NavigationSettingsActivity::class.java)
-            context.startActivity(intent)
-        }
-    }
-
+@AndroidEntryPoint
+class NavigationSettingsActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -88,8 +74,7 @@ class NavigationSettingsActivity : com.yhchat.canary.ui.base.BaseActivity() {
                         intent.getStringExtra(SettingsHighlightSectionExtra)
                     ) {
                         NavigationSettingsScreen(
-                            navigationRepository = navigationRepository,
-                            viewModel = navigationSettingsViewModel,
+                            viewModel = hiltViewModel(),
                             onBackClick = { finish() }
                         )
                     }
@@ -102,18 +87,12 @@ class NavigationSettingsActivity : com.yhchat.canary.ui.base.BaseActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NavigationSettingsScreen(
-    navigationRepository: NavigationRepository,
     viewModel: NavigationSettingsViewModel,
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val navigationConfig by navigationRepository.navigationConfig.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-
-    LaunchedEffect(navigationConfig) {
-        viewModel.syncFromConfig(navigationConfig)
-    }
 
     val lazyListState = rememberLazyListState()
     val highlightTarget = LocalSettingsHighlightTarget.current
@@ -186,7 +165,7 @@ fun NavigationSettingsScreen(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "拖拽调整顺序，重启后生效。「会话」和「我的」至少保留一项。隐藏「我的」后，点会话页左上角头像打开侧栏。",
+                    text = "拖拽调整顺序，应用后生效。「会话」和「我的」至少保留一项。隐藏「我的」后，点会话页左上角头像打开侧栏。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -217,7 +196,7 @@ fun NavigationSettingsScreen(
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                     Button(onClick = { viewModel.applyChanges() }) {
-                        Text("应用并重启")
+                        Text("应用更改")
                     }
                 }
             }
@@ -257,17 +236,16 @@ fun NavigationSettingsScreen(
         if (uiState.showRestartDialog) {
             AlertDialog(
                 onDismissRequest = viewModel::dismissRestartDialog,
-                title = { Text("重启应用") },
-                text = { Text("更改已保存。应用需要重启才能生效，是否立即重启？") },
+                title = { Text("导航栏已更新") },
+                text = { Text("更改已应用。是否立即重新打开应用？") },
                 confirmButton = {
                     Button(
                         onClick = {
-                            val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
-                            intent?.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                            intent?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            context.startActivity(intent)
-                            (context as? ComponentActivity)?.finish()
-                            exitProcess(0)
+                            viewModel.dismissRestartDialog()
+                            context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { intent ->
+                                intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)
+                                context.startActivity(intent)
+                            }
                         }
                     ) {
                         Text("立即重启")

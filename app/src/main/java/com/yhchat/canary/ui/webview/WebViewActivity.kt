@@ -74,12 +74,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
+import androidx.lifecycle.lifecycleScope
 import com.yhchat.canary.crash.CrashHandler
 import com.yhchat.canary.ui.base.BaseActivity
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 import com.yhchat.canary.utils.UnifiedLinkHandler
+import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
+import kotlinx.coroutines.job
 
+@AndroidEntryPoint
 class WebViewActivity : BaseActivity() {
+    @Inject lateinit var weeklyDraw: dagger.Lazy<WeeklyDrawWebSession>
     private val viewModel: WebViewViewModel by viewModels()
     private var nativeTestSourceFile: java.io.File? = null
 
@@ -91,7 +97,7 @@ class WebViewActivity : BaseActivity() {
     companion object {
         private const val EXTRA_URL = "extra_url"
         private const val EXTRA_TITLE = "extra_title"
-        private const val EXTRA_TOKEN = "extra_token"
+        private const val EXTRA_DRAW_OWNER = "weekly_draw_owner"
         private const val EXTRA_HTML = "extra_html"
         private const val EXTRA_BASE_URL = "extra_base_url"
         private const val EXTRA_NATIVE_HTML_TEST = "extra_native_html_test"
@@ -110,12 +116,20 @@ class WebViewActivity : BaseActivity() {
             context.startActivity(intent)
         }
 
-        fun start(context: Context, url: String, title: String? = null, token: String? = null) {
+        fun startWeeklyDraw(context: Context, userId: String) {
+            context.startActivity(Intent(context, WebViewActivity::class.java).apply {
+                putExtra(EXTRA_URL, WeeklyDrawWebSession.INDEX)
+                putExtra(EXTRA_TITLE, "云湖周周抽")
+                putExtra(EXTRA_DRAW_OWNER, userId)
+                if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+        }
+
+        fun start(context: Context, url: String, title: String? = null) {
             if (UnifiedLinkHandler.handleConfirmationLink(context, url)) return
             val intent = Intent(context, WebViewActivity::class.java).apply {
                 putExtra(EXTRA_URL, url)
                 putExtra(EXTRA_TITLE, title)
-                putExtra(EXTRA_TOKEN, token)
                 if (context !is android.app.Activity) {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
@@ -127,14 +141,12 @@ class WebViewActivity : BaseActivity() {
             context: Context,
             html: String,
             title: String? = null,
-            baseUrl: String? = null,
-            token: String? = null
+            baseUrl: String? = null
         ) {
             val intent = Intent(context, WebViewActivity::class.java).apply {
                 putExtra(EXTRA_HTML, html)
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_BASE_URL, baseUrl)
-                putExtra(EXTRA_TOKEN, token)
                 if (context !is android.app.Activity) {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
@@ -200,11 +212,21 @@ class WebViewActivity : BaseActivity() {
         val url = intent.getStringExtra(EXTRA_URL) ?: ""
         val html = intent.getStringExtra(EXTRA_HTML)
         val initialTitle = intent.getStringExtra(EXTRA_TITLE) ?: "加载中..."
-        val token = intent.getStringExtra(EXTRA_TOKEN)
         val baseUrl = intent.getStringExtra(EXTRA_BASE_URL)
 
         val isNcmLogin = intent.getBooleanExtra(EXTRA_IS_NCM_LOGIN, false)
         val nativeHtmlTest = intent.getBooleanExtra(EXTRA_NATIVE_HTML_TEST, false)
+        val drawOwner = intent.getStringExtra(EXTRA_DRAW_OWNER)
+        val draw = if (drawOwner != null) {
+            if (url != WeeklyDrawWebSession.INDEX || html != null || baseUrl != null ||
+                isNcmLogin || nativeHtmlTest || !weeklyDraw.get().belongsTo(drawOwner)
+            ) {
+                finish()
+                return
+            }
+            weeklyDraw.get()
+        } else null
+        val pageJob = lifecycleScope.coroutineContext.job
         val htmlTestFile = intent.getStringExtra(EXTRA_HTML_TEST_FILE)
             ?.takeIf { it.startsWith("html-renderer-test-") && it.endsWith(".html") && '/' !in it && '\\' !in it }
         val nativeTestInput = if (nativeHtmlTest) {
@@ -239,7 +261,7 @@ class WebViewActivity : BaseActivity() {
                         initialHtml = html,
                         initialBaseUrl = baseUrl,
                         initialTitle = initialTitle,
-                        token = token,
+                        drawRequest = draw?.let { session -> { request -> session.intercept(request, pageJob) } },
                         isNcmLogin = isNcmLogin,
                         viewModel = viewModel,
                         onBack = { finish() }
@@ -251,12 +273,12 @@ class WebViewActivity : BaseActivity() {
 }
 
 @Composable
-fun WebViewScreen(
+private fun WebViewScreen(
     initialUrl: String,
     initialHtml: String?,
     initialBaseUrl: String?,
     initialTitle: String,
-    token: String?,
+    drawRequest: ((WebResourceRequest) -> WebResourceResponse?)?,
     isNcmLogin: Boolean = false,
     viewModel: WebViewViewModel,
     onBack: () -> Unit
@@ -431,37 +453,7 @@ fun WebViewScreen(
                         
                         webViewClient = object : WebViewClient() {
                             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-                                // 为所有请求添加 token 请求头
-                                if (token != null && request != null) {
-                                    val url = request.url.toString()
-                                    try {
-                                        val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
-                                        connection.requestMethod = request.method
-                                        connection.setRequestProperty("token", token)
-                                        
-                                        // 复制原始请求头
-                                        request.requestHeaders.forEach { (key, value) ->
-                                            connection.setRequestProperty(key, value)
-                                        }
-                                        
-                                        connection.connect()
-                                        
-                                        val contentType = connection.contentType
-                                        val encoding = connection.contentEncoding
-                                        val inputStream = connection.inputStream
-                                        
-                                        return WebResourceResponse(
-                                            contentType?.split(";")?.firstOrNull() ?: "text/html",
-                                            encoding ?: "UTF-8",
-                                            inputStream
-                                        )
-                                    } catch (e: Exception) {
-                                        Log.w("WebViewActivity", "Failed to intercept WebView request: $url", e)
-                                        // 如果拦截失败，返回 null 让 WebView 自己处理
-                                        return null
-                                    }
-                                }
-                                return super.shouldInterceptRequest(view, request)
+                                return request?.let { drawRequest?.invoke(it) }
                             }
                             
                             override fun onPageStarted(view: WebView?, urlStr: String?, favicon: Bitmap?) {
@@ -497,6 +489,10 @@ fun WebViewScreen(
                                     (!url.startsWith("http://") && !url.startsWith("https://"))
                                 ) {
                                     viewModel.requestExternalJump(url)
+                                    return true
+                                }
+                                if (drawRequest != null && request.isForMainFrame && !WeeklyDrawWebSession.isPage(url)) {
+                                    WebViewActivity.start(context, url)
                                     return true
                                 }
                                 return false
@@ -535,9 +531,6 @@ fun WebViewScreen(
                                 canGoBack = canGoBack(),
                                 canGoForward = canGoForward()
                             )
-                        } else if (token != null) {
-                            val headers = mapOf("token" to token)
-                            loadUrl(initialUrl, headers)
                         } else {
                             loadUrl(initialUrl)
                         }

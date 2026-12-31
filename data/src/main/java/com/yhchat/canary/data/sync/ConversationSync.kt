@@ -1,6 +1,7 @@
 package com.yhchat.canary.data.sync
 
 import com.yhchat.canary.data.core.network.YhClient
+import com.yhchat.canary.data.core.session.SessionOwner
 import com.yhchat.canary.data.endpoint.conversation.DismissNotification
 import com.yhchat.canary.data.endpoint.conversation.ListConversations
 import com.yhchat.canary.data.endpoint.conversation.RemoveConversation
@@ -63,9 +64,10 @@ class ConversationSync @Inject constructor(
         false
     }
 
-    internal suspend fun setNoNotify(userId: String, chatId: String, enabled: Boolean): Result<Unit> =
+    internal suspend fun setNoNotify(owner: SessionOwner, chatId: String, enabled: Boolean): Result<Unit> =
         notificationChanges.withLock {
-            noNotify(chatId, enabled, userId).onSuccess {
+            val userId = owner.currentUserId() ?: return@withLock Result.failure(IllegalStateException("当前账号已切换"))
+            noNotify(chatId, enabled, owner).onSuccess {
                 writes.withLock {
                     advance(userId)
                     try {

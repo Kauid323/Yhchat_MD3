@@ -11,7 +11,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
-import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.di.EndpointAccess
 import com.yhchat.canary.ui.base.BaseActivity
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
@@ -29,7 +28,7 @@ enum class SettingsCategory(val title: String, val summary: String) {
     About("关于应用", "应用信息、版本与项目地址")
 }
 
-/** 各设置分类共享主题、仓库初始化与退出登录逻辑。 */
+/** 各设置分类共享主题、账号切换与退出登录逻辑。 */
 abstract class SettingsCategoryActivity : BaseActivity() {
     protected abstract val category: SettingsCategory
 
@@ -37,7 +36,6 @@ abstract class SettingsCategoryActivity : BaseActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        val navigationRepository = RepositoryFactory.getNavigationRepository(this)
         val accountSync = EndpointAccess.from(this).accountSync()
         val initialHighlightTitle = intent.getStringExtra(SettingsHighlightExtra)
         val initialHighlightSection = intent.getStringExtra(SettingsHighlightSectionExtra)
@@ -51,7 +49,6 @@ abstract class SettingsCategoryActivity : BaseActivity() {
                     color = MaterialTheme.colorScheme.background
                 ) {
                     SettingsScreen(
-                        navigationRepository = navigationRepository,
                         accountSync = accountSync,
                         onLogout = settingsViewModel::logout,
                         onBackClick = { finish() },

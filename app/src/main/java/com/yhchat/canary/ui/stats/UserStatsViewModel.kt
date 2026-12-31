@@ -2,7 +2,7 @@ package com.yhchat.canary.ui.stats
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.yhchat.canary.data.endpoint.user.GetUserStats
+import com.yhchat.canary.data.endpoint.user.invite.GetUserStats
 import com.yhchat.canary.data.model.UserStatsData
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject

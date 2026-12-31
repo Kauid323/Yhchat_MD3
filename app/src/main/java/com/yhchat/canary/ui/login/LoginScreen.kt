@@ -96,6 +96,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.yhchat.canary.R
+import com.yhchat.canary.data.sync.LoginSync
 import kotlinx.coroutines.delay
 
 /**
@@ -169,6 +170,13 @@ fun LoginScreen(
     
     fun loginWithPassword() {
         viewModel.loginWithEmail(email.trim(), password.trim())
+    }
+
+    fun submitManualLogin() {
+        if (selectedTab != 2 || tokenInput.isBlank() || uiState.isLoading) return
+        val action = LoginSync.ManualSignIn(tokenInput)
+        tokenInput = ""
+        viewModel.loginManually(action)
     }
     val scrollState = rememberScrollState()
     
@@ -630,15 +638,16 @@ fun LoginScreen(
                                             }
                                         }
                                     },
+                                    visualTransformation = PasswordVisualTransformation(),
                                     keyboardOptions = KeyboardOptions(
-                                        keyboardType = KeyboardType.Text,
+                                        keyboardType = KeyboardType.Password,
                                         imeAction = ImeAction.Done
                                     ),
                                     keyboardActions = KeyboardActions(
                                         onDone = {
                                             if (isFormValid) {
                                                 focusManager.clearFocus()
-                                                viewModel.loginWithToken(tokenInput.trim())
+                                                submitManualLogin()
                                             }
                                         }
                                     ),
@@ -702,7 +711,7 @@ fun LoginScreen(
                                 viewModel.loginWithCaptcha(mobile.trim(), smsCaptcha.trim())
                             }
                             1 -> loginWithPassword()
-                            2 -> viewModel.loginWithToken(tokenInput.trim())
+                            2 -> submitManualLogin()
                         }
                     },
                     enabled = !uiState.isLoading && isFormValid,

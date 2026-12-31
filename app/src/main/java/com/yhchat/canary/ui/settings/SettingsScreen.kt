@@ -72,7 +72,6 @@ import coil.compose.AsyncImage
 import com.yhchat.canary.MainActivity
 import com.yhchat.canary.data.model.SavedAccount
 import com.yhchat.canary.data.di.EndpointAccess
-import com.yhchat.canary.data.repository.NavigationRepository
 import com.yhchat.canary.data.sync.AccountSync
 import com.yhchat.canary.data.websocket.ConnectionState
 import com.yhchat.canary.data.websocket.WebSocketService
@@ -101,7 +100,6 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
-    navigationRepository: NavigationRepository? = null,
     accountSync: AccountSync? = null,
     onLogout: () -> Unit = {},
     onBackClick: () -> Unit = {},
@@ -112,7 +110,6 @@ fun SettingsScreen(
 ) {
     if (category == null) {
         SettingsHomeScreen(
-            navigationRepository = navigationRepository,
             onBackClick = onBackClick,
             modifier = modifier
         )
@@ -262,7 +259,7 @@ fun SettingsScreen(
                                 icon = Icons.Default.Menu,
                                 title = "底部导航栏设置",
                                 subtitle = "自定义导航栏显示和排序",
-                                onClick = { openSettingsPage(context, SettingsPage.Navigation, navigationRepository) }
+                                onClick = { openSettingsPage(context, SettingsPage.Navigation) }
                             )
                         }
                     )
@@ -795,7 +792,7 @@ fun SettingsScreen(
                         highlightSection = entry.highlightSection
                         highlightTitle = entry.title
                     } else {
-                        openSettingsEntry(context, entry, navigationRepository)
+                        openSettingsEntry(context, entry)
                     }
                 }
             }
@@ -959,8 +956,7 @@ fun SettingsScreen(
 
 internal fun openSettingsEntry(
     context: Context,
-    entry: SettingsEntry,
-    navigationRepository: NavigationRepository? = null
+    entry: SettingsEntry
 ) {
     entry.pluginPageId?.let {
         com.yhchat.canary.plugin.PluginFunctionActivity.start(context, it)
@@ -971,7 +967,6 @@ internal fun openSettingsEntry(
         openSettingsPage(
             context = context,
             page = page,
-            navigationRepository = navigationRepository,
             highlightTitle = entry.title,
             highlightSection = entry.highlightSection
         )
@@ -990,7 +985,6 @@ internal fun openSettingsEntry(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsHomeScreen(
-    navigationRepository: NavigationRepository?,
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1096,7 +1090,7 @@ private fun SettingsHomeScreen(
                 searchQuery = null
                 coroutineScope.launch {
                     withFrameNanos { }
-                    openSettingsEntry(context, entry, navigationRepository)
+                    openSettingsEntry(context, entry)
                 }
             }
         )

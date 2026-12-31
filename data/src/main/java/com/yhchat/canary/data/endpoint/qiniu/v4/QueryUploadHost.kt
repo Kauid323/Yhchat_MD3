@@ -1,6 +1,7 @@
 package com.yhchat.canary.data.endpoint.qiniu.v4
 
 import com.yhchat.canary.data.core.network.YhClient
+import com.yhchat.canary.data.core.network.YhTransport
 import com.yhchat.canary.data.core.session.SessionOwner
 import com.yhchat.canary.data.model.QiniuHostsResponse
 import javax.inject.Inject
@@ -23,8 +24,8 @@ class QueryUploadHost @Inject constructor(private val client: YhClient) {
 
     internal suspend operator fun invoke(owner: SessionOwner, accessKey: String, bucket: String): Result<String> =
         client.qiniu(owner, { api.call(owner, accessKey, bucket) }) { body ->
-            requireNotNull(body.hosts?.firstOrNull()?.up?.domains?.firstOrNull { domain ->
-                domain.endsWith(".qiniup.com") || domain.endsWith(".qbox.me")
-            }) { "缺少可用的上传域名" }
+            requireNotNull(body.hosts?.firstOrNull()?.up?.domains?.firstOrNull(YhTransport::isUploadHost)) {
+                "缺少可用的上传域名"
+            }
         }
 }

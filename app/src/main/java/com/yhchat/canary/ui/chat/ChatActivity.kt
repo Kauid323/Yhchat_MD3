@@ -18,15 +18,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
-import com.yhchat.canary.data.di.RepositoryFactory
+import com.yhchat.canary.data.core.session.SessionOwner
 import com.yhchat.canary.ui.base.BaseActivity
 import com.yhchat.canary.ui.components.rememberBooleanPreference
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 import com.yhchat.canary.ui.user.UserDetailActivity
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 
 @AndroidEntryPoint
 class ChatActivity : BaseActivity() {
+    @Inject lateinit var owner: SessionOwner
     
     // 使用状态管理会话参数，以便在 onNewIntent 中更新
     private var chatId by mutableStateOf("")
@@ -242,7 +244,6 @@ class ChatActivity : BaseActivity() {
         val newChatType = intent.getIntExtra("chatType", 1)
         val newChatName = intent.getStringExtra("chatName") ?: ""
         val newChatAvatarUrl = intent.getStringExtra("avatarUrl")
-        val newUserId = intent.getStringExtra("userId")
         
         // 读取搜索跳转参数
         val newSearchTargetMsgId = intent.getStringExtra("searchTargetMsgId")
@@ -255,8 +256,7 @@ class ChatActivity : BaseActivity() {
         chatType = newChatType
         chatName = newChatName
         chatAvatarUrl = newChatAvatarUrl
-        currentUserId = newUserId?.takeIf { it.isNotBlank() }
-            ?: RepositoryFactory.getTokenRepository(this).getUserIdSync().orEmpty()
+        currentUserId = owner.currentUserId().orEmpty()
         searchTargetMsgId = newSearchTargetMsgId
         searchTargetMsgSeq = newSearchTargetMsgSeq
         launchedFromBubble = intent.getBooleanExtra("fromBubble", false)

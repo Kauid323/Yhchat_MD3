@@ -159,10 +159,9 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
 import com.yhchat.canary.crash.CrashHandler
-import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.model.CommunityBoard
 import com.yhchat.canary.data.model.CommunityComment
 import com.yhchat.canary.data.model.CommunityPost
@@ -182,7 +181,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.first
 import com.yhchat.canary.ui.share.SendToChatActivity
 import com.yhchat.canary.ui.share.SendToChatContent
 import com.yhchat.canary.ui.components.LocalPageScroll
@@ -232,17 +230,10 @@ class PostDetailActivity : BaseActivity() {
         
         setContent {
             YhchatCanaryTheme {
-                val viewModel: PostDetailViewModel = viewModel {
-                    PostDetailViewModel(
-                        communityRepository = RepositoryFactory.getCommunityRepository(this@PostDetailActivity),
-                        tokenRepository = RepositoryFactory.getTokenRepository(this@PostDetailActivity),
-                    )
-                }
-                
                 PostDetailScreen(
                     postId = postId,
                     postTitle = postTitle,
-                    viewModel = viewModel,
+                    viewModel = hiltViewModel(),
                     onBackClick = { finish() }
                 )
             }
@@ -257,7 +248,6 @@ class PostDetailActivity : BaseActivity() {
 fun PostContentCard(
     post: CommunityPost,
     board: CommunityBoard? = null,
-    token: String = "",
     onLikeClick: () -> Unit,
     onCollectClick: () -> Unit,
     onCommentClick: () -> Unit = {},
@@ -2295,8 +2285,6 @@ fun PostDetailScreen(
     var pendingMoveBoard by remember { mutableStateOf<CommunityBoard?>(null) }
     var topMenuExpanded by remember { mutableStateOf(false) }
     
-    // Token状态
-    var currentToken by remember(postId) { mutableStateOf("") }
     var retryCount by remember(postId) { mutableIntStateOf(0) }
     var reportTarget by remember { mutableStateOf<CommunityReportTarget?>(null) }
     var pendingDeleteComment by remember { mutableStateOf<CommunityComment?>(null) }
@@ -2338,7 +2326,7 @@ fun PostDetailScreen(
 
     LaunchedEffect(showMoveBoardDialog) {
         if (showMoveBoardDialog) {
-            viewModel.loadFollowingBoardsWithToken()
+            viewModel.loadFollowingBoards()
         }
     }
     
@@ -2350,9 +2338,7 @@ fun PostDetailScreen(
 
     // 加载数据
     LaunchedEffect(postId, retryCount) {
-        if (postId > 0) {
-            currentToken = viewModel.loadPostDetailWithToken(postId)
-        }
+        viewModel.loadPostDetail(postId)
     }
     
     val actionError = postDetailState.error.takeIf { postDetailState.post != null }
@@ -2436,7 +2422,6 @@ fun PostDetailScreen(
                         val intent = Intent(context, BoardDetailActivity::class.java).apply {
                             putExtra("board_id", board.id)
                             putExtra("board_name", board.name)
-                            putExtra("token", currentToken)
                         }
                         context.startActivity(intent)
                     }
@@ -2487,7 +2472,6 @@ fun PostDetailScreen(
                                 postDetailState.post?.let { post ->
                                     val intent = Intent(context, CreatePostActivity::class.java).apply {
                                         putExtra("post_id", post.id)
-                                        putExtra("token", currentToken)
                                         putExtra("original_title", post.title)
                                         putExtra("original_content", post.content)
                                         putExtra("content_type", post.contentType)
@@ -2519,7 +2503,7 @@ fun PostDetailScreen(
                                 topMenuExpanded = false
                                 val post = postDetailState.post ?: return@DropdownMenuItem
                                 val sticky = post.isSticky != 1
-                                viewModel.togglePostStickyWithToken(
+                                viewModel.togglePostSticky(
                                     postId = post.id,
                                     sticky = sticky,
                                     onSuccess = {
@@ -2586,10 +2570,10 @@ fun PostDetailScreen(
                 PostBottomActionBarDuo3(
                     post = post,
                     onLikeClick = {
-                        viewModel.likePostWithToken(postId)
+                        viewModel.likePost(postId)
                     },
                     onCollectClick = {
-                        viewModel.collectPostWithToken(postId)
+                        viewModel.collectPost(postId)
                     },
                     onRewardClick = {
                         showRewardDialog = true
@@ -2610,7 +2594,7 @@ fun PostDetailScreen(
                                 showCommentsSidebar = true
                             } else if (!commentSending && commentDraft.isNotBlank()) {
                                 val submittedReplyTarget = replyTarget
-                                viewModel.commentPostWithToken(
+                                viewModel.commentPost(
                                     postId = postId,
                                     content = formatReplyContent(commentDraft),
                                     commentId = submittedReplyTarget?.rootCommentId ?: 0,
@@ -2696,12 +2680,11 @@ fun PostDetailScreen(
                                 PostContentCard(
                                     post = post,
                                     board = postDetailState.board,
-                                    token = currentToken,
                                     onLikeClick = {
-                                        viewModel.likePostWithToken(postId)
+                                        viewModel.likePost(postId)
                                     },
                                     onCollectClick = {
-                                        viewModel.collectPostWithToken(postId)
+                                        viewModel.collectPost(postId)
                                     },
                                     onRewardClick = {
                                         showRewardDialog = true
@@ -2778,10 +2761,10 @@ fun PostDetailScreen(
                                     // 被筛掉的淡出、新出现的淡入
                                     modifier = Modifier.animateItem(),
                                     onLikeClick = { commentId ->
-                                        viewModel.likeCommentWithToken(postId, commentId)
+                                        viewModel.likeComment(commentId)
                                     },
                                     onLoadReplies = { rootCommentId ->
-                                        viewModel.loadCommentRepliesWithToken(postId, rootCommentId)
+                                        viewModel.loadCommentReplies(postId, rootCommentId)
                                     },
                                     repliesOverride = commentReplyStates[comment.id]
                                         ?.takeIf { it.currentPage > 0 }
@@ -2790,7 +2773,7 @@ fun PostDetailScreen(
                                     replyHasMore = commentReplyStates[comment.id]?.hasMore == true,
                                     replyError = commentReplyStates[comment.id]?.error,
                                     onLoadMoreReplies = { rootCommentId ->
-                                        viewModel.loadCommentRepliesWithToken(postId, rootCommentId, loadMore = true)
+                                        viewModel.loadCommentReplies(postId, rootCommentId, loadMore = true)
                                     },
                                     // 回复图标沿用评论输入入口；嵌入式分栏使用侧栏草稿，其余布局弹出输入面板。
                                     onReplyClick = { targetComment ->
@@ -2845,7 +2828,7 @@ fun PostDetailScreen(
                                     // 否则翻到一页全是别人时列表会显得「卡住不动」。
                                     LaunchedEffect(commentListState.currentPage, filterLzOnly) {
                                         if (!commentListState.isLoading) {
-                                            viewModel.loadMoreCommentsWithToken(postId)
+                                            viewModel.loadMoreComments(postId)
                                         }
                                     }
                                     val pending = filterLzOnly && visibleComments.isEmpty()
@@ -2857,7 +2840,7 @@ fun PostDetailScreen(
                     }
                     PullToRefreshBox(
                         isRefreshing = postDetailState.isRefreshing,
-                        onRefresh = { viewModel.refreshPostDetailWithToken(postId) },
+                        onRefresh = { viewModel.loadPostDetail(postId, isRefresh = true) },
                         state = rememberPullToRefreshState(),
                         modifier = Modifier.weight(1f)
                     ) {
@@ -3002,7 +2985,7 @@ fun PostDetailScreen(
                 RewardDialog(
                     onDismiss = { showRewardDialog = false },
                     onReward = { amount ->
-                        viewModel.rewardPostWithToken(postId, amount)
+                        viewModel.rewardPost(postId, amount)
                         showRewardDialog = false
                     }
                 )
@@ -3020,7 +3003,6 @@ fun PostDetailScreen(
                     },
                     onSubmit = { reason, content, imageUri ->
                         viewModel.submitCommunityReport(
-                            context = context,
                             typ = target.typ,
                             id = target.targetId,
                             content = content,
@@ -3043,7 +3025,7 @@ fun PostDetailScreen(
                     },
                     onSend = { content ->
                         val submittedReplyTarget = replyTarget
-                        viewModel.commentPostWithToken(
+                        viewModel.commentPost(
                             postId = postId,
                             content = formatReplyContent(content),
                             commentId = submittedReplyTarget?.rootCommentId ?: 0,
@@ -3091,7 +3073,7 @@ fun PostDetailScreen(
                     confirmButton = {
                         TextButton(
                             onClick = {
-                                viewModel.deleteCommentWithToken(postId, comment.id)
+                                viewModel.deleteComment(postId, comment.id)
                                 pendingDeleteComment = null
                             }
                         ) {
@@ -3185,7 +3167,7 @@ fun PostDetailScreen(
                         TextButton(
                             onClick = {
                                 pendingMoveBoard = null
-                                viewModel.movePostWithToken(
+                                viewModel.movePost(
                                     postId = postId,
                                     targetBaId = board.id,
                                     onSuccess = {
@@ -3219,7 +3201,7 @@ fun PostDetailScreen(
                         TextButton(
                             onClick = {
                                 showDeleteDialog = false
-                                viewModel.deletePost(currentToken, postId) {
+                                viewModel.deletePost(postId) {
                                     // 删除成功，关闭页面
                                     (context as? android.app.Activity)?.finish()
                                 }

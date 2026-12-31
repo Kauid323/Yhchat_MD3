@@ -2,6 +2,7 @@ package com.yhchat.canary.data.endpoint.friend
 
 import com.yhchat.canary.data.core.network.YhClient
 import com.yhchat.canary.data.core.session.AccountSession
+import com.yhchat.canary.data.core.session.SessionOwner
 import com.yhchat.canary.data.model.AgreeApplyRequest
 import com.yhchat.canary.data.model.ApiStatus
 import retrofit2.Response
@@ -18,8 +19,8 @@ class HandleFriendRequest @Inject constructor(private val client: YhClient) {
 
     private val api = client.endpoint(Api::class.java)
 
-    suspend operator fun invoke(id: Long, agree: Int, expectedUserId: String): Result<Unit> =
-        client.command(expectedUserId, "处理申请失败") { session ->
+    suspend operator fun invoke(id: Long, agree: Int, owner: SessionOwner): Result<Unit> =
+        client.command(owner, "处理申请失败") { session ->
             api.call(session, AgreeApplyRequest(id, agree))
         }
 }

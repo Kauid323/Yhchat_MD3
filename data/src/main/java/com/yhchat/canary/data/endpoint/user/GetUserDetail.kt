@@ -4,6 +4,7 @@ import com.yhchat.canary.data.core.network.YhClient
 import com.yhchat.canary.data.core.network.protobufBody
 import com.yhchat.canary.data.core.network.requireSuccess
 import com.yhchat.canary.data.core.session.AccountSession
+import com.yhchat.canary.data.core.session.SessionOwner
 import com.yhchat.canary.data.model.MedalInfo
 import com.yhchat.canary.data.model.ProfileInfo
 import com.yhchat.canary.data.model.RemarkInfo
@@ -19,17 +20,16 @@ import retrofit2.http.POST
 import retrofit2.http.Tag
 import javax.inject.Inject
 
-class GetUserDetail @Inject constructor(private val client: YhClient) {
+class GetUserDetail @Inject constructor(private val client: YhClient, private val owner: SessionOwner) {
     internal interface Api {
         @POST("v1/user/get-user")
         suspend fun call(@Tag session: AccountSession, @Body body: RequestBody): Response<ResponseBody>
     }
 
     private val api = client.endpoint(Api::class.java)
-    private val ownerId = client.currentUserId().orEmpty()
 
     suspend operator fun invoke(userId: String): Result<UserDetail> =
-        client.protobuf(ownerId, { session ->
+        client.protobuf(owner, { session ->
             val request = UserGetRequest.newBuilder().setUserId(userId).build()
             api.call(session, request.protobufBody())
         }, UserGetResponse.parser()) { response ->

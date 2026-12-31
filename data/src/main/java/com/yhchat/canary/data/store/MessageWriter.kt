@@ -21,6 +21,23 @@ class MessageWriter @Inject constructor(@ApplicationContext private val context:
         database(owner)?.cachedMessageDao()?.deleteMessage(msgId)
     }
 
+    /** A history fetch must not increment unread counts or undo a newer socket edit. */
+    internal suspend fun cacheHistory(owner: String, page: List<ChatMessage>) {
+        val rows = page.mapNotNull { it.toCachedMessage(owner) }
+        if (rows.isEmpty()) return
+        val db = database(owner) ?: return
+        db.withTransaction {
+            val dao = db.cachedMessageDao()
+            val cached = dao.getByIds(rows.map { it.msgId }).associateBy { it.msgId }
+            val updates = rows.filter { row ->
+                val existing = cached[row.msgId] ?: return@filter true
+                (existing.msgDeleteTime ?: 0L) <= (row.msgDeleteTime ?: 0L) &&
+                    (row.msgDeleteTime != null || (existing.editTime ?: 0L) <= (row.editTime ?: 0L))
+            }
+            if (updates.isNotEmpty()) dao.insertMessages(updates)
+        }
+    }
+
     internal suspend fun apply(owner: String?, message: ChatMessage, edited: Boolean) {
         val db = database(owner) ?: return
         val row = message.toCachedMessage(owner) ?: return
@@ -62,7 +79,7 @@ class MessageWriter @Inject constructor(@ApplicationContext private val context:
     }
 }
 
-internal fun ChatMessage.toCachedMessage(owner: String? = null): CachedMessage? {
+private fun ChatMessage.toCachedMessage(owner: String?): CachedMessage? {
     val fromPeer = chatId == recvId && sender.chatId != owner
     val targetId = if (fromPeer) sender.chatId else chatId ?: return null
     val targetType = if (fromPeer) sender.chatType else chatType ?: return null

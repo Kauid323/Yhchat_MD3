@@ -10,14 +10,33 @@ import android.content.pm.ResolveInfo
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import com.google.gson.Gson
 import com.yhchat.canary.data.model.ChatMessage
 import com.yhchat.canary.data.model.MessageContent
-import com.yhchat.canary.data.repository.ExternalShareRepository
+import com.yhchat.canary.data.store.ExternalShareStore
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+interface ExternalShareEntryPoint {
+    fun shareStore(): ExternalShareStore
+}
+
+private fun Context.shareStore(): ExternalShareStore =
+    EntryPointAccessors.fromApplication(applicationContext, ExternalShareEntryPoint::class.java).shareStore()
+
+private const val EXTRA_CHOOSER_SCOPE = "com.yhchat.canary.extra.SHARE_SCOPE"
 
 data class ExternalSharePayload(
     val text: String? = null,
@@ -34,7 +53,6 @@ data class ExternalShareTargetApp(
 
 object ExternalShareUtils {
     const val EXTRA_SCOPE_CHAT_ID = "com.yhchat.canary.extra.SHARE_CHAT_ID"
-    private const val EXTRA_TARGET_LABEL = "com.yhchat.canary.extra.SHARE_TARGET_LABEL"
 
     fun shareText(context: Context, text: String, chatId: String? = null) {
         share(
@@ -57,22 +75,33 @@ object ExternalShareUtils {
             Toast.makeText(context, "没有可分享的内容", Toast.LENGTH_SHORT).show()
             return
         }
-        CoroutineScope(Dispatchers.Main).launch {
-            val repository = ExternalShareRepository(context)
-            val preferred = withContext(Dispatchers.IO) { repository.getResolvedTarget(chatId) }
+        val targets = context.shareStore()
+        val scope = targets.chooserScope
+        val caller = (context as? LifecycleOwner)?.lifecycleScope ?: CoroutineScope(Dispatchers.Main)
+        caller.launch {
             val baseIntent = buildSendIntent(payload)
-            val packageManager = context.packageManager
-            val directPackage = preferred?.packageName?.takeIf { canHandle(packageManager, baseIntent, it) }
+            val directPackage = try {
+                withContext(Dispatchers.IO) {
+                    if (scope == null) null else targets.preferredPackage(chatId)?.takeIf {
+                        canHandle(context.packageManager, baseIntent, it)
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null // Reading a preference must not prevent manual sharing.
+            }
+            if (scope != targets.chooserScope) return@launch
 
             if (directPackage != null) {
                 val directIntent = Intent(baseIntent).setPackage(directPackage)
                 runCatching {
                     context.startActivity(directIntent.addNewTaskIfNeeded(context), null)
                 }.onFailure {
-                    launchChooser(context, baseIntent, chatId)
+                    launchChooser(context, baseIntent, chatId, scope)
                 }
             } else {
-                launchChooser(context, baseIntent, chatId)
+                launchChooser(context, baseIntent, chatId, scope)
             }
         }
     }
@@ -84,12 +113,12 @@ object ExternalShareUtils {
         }
         return context.packageManager.queryIntentActivitiesCompat(intent)
             // 本应用自己也是 ACTION_SEND 的接收方（发送至），不要出现在「分享到外部应用」列表里
-            .filter { it.activityInfo.packageName != context.packageName }
+            .filter { it.activityInfo?.packageName != null && it.activityInfo.packageName != context.packageName }
             .distinctBy { it.activityInfo.packageName }
             .map { info ->
                 ExternalShareTargetApp(
                     packageName = info.activityInfo.packageName,
-                    label = info.loadLabel(context.packageManager).toString().ifBlank { info.activityInfo.packageName },
+                    label = info.loadLabel(context.packageManager)?.toString().orEmpty().ifBlank { info.activityInfo.packageName },
                     resolveInfo = info
                 )
             }
@@ -103,14 +132,17 @@ object ExternalShareUtils {
         }.getOrDefault(packageName)
     }
 
-    private fun launchChooser(context: Context, baseIntent: Intent, chatId: String?) {
+    private fun launchChooser(context: Context, baseIntent: Intent, chatId: String?, scope: String?) {
         val callback = Intent(context, ExternalShareChosenReceiver::class.java).apply {
+            // Intent extras alone do not distinguish two outstanding PendingIntents.
+            action = "${context.packageName}.share.${UUID.randomUUID()}"
             putExtra(EXTRA_SCOPE_CHAT_ID, chatId)
+            putExtra(EXTRA_CHOOSER_SCOPE, scope)
         }
-        val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val flags = PendingIntent.FLAG_ONE_SHOT or if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             PendingIntent.FLAG_MUTABLE
         } else 0
-        val pendingIntent = PendingIntent.getBroadcast(context, (System.currentTimeMillis() and 0xfffffff).toInt(), callback, flags)
+        val pendingIntent = PendingIntent.getBroadcast(context, 0, callback, flags)
         val chooser = Intent.createChooser(baseIntent, "分享到", pendingIntent.intentSender)
         runCatching {
             context.startActivity(chooser.addNewTaskIfNeeded(context), null)
@@ -223,10 +255,23 @@ class ExternalShareChosenReceiver : BroadcastReceiver() {
             intent.getParcelableExtra(Intent.EXTRA_CHOSEN_COMPONENT)
         }
         val packageName = component?.packageName ?: return
+        if (packageName == context.packageName) return
+        val scope = intent.getStringExtra(EXTRA_CHOOSER_SCOPE) ?: return
+        val targets = context.shareStore()
+        if (scope != targets.chooserScope) return
         val chatId = intent.getStringExtra(ExternalShareUtils.EXTRA_SCOPE_CHAT_ID)
-        val label = ExternalShareUtils.getAppLabel(context, packageName)
+        val app = context.applicationContext
+        val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
-            ExternalShareRepository(context).saveResolvedTarget(chatId, packageName, label)
+            try {
+                targets.save(chatId, packageName, ExternalShareUtils.getAppLabel(app, packageName))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // The user already shared; never send again if remembering the target failed.
+            } finally {
+                pending.finish()
+            }
         }
     }
 }

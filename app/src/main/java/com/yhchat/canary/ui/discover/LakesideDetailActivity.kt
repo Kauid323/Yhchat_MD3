@@ -52,10 +52,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
-import com.yhchat.canary.data.api.LakesideCard
-import com.yhchat.canary.data.di.RepositoryFactory
+import com.yhchat.canary.data.model.LakesideCard
+import dagger.hilt.android.AndroidEntryPoint
 import com.yhchat.canary.ui.base.SystemBarUtils
 import com.yhchat.canary.ui.base.TransitionActivity
 import com.yhchat.canary.ui.community.BoardDetailActivity
@@ -67,9 +67,10 @@ import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 import java.text.DateFormat
 import java.util.Date
 
+@AndroidEntryPoint
 class LakesideDetailActivity : TransitionActivity() {
     companion object {
-        private const val EXTRA_CARD_ID = "lakeside_card_id"
+        internal const val EXTRA_CARD_ID = "lakeside_card_id"
 
         fun start(context: Context, cardId: String) {
             context.startActivity(Intent(context, LakesideDetailActivity::class.java).putExtra(EXTRA_CARD_ID, cardId))
@@ -87,9 +88,7 @@ class LakesideDetailActivity : TransitionActivity() {
         enableEdgeToEdge()
         SystemBarUtils.setupTransparentSystemBars(this)
         setContent {
-            val model: LakesideDetailViewModel = viewModel {
-                LakesideDetailViewModel(cardId, RepositoryFactory.getLakesideRepository(applicationContext))
-            }
+            val model: LakesideDetailViewModel = hiltViewModel()
             val state by model.uiState.collectAsStateWithLifecycle()
             YhchatCanaryTheme {
                 MaterialExpressiveTheme(

@@ -1,13 +1,16 @@
 package com.yhchat.canary.ui.settings
 
 import androidx.lifecycle.ViewModel
-import com.yhchat.canary.data.model.NavigationConfig
+import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.model.NavigationItem
-import com.yhchat.canary.data.repository.NavigationRepository
+import com.yhchat.canary.data.store.NavigationStore
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 data class NavigationSettingsUiState(
     val items: List<NavigationItem> = emptyList(),
@@ -21,25 +24,29 @@ data class NavigationSettingsUiState(
     }
 }
 
-class NavigationSettingsViewModel(
-    private val navigationRepository: NavigationRepository
+@HiltViewModel
+class NavigationSettingsViewModel @Inject constructor(
+    private val navigation: NavigationStore
 ) : ViewModel() {
-    private val _uiState = MutableStateFlow(NavigationSettingsUiState())
+    private val _uiState = MutableStateFlow(NavigationSettingsUiState(items = savedItems()))
     val uiState: StateFlow<NavigationSettingsUiState> = _uiState.asStateFlow()
 
-    fun syncFromConfig(config: NavigationConfig) {
-        _uiState.update { current ->
-            if (current.hasChanges) {
-                current
-            } else {
-                current.copy(items = config.items.sortedBy { it.order })
+    private fun savedItems() = navigation.navigationConfig.value.items.sortedBy { it.order }
+
+    init {
+        viewModelScope.launch {
+            navigation.navigationConfig.collect { config ->
+                _uiState.update { current ->
+                    if (current.hasChanges) current else current.copy(items = config.items.sortedBy { it.order })
+                }
             }
         }
     }
 
     fun resetToDefault() {
-        navigationRepository.resetToDefault()
-        _uiState.update { it.copy(hasChanges = false, showRestartDialog = false) }
+        navigation.resetToDefault()
+        // 当保存值已经是默认布局时 StateFlow 不会重复发射，也要丢弃未保存的草稿。
+        _uiState.value = NavigationSettingsUiState(items = savedItems())
     }
 
     fun moveItem(fromIndex: Int, toIndex: Int) {
@@ -47,10 +54,7 @@ class NavigationSettingsViewModel(
         if (fromIndex !in currentItems.indices || toIndex !in currentItems.indices) return
 
         val mutable = currentItems.toMutableList()
-        val moved = mutable.removeAt(fromIndex)
-        val target = if (fromIndex < toIndex) toIndex - 1 else toIndex
-        val clampedTarget = target.coerceIn(0, mutable.size)
-        mutable.add(clampedTarget, moved)
+        mutable.add(toIndex, mutable.removeAt(fromIndex))
 
         _uiState.update {
             it.copy(
@@ -73,13 +77,8 @@ class NavigationSettingsViewModel(
     }
 
     fun applyChanges() {
-        navigationRepository.updateItemsOrder(_uiState.value.items)
-        _uiState.update {
-            it.copy(
-                hasChanges = false,
-                showRestartDialog = true
-            )
-        }
+        navigation.applyLayout(_uiState.value.items)
+        _uiState.value = NavigationSettingsUiState(items = savedItems(), showRestartDialog = true)
     }
 
     fun dismissRestartDialog() {

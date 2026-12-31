@@ -1,5 +1,6 @@
 package com.yhchat.canary.data.store
 
+import com.yhchat.canary.data.core.session.SessionOwner
 import com.yhchat.canary.data.local.KnownDevice
 import com.yhchat.canary.data.local.KnownDeviceDao
 import com.yhchat.canary.data.model.DeviceInfo
@@ -31,6 +32,14 @@ class DeviceStore @Inject constructor(private val dao: KnownDeviceDao) {
     // 启动同步和设备页共享同一账号的队列，不阻塞其他账号。
     private val locks = ConcurrentHashMap<String, Mutex>()
     internal fun lockFor(userId: String): Mutex = locks.getOrPut(userId) { Mutex() }
+
+    /** Keep offlineByUser and the original DAO order for the local devices API. */
+    suspend fun history(owner: SessionOwner): List<KnownDevice> {
+        val userId = checkNotNull(owner.currentUserId()) { "应用未登录" }
+        val devices = dao.getByUser(userId)
+        check(owner.currentUserId() == userId) { "当前账号已切换" }
+        return devices
+    }
 
     /**
      * 把服务端返回的在线设备合并进本地。

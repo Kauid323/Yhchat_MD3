@@ -47,14 +47,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.yhchat.canary.data.model.GoldCoinRecord
 import com.yhchat.canary.data.model.RewardRecord
 import com.yhchat.canary.ui.base.BaseActivity
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
+import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -64,6 +64,7 @@ import java.util.Locale
  * 金币明细Activity
  * 包含三个Tab：金币增减、文章打赏、评论打赏
  */
+@AndroidEntryPoint
 class CoinRecordActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -83,17 +84,10 @@ class CoinRecordActivity : BaseActivity() {
 @Composable
 fun CoinRecordScreen(
     onBackClick: () -> Unit,
-    viewModel: CoinRecordViewModel = viewModel()
+    viewModel: CoinRecordViewModel = hiltViewModel()
 ) {
-    val context = LocalContext.current
     val pagerState = rememberPagerState(pageCount = { 3 })
     val coroutineScope = rememberCoroutineScope()
-    
-    LaunchedEffect(Unit) {
-        viewModel.init(context)
-        // 首次进入默认加载一次当前页数据
-        viewModel.loadForPage(pagerState.currentPage, force = false)
-    }
     
     LaunchedEffect(pagerState.currentPage) {
         viewModel.loadForPage(pagerState.currentPage, force = false)
@@ -420,4 +414,3 @@ private fun RewardRecordCard(reward: RewardRecord) {
         }
     }
 }
-

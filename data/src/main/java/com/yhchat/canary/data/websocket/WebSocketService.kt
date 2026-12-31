@@ -19,32 +19,21 @@ import androidx.core.app.TaskStackBuilder
 import androidx.core.graphics.drawable.IconCompat
 import coil.request.ImageRequest
 import coil.request.SuccessResult
-import com.google.protobuf.CodedInputStream
-import com.google.gson.Gson
-import com.google.gson.JsonObject
+import com.yhchat.canary.data.core.network.YhClient
+import com.yhchat.canary.data.core.session.SessionOwner
+import com.yhchat.canary.data.endpoint.ws.ChatSocket
 import com.yhchat.canary.data.model.ChatMessage
-import com.yhchat.canary.data.repository.CacheRepository
-import com.yhchat.canary.data.local.SecureTokenStorage
+import com.yhchat.canary.data.store.BlocklistFilter
+import com.yhchat.canary.data.store.ConversationStore
 import dagger.hilt.android.qualifiers.ApplicationContext
-import com.yhchat.canary.proto.chat_ws_go.INFO
-import com.yhchat.canary.proto.chat_ws_go.WsMsg
-import com.yhchat.canary.proto.chat_ws_go.bot_board_message
-import com.yhchat.canary.proto.chat_ws_go.draft_input
-import com.yhchat.canary.proto.chat_ws_go.edit_message
-import com.yhchat.canary.proto.chat_ws_go.push_message
-import com.yhchat.canary.proto.chat_ws_go.stream_message
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import okhttp3.*
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.mapNotNull
 import java.util.*
-import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -53,49 +42,42 @@ import javax.inject.Singleton
  */
 @Singleton
 class WebSocketService @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    private val blocklist: BlocklistFilter,
+    private val conversations: ConversationStore,
+    private val client: YhClient
 ) {
     private val tag = "WebSocketService"
-    private val gson = Gson()
-    
-    @Volatile private var webSocket: WebSocket? = null
+
+    // All lifecycle transitions, including callbacks and disconnect(), share this short lock.
+    // No suspension, decoding, or database work is performed while holding it.
+    private val connectionLock = Any()
+    @Volatile private var webSocket: ChatSocket? = null
     private var heartbeatJob: Job? = null
     private var reconnectJob: Job? = null
-    @Volatile private var isConnected = false
-    @Volatile private var isConnecting = false
-    @Volatile private var shouldReconnect = true
-    private val connectionMutex = Mutex()
+    private var isConnected = false
+    private var isConnecting = false
     @Volatile private var lastReceivedAt = 0L
     @Volatile private var connectionStartedAt = 0L
     private var reconnectAttempts = 0
-    private var currentUserId: String? = null
-    private var currentSessionVersion = -1L
+    @Volatile private var currentUserId: String? = null
+    @Volatile private var currentSessionVersion = -1L
     private var currentPlatform: String = "windows"
-    private var currentDeviceId: String = UUID.randomUUID().toString().replace("-", "")
-    
+    private val currentDeviceId = UUID.randomUUID().toString().replace("-", "")
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-    
-    // 消息事件流 - 用于UI更新
-    private val _messageEvents = MutableSharedFlow<MessageEvent>(
-        replay = 0,
-        extraBufferCapacity = 100
-    )
-    val messageEvents: SharedFlow<MessageEvent> = _messageEvents.asSharedFlow()
-    
-    // 连接状态流
-    private val _connectionState = MutableSharedFlow<ConnectionState>(
-        replay = 1,
-        extraBufferCapacity = 10
-    )
-    val connectionState: SharedFlow<ConnectionState> = _connectionState.asSharedFlow()
 
-    
-    // 草稿更新流 - 用于多端草稿同步
-    private val _draftUpdates = MutableSharedFlow<DraftUpdate>(
-        replay = 0,
-        extraBufferCapacity = 100
-    )
-    val draftUpdates: SharedFlow<DraftUpdate> = _draftUpdates.asSharedFlow()
+    // Recheck on collection as well as on receipt: a slow consumer may straddle sign-out.
+    private class Delivery<T>(val owner: SessionOwner, val value: T)
+    private val _messageEvents = MutableSharedFlow<Delivery<MessageEvent>>(extraBufferCapacity = 100)
+    val messageEvents: Flow<MessageEvent> = _messageEvents.mapNotNull {
+        if (it.owner.currentUserId() != null) it.value else null
+    }
+    private val _draftUpdates = MutableSharedFlow<Delivery<DraftUpdate>>(extraBufferCapacity = 100)
+    val draftUpdates: Flow<DraftUpdate> = _draftUpdates.mapNotNull {
+        if (it.owner.currentUserId() != null) it.value else null
+    }
+    private val _connectionState = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
+    val connectionState: StateFlow<ConnectionState> = _connectionState.asStateFlow()
 
     // 申请/邀请红点 - WS 收到 invite_apply 时点亮，进入通讯录时由界面清除
     private val _inviteApplyUnread = MutableStateFlow(false)
@@ -110,11 +92,9 @@ class WebSocketService @Inject constructor(
         }
     }
     
-    // 黑名单仓库
-    private val blocklistRepository by lazy { com.yhchat.canary.data.repository.BlocklistRepository(context) }
-    
-    // 通知消息历史 - 用于消息堆叠显示（chatId -> 消息列表）
-    private val notificationMessageHistory = mutableMapOf<String, MutableList<NotificationMessage>>()
+    // A previous login must never contribute messages to a new notification stack.
+    private data class HistoryKey(val version: Long, val chatId: String, val chatType: Int)
+    private val notificationMessageHistory = Collections.synchronizedMap(mutableMapOf<HistoryKey, List<NotificationMessage>>())
     
     // 头像缓存 - 避免重复加载（avatarUrl -> Bitmap）
     private val avatarBitmapCache = mutableMapOf<String, Bitmap>()
@@ -127,14 +107,6 @@ class WebSocketService @Inject constructor(
         val senderAvatarUrl: String? = null // 发送者头像URL
     )
 
-    private val okHttpClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(0, TimeUnit.SECONDS) // 禁用读取超时，依赖心跳机制
-        .writeTimeout(10, TimeUnit.SECONDS)
-        .pingInterval(30, TimeUnit.SECONDS) // OkHttp 自动 ping/pong 帧
-        .retryOnConnectionFailure(true)
-        .build()
-
     companion object {
         private const val NOTIFICATION_CHANNEL_ID = "chat_messages"
         private const val NOTIFICATION_ID_BASE = 1000
@@ -146,555 +118,203 @@ class WebSocketService @Inject constructor(
     
     /** Publish plugin operations through the same streams as server messages. */
     fun publishPluginMessage(sending: Boolean, message: ChatMessage, accountId: String) {
-        scope.launch {
-            val secure = SecureTokenStorage.getInstance(context)
-            if (secure.getUserId() != accountId || secure.getUserToken().isNullOrBlank()) return@launch
-            if (sending) {
-                _messageEvents.emit(MessageEvent.NewMessage(message, fromPlugin = true, accountId = accountId))
-            } else {
-                _messageEvents.emit(MessageEvent.MessageDeleted(message.msgId, message, accountId = accountId))
-            }
-        }
+        val owner = client.activeOwner(accountId) ?: return
+        val event = if (sending) MessageEvent.NewMessage(message, fromPlugin = true, accountId = accountId)
+        else MessageEvent.MessageDeleted(message.msgId, message, accountId = accountId)
+        scope.launch { _messageEvents.emit(Delivery(owner, event)) }
     }
 
-    /**
-     * 连接WebSocket
-     */
-    suspend fun connect(userId: String, platform: String = "windows") {
-        connectionMutex.withLock { connectLocked(userId, platform) }
-    }
+    suspend fun connect(userId: String, platform: String = "windows") = ensureConnected(userId, platform)
 
-    /** 前台服务和页面会同时请求连接，必须串行判断，避免互相替换 socket。 */
-    private suspend fun connectLocked(userId: String, platform: String) {
-        if (userId.isBlank()) return
-        val storage = SecureTokenStorage.getInstance(context)
-        val session = try {
-            storage.session(userId)
-        } catch (_: IllegalStateException) {
-            if (storage.getUserId().isNullOrBlank()) _connectionState.emit(ConnectionState.Error("未登录"))
-            return
-        }
-        val sameAccount = currentUserId == userId && currentPlatform == platform && currentSessionVersion == session.version
-        shouldReconnect = true
-        if (sameAccount && webSocket != null && (isConnected || isConnecting)) return
-
-        reconnectJob?.cancel()
-        reconnectJob = null
-        val oldSocket = webSocket
-        webSocket = null // 先失效，旧 socket 的回调不能清理新连接。
-        cleanup()
-        oldSocket?.cancel()
-        currentUserId = userId
-        currentSessionVersion = session.version
-        currentPlatform = platform
-        isConnecting = true
-        connectionStartedAt = SystemClock.elapsedRealtime()
-
-        
-        try {
-            _connectionState.emit(ConnectionState.Connecting)
-            
-            val request = Request.Builder()
-                .url("wss://chat-ws-go.jwzhd.com/ws")
-                .build()
-            
-            webSocket = okHttpClient.newWebSocket(request, object : WebSocketListener() {
-                override fun onOpen(webSocket: WebSocket, response: Response) {
-                    if (!isCurrentSocket(webSocket)) {
-                        Log.w(tag, "Ignore onOpen from stale socket")
-                        return
-                    }
-                    if (!storage.isCurrent(session)) {
-                        webSocket.cancel()
-                        return
-                    }
-                    lastReceivedAt = SystemClock.elapsedRealtime()
-                    isConnected = true
-                    isConnecting = false
-                    reconnectAttempts = 0
-                    reconnectJob?.cancel()
-                    reconnectJob = null
-                    
-                    // 发送登录请求 - 参考yh_user_sdk/core/ws.py
-                    val loginData = JsonObject().apply {
-                        addProperty("seq", UUID.randomUUID().toString().replace("-", ""))
-                        addProperty("cmd", "login")
-                        add("data", JsonObject().apply {
-                            addProperty("userId", userId)
-                            addProperty("token", session.token)
-                            addProperty("platform", platform)
-                            addProperty("deviceId", currentDeviceId)
-                        })
-                    }
-                    
-                    val loginJson = gson.toJson(loginData)
-                    webSocket.send(loginJson)
-                    
-                    scope.launch {
-                        _connectionState.emit(ConnectionState.Connected)
-                    }
-                    
-                    // 启动心跳 - 30秒间隔
-                    startHeartbeat(webSocket)
-                }
-
-                override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
-                    if (!isCurrentSocket(webSocket)) {
-                        Log.w(tag, "Ignore binary message from stale socket")
-                        return
-                    }
-                    try {
-                        lastReceivedAt = SystemClock.elapsedRealtime()
-                        if (!storage.isCurrent(session)) {
-                            webSocket.cancel()
-                            return
-                        }
-                        handleBinaryMessage(bytes.toByteArray(), userId)
-                    } catch (e: Exception) {
-                        Log.e(tag, "❌ Error handling binary message", e)
-                        // 不要因为解析错误而断开连接，继续接收下一条消息
-                    }
-                }
-                
-                override fun onMessage(webSocket: WebSocket, text: String) {
-                    if (!isCurrentSocket(webSocket)) {
-                        Log.w(tag, "Ignore text message from stale socket")
-                        return
-                    }
-                    try {
-                        lastReceivedAt = SystemClock.elapsedRealtime()
-                        // WebSocket 应该只返回二进制 protobuf 消息，不应该有文本消息
-                        // 如果收到文本消息，可能是服务器错误或连接问题
-                    } catch (e: Exception) {
-                        Log.e(tag, "Error handling text message", e)
-                    }
-                }
-                
-                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                    if (!isCurrentSocket(webSocket)) {
-                        Log.w(tag, "Ignore onClosing from stale socket")
-                        return
-                    }
-                    webSocket.close(code, reason)
-                }
-                
-                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    if (!isCurrentSocket(webSocket)) {
-                        Log.w(tag, "Ignore onClosed from stale socket")
-                        return
-                    }
-                    cleanup()
-                    this@WebSocketService.webSocket = null
-                    isConnecting = false
-                    
-                    scope.launch {
-                        _connectionState.emit(ConnectionState.Disconnected)
-                    }
-                    scheduleReconnect("closed_$code")
-                }
-                
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    if (!isCurrentSocket(webSocket)) {
-                        Log.w(tag, "Ignore onFailure from stale socket")
-                        return
-                    }
-                    Log.e(tag, "❌ WebSocket failure: ${t.javaClass.simpleName} - ${t.message}", t)
-                    if (response != null) {
-                        Log.e(tag, "Response code: ${response.code}, message: ${response.message}")
-                    }
-                    cleanup()
-                    this@WebSocketService.webSocket = null
-                    isConnecting = false
-                    
-                    scope.launch {
-                        _connectionState.emit(ConnectionState.Error(t.message ?: "连接失败"))
-                    }
-                    scheduleReconnect("failure_${t.javaClass.simpleName}")
-                }
-            })
-            
-        } catch (e: CancellationException) {
-            isConnecting = false
-            throw e
-        } catch (e: Exception) {
-            isConnecting = false
-            Log.e(tag, "Error connecting to WebSocket", e)
-            _connectionState.emit(ConnectionState.Error(e.message ?: "连接失败"))
-            scheduleReconnect("connect_exception_${e.javaClass.simpleName}")
-        }
-    }
-    
-    /** 网络切换、任务移除和前台服务巡检使用同一入口，恢复半开连接。 */
     suspend fun ensureConnected(userId: String, platform: String = "android", networkChanged: Boolean = false) {
-        connectionMutex.withLock {
+        currentCoroutineContext().ensureActive()
+        val owner = client.activeOwner(userId) ?: return
+        synchronized(connectionLock) {
+            // A late network callback for the previous user must not cancel the new socket.
+            if (owner.currentUserId() != userId || !scope.isActive) return
             val now = SystemClock.elapsedRealtime()
             val stale = isConnected && now - lastReceivedAt > 120_000L
             val stuck = isConnecting && now - connectionStartedAt > 30_000L
-            if (networkChanged || stale || stuck) {
-                val previous = webSocket
-                webSocket = null
-                cleanup()
-                previous?.cancel()
-                _connectionState.tryEmit(ConnectionState.Disconnected)
+            val sameLogin = currentUserId == userId && currentSessionVersion == owner.version
+            if (sameLogin && currentPlatform == platform && webSocket != null &&
+                !networkChanged && !stale && !stuck
+            ) return
+            if (!sameLogin) {
+                reconnectAttempts = 0
+                _inviteApplyUnread.value = false
             }
-            connectLocked(userId, platform)
+            connectLocked(owner, platform)
         }
     }
 
-    private fun isCurrentSocket(socket: WebSocket): Boolean {
-        return socket === webSocket
+    private fun connectLocked(owner: SessionOwner, platform: String) {
+        val userId = owner.currentUserId() ?: return
+        reconnectJob?.cancel()
+        reconnectJob = null
+        val old = webSocket
+        webSocket = null
+        cleanup()
+        old?.cancel()
+        currentUserId = userId
+        currentSessionVersion = owner.version
+        currentPlatform = platform
+        isConnecting = true
+        connectionStartedAt = SystemClock.elapsedRealtime()
+        _connectionState.value = ConnectionState.Connecting
+        try {
+            webSocket = ChatSocket(client, owner, platform, currentDeviceId, listener)
+        } catch (cancelled: CancellationException) {
+            cleanup()
+            throw cancelled
+        } catch (_: Exception) {
+            cleanup()
+            _connectionState.value = ConnectionState.Error("连接失败")
+            scheduleReconnect(owner)
+        }
     }
 
-    private fun failSocket(socket: WebSocket, reason: String) {
-        if (!isCurrentSocket(socket)) return
+    private val listener: ChatSocket.Listener = object : ChatSocket.Listener {
+        override fun opened(socket: ChatSocket, login: () -> Boolean) {
+            synchronized(connectionLock) {
+                if (socket !== webSocket) return
+                if (!login()) {
+                    endLocked(socket, ConnectionState.Error("实时连接认证失败"))
+                    return
+                }
+                lastReceivedAt = SystemClock.elapsedRealtime()
+                isConnected = true
+                isConnecting = false
+                reconnectAttempts = 0
+                _connectionState.value = ConnectionState.Connected
+                startHeartbeat(socket)
+            }
+        }
+
+        override fun received(socket: ChatSocket, bytes: ByteArray?) {
+            val userId = synchronized(connectionLock) {
+                if (socket !== webSocket) return
+                val id = socket.owner.currentUserId()
+                if (id == null) {
+                    endLocked(socket, ConnectionState.Disconnected)
+                    return
+                }
+                lastReceivedAt = SystemClock.elapsedRealtime()
+                id
+            }
+            if (bytes == null) return
+            val parsed = WebSocketMessageParser.parseWebSocketMessage(bytes, userId) ?: return
+            if (socket === webSocket && socket.owner.currentUserId() == userId) {
+                handleMessage(socket, userId, parsed)
+            }
+        }
+
+        override fun ended(socket: ChatSocket, failed: Boolean) {
+            synchronized(connectionLock) {
+                endLocked(socket, if (failed) ConnectionState.Error("连接失败") else ConnectionState.Disconnected)
+            }
+        }
+    }
+
+    private fun endLocked(socket: ChatSocket, state: ConnectionState) {
+        if (socket !== webSocket) return
         webSocket = null
         cleanup()
         socket.cancel()
-        _connectionState.tryEmit(ConnectionState.Error(reason))
-        scheduleReconnect(reason)
+        _connectionState.value = state
+        scheduleReconnect(socket.owner)
     }
 
-    private fun scheduleReconnect(reason: String) {
-        if (!shouldReconnect) {
-            return
-        }
-
-        val userId = currentUserId
-        if (userId.isNullOrEmpty()) {
-            Log.w(tag, "No userId cached, skip reconnect. reason=$reason")
-            return
-        }
-
-        if (isConnected) {
-            return
-        }
-
-        if (reconnectJob?.isActive == true) {
-            return
-        }
-
+    private fun scheduleReconnect(owner: SessionOwner) {
+        if (owner.currentUserId() == null || reconnectJob?.isActive == true) return
         val attempt = reconnectAttempts + 1
-        val maxExp = (attempt - 1).coerceAtMost(4)
-        val backoffDelay = 2000L * (1L shl maxExp)
-        val jitter = (0L..600L).random()
-        val delayMs = (backoffDelay + jitter).coerceAtMost(30000L)
-
+        val backoff = 2000L * (1L shl (attempt - 1).coerceAtMost(4))
+        val platform = currentPlatform
         reconnectJob = scope.launch {
-            delay(delayMs)
-
-            if (!shouldReconnect || isConnected) {
-                return@launch
-            }
-
-            reconnectAttempts = attempt
-            // connect 会取消排队重连；先移除自身引用，避免重连协程把自己取消。
-            reconnectJob = null
-            runCatching {
-                connect(userId, currentPlatform)
-            }.onFailure { e ->
-                Log.e(tag, "Reconnect attempt failed", e)
+            delay((backoff + (0L..600L).random()).coerceAtMost(30_000L))
+            val job = currentCoroutineContext().job
+            synchronized(connectionLock) {
+                if (reconnectJob !== job || !job.isActive || webSocket != null) return@launch
+                reconnectJob = null
+                if (owner.currentUserId() == null) return@launch
+                reconnectAttempts = attempt
+                connectLocked(owner, platform)
             }
         }
     }
 
-    /**
-     * 发送草稿同步消息
-     */
-    fun sendDraftInput(chatId: String, input: String) {
-        if (!isConnected || webSocket == null) {
-            Log.w(tag, "WebSocket not connected, cannot send draft")
-            return
-        }
-        
-        try {
-            // 参考用户提供的草稿同步格式
-            val dataObject = JsonObject().apply {
-                addProperty("chatId", chatId)
-                addProperty("input", input)
-                addProperty("deviceId", currentDeviceId)
-            }
-            val draftData = JsonObject().apply {
-                addProperty("seq", UUID.randomUUID().toString().replace("-", ""))
-                addProperty("cmd", "inputInfo")
-                add("data", dataObject)
-            }
-            
-            val draftJson = gson.toJson(draftData)
-            webSocket?.send(draftJson)
-            
-        } catch (e: Exception) {
-            Log.e(tag, "Error sending draft input", e)
-        }
-    }
-    
-    /**
-     * 断开连接
-     */
+    internal fun sendDraftInput(owner: SessionOwner, chatId: String, input: String): Boolean =
+        synchronized(connectionLock) { isConnected && webSocket?.draft(owner, chatId, input) == true }
+
     fun disconnect() {
-        shouldReconnect = false
-        reconnectJob?.cancel()
-        reconnectJob = null
-        reconnectAttempts = 0
-        isConnecting = false
-        cleanup()
-        webSocket?.close(1000, "User disconnect")
-        webSocket = null
+        synchronized(connectionLock) {
+            reconnectJob?.cancel()
+            reconnectJob = null
+            reconnectAttempts = 0
+            val old = webSocket
+            webSocket = null
+            cleanup()
+            old?.close()
+            _connectionState.value = ConnectionState.Disconnected
+        }
     }
-    
-    /**
-     * 启动心跳 - 参考yh_user_sdk/core/ws.py
-     */
-    private fun startHeartbeat(webSocket: WebSocket) {
+
+    private fun startHeartbeat(socket: ChatSocket) {
         heartbeatJob?.cancel()
         heartbeatJob = scope.launch {
-            while (isActive && isCurrentSocket(webSocket)) {
+            while (isActive) {
                 delay(30_000L)
-                if (!isCurrentSocket(webSocket)) break
-                // 息屏后 TCP 可能仍显示连接中，但网络实际已断；不能只发心跳不检查响应。
-                if (SystemClock.elapsedRealtime() - lastReceivedAt > 120_000L) {
-                    failSocket(webSocket, "心跳响应超时")
-                    break
-                }
-                try {
-                    val heartbeatData = JsonObject().apply {
-                        addProperty("seq", UUID.randomUUID().toString().replace("-", ""))
-                        addProperty("cmd", "heartbeat")
-                        add("data", JsonObject())
+                synchronized(connectionLock) {
+                    if (socket !== webSocket) return@launch
+                    when {
+                        socket.owner.currentUserId() == null -> endLocked(socket, ConnectionState.Disconnected)
+                        SystemClock.elapsedRealtime() - lastReceivedAt > 120_000L ->
+                            endLocked(socket, ConnectionState.Error("心跳响应超时"))
+                        !socket.heartbeat() -> endLocked(socket, ConnectionState.Error("心跳发送失败"))
+                        else -> Unit
                     }
-                    if (!webSocket.send(gson.toJson(heartbeatData))) {
-                        failSocket(webSocket, "心跳发送失败")
-                        break
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    failSocket(webSocket, "心跳异常：${e.message}")
-                    break
                 }
             }
         }
     }
 
-    /** Read the shared INFO header without materializing unknown payload fields. */
-    private fun parseCommandInfo(bytes: ByteArray): INFO? {
-        val input = CodedInputStream.newInstance(bytes)
-        while (true) {
-            val tag = input.readTag()
-            if (tag == 0) return null
-            // Field 1 is INFO (length-delimited); all other fields are skipped as raw wire data.
-            if (tag == 10) return INFO.parseFrom(input.readByteArray())
-            if (!input.skipField(tag)) return null
-        }
-    }
+    private fun isCurrentSocket(userId: String, version: Long): Boolean =
+        currentUserId == userId && currentSessionVersion == version && client.sessionVersion() == version
 
-    /**
-     * 处理二进制消息 - 参考yh_user_sdk/core/ws.py的decode方法
-     */
-    private fun handleBinaryMessage(bytes: ByteArray, socketUserId: String) {
-        try {
-            // INFO 是每类 WS 消息共用的头部字段；只解析该字段，避免先按 heartbeat_ack 扫描整帧。
-            val info = parseCommandInfo(bytes) ?: return
-            val cmd = info.cmd
-            
-            
-            when (cmd) {
-                "login_ack" -> {
-                    // 登录响应，连接已完全建立（如果服务器有发送的话）
-                }
-                
-                "heartbeat_ack" -> {
-                    // 心跳响应，连接正常
-                }
-                
-                "push_message" -> {
-                    // 新消息推送
-                    val pushMessage = push_message.parseFrom(bytes)
-                    if (pushMessage.hasData() && pushMessage.data.hasMsg()) {
-                        val protoMsg = pushMessage.data.msg
-                        val chatMessage = convertWsMsgToMessage(protoMsg, socketUserId)
-                        val notificationUserId = socketUserId
-                        scope.launch {
-                            val senderId = chatMessage.sender.chatId
-                            if (blocklistRepository.isUserBlocked(senderId)) {
-                                return@launch
-                            }
-                            
-                            // 发送消息事件供UI更新
-                            _messageEvents.emit(MessageEvent.NewMessage(chatMessage, accountId = notificationUserId))
-                            
-                            // 显示通知（在协程中）
-                            showMessageNotificationAsync(chatMessage, notificationUserId)
-                        }
-                        
+    private fun handleMessage(socket: ChatSocket, userId: String, parsed: ParsedMessage) {
+        val owner = socket.owner
+        fun active() = socket === webSocket && owner.currentUserId() == userId
+        when (parsed) {
+            is ParsedMessage.NewMessage, is ParsedMessage.EditedMessage -> {
+                val message = if (parsed is ParsedMessage.NewMessage) parsed.message
+                    else (parsed as ParsedMessage.EditedMessage).message
+                scope.launch {
+                    if (!active() || blocklist.isBlocked(userId, message.sender.chatId) || !active()) return@launch
+                    if (parsed is ParsedMessage.NewMessage) {
+                        _messageEvents.emit(Delivery(owner, MessageEvent.NewMessage(message, accountId = userId)))
+                        showMessageNotification(message, userId, owner.version)
+                    } else {
+                        _messageEvents.emit(Delivery(owner, MessageEvent.MessageEdited(message, accountId = userId)))
                     }
-                }
-                
-                "edit_message" -> {
-                    // 消息编辑
-                    val editMessage = edit_message.parseFrom(bytes)
-                    if (editMessage.hasData() && editMessage.data.hasMsg()) {
-                        val protoMsg = editMessage.data.msg
-                        val chatMessage = convertWsMsgToMessage(protoMsg, socketUserId)
-                        val eventAccountId = socketUserId
-
-                        
-                        scope.launch {
-                            val senderId = chatMessage.sender.chatId
-                            if (blocklistRepository.isUserBlocked(senderId)) {
-                                return@launch
-                            }
-                            
-                            _messageEvents.emit(MessageEvent.MessageEdited(chatMessage, accountId = eventAccountId))
-                        }
-                        
-                    }
-                }
-                
-                "draft_input" -> {
-                    // 草稿同步（多端输入同步）
-                    val draftInput = draft_input.parseFrom(bytes)
-                    if (draftInput.hasData() && draftInput.data.hasDraft()) {
-                        val draft = draftInput.data.draft
-                        scope.launch {
-                            // 直接发射草稿更新事件，只需要chatId判断就够了
-                            _draftUpdates.emit(
-                                DraftUpdate(
-                                    chatId = draft.chatId,
-                                    input = draft.input
-                                )
-                            )
-                            
-                            Log.d(tag, "✅ 草稿更新事件已发射")
-                        }
-                    }
-                }
-                
-                "bot_board_message" -> {
-                    // 机器人公告
-                    val botBoardMessage = bot_board_message.parseFrom(bytes)
-                    if (botBoardMessage.hasData() && botBoardMessage.data.hasBoard()) {
-                        val board = botBoardMessage.data.board
-                        
-                        scope.launch {
-                            _messageEvents.emit(MessageEvent.BotBoardMessage(
-                                board.botId, 
-                                board.chatId, 
-                                board.content
-                            ))
-                        }
-                    }
-                }
-                
-                "stream_message" -> {
-                    // 流式消息
-                    val streamMsg = stream_message.parseFrom(bytes)
-                    if (streamMsg.hasData() && streamMsg.data.hasMsg()) {
-                        val msg = streamMsg.data.msg
-                        
-                        scope.launch {
-                            _messageEvents.emit(MessageEvent.StreamMessage(
-                                msgId = msg.msgId,
-                                recvId = msg.recvId,
-                                chatId = msg.chatId,
-                                content = msg.content
-                            ))
-                        }
-                    }
-                }
-                
-                "invite_apply" -> {
-                    // 有人申请/邀请我（好友申请、群聊/机器人邀请）
-                    // 协议里这条推送只有 info.seq / info.cmd，没有申请人信息，所以只点亮红点，
-                    // 真正的数据由通讯录的「申请/邀请列表」重新请求获取
-                    _inviteApplyUnread.value = true
-                }
-                
-                else -> {
                 }
             }
-            
-        } catch (e: Exception) {
-            Log.e(tag, "Error parsing binary message", e)
-        }
-    }
-    
-    /**
-     * 将WebSocket Proto消息转换为应用内消息模型
-     * 注意：消息应该放在protoMsg.chatId对应的会话中，而不是sender.chatId
-     */
-    private fun convertWsMsgToMessage(protoMsg: WsMsg, socketUserId: String): ChatMessage {
-        val sender = com.yhchat.canary.data.model.MessageSender(
-            chatId = protoMsg.sender.chatId,
-            chatType = protoMsg.sender.chatType,
-            name = protoMsg.sender.name,
-            avatarUrl = protoMsg.sender.avatarUrl,
-            tagOld = protoMsg.sender.tagOldList,
-            tag = protoMsg.sender.tagList.map { tag ->
-                com.yhchat.canary.data.model.MessageTag(
-                    id = tag.id,
-                    text = tag.text,
-                    color = tag.color
-                )
+            is ParsedMessage.DraftInput -> scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                if (active()) _draftUpdates.emit(Delivery(owner, DraftUpdate(parsed.chatId, parsed.input)))
             }
-        )
-
-        val content = com.yhchat.canary.data.model.MessageContent(
-            text = if (protoMsg.content.text.isNotEmpty()) protoMsg.content.text else null,
-            buttons = if (protoMsg.content.buttons.isNotEmpty()) protoMsg.content.buttons else null,
-            imageUrl = if (protoMsg.content.imageUrl.isNotEmpty()) protoMsg.content.imageUrl else null,
-            fileName = if (protoMsg.content.fileName.isNotEmpty()) protoMsg.content.fileName else null,
-            fileUrl = if (protoMsg.content.fileUrl.isNotEmpty()) protoMsg.content.fileUrl else null,
-            form = if (protoMsg.content.form.isNotEmpty()) protoMsg.content.form else null,
-            quoteMsgText = if (protoMsg.content.quoteMsgText.isNotEmpty()) protoMsg.content.quoteMsgText else null,
-            stickerUrl = if (protoMsg.content.stickerUrl.isNotEmpty()) protoMsg.content.stickerUrl else null,
-            postId = if (protoMsg.content.postId.isNotEmpty()) protoMsg.content.postId else null,
-            postTitle = if (protoMsg.content.postTitle.isNotEmpty()) protoMsg.content.postTitle else null,
-            postContent = if (protoMsg.content.postContent.isNotEmpty()) protoMsg.content.postContent else null,
-            postContentType = if (protoMsg.content.postContentType.isNotEmpty()) protoMsg.content.postContentType else null,
-            expressionId = if (protoMsg.content.expressionId.isNotEmpty()) protoMsg.content.expressionId else null,
-            fileSize = if (protoMsg.content.fileSize > 0) protoMsg.content.fileSize else null,
-            videoUrl = if (protoMsg.content.videoUrl.isNotEmpty()) protoMsg.content.videoUrl else null,
-            audioUrl = if (protoMsg.content.audioUrl.isNotEmpty()) protoMsg.content.audioUrl else null,
-            audioTime = if (protoMsg.content.audioTime > 0) protoMsg.content.audioTime else null,
-            stickerItemId = if (protoMsg.content.stickerItemId > 0) protoMsg.content.stickerItemId else null,
-            stickerPackId = if (protoMsg.content.stickerPackId > 0) protoMsg.content.stickerPackId else null,
-            callText = if (protoMsg.content.callText.isNotEmpty()) protoMsg.content.callText else null,
-            callStatusText = if (protoMsg.content.callStatusText.isNotEmpty()) protoMsg.content.callStatusText else null,
-            width = if (protoMsg.content.width > 0) protoMsg.content.width else null,
-            height = if (protoMsg.content.height > 0) protoMsg.content.height else null
-        )
-
-        val cmd = if (protoMsg.hasCmd()) {
-            com.yhchat.canary.data.model.MessageCmd(
-                name = protoMsg.cmd.name,
-                type = protoMsg.cmd.id.toInt()
-            )
-        } else null
-
-        val direction = when {
-            protoMsg.sender.chatId.isBlank() -> ""
-            protoMsg.sender.chatId == socketUserId -> "right"
-            else -> "left"
+            is ParsedMessage.BotBoardMessage -> scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                val event = MessageEvent.BotBoardMessage(parsed.botId, parsed.chatId, parsed.content)
+                if (active()) _messageEvents.emit(Delivery(owner, event))
+            }
+            is ParsedMessage.StreamMessage -> scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                val event = MessageEvent.StreamMessage(parsed.msgId, parsed.recvId, parsed.chatId, parsed.content)
+                if (active()) _messageEvents.emit(Delivery(owner, event))
+            }
+            is ParsedMessage.Unknown -> if (parsed.cmd == "invite_apply") synchronized(connectionLock) {
+                if (active()) _inviteApplyUnread.value = true
+            }
+            else -> Unit
         }
-        
-        return ChatMessage(
-            msgId = protoMsg.msgId,
-            sender = sender,
-            direction = direction,
-            contentType = protoMsg.contentType,
-            content = content,
-            sendTime = protoMsg.timestamp,
-            cmd = cmd,
-            msgDeleteTime = if (protoMsg.deleteTime > 0) protoMsg.deleteTime else null,
-            quoteMsgId = if (protoMsg.quoteMsgId.isNotEmpty()) protoMsg.quoteMsgId else null,
-            msgSeq = if (protoMsg.msgSeq > 0) protoMsg.msgSeq else null,
-            editTime = if (protoMsg.editTime > 0) protoMsg.editTime else null,
-            chatId = protoMsg.chatId.takeIf { it.isNotBlank() },
-            chatType = protoMsg.chatType.takeIf { it > 0 },
-            recvId = protoMsg.recvId.takeIf { it.isNotBlank() }
-        )
     }
-    
+
     /**
      * 从缓存或网络加载头像（用于通知显示）
      * 优先使用内存缓存，然后是Coil磁盘缓存，最后从网络加载
@@ -754,24 +374,11 @@ class WebSocketService @Inject constructor(
     }
     
     /**
-     * 显示消息通知（异步版本，支持加载头像）
-     */
-    private suspend fun showMessageNotificationAsync(message: ChatMessage, notificationUserId: String?) {
-        withContext(Dispatchers.IO) {
-            if (notificationUserId != currentUserId) return@withContext
-            try {
-                showMessageNotification(message, notificationUserId)
-            } catch (e: Exception) {
-                Log.e(tag, "Error showing notification", e)
-            }
-        }
-    }
-    
-    /**
      * 显示消息通知
      */
-    private suspend fun showMessageNotification(message: ChatMessage, notificationUserId: String?) {
+    private suspend fun showMessageNotification(message: ChatMessage, notificationUserId: String, version: Long) {
         try {
+            if (!isCurrentSocket(notificationUserId, version)) return
             // 不为自己的消息显示通知
             if (message.sender.chatId == notificationUserId) {
                 return
@@ -797,15 +404,12 @@ class WebSocketService @Inject constructor(
             }
 
             // 私聊时 targetChatId 与 sender.chatId 相同，避免重复读取同一黑名单项。
-            if (blocklistRepository.isUserBlocked(message.sender.chatId)) {
+            if (blocklist.isBlocked(notificationUserId, message.sender.chatId)) {
                 return
             }
 
             // chatId 是缓存表主键；只读目标行，避免每条通知扫描并映射整张会话表。
-            val cachedTitleConversation = CacheRepository(context)
-                .getCachedConversationSync(targetChatId, notificationUserId)
-            val cachedConversation = cachedTitleConversation
-                ?.takeIf { it.chatType == targetChatType }
+            val cachedConversation = conversations.cachedConversation(notificationUserId, targetChatId, targetChatType)
 
             if (cachedConversation?.doNotDisturb == 1) {
                 return
@@ -830,7 +434,7 @@ class WebSocketService @Inject constructor(
             }
             
             // 优先使用同一会话缓存快照，缺失时保持原默认标题。
-            val conversationTitle = cachedTitleConversation?.name?.takeIf { it.isNotEmpty() }
+            val conversationTitle = cachedConversation?.name?.takeIf { it.isNotEmpty() }
                 ?: when (targetChatType) {
                     1, 3 -> senderName
                     2 -> "群聊"
@@ -840,6 +444,7 @@ class WebSocketService @Inject constructor(
             
             // 加载会话头像Bitmap（用于通知的大图标）
             val conversationAvatarBitmap = loadAvatarBitmap(context, conversationAvatarUrl)
+            if (!isCurrentSocket(notificationUserId, version)) return
             
             val target = ChatNotificationTarget(targetChatId, targetChatType, conversationTitle)
             val chatIntent = host.chatIntent(context, target, ChatNotificationEntry.CONTENT)
@@ -881,24 +486,12 @@ class WebSocketService @Inject constructor(
                 .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY) // 标记为回复动作
                 .build()
             
-            // 添加到消息历史
-            val historyKey = "$targetChatId-$targetChatType"
-            if (!notificationMessageHistory.containsKey(historyKey)) {
-                notificationMessageHistory[historyKey] = mutableListOf()
-            }
-            notificationMessageHistory[historyKey]?.add(
-                NotificationMessage(
-                    senderName = senderName, 
-                    content = messageContent, 
-                    timestamp = message.sendTime,
-                    senderAvatarUrl = message.sender.avatarUrl
-                )
-            )
-            
-            // 限制历史消息数量（最多保留10条）
-            val messageHistory = notificationMessageHistory[historyKey] ?: mutableListOf()
-            if (messageHistory.size > 10) {
-                messageHistory.removeAt(0)
+            val historyKey = HistoryKey(version, targetChatId, targetChatType)
+            val item = NotificationMessage(senderName, messageContent, message.sendTime, message.sender.avatarUrl)
+            val messageHistory = synchronized(notificationMessageHistory) {
+                (notificationMessageHistory[historyKey].orEmpty() + item).takeLast(10).also {
+                    notificationMessageHistory[historyKey] = it
+                }
             }
             
             // 创建"我"的Person对象
@@ -1033,7 +626,7 @@ class WebSocketService @Inject constructor(
             
             val notification = notificationBuilder.build()
             
-            // 显示通知，使用正确的chatId的哈希作为通知ID
+            if (!isCurrentSocket(notificationUserId, version)) return
             notificationManager.notify(notificationId, notification)
 
             // 同时转一份给 ntfy。
@@ -1049,6 +642,8 @@ class WebSocketService @Inject constructor(
             
             
             
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.e(tag, "Error showing notification", e)
         }
@@ -1058,9 +653,7 @@ class WebSocketService @Inject constructor(
      * 清除指定会话的通知消息历史（当用户打开会话时调用）
      */
     fun clearNotificationHistory(chatId: String, chatType: Int) {
-        // 为了兼容性保留chatType参数，但历史key还是需要包含chatType的
-        val historyKey = "$chatId-$chatType"
-        notificationMessageHistory.remove(historyKey)
+        notificationMessageHistory.remove(HistoryKey(currentSessionVersion, chatId, chatType))
     }
     
     /**
@@ -1129,9 +722,8 @@ class WebSocketService @Inject constructor(
      * 销毁服务
      */
     fun destroy() {
-        shouldReconnect = false
-        disconnect()
         scope.cancel()
+        disconnect()
     }
 }
 
@@ -1161,7 +753,7 @@ sealed class MessageEvent {
  * 草稿更新事件（多端同步）
  */
 data class DraftUpdate(
-    val chatId: String,  // 只需要chatId判断就够了
+    val chatId: String,
     val input: String,
     val timestamp: Long = System.currentTimeMillis()
 )

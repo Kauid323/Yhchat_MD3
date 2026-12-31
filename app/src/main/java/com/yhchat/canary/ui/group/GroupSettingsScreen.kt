@@ -194,7 +194,7 @@ private fun GroupSettingsContent(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         uri?.let { selectedUri ->
-            viewModel.uploadGroupAvatar(context, selectedUri)
+            viewModel.uploadGroupAvatar(selectedUri)
         }
     }
 

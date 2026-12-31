@@ -10,13 +10,13 @@ data class GitHubRelease(
     val tagName: String,
     
     @SerializedName("name")
-    val name: String,
+    val name: String?,
     
     @SerializedName("body")
-    val body: String,
+    val body: String?,
     
     @SerializedName("published_at")
-    val publishedAt: String,
+    val publishedAt: String?,
     
     @SerializedName("assets")
     val assets: List<GitHubAsset>

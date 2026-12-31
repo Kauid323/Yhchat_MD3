@@ -2,10 +2,10 @@ package com.yhchat.canary.ui.live
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.yhchat.canary.data.endpoint.group.ListGroupLiveRooms
 import com.yhchat.canary.data.model.LiveRoomItem
 import com.yhchat.canary.data.model.LiveRoomLaunchPayload
-import com.yhchat.canary.data.model.LiveRoomInfo
-import com.yhchat.canary.data.repository.LiveRepository
+import com.yhchat.canary.data.sync.LiveRoomSync
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,7 +26,8 @@ data class LiveRoomsUiState(
 
 @HiltViewModel
 class LiveRoomsViewModel @Inject constructor(
-    private val liveRepository: LiveRepository
+    private val listGroupLiveRooms: ListGroupLiveRooms,
+    private val roomSync: LiveRoomSync
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(LiveRoomsUiState())
@@ -41,7 +42,7 @@ class LiveRoomsViewModel @Inject constructor(
                 _uiState.value = _uiState.value.copy(isLoading = true, error = null)
             }
 
-            liveRepository.getGroupLiveRooms(groupId)
+            listGroupLiveRooms(groupId)
                 .onSuccess { rooms ->
                     _uiState.value = _uiState.value.copy(
                         rooms = rooms,
@@ -63,44 +64,10 @@ class LiveRoomsViewModel @Inject constructor(
     }
 
     fun join(room: LiveRoomItem) {
+        if (_uiState.value.isStartingCall || _uiState.value.joiningRoomId != null) return
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(joiningRoomId = room.roomId, error = null)
-
-            val joinResult = liveRepository.joinLiveRoom(room.roomId, room.chatId)
-            if (joinResult.isFailure) {
-                _uiState.value = _uiState.value.copy(
-                    joiningRoomId = null,
-                    error = joinResult.exceptionOrNull()?.message ?: "加入直播房间失败"
-                )
-                return@launch
-            }
-
-            val infoResult = liveRepository.getLiveRoomInfo(room.roomId)
-            if (infoResult.isFailure) {
-                _uiState.value = _uiState.value.copy(
-                    joiningRoomId = null,
-                    error = infoResult.exceptionOrNull()?.message ?: "获取直播房间详情失败"
-                )
-                liveRepository.hangUpLiveRoom(room.roomId)
-                return@launch
-            }
-
-            val joinData = joinResult.getOrNull()?.data
-            val roomInfo = infoResult.getOrThrow()
-            _launchEvents.tryEmit(
-                LiveRoomLaunchPayload(
-                    roomId = room.roomId,
-                    chatId = room.chatId,
-                    roomTitle = roomInfo.title.ifBlank { room.title.ifBlank { "语音房间" } },
-                    joinToken = joinData?.joinToken.orEmpty(),
-                    roomInfo = roomInfo,
-                    roomAvatarUrl = room.avatarUrl,
-                    hostNickname = room.nickname,
-                    userToken = liveRepository.getSessionToken().orEmpty(),
-                    currentUserId = liveRepository.getCurrentUserId().orEmpty()
-                )
-            )
-            _uiState.value = _uiState.value.copy(joiningRoomId = null)
+            launchRoom(roomSync.join(room), "加入直播房间失败")
         }
     }
 
@@ -108,36 +75,16 @@ class LiveRoomsViewModel @Inject constructor(
         if (_uiState.value.isStartingCall || _uiState.value.joiningRoomId != null) return
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isStartingCall = true, error = null)
-            val currentUserId = liveRepository.getCurrentUserId().orEmpty()
-            val started = liveRepository.startGroupVoiceCall(groupId, roomName)
-            val call = started.getOrNull()
-            if (call == null) {
-                _uiState.value = _uiState.value.copy(
-                    isStartingCall = false,
-                    error = started.exceptionOrNull()?.message ?: "发起语音通话失败"
-                )
-                return@launch
-            }
-
-            _launchEvents.tryEmit(
-                LiveRoomLaunchPayload(
-                    roomId = call.roomId,
-                    chatId = groupId,
-                    roomTitle = call.title,
-                    joinToken = call.joinToken,
-                    roomInfo = LiveRoomInfo(
-                        roomId = call.roomId,
-                        chatId = groupId,
-                        title = call.title,
-                        chatType = 2
-                    ),
-                    hostNickname = "我",
-                    userToken = liveRepository.getSessionToken().orEmpty(),
-                    currentUserId = currentUserId,
-                    autoMic = true
-                )
-            )
-            _uiState.value = _uiState.value.copy(isStartingCall = false)
+            launchRoom(roomSync.startGroupVoiceCall(groupId, roomName), "发起语音通话失败")
         }
+    }
+
+    private suspend fun launchRoom(result: Result<LiveRoomLaunchPayload>, fallback: String) {
+        _uiState.value = _uiState.value.copy(
+            isStartingCall = false,
+            joiningRoomId = null,
+            error = result.exceptionOrNull()?.let { it.message ?: fallback }
+        )
+        result.onSuccess { _launchEvents.emit(it) }
     }
 }

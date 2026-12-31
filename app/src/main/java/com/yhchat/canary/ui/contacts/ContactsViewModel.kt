@@ -1,13 +1,12 @@
 package com.yhchat.canary.ui.contacts
 
-import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.yhchat.canary.data.store.BlocklistStore
 import com.yhchat.canary.data.sync.ContactSync
 import kotlinx.coroutines.CancellationException
 import dagger.hilt.android.lifecycle.HiltViewModel
-import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -74,13 +73,12 @@ data class ContactsUiState(
 
 @HiltViewModel
 class ContactsViewModel @Inject constructor(
-    @ApplicationContext private val context: Context,
+    private val blocklist: BlocklistStore,
     private val contacts: ContactSync,
     private val listMyBots: com.yhchat.canary.data.endpoint.bot.ListMyBots
 ) : ViewModel() {
     
     private val tag = "ContactsViewModel"
-    private val blocklistRepository by lazy { com.yhchat.canary.data.repository.BlocklistRepository(context) }
     
     private val _uiState = MutableStateFlow(ContactsUiState())
     val uiState: StateFlow<ContactsUiState> = _uiState.asStateFlow()
@@ -102,7 +100,7 @@ class ContactsViewModel @Inject constructor(
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
             try {
                 val data = contacts.directory().getOrThrow()
-                val blocked = blocklistRepository.getBlockedUserIdsSet()
+                val blocked = blocklist.activeIds()
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
                     friends = data.friends.filterNot { it.chatId in blocked },
@@ -139,7 +137,7 @@ class ContactsViewModel @Inject constructor(
             _uiState.value = _uiState.value.copy(friendRequestsLoading = true)
             contacts.requests().fold(
                 onSuccess = { resp ->
-                    val blockedSet = blocklistRepository.getBlockedUserIdsSet()
+                    val blockedSet = blocklist.activeIds()
                     val list = resp.requests.filterNot {
                         it.inviterId in blockedSet || it.receiverId in blockedSet
                     }.map { it.copy(result = resolveResult(it.requestId, it.result)) }

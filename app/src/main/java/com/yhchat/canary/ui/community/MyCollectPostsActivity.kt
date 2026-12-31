@@ -40,29 +40,21 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
-import com.yhchat.canary.data.di.RepositoryFactory
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.yhchat.canary.ui.base.BaseActivity
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
+import dagger.hilt.android.AndroidEntryPoint
 
+@AndroidEntryPoint
 class MyCollectPostsActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        val token = intent.getStringExtra("token") ?: ""
-
         setContent {
             YhchatCanaryTheme {
-                val vm: CommunityViewModel = viewModel {
-                    CommunityViewModel(
-                        communityRepository = RepositoryFactory.getCommunityRepository(this@MyCollectPostsActivity)
-                    )
-                }
-
                 MyCollectPostsScreen(
-                    token = token,
-                    viewModel = vm,
+                    viewModel = hiltViewModel(),
                     onBackClick = { finish() }
                 )
             }
@@ -72,7 +64,6 @@ class MyCollectPostsActivity : BaseActivity() {
 
 @Composable
 fun MyCollectPostsScreen(
-    token: String,
     viewModel: CommunityViewModel,
     onBackClick: () -> Unit,
     onPostNavigate: ((postId: Int, postTitle: String) -> Unit)? = null,
@@ -80,10 +71,8 @@ fun MyCollectPostsScreen(
     val context = LocalContext.current
     val collectState by viewModel.collectPostListState.collectAsState()
 
-    LaunchedEffect(token) {
-        if (token.isNotEmpty()) {
-            viewModel.loadCollectPostList(token, page = 1, isRefresh = false)
-        }
+    LaunchedEffect(viewModel) {
+        viewModel.loadCollectPostList(page = 1, isRefresh = false)
     }
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
@@ -117,7 +106,7 @@ fun MyCollectPostsScreen(
     ) { paddingValues ->
         PullToRefreshBox(
             isRefreshing = collectState.isRefreshing,
-            onRefresh = { viewModel.refreshCollectPostList(token) },
+            onRefresh = { viewModel.refreshCollectPostList() },
             state = rememberPullToRefreshState(),
             modifier = Modifier
                 .fillMaxSize()
@@ -182,7 +171,6 @@ fun MyCollectPostsScreen(
                                     } else {
                                         val intent = android.content.Intent(context, PostDetailActivity::class.java).apply {
                                             putExtra("post_id", post.id)
-                                            putExtra("token", token)
                                         }
                                         context.startActivity(intent)
                                     }
@@ -193,7 +181,7 @@ fun MyCollectPostsScreen(
                         if (collectState.posts.isNotEmpty() && collectState.hasMore) {
                             item {
                                 Button(
-                                    onClick = { viewModel.loadMoreCollectPosts(token) },
+                                    onClick = { viewModel.loadMoreCollectPosts() },
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(vertical = 16.dp),

@@ -2,10 +2,12 @@ package com.yhchat.canary.ui.coin
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.model.GoldCoinRecord
 import com.yhchat.canary.data.model.RewardRecord
-import com.yhchat.canary.data.repository.CoinRepository
+import com.yhchat.canary.data.endpoint.community.ListRewardRecords
+import com.yhchat.canary.data.endpoint.user.ListGoldCoinRecords
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,8 +23,11 @@ data class CoinRecordUiState(
     val commentRewards: List<RewardRecord> = emptyList()
 )
 
-class CoinRecordViewModel : ViewModel() {
-    private lateinit var coinRepository: CoinRepository
+@HiltViewModel
+class CoinRecordViewModel @Inject constructor(
+    private val listGoldCoinRecords: ListGoldCoinRecords,
+    private val listRewardRecords: ListRewardRecords
+) : ViewModel() {
 
     private var loadedCoin = false
     private var loadedPost = false
@@ -30,10 +35,6 @@ class CoinRecordViewModel : ViewModel() {
 
     private val _uiState = MutableStateFlow(CoinRecordUiState())
     val uiState: StateFlow<CoinRecordUiState> = _uiState.asStateFlow()
-
-    fun init(context: android.content.Context) {
-        coinRepository = RepositoryFactory.getCoinRepository(context)
-    }
 
     fun loadForPage(page: Int, force: Boolean) {
         when (page) {
@@ -48,7 +49,7 @@ class CoinRecordViewModel : ViewModel() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null, loadingPage = 0, errorPage = null)
 
-            coinRepository.getCoinIncreaseDecreaseRecord(page = 1, size = 100).fold(
+            listGoldCoinRecords(page = 1, size = 100).fold(
                 onSuccess = { records ->
                     loadedCoin = true
                     _uiState.value = _uiState.value.copy(
@@ -74,7 +75,7 @@ class CoinRecordViewModel : ViewModel() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null, loadingPage = 1, errorPage = null)
 
-            coinRepository.getRewardRecord(type = "post", page = 1, size = 100).fold(
+            listRewardRecords(type = "post", page = 1, size = 100).fold(
                 onSuccess = { rewards ->
                     loadedPost = true
                     _uiState.value = _uiState.value.copy(
@@ -100,7 +101,7 @@ class CoinRecordViewModel : ViewModel() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null, loadingPage = 2, errorPage = null)
 
-            coinRepository.getRewardRecord(type = "comment", page = 1, size = 100).fold(
+            listRewardRecords(type = "comment", page = 1, size = 100).fold(
                 onSuccess = { rewards ->
                     loadedComment = true
                     _uiState.value = _uiState.value.copy(

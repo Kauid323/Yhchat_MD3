@@ -1,8 +1,6 @@
 package com.yhchat.canary.di
 
 import android.content.Context
-import com.yhchat.canary.data.api.ApiClient
-import com.yhchat.canary.data.api.ApiService
 import com.yhchat.canary.data.local.GlobalDatabase
 import com.yhchat.canary.data.local.KnownDeviceDao
 import com.yhchat.canary.data.local.SavedAccountDao
@@ -24,12 +22,6 @@ object AppModule {
     @Singleton
     fun provideContext(@ApplicationContext context: Context): Context {
         return context
-    }
-
-    @Provides
-    @Singleton
-    fun provideApiService(): ApiService {
-        return ApiClient.apiService
     }
 
     @Provides

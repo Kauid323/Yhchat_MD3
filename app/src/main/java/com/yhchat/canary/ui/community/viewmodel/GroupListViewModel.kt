@@ -3,7 +3,7 @@ package com.yhchat.canary.ui.community
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.model.CommunityGroup
-import com.yhchat.canary.data.endpoint.community.ListBoardGroups
+import com.yhchat.canary.data.endpoint.community.ba.ListBoardGroups
 import com.yhchat.canary.data.sync.ContactSync
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject

@@ -1,6 +1,5 @@
 package com.yhchat.canary.ui.group
 
-import android.content.Context
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -11,10 +10,9 @@ import com.yhchat.canary.data.endpoint.group.EditGroupKeyword
 import com.yhchat.canary.data.endpoint.group.GetGroupInfo
 import com.yhchat.canary.data.endpoint.group.SetGroupMessageTypeLimit
 import com.yhchat.canary.data.endpoint.group.SetGroupUploadRestriction
-import com.yhchat.canary.data.endpoint.misc.GetQiniuImageToken
 import com.yhchat.canary.data.model.GroupDetail
 import com.yhchat.canary.data.store.AccountStore
-import com.yhchat.canary.utils.ImageUploadUtil
+import com.yhchat.canary.utils.upload.AttachmentUploader
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -65,7 +63,7 @@ class GroupSettingsViewModel @Inject constructor(
     private val editGroupKeyword: EditGroupKeyword,
     private val setGroupMessageTypeLimit: SetGroupMessageTypeLimit,
     private val setGroupUploadRestriction: SetGroupUploadRestriction,
-    private val getQiniuImageToken: GetQiniuImageToken,
+    private val uploads: AttachmentUploader,
     private val accountStore: AccountStore
 ) : ViewModel() {
     
@@ -300,7 +298,7 @@ class GroupSettingsViewModel @Inject constructor(
     /**
      * 更新编辑字段
      */
-    fun uploadGroupAvatar(context: Context, imageUri: Uri) {
+    fun uploadGroupAvatar(imageUri: Uri) {
         val currentState = _uiState.value
         if (!currentState.isEditing || currentState.groupInfo == null) return
 
@@ -311,12 +309,7 @@ class GroupSettingsViewModel @Inject constructor(
             )
 
             try {
-                val ownerId = accountStore.currentUserId()?.takeIf { it.isNotBlank() }
-                    ?: throw Exception("未登录")
-                val uploadToken = getQiniuImageToken(ownerId).getOrThrow()
-                val uploadResult = ImageUploadUtil.uploadImage(context, imageUri, uploadToken)
-
-                uploadResult.fold(
+                uploads.image(imageUri).fold(
                     onSuccess = { uploadResponse ->
                         val imageUrl = "https://chat-img.jwznb.com/${uploadResponse.key}"
                         val updatedGroupInfo = _uiState.value.groupInfo?.copy(avatarUrl = imageUrl)
@@ -333,6 +326,8 @@ class GroupSettingsViewModel @Inject constructor(
                         )
                     }
                 )
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
                     isUploadingAvatar = false,

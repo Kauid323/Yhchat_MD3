@@ -2,18 +2,21 @@ package com.yhchat.canary.ui.user
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.yhchat.canary.data.endpoint.community.ListBoardsByCreate
+import com.yhchat.canary.data.endpoint.community.ba.ListBoardsByCreate
 import com.yhchat.canary.data.endpoint.group.ListGroupMembers
 import com.yhchat.canary.data.endpoint.group.GagGroupMember
 import com.yhchat.canary.data.endpoint.group.RemoveGroupMember
 import com.yhchat.canary.data.endpoint.group.SetGroupMemberRole
+import com.yhchat.canary.data.endpoint.stickercatalog.api.v1.users.ListPacksByAuthor
 import com.yhchat.canary.data.endpoint.user.GetUserDetail
 import com.yhchat.canary.data.endpoint.user.SaveUserRemarks
 import com.yhchat.canary.data.model.BoardsByCreateItem
 import com.yhchat.canary.data.model.GroupMemberInfo
 import com.yhchat.canary.data.model.RemarkExtraEntry
+import com.yhchat.canary.data.model.StickerCatalogPack
 import com.yhchat.canary.data.model.UserDetail
 import com.yhchat.canary.data.sync.ContactSync
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,7 +31,7 @@ data class UserDetailUiState(
     val createdBoards: List<BoardsByCreateItem> = emptyList(),
     val isLoadingBoards: Boolean = false,
     /** 作者创建的表情包（第三方目录服务，失败时为空，不影响页面其它部分） */
-    val createdStickerPacks: List<com.yhchat.canary.data.model.StickerCatalogPack> = emptyList(),
+    val createdStickerPacks: List<StickerCatalogPack> = emptyList(),
     val isLoadingStickerPacks: Boolean = false,
     val isInAddressBook: Boolean = false,
     val isCheckingAddressBook: Boolean = true,
@@ -78,9 +81,10 @@ class UserDetailViewModel @javax.inject.Inject constructor(
     private val removeGroupMember: RemoveGroupMember,
     private val gagGroupMember: GagGroupMember,
     private val setGroupMemberRole: SetGroupMemberRole,
-    private val stickerCatalogRepository: com.yhchat.canary.data.repository.StickerCatalogRepository
+    private val listPacksByAuthor: ListPacksByAuthor
 ) : ViewModel() {
 
+    private var detailJob: Job? = null
     private val _uiState = MutableStateFlow(UserDetailUiState())
     val uiState: StateFlow<UserDetailUiState> = _uiState.asStateFlow()
 
@@ -245,8 +249,9 @@ class UserDetailViewModel @javax.inject.Inject constructor(
     }
 
     fun load(userId: String, groupId: String?) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, error = null) }
+        detailJob?.cancel()
+        detailJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, error = null, isLoadingStickerPacks = false, createdStickerPacks = emptyList()) }
             try {
                 val muted = contacts.cachedNoNotify(userId, 1)
                 _uiState.update { it.copy(isNoNotify = muted, isCheckingAddressBook = true) }
@@ -301,17 +306,11 @@ class UserDetailViewModel @javax.inject.Inject constructor(
                     }
                 )
 
-                // 作者创建的表情包。走第三方目录服务，和云湖接口完全独立。
-                //
-                // 用独立协程启动，不 await：第三方服务响应可能很慢甚至挂住，
-                // 串在这条主链路上会把后面的群成员加载一起拖死，表现就是
-                // 「详情页一直转圈」。它拿到结果自己更新状态即可。
+                // 和群成员并行加载，切换详情或重试时随本次加载一起取消。
                 _uiState.update { it.copy(isLoadingStickerPacks = true) }
-                viewModelScope.launch {
-                    // 再套一层超时：OkHttp 的超时管不到 DNS 卡住之类的场景，
-                    // 这里兜底 12 秒，避免 loading 状态永远不结束。
+                launch {
                     val packs = withTimeoutOrNull(12_000L) {
-                        stickerCatalogRepository.getPacksByAuthor(userId)
+                        listPacksByAuthor(userId).getOrNull()
                     }.orEmpty()
                     _uiState.update {
                         it.copy(

@@ -77,7 +77,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,12 +94,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
-import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.model.BetaInfo
 import com.yhchat.canary.data.model.SaveUserDataRequest
 import com.yhchat.canary.data.model.UserProfile
-import com.yhchat.canary.data.repository.NavigationRepository
-import com.yhchat.canary.data.repository.TokenRepository
 import com.yhchat.canary.ui.base.SystemBarUtils
 import com.yhchat.canary.ui.coin.CoinDetailActivity
 import com.yhchat.canary.ui.coin.CoinRecordActivity
@@ -114,7 +110,6 @@ import com.yhchat.canary.ui.settings.SettingsGroup
 import com.yhchat.canary.ui.stats.UserStatsActivity
 import com.yhchat.canary.ui.webview.WebViewActivity
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -128,8 +123,6 @@ import java.util.Locale
 fun ProfileScreen(
     modifier: Modifier = Modifier,
     viewModel: ProfileViewModel = androidx.lifecycle.viewmodel.compose.viewModel(),
-    tokenRepository: TokenRepository? = null,
-    navigationRepository: NavigationRepository? = null,
     navigationState: ScrollAwareNavigationState? = null
 ) {
     val context = LocalContext.current
@@ -154,9 +147,7 @@ fun ProfileScreen(
     val imagePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
-        uri?.let { 
-            viewModel.changeAvatar(context, it)
-        }
+        uri?.let(viewModel::changeAvatar)
     }
     
     // 仅在首次加载时拉取用户资料（切换Tab不重复加载）
@@ -239,7 +230,7 @@ fun ProfileScreen(
             actions = {
                 IconButton(
                     onClick = {
-                        SettingsActivity.start(context, navigationRepository, tokenRepository)
+                        SettingsActivity.start(context)
                     }
                 ) {
                     Icon(
@@ -318,8 +309,6 @@ fun ProfileScreen(
                         uiState.userProfile?.let { userProfile ->
                             UserProfileContent(
                                 userProfile = userProfile,
-                                navigationRepository = navigationRepository,
-                                tokenRepository = tokenRepository,
                                 viewModel = viewModel,
                                 userDataState = userDataState,
                                 saveUserDataState = saveUserDataState,
@@ -402,8 +391,6 @@ fun ProfileScreen(
 @Composable
 private fun UserProfileContent(
     userProfile: UserProfile,
-    navigationRepository: NavigationRepository? = null,
-    tokenRepository: TokenRepository? = null,
     viewModel: ProfileViewModel,
     userDataState: UserDataState,
     saveUserDataState: SaveUserDataState,
@@ -719,7 +706,7 @@ private fun UserProfileContent(
 
             if (showCoinMenu) {
                 CoinMenuBottomSheet(
-                    tokenRepository = tokenRepository,
+                    userId = userProfile.userId,
                     onDismiss = { showCoinMenu = false }
                 )
             }
@@ -849,11 +836,10 @@ private fun ProfileSettingsInfoRow(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CoinMenuBottomSheet(
-    tokenRepository: TokenRepository? = null,
+    userId: String,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -915,17 +901,8 @@ private fun CoinMenuBottomSheet(
                 icon = Icons.Default.Star,
                 label = "云湖周周抽",
                 onClick = {
-                    coroutineScope.launch {
-                        val repo = tokenRepository ?: RepositoryFactory.getTokenRepository(context)
-                        val token = repo.getTokenSync()
-                        WebViewActivity.start(
-                            context = context,
-                            url = "https://huodong.yhchat.com/zhouzhouchou/index",
-                            title = "云湖周周抽",
-                            token = token
-                        )
-                        onDismiss()
-                    }
+                    WebViewActivity.startWeeklyDraw(context, userId)
+                    onDismiss()
                 }
             )
             
@@ -1687,5 +1664,3 @@ private fun ProfileDropdownSelector(
         }
     }
 }
-
-

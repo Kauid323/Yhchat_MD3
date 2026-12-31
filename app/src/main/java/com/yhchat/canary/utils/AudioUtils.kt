@@ -6,13 +6,11 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.MultipartBody
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.asRequestBody
 import java.io.File
 import java.io.FileInputStream
 import java.security.MessageDigest
@@ -92,225 +90,101 @@ object AudioUtils {
             Log.e(TAG, "取消录音失败", e)
         }
     }
-    
-    /**
-     * 计算文件MD5
-     */
-    suspend fun calculateMD5(file: File): String = withContext(Dispatchers.IO) {
-        runCatching {
-            val md = MessageDigest.getInstance("MD5")
-            FileInputStream(file).use { fis ->
-                val buffer = ByteArray(8192)
-                var length: Int
-                while (fis.read(buffer).also { length = it } != -1) {
-                    md.update(buffer, 0, length)
+
+    /** Called by both audio selection paths on IO. The caller owns the target's lifetime. */
+    internal suspend fun copyAudio(context: Context, uri: Uri, target: File) {
+        val coroutine = currentCoroutineContext()
+        coroutine.ensureActive()
+        checkNotNull(context.contentResolver.openInputStream(uri)) { "无法读取音频文件" }.use { input ->
+            target.outputStream().use { output ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    coroutine.ensureActive()
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    output.write(buffer, 0, count)
                 }
             }
-            md.digest().joinToString("") { "%02x".format(it) }
-        }.onFailure { e ->
-            Log.e(TAG, "计算MD5失败", e)
-        }.getOrDefault("")
+        }
+        coroutine.ensureActive()
+        check(target.length() > 0) { "音频文件为空" }
     }
-    
-    /**
-     * 重命名文件为 MD5 + 扩展名
-     */
-    suspend fun renameFileWithMD5(file: File): File? = withContext(Dispatchers.IO) {
-        runCatching {
-            val md5 = calculateMD5(file)
-            if (md5.isEmpty()) return@runCatching null
-            
-            val extension = file.extension
-            val newFileName = "$md5.$extension"
-            val newFile = File(file.parent, newFileName)
-            
-            if (file.renameTo(newFile)) newFile else null
-        }.onFailure { e ->
-            Log.e(TAG, "重命名文件失败", e)
-        }.getOrNull()
-    }
-    
-    /**
-     * 从URI复制文件到应用目录并重命名
-     */
-    suspend fun copyAndRenameFile(context: Context, uri: Uri): File? = withContext(Dispatchers.IO) {
-        runCatching {
-            val audioDir = File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC), "voice")
-            if (!audioDir.exists()) {
-                audioDir.mkdirs()
+
+    private suspend fun md5(file: File): String {
+        val coroutine = currentCoroutineContext()
+        val md = MessageDigest.getInstance("MD5")
+        FileInputStream(file).use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                coroutine.ensureActive()
+                val length = input.read(buffer)
+                if (length < 0) break
+                md.update(buffer, 0, length)
             }
-            
-            // 获取文件扩展名
-            val contentResolver = context.contentResolver
-            val mimeType = contentResolver.getType(uri)
-            val extension = when (mimeType) {
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** Preserve the audio key convention for voice recordings and synthesized speech. */
+    suspend fun renameFileWithMD5(file: File): File? = withContext(Dispatchers.IO) {
+        try {
+            val newFile = File(file.parent, "${md5(file)}.${file.extension}")
+            ensureActive()
+            synchronized(AudioUtils) {
+                when {
+                    file == newFile -> file
+                    newFile.exists() -> file // Another upload may still own the same audio.
+                    file.renameTo(newFile) -> newFile
+                    else -> null
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun copyAndRenameFile(context: Context, uri: Uri): File? = withContext(Dispatchers.IO) {
+        try {
+            val extension = when (context.contentResolver.getType(uri)) {
                 "audio/mpeg" -> "mp3"
                 "audio/mp4", "audio/m4a" -> "m4a"
                 "audio/wav" -> "wav"
                 "audio/flac" -> "flac"
-                else -> "m4a" // 默认
+                else -> "m4a"
             }
-            
-            // 创建临时文件
-            val tempFile = File(audioDir, "temp_${System.currentTimeMillis()}.$extension")
-            
-            contentResolver.openInputStream(uri)?.use { input ->
-                tempFile.outputStream().use { output ->
-                    input.copyTo(output)
-                }
+            val tempFile = File.createTempFile("temp_audio_", ".$extension", context.cacheDir)
+            var renamed: File? = null
+            try {
+                copyAudio(context, uri, tempFile)
+                renamed = renameFileWithMD5(tempFile)
+                renamed
+            } finally {
+                if (renamed == null) tempFile.delete()
             }
-            
-            // 重命名为MD5
-            renameFileWithMD5(tempFile)
-        }.onFailure { e ->
-            Log.e(TAG, "复制并重命名文件失败", e)
-        }.getOrNull()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
     }
-    
-    /**
-     * 获取音频文件时长（秒）
-     */
+
+    /** 获取音频文件时长（秒）。 */
     suspend fun getAudioDuration(file: File): Long = withContext(Dispatchers.IO) {
-        runCatching {
-            val mediaMetadataRetriever = android.media.MediaMetadataRetriever()
-            mediaMetadataRetriever.setDataSource(file.absolutePath)
-            val duration = mediaMetadataRetriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
-            mediaMetadataRetriever.release()
-            (duration?.toLongOrNull() ?: 0L) / 1000 // 转换为秒
-        }.onFailure { e ->
-            Log.e(TAG, "获取音频时长失败", e)
-        }.getOrDefault(0L)
-    }
-    
-    /**
-     * 上传音频到七牛云
-     */
-    suspend fun uploadAudioToQiniu(
-        file: File,
-        token: String,
-        uploadUrl: String,
-        onProgress: (Float) -> Unit = {}
-    ): com.yhchat.canary.data.model.QiniuUploadResponse? = withContext(Dispatchers.IO) {
-        runCatching {
-            val client = OkHttpClient()
-            
-            val fileKey = file.nameWithoutExtension + "." + file.extension
-            
-            val multipartBody = MultipartBody.Builder()
-                .setType(MultipartBody.FORM)
-                .addFormDataPart("token", token)
-                .addFormDataPart("key", fileKey)
-                .addFormDataPart(
-                    "file", 
-                    file.name,
-                    file.asRequestBody("audio/*".toMediaType())
-                )
-                .build()
-                
-            val requestBody = com.yhchat.canary.utils.upload.ProgressRequestBody(multipartBody, onProgress)
-            
-            val request = Request.Builder()
-                .url(uploadUrl)
-                .post(requestBody)
-                .build()
-            
-            val response = client.newCall(request).execute()
-            if (response.isSuccessful) {
-                response.body?.string()?.let {
-                    com.google.gson.Gson().fromJson(it, com.yhchat.canary.data.model.QiniuUploadResponse::class.java)
-                }
-            } else {
-                Log.e(TAG, "上传音频失败: ${response.code}")
-                null
+        try {
+            val retriever = android.media.MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(file.absolutePath)
+                val duration = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+                (duration?.toLongOrNull() ?: 0L) / 1000
+            } finally {
+                retriever.release()
             }
-        }.onFailure { e ->
-            Log.e(TAG, "上传音频到七牛云异常", e)
-        }.getOrNull()
-    }
-    
-    /**
-     * 获取七牛云上传域名
-     */
-    suspend fun getQiniuUploadDomain(accessKey: String): String? = withContext(Dispatchers.IO) {
-        runCatching {
-            val client = OkHttpClient()
-            val url = "https://api.qiniu.com/v4/query?ak=$accessKey&bucket=chat68-audio"
-            
-            val request = Request.Builder()
-                .url(url)
-                .get()
-                .build()
-            
-            val response = client.newCall(request).execute()
-            if (response.isSuccessful) {
-                response.body?.string()?.let {
-                    val hostsResponse = com.google.gson.Gson().fromJson(it, com.yhchat.canary.data.model.QiniuHostsResponse::class.java)
-                    hostsResponse.hosts.firstOrNull()?.up?.domains?.firstOrNull()?.let { domain ->
-                        "https://$domain"
-                    }
-                }
-            } else {
-                Log.e(TAG, "获取七牛云上传域名失败: ${response.code}")
-                null
-            }
-        }.onFailure { e ->
-            Log.e(TAG, "获取七牛云上传域名异常", e)
-        }.getOrNull()
-    }
-    
-    /**
-     * 将文字转为语音并上传到七牛云
-     * @param context Context
-     * @param text 要转换的文字
-     * @param qiniuToken 七牛云上传Token
-     * @param uploadUrl 七牛云上传URL
-     * @return 上传结果
-     */
-    suspend fun textToSpeechAndUpload(
-        context: Context,
-        text: String,
-        qiniuToken: String,
-        uploadUrl: String
-    ): com.yhchat.canary.data.model.QiniuUploadResponse? = withContext(Dispatchers.IO) {
-        // 检查TTS是否开启
-        if (!TTSUtils.isTTSEnabled(context)) {
-            return@withContext null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            0L
         }
-        
-        
-        // 初始化TTS
-        if (!TTSUtils.initialize(context)) {
-            Log.e(TAG, "TTS初始化失败")
-            return@withContext null
-        }
-        
-        // 应用用户设置的语速和音调
-        TTSUtils.setSpeechRate(TTSUtils.getTTSSpeechRate(context))
-        TTSUtils.setPitch(TTSUtils.getTTSPitch(context))
-        
-        // 转换文字为语音文件
-        val ttsFile = TTSUtils.textToSpeechFileWithMD5(context, text)
-        if (ttsFile == null) {
-            Log.e(TAG, "TTS文件生成失败")
-            return@withContext null
-        }
-        
-        
-        // 上传到七牛云
-        val result = uploadAudioToQiniu(ttsFile, qiniuToken, uploadUrl)
-        
-        // 上传完成后清理临时文件
-        ttsFile.delete()
-        
-        result
-    }
-    
-    /**
-     * 检查是否应该使用TTS上传
-     * @param context Context
-     * @return 是否启用TTS
-     */
-    fun shouldUseTTS(context: Context): Boolean {
-        return TTSUtils.isTTSEnabled(context)
     }
 }

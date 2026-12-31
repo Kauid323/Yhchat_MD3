@@ -4,8 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.endpoint.group.ListGroupMembers
 import com.yhchat.canary.data.model.GroupMemberInfo
-import com.yhchat.canary.data.repository.GroupTagRepository
-import com.yhchat.canary.data.repository.TagMemberInfo
+import com.yhchat.canary.data.endpoint.grouptag.CancelRelateUserTag
+import com.yhchat.canary.data.endpoint.grouptag.ListTagMembers
+import com.yhchat.canary.data.endpoint.grouptag.RelateUserTag
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -15,7 +16,9 @@ import javax.inject.Inject
 
 @HiltViewModel
 class GroupTagDetailViewModel @Inject constructor(
-    private val groupTagRepository: GroupTagRepository,
+    private val listTagMembers: ListTagMembers,
+    private val relateUserTag: RelateUserTag,
+    private val cancelRelateUserTag: CancelRelateUserTag,
     private val listGroupMembers: ListGroupMembers
 ) : ViewModel() {
     
@@ -29,7 +32,7 @@ class GroupTagDetailViewModel @Inject constructor(
                 error = null
             )
             
-            groupTagRepository.getTagMembers(groupId, tagId).fold(
+            listTagMembers(groupId, tagId).fold(
                 onSuccess = { data ->
                     _uiState.value = _uiState.value.copy(
                         members = data.members,
@@ -62,7 +65,7 @@ class GroupTagDetailViewModel @Inject constructor(
         _uiState.value = _uiState.value.copy(addMemberSearchQuery = query)
     }
 
-    fun requestRemoveMember(member: TagMemberInfo) {
+    fun requestRemoveMember(member: GroupMemberInfo) {
         _uiState.value = _uiState.value.copy(pendingRemoveMember = member)
     }
 
@@ -78,7 +81,7 @@ class GroupTagDetailViewModel @Inject constructor(
     
     fun removeTagFromUser(userId: String, tagId: Long, groupId: String) {
         viewModelScope.launch {
-            groupTagRepository.cancelRelateUserTag(userId, tagId).fold(
+            cancelRelateUserTag(userId, tagId).fold(
                 onSuccess = {
                     // 重新加载成员列表
                     loadMembers(groupId, tagId)
@@ -96,7 +99,7 @@ class GroupTagDetailViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true)
             
-            groupTagRepository.relateUserTag(userId, tagId).fold(
+            relateUserTag(userId, tagId).fold(
                 onSuccess = {
                     // 重新加载成员列表
                     loadMembers(groupId, tagId)
@@ -183,13 +186,13 @@ class GroupTagDetailViewModel @Inject constructor(
 }
 
 data class GroupTagDetailUiState(
-    val members: List<TagMemberInfo> = emptyList(),
+    val members: List<GroupMemberInfo> = emptyList(),
     val total: Long = 0,
     val isLoading: Boolean = false,
     val error: String? = null,
     val showAddMemberDialog: Boolean = false,
     val addMemberSearchQuery: String = "",
-    val pendingRemoveMember: TagMemberInfo? = null,
+    val pendingRemoveMember: GroupMemberInfo? = null,
     // 群成员分页相关字段
     val groupMembers: List<GroupMemberInfo> = emptyList(),
     val isLoadingGroupMembers: Boolean = false,

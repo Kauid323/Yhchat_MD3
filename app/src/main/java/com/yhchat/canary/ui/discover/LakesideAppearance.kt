@@ -19,7 +19,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
-import com.yhchat.canary.data.api.LakesideCard
+import com.yhchat.canary.data.model.LakesideCard
 import com.yhchat.canary.thirdparty.materialcolor.hct.Hct
 import com.yhchat.canary.ui.chat.rememberChatWallpaperAppearance
 import kotlinx.coroutines.Dispatchers

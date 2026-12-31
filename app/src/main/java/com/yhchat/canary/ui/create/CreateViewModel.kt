@@ -6,7 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.endpoint.bot.CreateBot
 import com.yhchat.canary.data.endpoint.group.CreateGroup
-import com.yhchat.canary.utils.upload.AvatarUploader
+import com.yhchat.canary.data.sync.UploadSync
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -16,7 +16,7 @@ import kotlinx.coroutines.launch
 class CreateViewModel @javax.inject.Inject constructor(
     private val createGroupEndpoint: CreateGroup,
     private val createBotEndpoint: CreateBot,
-    private val avatarUploader: AvatarUploader
+    private val uploads: UploadSync
 ) : ViewModel() {
 
     private val _groupUiState = MutableStateFlow(CreateUiState())
@@ -39,7 +39,7 @@ class CreateViewModel @javax.inject.Inject constructor(
         if (state.value.isLoading) return
         viewModelScope.launch {
             state.value = CreateUiState(isLoading = true)
-            avatarUploader.upload(uri).fold(
+            uploads.avatar(uri).fold(
                 onSuccess = { url ->
                     state.value = CreateUiState()
                     onSuccess(url)

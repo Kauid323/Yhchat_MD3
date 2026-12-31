@@ -1,8 +1,6 @@
 package com.yhchat.canary.ui.components
 
 import androidx.compose.runtime.*
-import androidx.compose.ui.platform.LocalContext
-import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.model.ChatMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
@@ -43,10 +41,9 @@ fun ChatImageViewer(
     initialMessages: List<ChatMessage>,
     initialMessageId: String,
     fallbackUrl: String,
+    loadPictures: suspend (String, Int, Long, Boolean) -> List<ChatMessage>,
     onDismiss: () -> Unit
 ) {
-    val context = LocalContext.current.applicationContext
-    val repository = remember(context) { RepositoryFactory.getMessageRepository(context) }
     val scope = rememberCoroutineScope()
     val normalizedFallbackUrl = remember(fallbackUrl) { normalizeChatImageViewerUrl(fallbackUrl) }
     val seeds = remember(chatId, chatType, initialMessageId, normalizedFallbackUrl) {
@@ -84,7 +81,7 @@ fun ChatImageViewer(
                 // number of pages, then offer an explicit retry rather than loop indefinitely.
                 var found = false
                 for (attempt in 0 until 5) {
-                    val messages = repository.getPictureMessages(chatId, chatType, cursor, older).getOrThrow()
+                    val messages = loadPictures(chatId, chatType, cursor, older)
                     ensureActive()
                     val beyond = messages.filter { message ->
                         val seq = message.msgSeq ?: 0L

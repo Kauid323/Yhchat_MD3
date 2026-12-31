@@ -49,8 +49,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
 import com.yhchat.canary.BuildConfig
-import com.yhchat.canary.data.api.ApiClient
-import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.model.ChatMessage
 import com.yhchat.canary.ui.bot.BotDetailActivity
 import com.yhchat.canary.ui.chat.ChatComponents.*
@@ -308,7 +306,7 @@ fun ChatScreen(
             0
         }
     }
-    var inputText by rememberSaveable(chatId) { mutableStateOf("") }
+    var inputText by rememberSaveable(userId, chatId, chatType) { mutableStateOf("") }
     val defaultSendMessageTypePref by rememberIntPreference("chat_settings", "default_send_message_type", 1)
     val defaultSendMessageType = remember(defaultSendMessageTypePref) {
         if (defaultSendMessageTypePref == 1 || defaultSendMessageTypePref == 3 || defaultSendMessageTypePref == 8) {
@@ -362,7 +360,7 @@ fun ChatScreen(
 
     // 编辑消息状态
     var editSubmitting by remember(chatId, chatType) { mutableStateOf(false) }
-    var draftBeforeEdit by rememberSaveable(chatId, chatType) { mutableStateOf("") }
+    var draftBeforeEdit by rememberSaveable(userId, chatId, chatType) { mutableStateOf("") }
     var typeBeforeEdit by rememberSaveable(chatId, chatType) { mutableStateOf(1) }
     val editMessageSaver = remember {
         androidx.compose.runtime.saveable.Saver<ChatMessage?, String>(
@@ -370,7 +368,7 @@ fun ChatScreen(
             restore = { json -> if (json.isBlank()) null else com.google.gson.Gson().fromJson(json, ChatMessage::class.java) }
         )
     }
-    var messageToEdit by rememberSaveable(chatId, chatType, stateSaver = editMessageSaver) { mutableStateOf<ChatMessage?>(null) }
+    var messageToEdit by rememberSaveable(userId, chatId, chatType, stateSaver = editMessageSaver) { mutableStateOf<ChatMessage?>(null) }
 
     fun finishEditing() {
         inputText = draftBeforeEdit
@@ -411,7 +409,7 @@ fun ChatScreen(
     val isSendTextAllowEmptySetting = context.getSharedPreferences("send_text_settings", Context.MODE_PRIVATE).getBoolean("send_text_allow_empty", false)
 
     // 初始化聊天
-    LaunchedEffect(chatId, chatType) {
+    LaunchedEffect(chatId, chatType, userId) {
         viewModel.initChat(chatId, chatType, userId)
     }
 
@@ -579,21 +577,17 @@ fun ChatScreen(
     }
 
     // 退出时保存读取位置和草稿
-    DisposableEffect(Unit) {
+    DisposableEffect(viewModel, userId, chatId, chatType) {
         onDispose {
             viewModel.saveCurrentReadPosition()
             // 保存草稿
             val savedText = if (messageToEdit != null) draftBeforeEdit else inputText
-            if (savedText.isNotEmpty()) {
-                viewModel.saveDraft(savedText)
-            } else {
-                viewModel.clearDraft()
-            }
+            viewModel.saveDraft(chatId, chatType, savedText)
         }
     }
 
     // 进入时恢复草稿
-    LaunchedEffect(chatId, chatType) {
+    LaunchedEffect(viewModel, userId, chatId, chatType) {
         val draft = viewModel.getDraft(chatId, chatType)
         if (!draft.isNullOrEmpty() && messageToEdit == null) {
             inputText = draft
@@ -602,8 +596,8 @@ fun ChatScreen(
 
     // 监听远程草稿更新（多端同步）
     val remoteDraftInput by viewModel.remoteDraftInput.collectAsStateWithLifecycle()
-    var lastAppliedDraft by remember { mutableStateOf<String?>(null) }
-    var lastInputTime by remember { mutableLongStateOf(0L) }
+    var lastAppliedDraft by remember(userId, chatId, chatType) { mutableStateOf<String?>(null) }
+    var lastInputTime by remember(userId, chatId, chatType) { mutableLongStateOf(0L) }
 
     LaunchedEffect(remoteDraftInput) {
         remoteDraftInput?.let { draft ->
@@ -1620,7 +1614,7 @@ fun ChatScreen(
                     )
                 },
                 onDraftChange = { draftText ->
-                    if (messageToEdit == null) viewModel.sendDraftInput(draftText)
+                    if (messageToEdit == null) viewModel.sendDraftInput(chatId, chatType, draftText)
                 },
                 onCameraClick = {
                     // 使用从ChatActivity传递的回调
@@ -1921,6 +1915,7 @@ fun ChatScreen(
                 initialMessages = messages,
                 initialMessageId = galleryMessageId!!,
                 fallbackUrl = currentImageUrl!!,
+                loadPictures = viewModel::loadPictureMessages,
                 onDismiss = dismissViewer
             )
         } else {

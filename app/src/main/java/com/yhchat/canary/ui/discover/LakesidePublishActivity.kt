@@ -28,22 +28,21 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
-import com.yhchat.canary.data.di.RepositoryFactory
-import com.yhchat.canary.data.repository.LakesideChoice
+import androidx.hilt.navigation.compose.hiltViewModel
+import com.yhchat.canary.data.model.LakesideChoice
+import dagger.hilt.android.AndroidEntryPoint
 import com.yhchat.canary.ui.base.SystemBarUtils
 import com.yhchat.canary.ui.base.TransitionActivity
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 
+@AndroidEntryPoint
 class LakesidePublishActivity : TransitionActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         SystemBarUtils.setupTransparentSystemBars(this)
         setContent {
-            val model: LakesidePublishViewModel = viewModel {
-                LakesidePublishViewModel(RepositoryFactory.getLakesideRepository(applicationContext))
-            }
+            val model: LakesidePublishViewModel = hiltViewModel()
             val state by model.uiState.collectAsStateWithLifecycle()
             LaunchedEffect(state.outcome) {
                 val message = state.outcome ?: return@LaunchedEffect

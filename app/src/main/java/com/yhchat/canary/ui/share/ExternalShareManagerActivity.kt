@@ -5,9 +5,6 @@ import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.content.pm.ResolveInfo
-import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import com.yhchat.canary.ui.base.TransitionActivity
@@ -55,10 +52,11 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,10 +65,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
 import coil.compose.AsyncImage
 import com.yhchat.canary.data.local.ShareTargetPreference
-import com.yhchat.canary.data.repository.ExternalShareRepository
+import com.yhchat.canary.data.store.ExternalShareStore
 import com.yhchat.canary.ui.base.SystemBarUtils
 import com.yhchat.canary.ui.components.TopBarActionButton
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
@@ -79,8 +80,18 @@ import com.yhchat.canary.ui.settings.SettingsHighlightSectionExtra
 import com.yhchat.canary.ui.settings.SettingsHighlightProvider
 import com.yhchat.canary.ui.settings.LocalSettingsHighlightTarget
 import com.yhchat.canary.ui.settings.settingsSearchHighlight
+import dagger.hilt.android.AndroidEntryPoint
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
+@AndroidEntryPoint
 class ExternalShareManagerActivity : TransitionActivity() {
     companion object {
         fun start(context: Context) {
@@ -112,6 +123,38 @@ class ExternalShareManagerActivity : TransitionActivity() {
     }
 }
 
+@HiltViewModel
+class ExternalShareViewModel @Inject constructor(
+    private val targets: ExternalShareStore
+) : ViewModel() {
+    private val _error = MutableStateFlow<String?>(null)
+    val error = _error.asStateFlow()
+    val preferences = targets.observe().catch {
+        _error.value = "无法读取分享设置，请重新打开页面"
+        emit(emptyList())
+    }
+
+    fun clearError() { _error.value = null }
+
+    fun save(chatId: String?, packageName: String, label: String) = write {
+        targets.save(chatId, packageName, label)
+    }
+
+    fun delete(id: String) = write { targets.delete(id) }
+
+    private fun write(action: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                action()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _error.value = "更新分享设置失败，请重新打开页面后重试"
+            }
+        }
+    }
+}
+
 private data class ShareScopeDraft(
     val isGlobal: Boolean = true,
     val chatId: String = ""
@@ -119,13 +162,21 @@ private data class ShareScopeDraft(
 
 @Composable
 private fun ExternalShareManagerScreen(
-    onBackClick: () -> Unit
+    onBackClick: () -> Unit,
+    viewModel: ExternalShareViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
-    val repository = remember(context) { ExternalShareRepository(context) }
-    val preferences by repository.getAll().collectAsStateWithLifecycle(initialValue = emptyList())
-    val shareApps = remember(context) { queryShareApps(context) }
-    val coroutineScope = rememberCoroutineScope()
+    val preferences by viewModel.preferences.collectAsStateWithLifecycle(initialValue = emptyList())
+    val error by viewModel.error.collectAsStateWithLifecycle()
+    LaunchedEffect(error) {
+        error?.let {
+            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+            viewModel.clearError()
+        }
+    }
+    val shareApps by produceState<List<ExternalShareTargetApp>>(emptyList(), context) {
+        value = withContext(Dispatchers.IO) { ExternalShareUtils.queryShareTargets(context) }
+    }
 
     var editingPreference by remember { mutableStateOf<ShareTargetPreference?>(null) }
     var showAppPicker by remember { mutableStateOf(false) }
@@ -208,9 +259,7 @@ private fun ExternalShareManagerScreen(
                         scopeDraft = ShareScopeDraft(isGlobal = true)
                         showAppPicker = true
                     },
-                    onDelete = { preference ->
-                        coroutineScope.launch { repository.delete(preference.id) }
-                    },
+                    onDelete = { viewModel.delete(it.id) },
                     onAdd = {
                         editingPreference = null
                         scopeDraft = ShareScopeDraft(isGlobal = true)
@@ -232,9 +281,7 @@ private fun ExternalShareManagerScreen(
                         )
                         showAppPicker = true
                     },
-                    onDelete = { preference ->
-                        coroutineScope.launch { repository.delete(preference.id) }
-                    },
+                    onDelete = { viewModel.delete(it.id) },
                     onAdd = {
                         editingPreference = null
                         scopeDraft = ShareScopeDraft(isGlobal = false)
@@ -253,19 +300,12 @@ private fun ExternalShareManagerScreen(
             onScopeDraftChange = { scopeDraft = it },
             onDismiss = { showAppPicker = false },
             onSelected = { app ->
-                coroutineScope.launch {
-                    if (scopeDraft.isGlobal) {
-                        repository.setGlobal(app.packageName, app.label)
-                        showAppPicker = false
-                    } else {
-                        val chatId = scopeDraft.chatId.trim()
-                        if (chatId.isBlank()) {
-                            Toast.makeText(context, "请输入会话 ID", Toast.LENGTH_SHORT).show()
-                            return@launch
-                        }
-                        repository.setForChat(chatId, app.packageName, app.label)
-                        showAppPicker = false
-                    }
+                val chatId = if (scopeDraft.isGlobal) null else scopeDraft.chatId.trim()
+                if (chatId != null && chatId.isBlank()) {
+                    Toast.makeText(context, "请输入会话 ID", Toast.LENGTH_SHORT).show()
+                } else {
+                    viewModel.save(chatId, app.packageName, app.label)
+                    showAppPicker = false
                 }
             }
         )
@@ -568,34 +608,5 @@ private fun ShareAppRow(
                 Text("当前")
             }
         }
-    }
-}
-
-private fun queryShareApps(context: Context): List<ExternalShareTargetApp> {
-    val intent = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_TEXT, " ")
-    }
-    return context.packageManager.queryIntentActivitiesCompat(intent)
-        // 本应用自己也是 ACTION_SEND 的接收方（发送至），不要出现在「分享到外部应用」列表里
-        .filter { it.activityInfo?.packageName != null && it.activityInfo.packageName != context.packageName }
-        .distinctBy { it.activityInfo.packageName }
-        .map { info ->
-            ExternalShareTargetApp(
-                packageName = info.activityInfo.packageName,
-                label = info.loadLabel(context.packageManager)?.toString().orEmpty()
-                    .ifBlank { info.activityInfo.packageName },
-                resolveInfo = info
-            )
-        }
-        .sortedBy { it.label.lowercase() }
-}
-
-private fun PackageManager.queryIntentActivitiesCompat(intent: Intent): List<ResolveInfo> {
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()))
-    } else {
-        @Suppress("DEPRECATION")
-        queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
     }
 }

@@ -343,7 +343,7 @@ fun ConversationScreen(
     }
 
     // 搜索ViewModel（用于API搜索）
-    val searchViewModel: SearchViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+    val searchViewModel: SearchViewModel = androidx.lifecycle.viewmodel.compose.viewModel(key = "home_search:$userId")
     val searchUiState by searchViewModel.uiState.collectAsStateWithLifecycle()
     val searchResult by searchViewModel.searchResult.collectAsStateWithLifecycle()
 

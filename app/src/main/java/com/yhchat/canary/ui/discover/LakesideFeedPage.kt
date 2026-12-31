@@ -58,7 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
-import com.yhchat.canary.data.api.LakesideCard
+import com.yhchat.canary.data.model.LakesideCard
 import com.yhchat.canary.ui.components.ScrollAwareNavigationState
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged

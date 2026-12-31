@@ -2,8 +2,12 @@ package com.yhchat.canary.ui.group
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.yhchat.canary.data.api.GroupTag
-import com.yhchat.canary.data.repository.GroupTagRepository
+import com.yhchat.canary.data.endpoint.grouptag.CreateGroupTag
+import com.yhchat.canary.data.endpoint.grouptag.DeleteGroupTag
+import com.yhchat.canary.data.endpoint.grouptag.EditGroupTag
+import com.yhchat.canary.data.endpoint.grouptag.ListGroupTags
+import com.yhchat.canary.data.endpoint.grouptag.SortGroupTags
+import com.yhchat.canary.data.model.GroupTag
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -13,7 +17,11 @@ import javax.inject.Inject
 
 @HiltViewModel
 class GroupTagManagementViewModel @Inject constructor(
-    private val groupTagRepository: GroupTagRepository
+    private val listGroupTags: ListGroupTags,
+    private val createGroupTag: CreateGroupTag,
+    private val editGroupTag: EditGroupTag,
+    private val deleteGroupTag: DeleteGroupTag,
+    private val sortGroupTags: SortGroupTags
 ) : ViewModel() {
 
     companion object {
@@ -33,7 +41,7 @@ class GroupTagManagementViewModel @Inject constructor(
                 isLoadingMore = false
             )
             
-            groupTagRepository.getGroupTagList(groupId, page = 1, size = PAGE_SIZE).fold(
+            listGroupTags(groupId, page = 1, size = PAGE_SIZE).fold(
                 onSuccess = { tags ->
                     _uiState.value = _uiState.value.copy(
                         tags = tags,
@@ -114,7 +122,7 @@ class GroupTagManagementViewModel @Inject constructor(
             
             val result = if (editingTag != null) {
                 // 编辑标签
-                groupTagRepository.editGroupTag(
+                editGroupTag(
                     id = editingTag.id,
                     groupId = groupId,
                     tag = tagName,
@@ -123,7 +131,7 @@ class GroupTagManagementViewModel @Inject constructor(
                 )
             } else {
                 // 创建标签
-                groupTagRepository.createGroupTag(
+                createGroupTag(
                     groupId = groupId,
                     tag = tagName,
                     color = tagColor,
@@ -158,7 +166,7 @@ class GroupTagManagementViewModel @Inject constructor(
                 error = null
             )
             
-            groupTagRepository.deleteGroupTag(tagId).fold(
+            deleteGroupTag(tagId).fold(
                 onSuccess = {
                     // 重新加载标签列表
                     loadTags(groupId)
@@ -197,7 +205,7 @@ class GroupTagManagementViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoadingMore = true, error = null)
 
-            groupTagRepository.getGroupTagList(groupId, page = nextPage, size = PAGE_SIZE).fold(
+            listGroupTags(groupId, page = nextPage, size = PAGE_SIZE).fold(
                 onSuccess = { newTags ->
                     val latestState = _uiState.value
                     if (latestState.currentPage != nextPage - 1) {
@@ -255,7 +263,7 @@ class GroupTagManagementViewModel @Inject constructor(
                 sortError = null
             )
 
-            groupTagRepository.sortGroupTags(groupId, _uiState.value.tags).fold(
+            sortGroupTags(groupId, _uiState.value.tags).fold(
                 onSuccess = {
                     _uiState.value = _uiState.value.copy(
                         isSorting = false,
@@ -293,4 +301,3 @@ data class GroupTagManagementUiState(
     val hasPendingSort: Boolean = false,
     val sortError: String? = null
 )
-

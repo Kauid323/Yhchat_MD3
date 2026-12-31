@@ -4,8 +4,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.model.CommunityBoard
 import com.yhchat.canary.data.model.CommunityPost
-import com.yhchat.canary.data.repository.CommunityRepository
-import com.yhchat.canary.data.repository.TokenRepository
+import com.yhchat.canary.data.endpoint.community.SetBlackList
+import com.yhchat.canary.data.endpoint.community.ba.FollowBoard
+import com.yhchat.canary.data.endpoint.community.ba.GetBoardInfo
+import com.yhchat.canary.data.endpoint.community.ba.UnfollowBoard
+import com.yhchat.canary.data.endpoint.community.posts.GetPostList
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,8 +22,11 @@ import javax.inject.Inject
  */
 @HiltViewModel
 class BoardDetailViewModel @Inject constructor(
-    private val communityRepository: CommunityRepository,
-    private val tokenRepository: TokenRepository
+    private val followBoardEndpoint: FollowBoard,
+    private val getBoardInfo: GetBoardInfo,
+    private val getPostList: GetPostList,
+    private val setBlackList: SetBlackList,
+    private val unfollowBoard: UnfollowBoard
 ) : ViewModel() {
     
     private val _boardDetailState = MutableStateFlow(BoardDetailState())
@@ -38,11 +44,11 @@ class BoardDetailViewModel @Inject constructor(
     /**
      * 加载分区详情
      */
-    fun loadBoardDetail(token: String, boardId: Int) {
+    fun loadBoardDetail(boardId: Int) {
         viewModelScope.launch {
             _boardDetailState.value = _boardDetailState.value.copy(isLoading = true, error = null)
             
-            communityRepository.getBoardInfo(token, boardId)
+            getBoardInfo(boardId)
                 .onSuccess { response ->
                     _boardDetailState.value = BoardDetailState(
                         board = response.data.board,
@@ -64,12 +70,12 @@ class BoardDetailViewModel @Inject constructor(
      */
     private var postListJob: kotlinx.coroutines.Job? = null
 
-    fun selectPostType(token: String, boardId: Int, typ: Int) {
+    fun selectPostType(boardId: Int, typ: Int) {
         if (typ == _postListState.value.typ && boardId == _postListState.value.boardId) return
-        loadPostList(token, boardId, typ = typ)
+        loadPostList(boardId, typ = typ)
     }
 
-    fun loadPostList(token: String, boardId: Int, page: Int = 1, typ: Int = _postListState.value.typ) {
+    fun loadPostList(boardId: Int, page: Int = 1, typ: Int = _postListState.value.typ) {
         require(typ == 1 || typ == 2)
         if (page > 1 && (_postListState.value.isLoading || _postListState.value.typ != typ)) return
         postListJob?.cancel()
@@ -78,8 +84,7 @@ class BoardDetailViewModel @Inject constructor(
             PostListState(boardId = boardId, typ = typ, isLoading = true)
         } else previous.copy(isLoading = true, error = null)
         postListJob = viewModelScope.launch {
-            val result = communityRepository.getPostList(token, boardId, typ = typ, page = page)
-            // Repository wraps exceptions in Result; ignore cancelled requests after a tab switch.
+            val result = getPostList(boardId, typ = typ, page = page)
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             result.onSuccess { response ->
                 val newPosts = (if (page == 1) response.data.posts
@@ -102,25 +107,25 @@ class BoardDetailViewModel @Inject constructor(
     /**
      * 加载更多文章
      */
-    fun loadMorePosts(token: String, boardId: Int) {
+    fun loadMorePosts(boardId: Int) {
         val currentPage = _postListState.value.currentPage
         if (_postListState.value.hasMore && !_postListState.value.isLoading) {
-            loadPostList(token, boardId, currentPage + 1)
+            loadPostList(boardId, currentPage + 1)
         }
     }
     
     /**
      * 刷新数据
      */
-    fun refresh(token: String, boardId: Int) {
-        loadBoardDetail(token, boardId)
-        loadPostList(token, boardId, 1)
+    fun refresh(boardId: Int) {
+        loadBoardDetail(boardId)
+        loadPostList(boardId, 1)
     }
     
     /**
      * 关注/取消关注分区
      */
-    fun followBoard(token: String, boardId: Int) {
+    fun followBoard(boardId: Int) {
         viewModelScope.launch {
             _followState.value = _followState.value.copy(isLoading = true, error = null)
             
@@ -129,10 +134,10 @@ class BoardDetailViewModel @Inject constructor(
             
             val result = if (isCurrentlyFollowed) {
                 // 当前已关注，执行取消关注
-                communityRepository.unfollowBoard(token, boardId)
+                unfollowBoard(boardId)
             } else {
                 // 当前未关注，执行关注
-                communityRepository.followBoard(token, boardId)
+                followBoardEndpoint(boardId)
             }
             
             result.onSuccess {
@@ -141,7 +146,7 @@ class BoardDetailViewModel @Inject constructor(
                     isSuccess = true
                 )
                 // 重新加载分区详情以获取最新的关注状态
-                loadBoardDetail(token, boardId)
+                loadBoardDetail(boardId)
             }.onFailure { error ->
                 _followState.value = _followState.value.copy(
                     isLoading = false,
@@ -171,11 +176,11 @@ class BoardDetailViewModel @Inject constructor(
     /**
      * 屏蔽用户
      */
-    fun blockUser(token: String, authorId: String) {
+    fun blockUser(authorId: String) {
         viewModelScope.launch {
             _blockState.value = _blockState.value.copy(isLoading = true, error = null)
             
-            communityRepository.setBlackList(token, authorId, 1)
+            setBlackList(authorId, 1)
                 .onSuccess {
                     _blockState.value = _blockState.value.copy(
                         isLoading = false,

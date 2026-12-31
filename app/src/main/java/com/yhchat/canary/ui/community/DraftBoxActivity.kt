@@ -53,10 +53,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
-import androidx.lifecycle.viewmodel.compose.viewModel
-import com.yhchat.canary.data.di.RepositoryFactory
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.yhchat.canary.data.model.Draft
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
+import dagger.hilt.android.AndroidEntryPoint
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -65,32 +65,24 @@ import java.util.Locale
 /**
  * 草稿箱Activity
  */
+@AndroidEntryPoint
 class DraftBoxActivity : TransitionActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         com.yhchat.canary.ui.base.SystemBarUtils.setupTransparentSystemBars(this)
         
-        val token = intent.getStringExtra("token") ?: ""
-        
         setContent {
             YhchatCanaryTheme {
                 SetSystemNavigationBarColor()
-                val draftViewModel: CommunityDraftViewModel = viewModel {
-                    CommunityDraftViewModel(
-                        communityRepository = RepositoryFactory.getCommunityRepository(this@DraftBoxActivity)
-                    )
-                }
                 DraftBoxScreen(
-                    token = token,
-                    viewModel = draftViewModel,
+                    viewModel = hiltViewModel(),
                     onBackClick = { finish() },
                     onDraftClick = { draft ->
                         // 返回到CreatePostActivity并加载草稿   
                         val intent = Intent(this@DraftBoxActivity, CreatePostActivity::class.java).apply {
                             putExtra("board_id", draft.boardId)
                             putExtra("board_name", draft.boardName)
-                            putExtra("token", token)
                             putExtra("draft_id", draft.id)
                             putExtra("draft_title", draft.title)
                             putExtra("draft_content", draft.content)
@@ -129,7 +121,6 @@ class DraftBoxActivity : TransitionActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DraftBoxScreen(
-    token: String,
     viewModel: CommunityDraftViewModel,
     onBackClick: () -> Unit,
     onDraftClick: (Draft) -> Unit,
@@ -137,8 +128,8 @@ fun DraftBoxScreen(
 ) {
     val draftBoxState by viewModel.draftBoxState.collectAsState()
 
-    LaunchedEffect(token) {
-        viewModel.loadDrafts(token)
+    LaunchedEffect(viewModel) {
+        viewModel.loadDrafts()
     }
     
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
@@ -243,7 +234,7 @@ fun DraftBoxScreen(
                         onClick = { onDraftClick(draft) },
                         isDeleting = draftBoxState.isDeleting && draftBoxState.deletingDraftId == draft.id,
                         onDelete = {
-                            viewModel.deleteDraft(token, draft.id)
+                            viewModel.deleteDraft(draft.id)
                         }
                     )
                 }

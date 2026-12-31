@@ -80,7 +80,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.yhchat.canary.data.model.CommunityBoard
@@ -101,9 +101,8 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun CommunityTabScreen(
-    token: String,
     modifier: Modifier = Modifier,
-    viewModel: CommunityViewModel = viewModel(),
+    viewModel: CommunityViewModel = hiltViewModel(),
     navigationState: ScrollAwareNavigationState? = null,
     // 大屏分屏导航回调（null=使用默认Activity导航）
     onBoardNavigate: ((boardId: Int, boardName: String) -> Unit)? = null,
@@ -215,13 +214,11 @@ fun CommunityTabScreen(
                 }
             }
 
-            LaunchedEffect(token) {
-                if (token.isNotEmpty()) {
-                    viewModel.loadBoardList(token)
-                    viewModel.loadFollowingBoardList(token)
-                    viewModel.loadAllBoardList(token)
-                    viewModel.loadCreatedBoardList(token)
-                }
+            LaunchedEffect(viewModel) {
+                viewModel.loadBoardList()
+                viewModel.loadFollowingBoardList()
+                viewModel.loadAllBoardList()
+                viewModel.loadCreatedBoardList()
             }
 
             HorizontalPager(
@@ -233,7 +230,7 @@ fun CommunityTabScreen(
                     "热门" -> {
                         PullToRefreshBox(
                             isRefreshing = boardListState.isRefreshing,
-                            onRefresh = { viewModel.refreshBoardList(token) },
+                            onRefresh = { viewModel.refreshBoardList() },
                             state = rememberPullToRefreshState()
                         ) {
                             BoardListContent(
@@ -247,7 +244,6 @@ fun CommunityTabScreen(
                                         val intent = Intent(context, BoardDetailActivity::class.java).apply {
                                             putExtra("board_id", board.id)
                                             putExtra("board_name", board.name)
-                                            putExtra("token", token)
                                         }
                                         context.startActivity(intent)
                                     }
@@ -258,7 +254,7 @@ fun CommunityTabScreen(
                     "全部" -> {
                         PullToRefreshBox(
                             isRefreshing = allBoardListState.isRefreshing,
-                            onRefresh = { viewModel.refreshAllBoardList(token) },
+                            onRefresh = { viewModel.refreshAllBoardList() },
                             state = rememberPullToRefreshState()
                         ) {
                             BoardListContent(
@@ -272,7 +268,6 @@ fun CommunityTabScreen(
                                         val intent = Intent(context, BoardDetailActivity::class.java).apply {
                                             putExtra("board_id", board.id)
                                             putExtra("board_name", board.name)
-                                            putExtra("token", token)
                                         }
                                         context.startActivity(intent)
                                     }
@@ -283,7 +278,7 @@ fun CommunityTabScreen(
                     "关注" -> {
                         PullToRefreshBox(
                             isRefreshing = followingBoardListState.isRefreshing,
-                            onRefresh = { viewModel.refreshFollowingBoardList(token) },
+                            onRefresh = { viewModel.refreshFollowingBoardList() },
                             state = rememberPullToRefreshState()
                         ) {
                             BoardListContent(
@@ -297,7 +292,6 @@ fun CommunityTabScreen(
                                         val intent = Intent(context, BoardDetailActivity::class.java).apply {
                                             putExtra("board_id", board.id)
                                             putExtra("board_name", board.name)
-                                            putExtra("token", token)
                                         }
                                         context.startActivity(intent)
                                     }
@@ -307,7 +301,6 @@ fun CommunityTabScreen(
                     }
                     "更多" -> {
                         MoreTabContent(
-                            token = token,
                             viewModel = viewModel,
                             context = context,
                             onBoardNavigate = onBoardNavigate,
@@ -356,9 +349,7 @@ fun CommunityTabScreen(
                             icon = Icons.Default.Search,
                             contentDescription = "全局搜索",
                             onClick = {
-                                val intent = Intent(context, SearchActivity::class.java).apply {
-                                    putExtra("token", token)
-                                }
+                                val intent = Intent(context, SearchActivity::class.java)
                                 context.startActivity(intent)
                             }
                         )
@@ -371,20 +362,19 @@ fun CommunityTabScreen(
             }
         ) { paddingValues ->
             CommunityFeedScreen(
-                token = token,
                 feedType = selectedFeed,
                 hotState = hotPostListState,
                 latestState = if (selectedFeed == "最旧") oldestPostListState else latestPostListState,
                 navigationState = navigationState,
-                onRefreshHot = { viewModel.loadRecommendPostList(token, page = 1, isRefresh = true) },
+                onRefreshHot = { viewModel.loadRecommendPostList(page = 1, isRefresh = true) },
                 onRefreshLatest = {
-                    if (selectedFeed == "最旧") viewModel.loadOldestPostList(token, isRefresh = true)
-                    else viewModel.refreshLatestPostList(token)
+                    if (selectedFeed == "最旧") viewModel.loadOldestPostList(isRefresh = true)
+                    else viewModel.refreshLatestPostList()
                 },
-                onLoadMoreHot = { viewModel.loadMoreRecommendPosts(token) },
+                onLoadMoreHot = { viewModel.loadMoreRecommendPosts() },
                 onLoadMoreLatest = {
-                    if (selectedFeed == "最旧") viewModel.loadMoreOldestPosts(token)
-                    else viewModel.loadMoreLatestPosts(token)
+                    if (selectedFeed == "最旧") viewModel.loadMoreOldestPosts()
+                    else viewModel.loadMoreLatestPosts()
                 },
                 onPostClick = { post ->
                     if (onPostNavigate != null) {
@@ -393,7 +383,6 @@ fun CommunityTabScreen(
                         val intent = Intent(context, PostDetailActivity::class.java).apply {
                             putExtra("post_id", post.id)
                             putExtra("post_title", post.title)
-                            putExtra("token", token)
                         }
                         context.startActivity(intent)
                     }
@@ -500,7 +489,6 @@ private fun FeedToggleChip(
 
 @Composable
 private fun CommunityFeedScreen(
-    token: String,
     feedType: String,
     hotState: RecommendPostListState,
     latestState: CommunityPostListState,
@@ -517,16 +505,14 @@ private fun CommunityFeedScreen(
         observeScrollForNavigation(listState, navigationState)
     }
 
-    LaunchedEffect(token, feedType) {
-        if (token.isNotEmpty()) {
-            if (feedType != "热门") {
-                if (latestState.posts.isEmpty() && !latestState.isLoading) {
-                    onRefreshLatest()
-                }
-            } else {
-                if (hotState.posts.isEmpty() && !hotState.isLoading) {
-                    onRefreshHot()
-                }
+    LaunchedEffect(feedType) {
+        if (feedType != "热门") {
+            if (latestState.posts.isEmpty() && !latestState.isLoading) {
+                onRefreshLatest()
+            }
+        } else {
+            if (hotState.posts.isEmpty() && !hotState.isLoading) {
+                onRefreshHot()
             }
         }
     }
@@ -723,7 +709,6 @@ private fun CommunityFeedScreen(
  */
 @Composable
 fun MoreTabContent(
-    token: String,
     viewModel: CommunityViewModel,
     context: android.content.Context,
     onBoardNavigate: ((boardId: Int, boardName: String) -> Unit)? = null,
@@ -761,9 +746,7 @@ fun MoreTabContent(
                         if (onMyPostsNavigate != null) {
                             onMyPostsNavigate()
                         } else {
-                            val intent = Intent(context, MyPostsActivity::class.java).apply {
-                                putExtra("token", token)
-                            }
+                            val intent = Intent(context, MyPostsActivity::class.java)
                             context.startActivity(intent)
                         }
                     }
@@ -780,9 +763,7 @@ fun MoreTabContent(
                         if (onMyCollectPostsNavigate != null) {
                             onMyCollectPostsNavigate()
                         } else {
-                            val intent = Intent(context, MyCollectPostsActivity::class.java).apply {
-                                putExtra("token", token)
-                            }
+                            val intent = Intent(context, MyCollectPostsActivity::class.java)
                             context.startActivity(intent)
                         }
                     }
@@ -799,9 +780,7 @@ fun MoreTabContent(
                         if (onBlockedUsersNavigate != null) {
                             onBlockedUsersNavigate()
                         } else {
-                            val intent = Intent(context, BlockedUsersActivity::class.java).apply {
-                                putExtra("token", token)
-                            }
+                            val intent = Intent(context, BlockedUsersActivity::class.java)
                             context.startActivity(intent)
                         }
                     }
@@ -851,7 +830,6 @@ fun MoreTabContent(
                                     val intent = Intent(context, BoardDetailActivity::class.java).apply {
                                         putExtra("board_id", board.id)
                                         putExtra("board_name", board.name)
-                                        putExtra("token", token)
                                     }
                                     context.startActivity(intent)
                                 }
@@ -930,7 +908,6 @@ fun MoreTabContent(
     // 创建分区弹窗
     if (showCreateBoardDialog) {
         CreateBoardDialog(
-            token = token,
             viewModel = viewModel,
             context = context,
             onDismiss = { showCreateBoardDialog = false }
@@ -941,7 +918,6 @@ fun MoreTabContent(
     boardToManage?.let { board ->
         if (showManageBoardSheet) {
             ManageBoardSheet(
-                token = token,
                 board = board,
                 viewModel = viewModel,
                 onDismiss = { showManageBoardSheet = false },
@@ -1100,7 +1076,6 @@ fun MyPostListContent(
     onPostClick: (CommunityPost) -> Unit,
     onDeletePost: (Int) -> Unit,
     context: android.content.Context,
-    token: String,
     searchQuery: String = "",
     modifier: Modifier = Modifier
 ) {
@@ -1146,7 +1121,6 @@ fun MyPostListContent(
                         val intent = Intent(
                             context, CreatePostActivity::class.java).apply {
                             putExtra("post_id", post.id)
-                            putExtra("token", token)
                             putExtra("original_title", post.title)
                             putExtra("original_content", post.content)
                             putExtra("content_type", post.contentType)

@@ -53,66 +53,60 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.util.UnstableApi
 import com.google.gson.Gson
 import com.google.gson.JsonParser
-import java.io.IOException
+import com.yhchat.canary.data.endpoint.live.GetLiveStreamInfo
+import com.yhchat.canary.data.endpoint.live.LiveStreamInfo
+import com.yhchat.canary.data.endpoint.user.GetUserHomepage
+import com.yhchat.canary.data.model.LiveRoomLaunchPayload
+import com.yhchat.canary.data.store.LiveRoomSession
+import com.yhchat.canary.data.store.LiveRoomStore
+import dagger.hilt.android.AndroidEntryPoint
+import dagger.hilt.android.scopes.ActivityRetainedScoped
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import okhttp3.MediaType.Companion.toMediaType
+import javax.inject.Inject
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
+
+/** Consume a launch once and retain the media session only for this Activity's lifetime. */
+@ActivityRetainedScoped
+class LiveRoomBinding @Inject constructor(private val rooms: LiveRoomStore) {
+    private var current: LiveRoomSession? = null
+
+    fun open(launchId: String): LiveRoomSession? = current ?: rooms.take(launchId)?.also { current = it }
+}
 
 @OptIn(UnstableApi::class)
+@AndroidEntryPoint
 class LiveRoomActivity : ComponentActivity() {
 
     companion object {
-        private const val EXTRA_ROOM_ID = "live_room_id"
-        private const val EXTRA_CHAT_ID = "live_chat_id"
-        private const val EXTRA_ROOM_TITLE = "live_room_title"
-        private const val EXTRA_JOIN_TOKEN = "live_join_token"
-        private const val EXTRA_ROOM_INFO = "live_room_info_json"
-        private const val EXTRA_ROOM_AVATAR_URL = "live_room_avatar_url"
-        private const val EXTRA_HOST_NICKNAME = "live_host_nickname"
-        private const val EXTRA_USER_TOKEN = "live_user_token"
-        private const val EXTRA_CURRENT_USER_ID = "live_current_user_id"
-        private const val EXTRA_AUTO_MIC = "live_auto_mic"
-
         private const val ASSET_HOST = "appassets.androidplatform.net"
         private const val LIVE_PAGE_URL = "https://$ASSET_HOST/assets/live/room.html"
         private const val LIVEKIT_SCRIPT_PATH = "/assets/live/livekit-client.umd.js"
         private const val ROOM_PAGE_ASSET = "live/room.html"
         private const val LIVEKIT_SCRIPT_ASSET = "live/livekit-client.umd.js"
-        private const val USER_HOMEPAGE_URL = "https://chat-web-go.jwzhd.com/v1/user/homepage"
         private const val IMAGE_REFERER = "https://myapp.jwznb.com"
         private const val IMAGE_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36"
         private const val PROFILE_CACHE_MILLIS = 30 * 60 * 1000L
         private const val MAX_AVATAR_REDIRECTS = 3
-        private const val STREAM_INFO_URL = "https://chat-go.jwzhd.com/v1/live/stream-info"
     }
 
-    private val roomConfig by lazy {
-        LiveRoomSessionConfig(
-            roomId = intent.getStringExtra(EXTRA_ROOM_ID).orEmpty(),
-            chatId = intent.getStringExtra(EXTRA_CHAT_ID).orEmpty(),
-            roomTitle = intent.getStringExtra(EXTRA_ROOM_TITLE).orEmpty(),
-            joinToken = intent.getStringExtra(EXTRA_JOIN_TOKEN).orEmpty(),
-            roomInfoJson = intent.getStringExtra(EXTRA_ROOM_INFO).orEmpty(),
-            roomAvatarUrl = intent.getStringExtra(EXTRA_ROOM_AVATAR_URL).orEmpty(),
-            hostNickname = intent.getStringExtra(EXTRA_HOST_NICKNAME).orEmpty(),
-            userToken = intent.getStringExtra(EXTRA_USER_TOKEN).orEmpty(),
-            currentUserId = intent.getStringExtra(EXTRA_CURRENT_USER_ID).orEmpty(),
-            autoMic = intent.getBooleanExtra(EXTRA_AUTO_MIC, false)
-        )
-    }
-
-    private val viewModel: LiveRoomViewModel by viewModels {
-        LiveRoomViewModel.Factory(application, roomConfig)
-    }
+    @Inject lateinit var getStreamInfo: GetLiveStreamInfo
+    @Inject lateinit var getUserHomepage: GetUserHomepage
+    @Inject lateinit var roomBinding: LiveRoomBinding
+    private val viewModel: LiveRoomViewModel by viewModels()
+    private lateinit var roomConfig: LiveRoomSession
 
     private var roomWebView: WebView? = null
     private var pendingWebPermission: PermissionRequest? = null
@@ -142,13 +136,8 @@ class LiveRoomActivity : ComponentActivity() {
 
     private val profileCache = ConcurrentHashMap<String, CachedProfile>()
     private val loadingProfiles = ConcurrentHashMap.newKeySet<String>()
-    private val profileExecutor = Executors.newFixedThreadPool(4)
-    private val streamInfoExecutor = Executors.newSingleThreadExecutor()
-    private val profileClient = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .callTimeout(12, TimeUnit.SECONDS)
-        .build()
+    private val profileLimit = Semaphore(4)
+    private val streamInfoMutex = Mutex()
     private val imageClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
@@ -226,6 +215,14 @@ class LiveRoomActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val room = roomBinding.open(intent.getStringExtra(LiveRoomLaunchPayload.EXTRA_LAUNCH_ID).orEmpty())
+        if (room == null || room.currentUserId == null) {
+            android.widget.Toast.makeText(this, "入会信息已失效，请重新进入房间", android.widget.Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
+        roomConfig = room
+        viewModel.attachRoom(room.roomId)
         LiveScreenCaptureBus.listener = { payload ->
             runOnUiThread {
                 if (!destroyed && !leaving) {
@@ -440,36 +437,26 @@ class LiveRoomActivity : ComponentActivity() {
             ).show()
             return
         }
-        val token = roomConfig.userToken.trim()
-        val roomId = roomConfig.roomId.trim()
-        if (token.isEmpty() || roomId.isEmpty()) {
-            android.widget.Toast.makeText(
-                this, "当前房间缺少登录凭据或房间号，请重新进入房间后再试", android.widget.Toast.LENGTH_LONG
-            ).show()
-            return
-        }
         logAudioDiagnostic("推流", "正在获取最新推流码用于应用内推流，source=" + profile.source)
-        streamInfoExecutor.execute {
-            val result = runCatching { fetchStreamInfo(token, roomId) }
-            runOnUiThread {
-                if (destroyed || leaving) return@runOnUiThread
-                result.fold(
-                    onSuccess = { info ->
-                        val payload = mapOf(
-                            "url" to info.second,
-                            "streamKey" to info.first,
-                            "profile" to profile
-                        )
-                        val script = "if (window.liveStartPushStream) window.liveStartPushStream(${Gson().toJson(payload)});"
-                        roomWebView?.evaluateJavascript(script, null)
-                    },
-                    onFailure = { error ->
-                        val message = error.message?.takeIf { it.isNotBlank() } ?: "获取推流码失败"
-                        logAudioDiagnostic("推流", "获取推流码失败：$message")
-                        android.widget.Toast.makeText(this@LiveRoomActivity, message, android.widget.Toast.LENGTH_LONG).show()
-                    }
-                )
-            }
+        lifecycleScope.launch {
+            val result = fetchStreamInfo()
+            if (destroyed || leaving || roomConfig.currentUserId == null || roomWebView?.url != LIVE_PAGE_URL) return@launch
+            result.fold(
+                onSuccess = { info ->
+                    val payload = mapOf(
+                        "url" to info.url,
+                        "streamKey" to info.streamKey,
+                        "profile" to profile
+                    )
+                    val script = "if (window.liveStartPushStream) window.liveStartPushStream(${Gson().toJson(payload)});"
+                    roomWebView?.evaluateJavascript(script, null)
+                },
+                onFailure = { error ->
+                    val message = error.message?.takeIf { it.isNotBlank() } ?: "获取推流码失败"
+                    logAudioDiagnostic("推流", "获取推流码失败：$message")
+                    android.widget.Toast.makeText(this@LiveRoomActivity, message, android.widget.Toast.LENGTH_LONG).show()
+                }
+            )
         }
     }
 
@@ -517,37 +504,18 @@ class LiveRoomActivity : ComponentActivity() {
     private fun requestStreamInfo() {
         if (destroyed || leaving) return
         if (streamInfoUi?.loading == true) return
-        val token = roomConfig.userToken.trim()
-        val roomId = roomConfig.roomId.trim()
-        if (token.isEmpty() || roomId.isEmpty()) {
-            streamInfoUi = LiveStreamInfoUiState(
-                error = "当前房间缺少登录凭据或房间号，请重新进入房间后再试"
-            )
-            return
-        }
         val requestId = ++streamInfoRequestSeq
         streamInfoUi = LiveStreamInfoUiState(loading = true)
-        streamInfoExecutor.execute {
-            val result = runCatching { fetchStreamInfo(token, roomId) }
-            runOnUiThread {
-                if (destroyed || leaving || requestId != streamInfoRequestSeq ||
-                    streamInfoUi == null
-                ) return@runOnUiThread
-                streamInfoUi = result.fold(
-                    onSuccess = { info ->
-                        LiveStreamInfoUiState(
-                            streamKey = info.first,
-                            url = info.second
-                        )
-                    },
-                    onFailure = { error ->
-                        LiveStreamInfoUiState(
-                            error = error.message?.takeIf { it.isNotBlank() }
-                                ?: "获取推流码失败"
-                        )
-                    }
-                )
-            }
+        lifecycleScope.launch {
+            val result = fetchStreamInfo()
+            if (destroyed || leaving || requestId != streamInfoRequestSeq || streamInfoUi == null) return@launch
+            if (roomConfig.currentUserId == null) return@launch requestLeave()
+            streamInfoUi = result.fold(
+                onSuccess = { info -> LiveStreamInfoUiState(streamKey = info.streamKey, url = info.url) },
+                onFailure = { error ->
+                    LiveStreamInfoUiState(error = error.message?.takeIf { it.isNotBlank() } ?: "获取推流码失败")
+                }
+            )
         }
     }
 
@@ -556,52 +524,12 @@ class LiveRoomActivity : ComponentActivity() {
         streamInfoUi = null
     }
 
-    private fun fetchStreamInfo(token: String, roomId: String): Pair<String, String> {
-        val payload = Gson().toJson(mapOf("roomId" to roomId))
-        val request = Request.Builder()
-            .url(STREAM_INFO_URL)
-            .header("token", token)
-            .header("Accept", "application/json")
-            .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
-            .build()
-        profileClient.newCall(request).execute().use { response ->
-            val raw = response.body?.string().orEmpty()
-            val root = runCatching { JsonParser.parseString(raw).asJsonObject }.getOrNull()
-            val message = root?.get("msg")
-                ?.takeIf { it.isJsonPrimitive }
-                ?.asString
-                ?.trim()
-                .orEmpty()
-            if (!response.isSuccessful) {
-                throw IOException(
-                    "获取推流码失败：HTTP ${response.code}" +
-                        if (message.isNotEmpty()) "，$message" else ""
-                )
-            }
-            if (root == null) throw IOException("获取推流码失败：服务器返回无效数据")
-            val code = runCatching { root.get("code")?.asInt }.getOrNull()
-            if (code != 1) {
-                throw IOException(message.ifBlank { "获取推流码失败（code=${code ?: "未知"}）" })
-            }
-            val data = root.get("data")
-                ?.takeIf { it.isJsonObject }
-                ?.asJsonObject
-                ?: throw IOException("获取推流码失败：服务器未返回推流信息")
-            val streamKey = data.get("streamKey")
-                ?.takeIf { it.isJsonPrimitive }
-                ?.asString
-                ?.trim()
-                .orEmpty()
-            val url = data.get("url")
-                ?.takeIf { it.isJsonPrimitive }
-                ?.asString
-                ?.trim()
-                .orEmpty()
-            if (streamKey.isEmpty() || url.isEmpty()) {
-                throw IOException("获取推流码失败：服务器未返回推流码或推流地址")
-            }
-            return streamKey to url
+    private suspend fun fetchStreamInfo(): Result<LiveStreamInfo> = streamInfoMutex.withLock {
+        val roomId = roomConfig.roomId.trim()
+        if (roomId.isEmpty() || roomConfig.currentUserId == null || leaving || destroyed) {
+            return@withLock Result.failure(IllegalStateException("当前房间已失效，请重新进入房间后再试"))
         }
+        getStreamInfo(roomId)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -789,49 +717,21 @@ class LiveRoomActivity : ComponentActivity() {
             return
         }
         if (!loadingProfiles.add(userId)) return
-        profileExecutor.execute {
-            val client = profileClient
-            val result = runCatching {
-                val url = USER_HOMEPAGE_URL.toHttpUrlOrNull()
-                    ?.newBuilder()
-                    ?.addQueryParameter("userId", userId)
-                    ?.build()
-                    ?: throw IllegalStateException("无效的接口地址")
-                val request = Request.Builder()
-                    .url(url)
-                    .header("Accept", "application/json")
-                    .header("User-Agent", IMAGE_USER_AGENT)
-                    .get()
-                    .build()
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code}")
-                    val body = response.body?.string()
-                        ?: throw IllegalStateException("用户资料为空")
-                    val root = JsonParser.parseString(body).asJsonObject
-                    if (root.get("code")?.asInt != 1) {
-                        throw IllegalStateException(
-                            root.get("msg")?.takeIf { !it.isJsonNull }?.asString ?: "获取用户信息失败"
-                        )
-                    }
-                    val user = root.getAsJsonObject("data")
-                        ?.getAsJsonObject("user")
-                        ?: throw IllegalStateException("用户资料为空")
-                    CachedProfile(
-                        name = user.get("nickname")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty(),
-                        avatarUrl = normalizeAvatarUrl(
-                            user.get("avatarUrl")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
-                        ),
+        lifecycleScope.launch {
+            try {
+                val result = profileLimit.withPermit { getUserHomepage(userId) }
+                if (destroyed || leaving) return@launch
+                result.onSuccess { user ->
+                    val profile = CachedProfile(
+                        name = user.nickname.orEmpty().trim(),
+                        avatarUrl = normalizeAvatarUrl(user.avatarUrl.orEmpty().trim()),
                         fetchedAt = System.currentTimeMillis()
                     )
-                }
-            }
-            loadingProfiles.remove(userId)
-            if (destroyed) return@execute
-            result.onSuccess { profile ->
-                profileCache[userId] = profile
-                sendProfileResult(profile, userId)
-            }.onFailure {
-                sendProfileFailure(userId)
+                    profileCache[userId] = profile
+                    sendProfileResult(profile, userId)
+                }.onFailure { sendProfileFailure(userId) }
+            } finally {
+                loadingProfiles.remove(userId)
             }
         }
     }
@@ -879,10 +779,12 @@ class LiveRoomActivity : ComponentActivity() {
     private fun sendRoomConfig() {
         if (configSent) return
         val webView = roomWebView ?: return
+        if (webView.url != LIVE_PAGE_URL) return
+        val ticket = roomConfig.mediaTicket() ?: return requestLeave()
         configSent = true
         val payload = Gson().toJson(
             mapOf(
-                "token" to roomConfig.joinToken,
+                "token" to ticket,
                 "title" to roomConfig.roomTitle.ifBlank { "语音房间" },
                 "roomId" to roomConfig.roomId,
                 "hostNickname" to roomConfig.hostNickname,
@@ -1027,7 +929,7 @@ class LiveRoomActivity : ComponentActivity() {
             "if (window.closeLiveRoom) window.closeLiveRoom();",
             null
         )
-        viewModel.leaveRoom { finish() }
+        if (roomConfig.currentUserId == null) finish() else viewModel.leaveRoom { finish() }
     }
 
     private inner class LiveJsBridge {
@@ -1243,14 +1145,16 @@ class LiveRoomActivity : ComponentActivity() {
 
     override fun onDestroy() {
         destroyed = true
+        if (!::roomConfig.isInitialized) {
+            super.onDestroy()
+            return
+        }
         media3Player?.release()
         media3Player = null
         recordingStore.shutdownAndFinalizeAll()
         LiveScreenCaptureBus.listener = null
         LiveScreenCaptureService.stop(this)
         LiveScreenCaptureBus.closePipes()
-        profileExecutor.shutdownNow()
-        streamInfoExecutor.shutdownNow()
         pendingWebPermission?.let { runCatching { it.deny() } }
         pendingWebPermission = null
         roomWebView?.let { webView ->

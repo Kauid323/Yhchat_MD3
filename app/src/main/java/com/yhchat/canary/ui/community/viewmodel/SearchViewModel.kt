@@ -4,8 +4,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.model.CommunityBoard
 import com.yhchat.canary.data.model.CommunityPost
-import com.yhchat.canary.data.repository.CommunityRepository
+import com.yhchat.canary.data.endpoint.community.SearchCommunity
 import kotlinx.coroutines.CancellationException
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,36 +36,35 @@ data class SearchState(
 /**
  * 搜索ViewModel
  */
-class SearchViewModel(
-    private val communityRepository: CommunityRepository
+@HiltViewModel
+class SearchViewModel @Inject constructor(
+    private val searchCommunity: SearchCommunity
 ) : ViewModel() {
     
     private val _searchState = MutableStateFlow(SearchState())
     val searchState: StateFlow<SearchState> = _searchState.asStateFlow()
     
     private var searchJob: Job? = null
-    private var activeSearch: Pair<String, String>? = null
+    private var activeSearch: String? = null
     private var boardSearchJob: Job? = null
-    private var activeBoardSearch: Pair<String, String>? = null
+    private var activeBoardSearch: String? = null
 
-    fun search(token: String, keyword: String) {
+    fun search(keyword: String) {
         val query = keyword.trim()
         if (query.isEmpty()) return
-        val request = token to query
-        if (activeSearch == request && searchJob?.isActive == true) return
+        if (activeSearch == query && searchJob?.isActive == true) return
 
         searchJob?.cancel()
-        activeSearch = request
+        activeSearch = query
         _searchState.value = SearchState(isLoading = true, keyword = query)
         searchJob = viewModelScope.launch {
             try {
-                val response = communityRepository.searchCommunity(
-                    token = token,
+                val response = searchCommunity(
                     keyword = query,
                     typ = 3,
                     page = 1,
                     size = 100
-                )
+                ).getOrThrow()
                 coroutineContext.ensureActive()
                 _searchState.value = if (response.code == 1) {
                     SearchState(
@@ -93,14 +94,13 @@ class SearchViewModel(
         _searchState.value = SearchState()
     }
 
-    fun searchBoards(token: String, keyword: String) {
+    fun searchBoards(keyword: String) {
         val query = keyword.trim()
         if (query.isEmpty()) return
-        val request = token to query
-        if (activeBoardSearch == request && boardSearchJob?.isActive == true) return
+        if (activeBoardSearch == query && boardSearchJob?.isActive == true) return
 
         boardSearchJob?.cancel()
-        activeBoardSearch = request
+        activeBoardSearch = query
         _searchState.value = _searchState.value.copy(
             boardSearchBoards = emptyList(),
             boardSearchKeyword = query,
@@ -112,13 +112,12 @@ class SearchViewModel(
         )
         boardSearchJob = viewModelScope.launch {
             try {
-                val response = communityRepository.searchCommunity(
-                    token = token,
+                val response = searchCommunity(
                     keyword = query,
                     typ = 4,
                     size = 20,
                     page = 1
-                )
+                ).getOrThrow()
                 coroutineContext.ensureActive()
                 if (response.code == 1) {
                     _searchState.value = _searchState.value.copy(
@@ -146,24 +145,23 @@ class SearchViewModel(
         }
     }
 
-    fun loadMoreBoards(token: String) {
+    fun loadMoreBoards() {
         val state = _searchState.value
         val query = state.boardSearchKeyword
         if (query.isBlank() || state.boardSearchIsLoading || state.boardSearchIsLoadingMore || !state.boardSearchHasMore) return
-        if (activeBoardSearch != (token to query)) return
+        if (activeBoardSearch != query) return
 
         val nextPage = state.boardSearchPage + 1
         boardSearchJob?.cancel()
         _searchState.value = state.copy(boardSearchIsLoadingMore = true, boardSearchError = null)
         boardSearchJob = viewModelScope.launch {
             try {
-                val response = communityRepository.searchCommunity(
-                    token = token,
+                val response = searchCommunity(
                     keyword = query,
                     typ = 4,
                     size = 20,
                     page = nextPage
-                )
+                ).getOrThrow()
                 coroutineContext.ensureActive()
                 if (response.code == 1) {
                     val current = _searchState.value

@@ -4,6 +4,7 @@ import com.yhchat.canary.data.core.network.YhClient
 import com.yhchat.canary.data.core.network.protobufBody
 import com.yhchat.canary.data.core.network.requireSuccess
 import com.yhchat.canary.data.core.session.AccountSession
+import com.yhchat.canary.data.core.session.SessionOwner
 import com.yhchat.canary.proto.bot.bot_stop
 import com.yhchat.canary.proto.bot.bot_stop_send
 import okhttp3.RequestBody
@@ -14,17 +15,16 @@ import retrofit2.http.POST
 import retrofit2.http.Tag
 import javax.inject.Inject
 
-class SetBotStopped @Inject constructor(private val client: YhClient) {
+class SetBotStopped @Inject constructor(private val client: YhClient, private val owner: SessionOwner) {
     internal interface Api {
         @POST("v1/bot/stop-bot")
         suspend fun call(@Tag session: AccountSession, @Body body: RequestBody): Response<ResponseBody>
     }
 
     private val api = client.endpoint(Api::class.java)
-    private val ownerId = client.currentUserId().orEmpty()
 
     suspend operator fun invoke(botId: String, stopped: Boolean): Result<Unit> =
-        client.protobuf(ownerId, { session ->
+        client.protobuf(owner, { session ->
             val body = bot_stop_send.newBuilder().setBotId(botId)
                 .setOperation(if (stopped) 1L else 0L).build()
             api.call(session, body.protobufBody())

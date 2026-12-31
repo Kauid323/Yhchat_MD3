@@ -52,11 +52,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import android.widget.Toast
-import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.di.EndpointAccess
 import com.yhchat.canary.data.sync.ContactSync
 import com.yhchat.canary.data.model.RecommendBot
@@ -85,10 +84,7 @@ fun DiscoverScreen(
     val tabState = rememberSaveableStateHolder()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     val lakesideModel = if (selectedTab == 1) {
-        val appContext = LocalContext.current.applicationContext
-        viewModel<LakesideViewModel>(key = "lakeside:$userId") {
-            LakesideViewModel(RepositoryFactory.getLakesideRepository(appContext))
-        }
+        hiltViewModel<LakesideViewModel>(key = "lakeside:$userId")
     } else null
     val context = LocalContext.current
     val publish = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -159,9 +155,7 @@ private fun DiscoverRecommendations(userId: String, navigationState: ScrollAware
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val contacts = remember(context) { EndpointAccess.from(context).contactSync() }
-    val viewModel: DiscoverViewModel = viewModel(key = "discover:$userId") {
-        DiscoverViewModel(RepositoryFactory.getDiscoverRepository(context.applicationContext))
-    }
+    val viewModel: DiscoverViewModel = hiltViewModel(key = "discover:$userId")
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     
@@ -183,17 +177,10 @@ private fun DiscoverRecommendations(userId: String, navigationState: ScrollAware
     var selectedGroup by remember { mutableStateOf<RecommendGroup?>(null) }
     var selectedBot by remember { mutableStateOf<RecommendBot?>(null) }
     
-    // 下拉刷新状态
-    var refreshing by remember { mutableStateOf(false) }
-    // 刷新完成后关闭指示器
-    LaunchedEffect(isLoadingGroups, isLoadingBots) {
-        if (!isLoadingGroups && !isLoadingBots && refreshing) {
-            refreshing = false
-        }
-    }
+    val refreshing = uiState.isRefreshing
 
     // 滚动到底部自动加载更多群聊
-    LaunchedEffect(listState, groups.size, hasMoreGroups, isLoadingMoreGroups) {
+    LaunchedEffect(listState, groups.size, hasMoreGroups, isLoadingMoreGroups, refreshing, isLoadingGroups) {
         snapshotFlow {
             val lastVisibleIndex = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
             val total = listState.layoutInfo.totalItemsCount
@@ -211,10 +198,7 @@ private fun DiscoverRecommendations(userId: String, navigationState: ScrollAware
 
     PullToRefreshBox(
         isRefreshing = refreshing,
-        onRefresh = {
-            refreshing = true
-            viewModel.refreshAll()
-        },
+        onRefresh = viewModel::refreshAll,
         state = rememberPullToRefreshState(),
         modifier = Modifier.fillMaxSize()
     ) {

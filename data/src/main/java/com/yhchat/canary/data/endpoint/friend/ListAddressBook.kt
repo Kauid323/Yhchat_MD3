@@ -4,6 +4,7 @@ import com.yhchat.canary.data.core.network.YhClient
 import com.yhchat.canary.data.core.network.protobufBody
 import com.yhchat.canary.data.core.network.requireSuccess
 import com.yhchat.canary.data.core.session.AccountSession
+import com.yhchat.canary.data.core.session.SessionOwner
 import com.yhchat.canary.data.model.Contact
 import com.yhchat.canary.data.model.ContactDirectory
 import com.yhchat.canary.proto.yh.AddressBookRequest
@@ -24,8 +25,8 @@ class ListAddressBook @Inject constructor(private val client: YhClient) {
 
     private val api = client.endpoint(Api::class.java)
 
-    suspend operator fun invoke(expectedUserId: String? = null, forGroupInvite: Boolean = false): Result<ContactDirectory> =
-        client.protobuf(expectedUserId, { session ->
+    suspend operator fun invoke(owner: SessionOwner, forGroupInvite: Boolean = false): Result<ContactDirectory> =
+        client.protobuf(owner, { session ->
             // No hash: an unchanged partial response must not look like an empty address book.
             api.call(session, AddressBookRequest.getDefaultInstance().protobufBody())
         }, AddressBookResponse.parser()) { response ->

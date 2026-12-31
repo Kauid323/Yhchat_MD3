@@ -1,6 +1,5 @@
 package com.yhchat.canary.ui.components
 
-import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,6 +24,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -33,14 +33,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import coil.compose.AsyncImage
-import com.yhchat.canary.data.di.RepositoryFactory
-import com.yhchat.canary.data.repository.ReportRepository
-import com.yhchat.canary.utils.ImageUploadUtil
+import com.yhchat.canary.data.endpoint.report.CreateReport
+import com.yhchat.canary.data.model.ReportRequest
+import com.yhchat.canary.utils.upload.AttachmentUploader
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -57,16 +60,12 @@ fun ReportDialog(
     onDismiss: () -> Unit,
     onSuccess: () -> Unit = {}
 ) {
-    val context = LocalContext.current
-    val viewModel = remember { ReportViewModel() }
-    
-    LaunchedEffect(Unit) {
-        viewModel.init(context)
+    val viewModel: ReportViewModel = hiltViewModel(key = "report:$chatType:$chatId")
+    DisposableEffect(viewModel) {
+        onDispose { viewModel.closeForm() }
     }
-    
     val uiState by viewModel.uiState.collectAsState()
     var reportContent by remember { mutableStateOf("") }
-    var selectedImageUri by remember { mutableStateOf<Uri?>(null) }
     val reportReasons = remember {
         listOf(
             "色情低俗",
@@ -87,12 +86,9 @@ fun ReportDialog(
     val imagePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
-        uri?.let {
-            selectedImageUri = it
-            viewModel.uploadImage(context, it)
-        }
+        uri?.let(viewModel::uploadImage)
     }
-    
+
     // 举报成功后自动关闭
     LaunchedEffect(uiState.submitSuccess) {
         if (uiState.submitSuccess) {
@@ -169,7 +165,7 @@ fun ReportDialog(
                 ) {
                     OutlinedButton(
                         onClick = { imagePickerLauncher.launch("image/*") },
-                        enabled = !uiState.isLoading && !uiState.isLoading
+                        enabled = !uiState.isLoading
                     ) {
                         Icon(
                             imageVector = Icons.Default.Image,
@@ -191,7 +187,7 @@ fun ReportDialog(
                 // 显示已上传的图片
                 if (uiState.imageUrl != null) {
                     AsyncImage(
-                        model = selectedImageUri,
+                        model = uiState.imageUri,
                         contentDescription = "举报图片",
                         modifier = Modifier
                             .fillMaxWidth()
@@ -217,7 +213,6 @@ fun ReportDialog(
                             chatType = chatType,
                             chatName = chatName,
                             content = reportContent,
-                            imageUrl = uiState.imageUrl ?: "",
                             reason = selectedReason
                         )
                     }
@@ -245,111 +240,50 @@ fun ReportDialog(
     )
 }
 
-/**
- * 举报ViewModel
- */
-class ReportViewModel : ViewModel() {
-    private lateinit var reportRepository: ReportRepository
-    private lateinit var tokenRepository: com.yhchat.canary.data.repository.TokenRepository
-    private lateinit var apiService: com.yhchat.canary.data.api.ApiService
-    
+@HiltViewModel
+class ReportViewModel @Inject constructor(
+    private val createReport: CreateReport,
+    private val uploader: AttachmentUploader
+) : ViewModel() {
     private val _uiState = MutableStateFlow(ReportUiState())
     val uiState: StateFlow<ReportUiState> = _uiState.asStateFlow()
-    
-    fun init(context: Context) {
-        reportRepository = RepositoryFactory.getReportRepository(context)
-        tokenRepository = RepositoryFactory.getTokenRepository(context)
-        apiService = RepositoryFactory.apiService
+    private var operation: Job? = null
+
+    fun closeForm() {
+        operation?.cancel()
+        _uiState.value = ReportUiState()
     }
-    
-    /**
-     * 上传图片
-     */
-    fun uploadImage(context: Context, imageUri: Uri) {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            
-            try {
-                // 1. 获取用户token
-                val userToken = tokenRepository.getTokenSync()
-                if (userToken.isNullOrEmpty()) {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = "用户未登录"
-                    )
-                    return@launch
-                }
-                
-                // 2. 获取七牛上传token
-                val tokenResponse = apiService.getQiniuImageToken(userToken)
-                
-                if (!tokenResponse.isSuccessful || tokenResponse.body() == null) {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = "获取上传token失败: ${tokenResponse.code()}"
-                    )
-                    return@launch
-                }
-                
-                val qiniuData = tokenResponse.body()!!.data
-                val uploadToken = qiniuData.token
-                
-                // 2. 上传图片到七牛
-                ImageUploadUtil.uploadImage(context, imageUri, uploadToken).fold(
-                    onSuccess = { uploadResponse ->
-                        val imageUrl = "https://chat-img.jwznb.com/${uploadResponse.key}"
-                        _uiState.value = _uiState.value.copy(
-                            isLoading = false,
-                            imageUrl = imageUrl
-                        )
-                    },
-                    onFailure = { error ->
-                        _uiState.value = _uiState.value.copy(
-                            isLoading = false,
-                            error = "图片上传失败: ${error.message}"
-                        )
-                    }
-                )
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    error = "上传异常: ${e.message}"
-                )
-            }
+
+    fun uploadImage(uri: Uri) {
+        if (_uiState.value.isLoading) return
+        operation = viewModelScope.launch {
+            _uiState.value = ReportUiState(isLoading = true)
+            _uiState.value = uploader.image(uri).fold(
+                onSuccess = { image ->
+                    if (image.key.isNullOrBlank()) ReportUiState(error = "图片上传失败")
+                    else ReportUiState(imageUri = uri, imageUrl = "https://chat-img.jwznb.com/${image.key}")
+                },
+                onFailure = { ReportUiState(error = it.message ?: "图片上传失败") }
+            )
         }
     }
-    
-    fun submitReport(
-        chatId: String,
-        chatType: Int,
-        chatName: String,
-        content: String,
-        imageUrl: String = "",
-        reason: String = ""
-    ) {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            
-            reportRepository.submitReport(
+
+    fun submitReport(chatId: String, chatType: Int, chatName: String, content: String, reason: String) {
+        val form = _uiState.value
+        if (form.isLoading || form.submitSuccess || content.isBlank()) return
+        operation = viewModelScope.launch {
+            _uiState.value = form.copy(isLoading = true, error = null)
+            val request = ReportRequest(
                 chatId = chatId,
                 chatType = chatType,
                 chatName = chatName,
                 content = content,
-                imageUrl = imageUrl,
+                url = form.imageUrl.orEmpty(),
                 reason = reason
-            ).fold(
-                onSuccess = {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        submitSuccess = true
-                    )
-                },
-                onFailure = { error ->
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = error.message
-                    )
-                }
+            )
+            _uiState.value = createReport(request).fold(
+                onSuccess = { ReportUiState(submitSuccess = true) },
+                onFailure = { form.copy(error = it.message ?: "举报提交失败") }
             )
         }
     }
@@ -358,7 +292,7 @@ class ReportViewModel : ViewModel() {
 data class ReportUiState(
     val isLoading: Boolean = false,
     val submitSuccess: Boolean = false,
+    val imageUri: Uri? = null,
     val imageUrl: String? = null,
     val error: String? = null
 )
-

@@ -39,22 +39,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.yhchat.canary.data.di.RepositoryFactory
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.ViewModel
+import com.yhchat.canary.data.endpoint.community.posts.GetPostDetail
 import com.yhchat.canary.data.model.CommunityPost
 import com.yhchat.canary.ui.components.MarkdownText
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+
+@HiltViewModel
+class PostPreviewViewModel @Inject constructor(private val detail: GetPostDetail) : ViewModel() {
+    suspend fun load(postId: Int): CommunityPost = detail(postId).getOrThrow().data.post
+}
 
 /**
  * Oolong 风格的文章浮层预览：以圆角浮层呈现完整文章，内容区独立滚动。
- * 文章详情由 Repository 加载，不创建详情页 ViewModel，避免共享/覆盖详情页状态。
+ * 单独加载预览，不共享或覆盖详情页状态。
  */
 @Composable
 internal fun MessagePostPreview(
@@ -65,7 +71,7 @@ internal fun MessagePostPreview(
     onDismiss: () -> Unit,
     onOpenPost: () -> Unit
 ) {
-    val context = LocalContext.current
+    val preview: PostPreviewViewModel = hiltViewModel()
     val resolvedPostId = remember(postId) { postId.toIntOrNull()?.takeIf { it > 0 } }
     var post by remember(postId) { mutableStateOf<CommunityPost?>(null) }
     var isLoading by remember(postId) { mutableStateOf(true) }
@@ -85,15 +91,7 @@ internal fun MessagePostPreview(
         errorMessage = null
         post = null
         val loadedPost = try {
-            withContext(Dispatchers.IO) {
-                val token = RepositoryFactory.getTokenRepository(context).getTokenSync()
-                    ?: error("请先登录后再查看文章")
-                RepositoryFactory.getCommunityRepository(context)
-                    .getPostDetail(token, resolvedPostId ?: error("文章编号无效"))
-                    .getOrThrow()
-                    .data
-                    .post
-            }
+            preview.load(resolvedPostId ?: error("文章编号无效"))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {

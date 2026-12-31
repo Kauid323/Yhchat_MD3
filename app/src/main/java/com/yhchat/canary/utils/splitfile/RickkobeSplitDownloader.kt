@@ -3,7 +3,7 @@ package com.yhchat.canary.utils.splitfile
 import android.content.Context
 import android.net.Uri
 import com.yhchat.canary.data.model.ChatMessage
-import com.yhchat.canary.data.repository.MessageRepository
+import com.yhchat.canary.data.endpoint.msg.ListMessages
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -36,7 +36,7 @@ object RickkobeSplitDownloader {
         error("分块重定向失败")
     }
 
-    suspend fun discover(repository: MessageRepository, anchor: ChatMessage, chatId: String, chatType: Int,
+    suspend fun discover(listMessages: ListMessages, anchor: ChatMessage, chatId: String, chatType: Int,
         manifest: RickkobeSplitProtocol.Manifest, initialMessages: List<ChatMessage>,
         onStatus: (String) -> Unit): List<RickkobeSplitProtocol.Part> {
         val parts = sortedMapOf<Int, RickkobeSplitProtocol.Part>()
@@ -66,7 +66,7 @@ object RickkobeSplitDownloader {
             if (parts.size == manifest.count) break
             currentCoroutineContext().ensureActive()
             onStatus("查找分块 ${parts.size}/${manifest.count} · 第 ${page + 1} 页")
-            val messages = repository.getMessages(chatId, chatType, 100, cursor).getOrThrow()
+            val messages = listMessages(chatId, chatType, 100, cursor).getOrThrow()
             currentCoroutineContext().ensureActive()
             if (messages.isEmpty()) break
             ingest(messages)
@@ -79,7 +79,7 @@ object RickkobeSplitDownloader {
     }
 
     suspend fun download(context: Context, manifest: RickkobeSplitProtocol.Manifest,
-        parts: List<RickkobeSplitProtocol.Part>, onStatus: (String) -> Unit): Uri = withContext(Dispatchers.IO) {
+        parts: List<RickkobeSplitProtocol.Part>, onStatus: suspend (String) -> Unit): Uri = withContext(Dispatchers.IO) {
         require(parts.size == manifest.count && parts.map { it.index }.sorted() == (0 until manifest.count).toList())
         val folder = File(context.cacheDir, "rickkobe_download_${java.util.UUID.randomUUID()}")
         check(folder.mkdirs()) { "无法创建下载缓存" }

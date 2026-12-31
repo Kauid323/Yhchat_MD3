@@ -8,7 +8,6 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.MediaStore
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -88,6 +87,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.yhchat.canary.data.model.SavedAudioItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -132,8 +134,8 @@ fun FloatingVoiceWindow(
     var selectedTab by remember { mutableIntStateOf(0) }
     
     // 保存的音频列表
-    var savedAudios by remember { mutableStateOf<List<SavedAudioItem>>(emptyList()) }
-    var isLoadingAudios by remember { mutableStateOf(false) }
+    val audioViewModel: SavedAudioViewModel = hiltViewModel()
+    val savedAudios by audioViewModel.items.collectAsStateWithLifecycle()
     
     // TTS相关状态
     var ttsText by remember { mutableStateOf("") }
@@ -373,14 +375,8 @@ fun FloatingVoiceWindow(
     }
     
     // 当切换到音频列表时加载数据
-    LaunchedEffect(selectedTab) {
-        if (selectedTab == 0 && savedAudios.isEmpty()) {
-            isLoadingAudios = true
-            savedAudios = withContext(Dispatchers.IO) {
-                loadSavedAudios(context)
-            }
-            isLoadingAudios = false
-        }
+    LaunchedEffect(selectedTab, audioViewModel) {
+        if (selectedTab == 0) audioViewModel.refresh()
     }
     
     // TTS引擎列表在初始化TTS时已经加载，这里不再重复
@@ -437,17 +433,9 @@ fun FloatingVoiceWindow(
                 // 内容区域
                 when (selectedTab) {
                     0 -> SavedAudiosTab(
-                        audios = savedAudios,
-                        isLoading = isLoadingAudios,
-                        onRefresh = {
-                            scope.launch {
-                                isLoadingAudios = true
-                                savedAudios = withContext(Dispatchers.IO) {
-                                    loadSavedAudios(context)
-                                }
-                                isLoadingAudios = false
-                            }
-                        },
+                        audios = savedAudios.orEmpty(),
+                        isLoading = savedAudios == null,
+                        onRefresh = audioViewModel::refresh,
                         onAudioSelected = onSendAudio
                     )
                     1 -> TTSTab(
@@ -1163,72 +1151,6 @@ fun TTSTab(
         ) {
             Text("打开TTS设置")
         }
-    }
-}
-
-/**
- * 加载保存的音频文件
- */
-suspend fun loadSavedAudios(context: Context): List<SavedAudioItem> {
-    return withContext(Dispatchers.IO) {
-        val audioList = mutableListOf<SavedAudioItem>()
-        
-        try {
-            val projection = arrayOf(
-                MediaStore.Audio.Media._ID,
-                MediaStore.Audio.Media.DISPLAY_NAME,
-                MediaStore.Audio.Media.DURATION,
-                MediaStore.Audio.Media.SIZE,
-                MediaStore.Audio.Media.DATE_ADDED,
-                MediaStore.Audio.Media.DATA
-            )
-            
-            val cursor = context.contentResolver.query(
-                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                projection,
-                null,
-                null,
-                "${MediaStore.Audio.Media.DATE_ADDED} DESC"
-            )
-            
-            cursor?.use {
-                val idColumn = it.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-                val nameColumn = it.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
-                val durationColumn = it.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
-                val sizeColumn = it.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
-                val dateColumn = it.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
-                val dataColumn = it.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
-                
-                while (it.moveToNext()) {
-                    val id = it.getLong(idColumn)
-                    val name = it.getString(nameColumn)
-                    val duration = it.getLong(durationColumn)
-                    val size = it.getLong(sizeColumn)
-                    val dateAdded = it.getLong(dateColumn)
-                    val path = it.getString(dataColumn)
-                    
-                    val uri = Uri.withAppendedPath(
-                        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                        id.toString()
-                    )
-                    
-                    audioList.add(
-                        SavedAudioItem(
-                            uri = uri,
-                            displayName = name,
-                            duration = duration,
-                            size = size,
-                            dateAdded = dateAdded,
-                            path = path
-                        )
-                    )
-                }
-            }
-        } catch (e: Exception) {
-            Log.e("FloatingVoiceWindow", "加载音频文件失败", e)
-        }
-        
-        audioList
     }
 }
 

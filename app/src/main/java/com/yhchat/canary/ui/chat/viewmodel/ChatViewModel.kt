@@ -37,13 +37,17 @@ import com.yhchat.canary.data.endpoint.msg.SendMessage
 import com.yhchat.canary.data.endpoint.msg.RecallMessage
 import com.yhchat.canary.data.endpoint.msg.RecallMessagesBatch
 import com.yhchat.canary.data.endpoint.msg.EditMessage
+import com.yhchat.canary.data.endpoint.msg.AudioToText
+import com.yhchat.canary.data.endpoint.msg.ListMessageEditRecords
 import com.yhchat.canary.data.endpoint.msg.ReportButtonClick
 import com.yhchat.canary.data.endpoint.msg.ForwardMessage
 import com.yhchat.canary.utils.upload.AttachmentUploader
 import com.yhchat.canary.utils.upload.SplitAttachmentResult
-import com.yhchat.canary.data.repository.BlocklistRepository
-import com.yhchat.canary.data.repository.MessageRepository
-import com.yhchat.canary.data.repository.ChatMessagePagingSource
+import com.yhchat.canary.data.store.BlocklistStore
+import com.yhchat.canary.data.endpoint.msg.ListMessages
+import com.yhchat.canary.data.endpoint.msg.ListPictureMessages
+import com.yhchat.canary.data.sync.ChatMessagePagingSource
+import com.yhchat.canary.data.sync.MessageHistorySync
 import com.yhchat.canary.data.websocket.MessageEvent
 import com.yhchat.canary.data.websocket.WebSocketManager
 import com.yhchat.canary.data.model.BotBoardEntry
@@ -105,7 +109,11 @@ private data class ChatPagingRequest(
 @HiltViewModel
 class ChatViewModel @Inject constructor(
     @param:ApplicationContext private val context: Context,
-    private val messageRepository: MessageRepository,
+    private val listMessages: ListMessages,
+    private val listPictures: ListPictureMessages,
+    private val messageHistory: MessageHistorySync,
+    private val audioToText: AudioToText,
+    private val listMessageEditRecords: ListMessageEditRecords,
     private val getBotLlmRefParams: GetBotLlmRefParams,
     private val addExpression: AddExpression,
     private val sendMessageEndpoint: SendMessage,
@@ -116,6 +124,7 @@ class ChatViewModel @Inject constructor(
     private val forwardMessageEndpoint: ForwardMessage,
     private val uploads: AttachmentUploader,
     private val webSocketManager: WebSocketManager,
+    private val owner: com.yhchat.canary.data.core.session.SessionOwner,
     private val getGroupInfo: GetGroupInfo,
     private val listGroupMembers: ListGroupMembers,
     private val listGroupBots: ListGroupBots,
@@ -124,10 +133,10 @@ class ChatViewModel @Inject constructor(
     private val getBotInfo: GetBotInfo,
     private val getBotBoard: GetBotBoard,
     private val listBackgrounds: ListChatBackgrounds,
+    private val blocklist: BlocklistStore,
     private val draftStore: com.yhchat.canary.data.local.DraftStore
 ) : ViewModel() {
     
-    private val blocklistRepository = BlocklistRepository(context)
     private val gson = Gson()
     private val llmParamsPrefs = context.getSharedPreferences("bot_llm_params_cache", Context.MODE_PRIVATE)
 
@@ -135,6 +144,7 @@ class ChatViewModel @Inject constructor(
     private var currentChatType: Int = 1
     private var currentUserId: String = ""
     private var chatGeneration: Long = 0L
+    private val pendingEditRefreshes = mutableMapOf<String, Any>()
     private var backgroundJob: Job? = null
     private var messageJumpJob: Job? = null
     private var messageJumpTarget: Pair<String, Long>? = null
@@ -178,7 +188,7 @@ class ChatViewModel @Inject constructor(
             }
             publish(loading = true)
             try {
-                messageRepository.audioToText(chatId, chatType, msgId).collect { text ->
+                audioToText(chatId, chatType, msgId).collect { text ->
                     // A single SSE event can contain the entire transcript. Reveal large bursts
                     // progressively, without splitting surrogate pairs or delaying small deltas.
                     val step = maxOf(4, (text.length - shown.length + 39) / 40)
@@ -235,10 +245,10 @@ class ChatViewModel @Inject constructor(
                 ),
                 pagingSourceFactory = {
                     ChatMessagePagingSource(
-                        messageRepository = messageRepository,
+                        listMessages = listMessages,
                         chatId = request.chatId,
                         chatType = request.chatType,
-                        loadBlockedUserIds = blocklistRepository::getBlockedUserIdsSet,
+                        loadBlockedUserIds = blocklist::activeIds,
                         initialMessages = request.initialMessages,
                         fetchLatestWithInitialMessages = request.fetchLatestWithInitialMessages
                     ).also { source ->
@@ -378,10 +388,11 @@ class ChatViewModel @Inject constructor(
      * 处理草稿更新（多端同步）
      */
     private fun handleDraftUpdate(draftUpdate: com.yhchat.canary.data.websocket.DraftUpdate) {
-        
+        if (owner.currentUserId() != currentUserId || currentChatId.isBlank()) return
+
         // 如果草稿时间戳距离上次发送草稿时间小于1秒，可能是自己发送的，跳过
         val timeSinceLastSent = System.currentTimeMillis() - lastDraftSentTime
-        if (timeSinceLastSent < 1000) {
+        if (draftUpdate.chatId == currentChatId && timeSinceLastSent < 1000) {
             return
         }
         
@@ -391,7 +402,7 @@ class ChatViewModel @Inject constructor(
             _remoteDraftInput.value = draftUpdate.input
         } else {
             // 不在该聊天界面，保存草稿到本地
-            draftStore.saveDraft(draftUpdate.chatId, currentChatType, draftUpdate.input)
+            draftStore.saveRemoteDraft(draftUpdate.chatId, draftUpdate.input)
         }
     }
     
@@ -407,6 +418,7 @@ class ChatViewModel @Inject constructor(
      */
     fun initChat(chatId: String, chatType: Int, userId: String) {
         chatGeneration += 1
+        pendingEditRefreshes.clear()
         streamRenderJob?.cancel()
         streamRenderJob = null
         pendingStreamMessages.clear()
@@ -428,6 +440,7 @@ class ChatViewModel @Inject constructor(
         currentChatId = chatId
         currentChatType = chatType
         currentUserId = userId
+        lastDraftSentTime = 0L
         streamingMessages.clear()
         streamingMessageSenders.clear()
         streamingMessageContentTypes.clear()
@@ -758,6 +771,7 @@ class ChatViewModel @Inject constructor(
         webSocketCollectorJob?.cancel()
         webSocketCollectorJob = viewModelScope.launch {
             webSocketManager.getMessageEvents().collect { event ->
+                if (owner.currentUserId() != currentUserId) return@collect
                 when (event) {
                     is MessageEvent.NewMessage -> {
                         handleNewMessage(event.message)
@@ -783,10 +797,7 @@ class ChatViewModel @Inject constructor(
      * 处理新消息
      */
     private suspend fun handleNewMessage(message: ChatMessage) {
-        val isBlocked = kotlin.runCatching {
-            blocklistRepository.isUserBlocked(message.sender.chatId)
-        }.getOrElse { false }
-        if (isBlocked) {
+        if (blocklist.isBlocked(message.sender.chatId)) {
             return
         }
 
@@ -855,7 +866,7 @@ class ChatViewModel @Inject constructor(
      * 获取消息编辑历史
      */
     suspend fun getMessageEditHistory(msgId: String): Result<List<com.yhchat.canary.data.model.MessageEditRecord>> {
-        return messageRepository.getMessageEditHistory(msgId)
+        return listMessageEditRecords(msgId)
     }
 
     /**
@@ -1181,6 +1192,7 @@ class ChatViewModel @Inject constructor(
      * 处理删除的消息
      */
     private fun handleDeletedMessage(messageId: String) {
+        pendingEditRefreshes.remove(messageId)
         discardPendingStreamMessage(messageId)
         deletedMessageIds.add(messageId)
         loadedPagedMessageIds.remove(messageId)
@@ -1423,49 +1435,17 @@ class ChatViewModel @Inject constructor(
         messageJumpJob = viewModelScope.launch {
             try {
                 val minExistingSendTime = _messages.minOfOrNull { it.sendTime }
-                val timeGapThresholdMs = 4 * 60 * 60 * 1000L
-                val accumulatedMessages = linkedMapOf<String, ChatMessage>()
-                val requestedMsgIds = mutableSetOf<String>()
-                val blockedUserIds = blocklistRepository.getBlockedUserIdsSet()
+                val blockedUserIds = blocklist.activeIds()
                 coroutineContext.ensureActive()
                 if (chatGeneration != requestGeneration) return@launch
 
-                var nextQueryMsgId = quoteMsgId
-                var nextQueryMsgSeq = target.second
-                var previousPageNewestTime: Long? = null
-                for (iteration in 1..10) {
-                    if (!requestedMsgIds.add(nextQueryMsgId)) break
-                    val result = messageRepository.getMessagesByMsgId(
-                        chatId = requestChatId,
-                        chatType = requestChatType,
-                        msgId = nextQueryMsgId,
-                        msgCount = 30,
-                        msgSeq = nextQueryMsgSeq
-                    )
-                    coroutineContext.ensureActive()
-                    if (chatGeneration != requestGeneration) return@launch
-
-                    val fetchedList = result.getOrNull() ?: break
-                    val pageNewest = fetchedList.maxByOrNull { it.sendTime } ?: break
-                    for (message in fetchedList) {
-                        val senderId = message.sender.chatId
-                        if ((senderId.isBlank() || senderId !in blockedUserIds) &&
-                            message.msgId !in accumulatedMessages
-                        ) {
-                            accumulatedMessages[message.msgId] = message
-                        }
-                    }
-
-                    // 按原始页推进，屏蔽消息只影响显示。
-                    if (minExistingSendTime == null ||
-                        minExistingSendTime - pageNewest.sendTime <= timeGapThresholdMs ||
-                        previousPageNewestTime?.let { pageNewest.sendTime < it } == true ||
-                        pageNewest.msgId.isBlank()
-                    ) break
-                    previousPageNewestTime = pageNewest.sendTime
-                    nextQueryMsgId = pageNewest.msgId
-                    nextQueryMsgSeq = pageNewest.msgSeq?.takeIf { it > 0L } ?: -1L
-                }
+                val accumulatedMessages = messageHistory.jumpWindow(
+                    chatId = requestChatId, chatType = requestChatType,
+                    messageId = quoteMsgId, sequence = target.second,
+                    earliestVisibleTime = minExistingSendTime, blockedUserIds = blockedUserIds
+                )
+                coroutineContext.ensureActive()
+                if (chatGeneration != requestGeneration) return@launch
 
                 if (accumulatedMessages.isNotEmpty()) {
                     // Keep the visible window and the fetched jump context in the
@@ -1511,13 +1491,15 @@ class ChatViewModel @Inject constructor(
     fun clearScrollToMsgId() {
         _uiState.value = _uiState.value.copy(scrollToMsgId = null)
     }
+
+    suspend fun loadPictureMessages(chatId: String, chatType: Int, cursor: Long, older: Boolean): List<ChatMessage> =
+        listPictures(chatId, chatType, cursor, older).getOrThrow()
+
     /**
      * 保存草稿
      */
-    fun saveDraft(content: String) {
-        if (currentChatId.isNotEmpty()) {
-            draftStore.saveDraft(currentChatId, currentChatType, content)
-        }
+    fun saveDraft(chatId: String, chatType: Int, content: String) {
+        if (chatId.isNotBlank()) draftStore.saveDraft(chatId, chatType, content)
     }
 
     /**
@@ -1782,18 +1764,10 @@ class ChatViewModel @Inject constructor(
     /**
      * 发送草稿输入（输入框内容变化时调用）
      */
-    fun sendDraftInput(inputText: String) {
-        if (currentChatId.isNotEmpty()) {
-            viewModelScope.launch {
-                try {
-                    // 记录发送时间，防止立即应用自己的草稿
-                    lastDraftSentTime = System.currentTimeMillis()
-                    
-                    webSocketManager.sendDraftInput(currentChatId, inputText)
-                } catch (e: Exception) {
-                    Log.e(tag, "Failed to send draft input", e)
-                }
-            }
+    fun sendDraftInput(chatId: String, chatType: Int, inputText: String) {
+        if (chatId != currentChatId || chatType != currentChatType || owner.currentUserId() != currentUserId) return
+        if (webSocketManager.sendDraftInput(owner, chatId, inputText)) {
+            lastDraftSentTime = System.currentTimeMillis()
         }
     }
     
@@ -2065,7 +2039,7 @@ class ChatViewModel @Inject constructor(
         
         // 检查黑名单
         viewModelScope.launch {
-            val isBlocked = blocklistRepository.isUserBlocked(message.sender.chatId)
+            val isBlocked = blocklist.isBlocked(message.sender.chatId)
             if (isBlocked) {
                 return@launch
             }
@@ -2225,6 +2199,7 @@ class ChatViewModel @Inject constructor(
                             contentType = contentType,
                             editTime = System.currentTimeMillis()
                         )
+                        pendingEditRefreshes.remove(message.msgId)
                         updateMessageOverlay(updatedMessage)
                         onFinished(true)
                     },
@@ -2468,12 +2443,18 @@ class ChatViewModel @Inject constructor(
             return
         }
 
+        val requestGeneration = chatGeneration
+        val ticket = Any()
+        pendingEditRefreshes[patchMessage.msgId] = ticket
         viewModelScope.launch {
-            val latestMessage = messageRepository.getMessageByIdFromApi(
+            val latestMessage = messageHistory.refreshEdited(
                 messageId = patchMessage.msgId,
                 chatId = resolvedChatId,
                 chatType = resolvedChatType
             )
+            if (chatGeneration != requestGeneration || pendingEditRefreshes[patchMessage.msgId] !== ticket) return@launch
+            pendingEditRefreshes.remove(patchMessage.msgId)
+            if (patchMessage.msgId in deletedMessageIds || owner.currentUserId() != currentUserId) return@launch
 
             if (latestMessage == null) {
                 Log.w(
@@ -2484,6 +2465,10 @@ class ChatViewModel @Inject constructor(
                 return@launch
             }
 
+            // Compare server versions only; optimistic edits use the device clock.
+            if ((latestMessage.msgDeleteTime ?: 0L) < (patchMessage.msgDeleteTime ?: 0L) ||
+                latestMessage.msgDeleteTime == null && (latestMessage.editTime ?: 0L) < (patchMessage.editTime ?: 0L)
+            ) return@launch
             val normalizedLatestMessage = normalizeMessageOwnership(latestMessage)
             val latestIndex = _messages.indexOfFirst { it.msgId == normalizedLatestMessage.msgId }
             if (latestIndex == -1) {
@@ -2498,13 +2483,6 @@ class ChatViewModel @Inject constructor(
             streamingMessages.remove(normalizedLatestMessage.msgId)
             streamingMessageSenders.remove(normalizedLatestMessage.msgId)
             streamingMessageContentTypes.remove(normalizedLatestMessage.msgId)
-            Log.d(
-                tag,
-                "Replaced edited message with API payload: msgId=${normalizedLatestMessage.msgId}, " +
-                    "text=${normalizedLatestMessage.content.text?.take(80)}, " +
-                    "contentType=${normalizedLatestMessage.contentType}, " +
-                    "editTime=${normalizedLatestMessage.editTime}"
-            )
         }
     }
     
@@ -2529,24 +2507,10 @@ class ChatViewModel @Inject constructor(
      */
     fun blockUser(userId: String, userName: String, avatarUrl: String?) {
         viewModelScope.launch {
-            try {
-                blocklistRepository.setBlocklistEnabled(true)
-
-                blocklistRepository.blockUser(
-                    userId = userId,
-                    userName = userName,
-                    avatarUrl = avatarUrl
-                )
-                
-                // 从当前消息列表中移除该用户的所有消息
-                val beforeSize = _messages.size
+            blocklist.block(userId, userName, avatarUrl).onSuccess {
                 _messages.removeAll { it.sender.chatId == userId }
-                val removedCount = beforeSize - _messages.size
-                if (removedCount > 0) {
-                }
                 activeMessagePagingSource?.invalidate()
-            } catch (e: Exception) {
-                Log.e(tag, "Failed to block user", e)
+            }.onFailure { e ->
                 _uiState.value = _uiState.value.copy(error = "屏蔽用户失败: ${e.message}")
             }
         }

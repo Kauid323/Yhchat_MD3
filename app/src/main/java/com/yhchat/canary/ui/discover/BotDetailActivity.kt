@@ -42,19 +42,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.yhchat.canary.data.api.ApiClient
-import com.yhchat.canary.data.di.RepositoryFactory
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dagger.hilt.android.AndroidEntryPoint
 import com.yhchat.canary.data.di.EndpointAccess
 import com.yhchat.canary.data.sync.ContactSync
-import com.yhchat.canary.data.model.BotDetail
 import com.yhchat.canary.data.model.BotDetailGroup
-import com.yhchat.canary.data.model.BotDetailRequest
 import com.yhchat.canary.ui.chat.ChatActivity
 import com.yhchat.canary.ui.components.ImageUtils
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
+@AndroidEntryPoint
 class BotDetailActivity : TransitionActivity() {
     
     companion object {
@@ -98,51 +97,18 @@ fun BotDetailScreen(
     val scope = rememberCoroutineScope()
     val contacts = remember(context) { EndpointAccess.from(context).contactSync() }
     
-    var bot by remember { mutableStateOf<BotDetail?>(null) }
-    var groups by remember { mutableStateOf<List<BotDetailGroup>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val viewModel: StoreBotViewModel = hiltViewModel(key = "store-bot:$botId")
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val bot = state.data?.bot
+    val groups = state.data?.groups.orEmpty()
+    val isLoading = state.loading
+    val error = state.error
     var isAddingBot by remember { mutableStateOf(false) }
     var addingGroupId by remember { mutableStateOf<String?>(null) }
     var previewImageUrl by remember { mutableStateOf<String?>(null) }
     
-    // 加载机器人详情
-    LaunchedEffect(botId) {
-        isLoading = true
-        error = null
-        
-        val api = ApiClient.apiService
-        val tokenRepo = RepositoryFactory.getTokenRepository(context)
-        val tokenFlow = tokenRepo.getToken()
-        val token = tokenFlow.first()?.token
-        
-        if (token != null) {
-            runCatching {
-                api.getBotDetail(token, BotDetailRequest(id = botId))
-            }.onSuccess { response ->
-                if (response.isSuccessful) {
-                    val body = response.body()
-                    val data = body?.data
-                    if (body?.code == 1 && data != null) {
-                        bot = data.bot
-                        groups = data.groups ?: emptyList()
-                    } else {
-                        error = body?.msg ?: "加载失败"
-                    }
-                } else {
-                    error = "网络请求失败: ${response.code()}"
-                }
-                isLoading = false
-            }.onFailure { e ->
-                error = e.message ?: "未知错误"
-                isLoading = false
-            }
-        } else {
-            error = "未登录"
-            isLoading = false
-        }
-    }
-    
+    LaunchedEffect(viewModel, botId) { viewModel.load(botId) }
+
     // 添加机器人
     fun addBot() {
         val target = bot ?: return
@@ -234,7 +200,7 @@ fun BotDetailScreen(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = error!!,
+                                text = error,
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.error
                             )
@@ -270,15 +236,15 @@ fun BotDetailScreen(
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     // 头像
-                                    if (bot!!.avatarUrl.isNotEmpty()) {
+                                    if (bot.avatarUrl.isNotEmpty()) {
                                         AsyncImage(
-                                            model = ImageUtils.createBotImageRequest(context, bot!!.avatarUrl),
+                                            model = ImageUtils.createBotImageRequest(context, bot.avatarUrl),
                                             contentDescription = "机器人头头像",
                                             modifier = Modifier
                                                 .size(80.dp)
                                                 .clip(CircleShape)
                                                 .clickable {
-                                                    previewImageUrl = bot!!.avatarUrl
+                                                    previewImageUrl = bot.avatarUrl
                                                 },
                                             contentScale = ContentScale.Crop
                                         )
@@ -302,7 +268,7 @@ fun BotDetailScreen(
                                     
                                     // 名称
                                     Text(
-                                        text = bot!!.nickname,
+                                        text = bot.nickname,
                                         style = MaterialTheme.typography.titleLarge,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -311,7 +277,7 @@ fun BotDetailScreen(
                                     
                                     // ID
                                     Text(
-                                        text = "ID: ${bot!!.botId}",
+                                        text = "ID: ${bot.botId}",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -320,12 +286,12 @@ fun BotDetailScreen(
                                     
                                     // 创建者         
                                     Text(
-                                        text = "创建者 ${bot!!.createBy}",
+                                        text = "创建者 ${bot.createBy}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     
-                                     bot!!.introduction?.takeIf { it.isNotEmpty() }?.let { intro ->
+                                     bot.introduction?.takeIf { it.isNotEmpty() }?.let { intro ->
                                         Spacer(modifier = Modifier.height(16.dp))
                                         Text(
                                             text = intro,
@@ -337,7 +303,7 @@ fun BotDetailScreen(
                                     
                                     // 使用人数
                                     Text(
-                                        text = "${bot!!.headcount}人使用",
+                                        text = "${bot.headcount}人使用",
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.primary

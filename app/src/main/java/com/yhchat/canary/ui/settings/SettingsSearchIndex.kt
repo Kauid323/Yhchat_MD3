@@ -1,7 +1,6 @@
 package com.yhchat.canary.ui.settings
 
 import android.content.Context
-import com.yhchat.canary.data.repository.NavigationRepository
 import com.yhchat.canary.ui.share.ExternalShareManagerActivity
 
 /**
@@ -855,13 +854,10 @@ private fun htmlPageEntries(): List<SettingsEntry> {
  *
  * 索引里只存 [SettingsPage]，真正跳转集中在这里 —— 加二级页时只改这一处，
  * 不用回到索引里逐条改 lambda。
- *
- * @param navigationRepository 导航栏设置页的仓库；为空时由目标 Activity 自行获取
  */
 internal fun openSettingsPage(
     context: Context,
     page: SettingsPage,
-    navigationRepository: NavigationRepository? = null,
     highlightTitle: String? = null,
     highlightSection: String? = null
 ) {

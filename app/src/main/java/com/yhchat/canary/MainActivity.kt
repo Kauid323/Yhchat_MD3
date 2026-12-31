@@ -30,7 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.yhchat.canary.data.di.RepositoryFactory
+import com.yhchat.canary.data.store.NavigationStore
 import com.yhchat.canary.data.websocket.WebSocketService
 import com.yhchat.canary.ui.base.BaseActivity
 import com.yhchat.canary.ui.chat.ChatScreen
@@ -72,6 +72,7 @@ import kotlin.toString
 
 @AndroidEntryPoint
 class MainActivity : BaseActivity() {
+    @Inject lateinit var navigationStore: NavigationStore
     
     /** WebSocket 服务：用于申请/邀请红点状态 */
     @Inject
@@ -174,14 +175,6 @@ class MainActivity : BaseActivity() {
         val activeId by mainViewModel.userId.collectAsStateWithLifecycle()
         val userId = activeId.orEmpty()
         val isLoggedIn = userId.isNotBlank()
-        val tokenRepository = remember { RepositoryFactory.getTokenRepository(applicationContext) }
-        // Temporary bridge for community screens that still require the legacy parameter.
-        val token = remember(userId) {
-            val storage = com.yhchat.canary.data.local.SecureTokenStorage.getInstance(applicationContext)
-            synchronized(storage) {
-                if (isLoggedIn && storage.getUserId() == userId) storage.getUserToken().orEmpty() else ""
-            }
-        }
         var currentScreen by rememberSaveable { mutableStateOf("conversation") }
         var currentChatId by rememberSaveable { mutableStateOf("") }
         var currentChatType by rememberSaveable { mutableStateOf(0) }
@@ -205,13 +198,12 @@ class MainActivity : BaseActivity() {
         
         // 保持ConversationScreen的ViewModel状态，避免重新创建
         val conversationViewModel: ConversationViewModel = viewModel()
-        val searchViewModel: SearchViewModel = viewModel()
+        val searchViewModel: SearchViewModel = viewModel(key = "home_search:$userId")
 
         // 左右滑动切换主页面已废除：固定禁用 pager 的手势滑动
         
         // 导航配置
-        val navigationRepository = remember { RepositoryFactory.getNavigationRepository(this@MainActivity) }
-        val navigationConfig by navigationRepository.navigationConfig.collectAsStateWithLifecycle()
+        val navigationConfig by navigationStore.navigationConfig.collectAsStateWithLifecycle()
         val visibleNavItems = navigationConfig.items.filter { it.isVisible }.sortedBy { it.order }
 
         // 申请/邀请红点：WS 收到 invite_apply 推送时点亮，点击通讯录导航图标后清除
@@ -319,9 +311,7 @@ class MainActivity : BaseActivity() {
                     profileHidden = visibleNavItems.none { it.id == "profile" },
                     profile = {
                         ProfileScreen(
-                            viewModel = viewModel(key = "profile:$userId"),
-                            tokenRepository = tokenRepository,
-                            navigationRepository = navigationRepository
+                            viewModel = viewModel(key = "profile:$userId")
                         )
                     }
                 ) {
@@ -525,7 +515,7 @@ class MainActivity : BaseActivity() {
                                                         .fillMaxHeight()
                                                 ) {
                                                     CommunityTabScreen(
-                                                        token = token,
+                                                        viewModel = hiltViewModel(key = "community_$userId"),
                                                         // 这一列最大320dp，
                                                         // 比 ModalDrawerSheet 的 360dp 下限还窄，抽屉收不干净。
                                                         // 大屏本身已经有常驻的 NavigationRail 负责导航，
@@ -574,16 +564,10 @@ class MainActivity : BaseActivity() {
                                                     when (communityPanelType) {
                                                         "board" -> {
                                                             key("board_$communityBoardId") {
-                                                                val boardDetailVm: BoardDetailViewModel = viewModel(key = "split_board_$communityBoardId") {
-                                                                    BoardDetailViewModel(
-                                                                        communityRepository = RepositoryFactory.getCommunityRepository(this@MainActivity),
-                                                                        tokenRepository = RepositoryFactory.getTokenRepository(this@MainActivity)
-                                                                    )
-                                                                }
+                                                                val boardDetailVm: BoardDetailViewModel = hiltViewModel(key = "split_board_${userId}_$communityBoardId")
                                                                 BoardDetailScreen(
                                                                     boardId = communityBoardId,
                                                                     boardName = communityBoardName,
-                                                                    token = token,
                                                                     viewModel = boardDetailVm,
                                                                     onBackClick = {
                                                                         communityPanelType = ""
@@ -601,12 +585,7 @@ class MainActivity : BaseActivity() {
                                                         }
                                                         "post" -> {
                                                             key("post_$communityPostId") {
-                                                                val postDetailVm: PostDetailViewModel = viewModel(key = "split_post_$communityPostId") {
-                                                                    PostDetailViewModel(
-                                                                        communityRepository = RepositoryFactory.getCommunityRepository(this@MainActivity),
-                                                                        tokenRepository = RepositoryFactory.getTokenRepository(this@MainActivity),
-                                                                    )
-                                                                }
+                                                                val postDetailVm: PostDetailViewModel = hiltViewModel(key = "split_post_${userId}_$communityPostId")
                                                                 PostDetailScreen(
                                                                     postId = communityPostId,
                                                                     postTitle = communityPostTitle,
@@ -638,14 +617,10 @@ class MainActivity : BaseActivity() {
                                                             }
                                                         }
                                                         "myposts" -> {
-                                                            val moreCommunityVm: CommunityViewModel = viewModel(key = "split_more_community") {
-                                                                CommunityViewModel(
-                                                                    communityRepository = RepositoryFactory.getCommunityRepository(this@MainActivity)
-                                                                )
-                                                            }
+                                                            val moreCommunityVm: CommunityViewModel = hiltViewModel(key = "split_more_community_$userId")
                                                             MyPostsScreen(
-                                                                token = token,
                                                                 viewModel = moreCommunityVm,
+                                                                draftViewModel = hiltViewModel(key = "split_my_drafts_$userId"),
                                                                 onBackClick = {
                                                                     communityPanelType = ""
                                                                 },
@@ -658,13 +633,8 @@ class MainActivity : BaseActivity() {
                                                             )
                                                         }
                                                         "collect" -> {
-                                                            val moreCommunityVm: CommunityViewModel = viewModel(key = "split_more_community") {
-                                                                CommunityViewModel(
-                                                                    communityRepository = RepositoryFactory.getCommunityRepository(this@MainActivity)
-                                                                )
-                                                            }
+                                                            val moreCommunityVm: CommunityViewModel = hiltViewModel(key = "split_more_community_$userId")
                                                             MyCollectPostsScreen(
-                                                                token = token,
                                                                 viewModel = moreCommunityVm,
                                                                 onBackClick = {
                                                                     communityPanelType = ""
@@ -678,9 +648,8 @@ class MainActivity : BaseActivity() {
                                                             )
                                                         }
                                                         "blocked" -> {
-                                                            val blockedUsersVm: BlockedUsersViewModel = hiltViewModel()
+                                                            val blockedUsersVm: BlockedUsersViewModel = hiltViewModel(key = "blocked_users_$userId")
                                                             BlockedUsersScreen(
-                                                                token = token,
                                                                 viewModel = blockedUsersVm,
                                                                 onBackClick = {
                                                                     communityPanelType = ""
@@ -717,6 +686,7 @@ class MainActivity : BaseActivity() {
                                         }
                                         "contacts" -> {
                                             ContactsScreen(
+                                                viewModel = hiltViewModel(key = "contacts:$userId"),
                                                 navigationState = navigationState,
                                                 reloadKey = contactsReloadKey
                                             )
@@ -727,8 +697,6 @@ class MainActivity : BaseActivity() {
                                         "profile" -> {
                                             ProfileScreen(
                                                 viewModel = viewModel(key = "profile:$userId"),
-                                                tokenRepository = tokenRepository,
-                                                navigationRepository = navigationRepository,
                                                 navigationState = navigationState
                                             )
                                         }
@@ -824,12 +792,13 @@ class MainActivity : BaseActivity() {
                                             }
                                             "community" -> {
                                                 CommunityScreen(
-                                                    token = token,
+                                                    viewModel = hiltViewModel(key = "community_$userId"),
                                                     navigationState = navigationState
                                                 )
                                             }
                                             "contacts" -> {
                                                 ContactsScreen(
+                                                    viewModel = hiltViewModel(key = "contacts:$userId"),
                                                     navigationState = navigationState,
                                                     reloadKey = contactsReloadKey
                                                 )
@@ -840,8 +809,6 @@ class MainActivity : BaseActivity() {
                                             "profile" -> {
                                                 ProfileScreen(
                                                     viewModel = viewModel(key = "profile:$userId"),
-                                                    tokenRepository = tokenRepository,
-                                                    navigationRepository = navigationRepository,
                                                     navigationState = navigationState
                                                 )
                                             }
@@ -902,6 +869,8 @@ class MainActivity : BaseActivity() {
                     com.yhchat.canary.ui.search.ConversationSearchOverlay(
                         origin = searchButtonBounds,
                         conversations = searchConversations,
+                        viewModel = hiltViewModel(key = "search_overlay:$userId"),
+                        contactsViewModel = hiltViewModel(key = "contacts:$userId"),
                         onDismiss = { searchOverlayVisible = false },
                         onConversationClick = { conversation ->
                             conversationViewModel.markConversationAsRead(conversation.chatId)

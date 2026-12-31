@@ -2,12 +2,16 @@ package com.yhchat.canary.ui.discover
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.yhchat.canary.data.api.LakesideCard
-import com.yhchat.canary.data.api.LakesidePublishContent
-import com.yhchat.canary.data.api.LakesidePublishRequest
-import com.yhchat.canary.data.repository.LakesideChoice
-import com.yhchat.canary.data.repository.LakesideRepository
+import com.yhchat.canary.data.endpoint.lakeside.ListMyLakesideCards
+import com.yhchat.canary.data.endpoint.lakeside.PublishLakesideCard
+import com.yhchat.canary.data.model.LakesideCard
+import com.yhchat.canary.data.model.LakesideChoice
+import com.yhchat.canary.data.model.LakesidePublishContent
+import com.yhchat.canary.data.model.LakesidePublishRequest
+import com.yhchat.canary.data.sync.LakesideSourceSync
+import dagger.hilt.android.lifecycle.HiltViewModel
 import java.net.URI
+import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,7 +27,8 @@ internal data class LakesideMineState(
     val error: String? = null
 )
 
-internal class LakesideMineViewModel(private val repository: LakesideRepository) : ViewModel() {
+@HiltViewModel
+internal class LakesideMineViewModel @Inject constructor(private val listMine: ListMyLakesideCards) : ViewModel() {
     private val state = MutableStateFlow(LakesideMineState())
     val uiState = state.asStateFlow()
 
@@ -40,7 +45,7 @@ internal class LakesideMineViewModel(private val repository: LakesideRepository)
         state.value = before.copy(loading = true, error = null)
         viewModelScope.launch {
             try {
-                val result = repository.mine(page)
+                val result = listMine(page).getOrThrow()
                 val existing = if (page == 1) emptyList() else before.cards
                 val cards = (existing + result.list.orEmpty()).filter { it.id.isNotBlank() }.distinctBy { it.id }
                 state.value = LakesideMineState(cards, page, result.hasMore && cards.size > existing.size)
@@ -122,7 +127,11 @@ internal data class LakesideEditorState(
     val publishedId: String? = null
 )
 
-internal class LakesidePublishViewModel(private val repository: LakesideRepository) : ViewModel() {
+@HiltViewModel
+internal class LakesidePublishViewModel @Inject constructor(
+    private val sourceSync: LakesideSourceSync,
+    private val publishCard: PublishLakesideCard
+) : ViewModel() {
     private val state = MutableStateFlow(LakesideEditorState())
     val uiState = state.asStateFlow()
     private var pickerJob: Job? = null
@@ -145,7 +154,7 @@ internal class LakesidePublishViewModel(private val repository: LakesideReposito
         state.update { it.copy(picker = loading) }
         pickerJob = viewModelScope.launch {
             val result = try {
-                val page = repository.sources(before.type, before.page + 1)
+                val page = sourceSync.sources(before.type, before.page + 1)
                 val merged = (before.choices + page.choices).distinctBy { it.id }
                 before.copy(
                     choices = merged, page = before.page + 1, error = null,
@@ -190,14 +199,14 @@ internal class LakesidePublishViewModel(private val repository: LakesideReposito
         state.update { it.copy(confirmation = null, sending = true) }
         viewModelScope.launch {
             try {
-                val id = repository.publish(request)
+                val id = publishCard(request).getOrThrow()
                 state.update { it.copy(
                     publishedId = id,
                     outcome = if (id == null) "已提交，请到「我发布的」核对结果" else "已发布到湖畔"
                 ) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (e: IllegalStateException) {
+            } catch (e: PublishLakesideCard.Rejected) {
                 state.update { it.copy(sending = false, error = e.message ?: "发布失败") }
             } catch (_: Exception) {
                 // A lost response is not proof of failure. Never automatically replay a write.

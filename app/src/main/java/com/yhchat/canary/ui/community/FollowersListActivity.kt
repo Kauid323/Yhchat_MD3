@@ -73,13 +73,11 @@ import com.yhchat.canary.ui.user.UserDetailActivity
 class FollowersListActivity : BaseActivity() {
 
     companion object {
-        private const val EXTRA_TOKEN = "token"
         private const val EXTRA_BA_ID = "ba_id"
         private const val EXTRA_BA_NAME = "ba_name"
 
-        fun start(context: Context, token: String, baId: Int, baName: String) {
+        fun start(context: Context, baId: Int, baName: String) {
             val intent = Intent(context, FollowersListActivity::class.java).apply {
-                putExtra(EXTRA_TOKEN, token)
                 putExtra(EXTRA_BA_ID, baId)
                 putExtra(EXTRA_BA_NAME, baName)
             }
@@ -91,7 +89,6 @@ class FollowersListActivity : BaseActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        val token = intent.getStringExtra(EXTRA_TOKEN) ?: ""
         val baId = intent.getIntExtra(EXTRA_BA_ID, 0)
         val baName = intent.getStringExtra(EXTRA_BA_NAME) ?: ""
 
@@ -100,7 +97,6 @@ class FollowersListActivity : BaseActivity() {
                 val viewModel: FollowersListViewModel = hiltViewModel()
 
                 FollowersListScreen(
-                    token = token,
                     baId = baId,
                     baName = baName,
                     viewModel = viewModel,
@@ -114,7 +110,6 @@ class FollowersListActivity : BaseActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FollowersListScreen(
-    token: String,
     baId: Int,
     baName: String,
     viewModel: FollowersListViewModel,
@@ -125,15 +120,15 @@ private fun FollowersListScreen(
     var isSearching by remember { mutableStateOf(false) }
     var searchKeyword by remember { mutableStateOf("") }
 
-    LaunchedEffect(token, baId) {
-        if (token.isNotBlank() && baId != 0) {
-            viewModel.loadFollowers(token = token, baId = baId, memberName = "", page = 1)
+    LaunchedEffect(baId) {
+        if (baId != 0) {
+            viewModel.loadFollowers(baId = baId, memberName = "", page = 1)
         }
     }
 
     LaunchedEffect(searchKeyword, isSearching) {
         if (isSearching) {
-            viewModel.loadFollowers(token = token, baId = baId, memberName = searchKeyword, page = 1)
+            viewModel.loadFollowers(baId = baId, memberName = searchKeyword, page = 1)
         }
     }
 
@@ -173,7 +168,7 @@ private fun FollowersListScreen(
                             if (isSearching) {
                                 isSearching = false
                                 searchKeyword = ""
-                                viewModel.loadFollowers(token = token, baId = baId, memberName = "", page = 1)
+                                viewModel.loadFollowers(baId = baId, memberName = "", page = 1)
                             } else {
                                 onBackClick()
                             }
@@ -223,7 +218,7 @@ private fun FollowersListScreen(
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                         Button(onClick = {
-                            viewModel.loadFollowers(token = token, baId = baId, memberName = searchKeyword, page = 1)
+                            viewModel.loadFollowers(baId = baId, memberName = searchKeyword, page = 1)
                         }) {
                             Text("重试")
                         }
@@ -232,16 +227,14 @@ private fun FollowersListScreen(
 
                 else -> {
                     FollowersListContent(
-                        token = token,
                         baId = baId,
                         memberName = if (isSearching) searchKeyword else "",
                         state = state,
                         onLoadMore = {
-                            viewModel.loadMore(token = token, baId = baId, memberName = if (isSearching) searchKeyword else "")
+                            viewModel.loadMore(baId = baId, memberName = if (isSearching) searchKeyword else "")
                         },
                         onToggleAdmin = { userId, isAdmin ->
                             viewModel.setAdmin(
-                                token = token,
                                 baId = baId,
                                 userId = userId,
                                 userLevel = if (isAdmin) 0 else 2,
@@ -271,7 +264,6 @@ private fun FollowersListScreen(
 
 @Composable
 private fun FollowersListContent(
-    token: String,
     baId: Int,
     memberName: String,
     state: FollowersListState,

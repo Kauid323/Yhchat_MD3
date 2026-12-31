@@ -3,9 +3,10 @@ package com.yhchat.canary.ui.community
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.model.BlockedUser
-import com.yhchat.canary.data.repository.CommunityRepository
-import com.yhchat.canary.data.repository.TokenRepository
+import com.yhchat.canary.data.endpoint.community.GetBlackList
+import com.yhchat.canary.data.endpoint.community.SetBlackList
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,12 +18,13 @@ import javax.inject.Inject
  */
 @HiltViewModel
 class BlockedUsersViewModel @Inject constructor(
-    private val communityRepository: CommunityRepository,
-    private val tokenRepository: TokenRepository
+    private val getBlackList: GetBlackList,
+    private val setBlackList: SetBlackList
 ) : ViewModel() {
     
     private val _blockedUsersState = MutableStateFlow(BlockedUsersState())
     val blockedUsersState: StateFlow<BlockedUsersState> = _blockedUsersState.asStateFlow()
+    private var listJob: Job? = null
     
     private val _unblockState = MutableStateFlow(UnblockState())
     val unblockState: StateFlow<UnblockState> = _unblockState.asStateFlow()
@@ -30,13 +32,13 @@ class BlockedUsersViewModel @Inject constructor(
     /**
      * 加载屏蔽用户列表
      */
-    fun loadBlockedUsers(token: String, page: Int = 1) {
-        viewModelScope.launch {
-            if (page == 1) {
-                _blockedUsersState.value = _blockedUsersState.value.copy(isLoading = true, error = null)
-            }
+    fun loadBlockedUsers(page: Int = 1) {
+        if (page > 1 && (listJob?.isActive == true || !_blockedUsersState.value.hasMore)) return
+        listJob?.cancel()
+        listJob = viewModelScope.launch {
+            _blockedUsersState.value = _blockedUsersState.value.copy(isLoading = true, error = null)
             
-            communityRepository.getBlackList(token, page = page)
+            getBlackList(page = page)
                 .onSuccess { response ->
                     val newUsers = if (page == 1) {
                         response.data.list
@@ -48,7 +50,7 @@ class BlockedUsersViewModel @Inject constructor(
                         users = newUsers,
                         total = response.data.total,
                         currentPage = page,
-                        hasMore = newUsers.size < response.data.total,
+                        hasMore = response.data.list.isNotEmpty() && newUsers.size < response.data.total,
                         isLoading = false,
                         error = null
                     )
@@ -65,17 +67,17 @@ class BlockedUsersViewModel @Inject constructor(
     /**
      * 加载更多屏蔽用户
      */
-    fun loadMoreBlockedUsers(token: String) {
+    fun loadMoreBlockedUsers() {
         val currentPage = _blockedUsersState.value.currentPage
         if (_blockedUsersState.value.hasMore && !_blockedUsersState.value.isLoading) {
-            loadBlockedUsers(token, currentPage + 1)
+            loadBlockedUsers(currentPage + 1)
         }
     }
     
     /**
      * 取消屏蔽用户
      */
-    fun unblockUser(token: String, userId: String) {
+    fun unblockUser(userId: String) {
         viewModelScope.launch {
             _unblockState.value = _unblockState.value.copy(
                 isLoading = true,
@@ -83,7 +85,7 @@ class BlockedUsersViewModel @Inject constructor(
                 error = null
             )
             
-            communityRepository.setBlackList(token, userId, 0)
+            setBlackList(userId, 0)
                 .onSuccess {
                     _unblockState.value = _unblockState.value.copy(
                         isLoading = false,

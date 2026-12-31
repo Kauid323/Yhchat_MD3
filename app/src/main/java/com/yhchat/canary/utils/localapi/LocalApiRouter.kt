@@ -4,8 +4,8 @@ import android.content.Context
 import android.util.Log
 import com.google.gson.Gson
 import com.yhchat.canary.data.di.EndpointAccess
-import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.model.Conversation
+import kotlinx.coroutines.CancellationException
 
 /**
  * 本地 API 的路由与实现。
@@ -13,7 +13,7 @@ import com.yhchat.canary.data.model.Conversation
  * ## 为什么要做这一层
  *
  * 云湖的服务端接口是 protobuf 的，agent / 脚本直接调要自己实现 protobuf 编解码，
- * 成本太高。这里把同一个 App 已经封装好的 Repository 暴露成 JSON HTTP 接口，
+ * 成本太高。这里将应用的类型安全端点适配为 JSON HTTP 接口，
  * 让本机上的 agent 用最简单的 form 请求就能拿到数据。
  *
  * ## 设计约定（都为了「方便 agent 调用」）
@@ -85,6 +85,8 @@ class LocalApiRouter(private val context: Context) {
                 "/send" -> sendMessage(request)
                 else -> HttpResponse.notFound("unknown endpoint: ${request.path}")
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.e(TAG, "路由失败: ${request.path}", e)
             fail(e.message ?: "internal error")
@@ -124,8 +126,7 @@ class LocalApiRouter(private val context: Context) {
         val limit = request.limit()
         val msgId = request.param("msgId") ?: request.param("msg_id")
 
-        val messageRepository = RepositoryFactory.getMessageRepository(appContext)
-        val result = messageRepository.getMessages(
+        val result = EndpointAccess.from(appContext).listMessages().invoke(
             chatId = chatId,
             chatType = chatType,
             msgCount = limit,
@@ -219,13 +220,8 @@ class LocalApiRouter(private val context: Context) {
             ?: request.param("post_id")?.toIntOrNull()
             ?: return fail("缺少 postId（应为数字）")
 
-        val tokenRepository = RepositoryFactory.getTokenRepository(appContext)
-        val token = tokenRepository.getTokenSync() ?: return fail("应用未登录，无法代理该请求")
-        val communityRepository = RepositoryFactory.getCommunityRepository(appContext)
-
-        val response = communityRepository.getPostDetail(token, postId)
+        val response = EndpointAccess.from(appContext).getPostDetail().invoke(postId)
             .getOrElse { return fail(it.message ?: "获取文章失败") }
-        if (response.code != 1) return fail(response.msg.ifBlank { "获取文章失败" })
 
         val post = response.data.post
         return ok(
@@ -265,13 +261,8 @@ class LocalApiRouter(private val context: Context) {
     }
 
     private suspend fun getDevices(): HttpResponse {
-        val knownDeviceDao = com.yhchat.canary.data.local.GlobalDatabase
-            .getDatabase(appContext).knownDeviceDao()
-        val tokenRepository = RepositoryFactory.getTokenRepository(appContext)
-        val userId = tokenRepository.getUserIdSync().orEmpty()
-        if (userId.isBlank()) return fail("应用未登录")
-
-        val devices = knownDeviceDao.getByUser(userId)
+        val access = EndpointAccess.from(appContext)
+        val devices = access.deviceStore().history(access.sessionOwner())
         return ok(
             mapOf(
                 "count" to devices.size,

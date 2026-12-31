@@ -1,9 +1,10 @@
 package com.yhchat.canary.data.sync
 
 import android.content.Context
+import android.net.Uri
 import android.util.Log
 import com.yhchat.canary.data.core.session.AccountSession
-import com.yhchat.canary.data.endpoint.misc.GetQiniuImageToken
+import com.yhchat.canary.data.core.session.SessionOwner
 import com.yhchat.canary.data.endpoint.user.EditAvatar
 import com.yhchat.canary.data.endpoint.user.GetUserInfo
 import com.yhchat.canary.data.local.SecureTokenStorage
@@ -25,7 +26,8 @@ class ProfileSync @Inject constructor(
     private val store: ProfileStore,
     private val accounts: AccountStore,
     private val getInfo: GetUserInfo,
-    private val getUploadTicket: GetQiniuImageToken,
+    private val owner: SessionOwner,
+    private val uploads: UploadSync,
     private val editAvatar: EditAvatar
 ) {
     private companion object {
@@ -33,16 +35,16 @@ class ProfileSync @Inject constructor(
     }
 
     private val storage = SecureTokenStorage.getInstance(context)
-    private val ownerId = storage.getUserId().orEmpty()
+    private val ownerId = owner.currentUserId().orEmpty()
 
-    fun isCurrent(): Boolean = ownerId.isNotBlank() && ownerId == storage.getUserId()
+    fun isCurrent(): Boolean = ownerId.isNotBlank() && ownerId == owner.currentUserId()
 
     suspend fun cached(): UserProfile? = withSession { store.read(ownerId) }.getOrNull()
 
     suspend fun refresh(): Result<UserProfile> = withSession { session ->
         refreshLocks.getOrPut(ownerId) { Mutex() }.withLock {
             check(storage.isCurrent(session)) { "当前账号已切换" }
-            val profile = getInfo(ownerId).getOrThrow()
+            val profile = getInfo(owner).getOrThrow()
             check(storage.isCurrent(session)) { "当前账号已切换" }
             try {
                 store.save(ownerId, profile)
@@ -53,7 +55,7 @@ class ProfileSync @Inject constructor(
             }
             check(storage.isCurrent(session)) { "当前账号已切换" }
             try {
-                    accounts.remember(profile)
+                accounts.remember(profile)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -63,18 +65,15 @@ class ProfileSync @Inject constructor(
         }
     }
 
-    /** The external uploader receives only a temporary image ticket, never the account credential. */
-    suspend fun changeAvatar(upload: suspend (String) -> String): Result<Unit> = withSession { session ->
-        val ticket = getUploadTicket(ownerId).getOrThrow()
-        check(storage.isCurrent(session)) { "当前账号已切换" }
-        val key = upload(ticket)
+    suspend fun changeAvatar(uri: Uri): Result<Unit> = withSession { session ->
+        val url = uploads.avatar(uri).getOrThrow()
         currentCoroutineContext().ensureActive()
-        check(key.isNotBlank()) { "上传图片失败" }
-        editAvatar(session, "https://chat-img.jwznb.com/$key").getOrThrow()
+        editAvatar(session, url).getOrThrow()
     }
 
     private suspend fun <T> withSession(block: suspend (AccountSession) -> T): Result<T> = try {
         val session = storage.session(ownerId)
+        check(session.version == owner.version) { "当前账号已切换" }
         val result = block(session)
         check(storage.isCurrent(session)) { "当前账号已切换" }
         Result.success(result)

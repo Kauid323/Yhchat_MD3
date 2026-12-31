@@ -16,7 +16,10 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class ConversationStore @Inject constructor(@ApplicationContext private val context: Context) {
+class ConversationStore @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val blocklist: BlocklistFilter
+) {
     private fun database(userId: String): AppDatabase {
         require(userId.isNotBlank())
         return AppDatabase.getDatabase(context, userId)
@@ -42,14 +45,8 @@ class ConversationStore @Inject constructor(@ApplicationContext private val cont
         preferences(userId).edit().putStringSet("unread", ids.toSet()).apply()
     }
 
-    private fun blockingEnabled(userId: String) =
-        context.getSharedPreferences("blocklist_settings_$userId", Context.MODE_PRIVATE)
-            .getBoolean("blocklist_enabled", false)
-
     internal suspend fun visiblePins(userId: String, data: StickyData): StickyData {
-        val blocked = if (blockingEnabled(userId)) {
-            database(userId).blockedUserDao().getAllBlockedUsersSync().mapTo(hashSetOf()) { it.userId }
-        } else emptySet<String>()
+        val blocked = blocklist.activeIds(userId)
         return data.copy(sticky = data.sticky.orEmpty()
             .filterNot { it.chatType == 1 && it.chatId in blocked }.distinctBy { it.chatId })
     }
@@ -61,11 +58,8 @@ class ConversationStore @Inject constructor(@ApplicationContext private val cont
     fun observe(userId: String): Flow<List<Conversation>> {
         val db = database(userId)
         return combine(
-            db.cachedConversationDao().getAllConversations(), db.blockedUserDao().getAllBlockedUsers(), details
-        ) { rows, blockedUsers, snapshot ->
-            val blocked = if (blockingEnabled(userId)) {
-                blockedUsers.mapTo(hashSetOf()) { it.userId }
-            } else emptySet<String>()
+            db.cachedConversationDao().getAllConversations(), blocklist.observeIds(userId), details
+        ) { rows, blocked, snapshot ->
             val extras = snapshot?.takeIf { it.first == userId }?.second
             rows.mapNotNull { row ->
                 if (row.chatType == 1 && row.chatId in blocked) return@mapNotNull null
@@ -94,9 +88,11 @@ class ConversationStore @Inject constructor(@ApplicationContext private val cont
         details.value = userId to rows.associate { it.chatId to Details(it.timestampMs, it.avatarId, it.atData) }
     }
 
+    internal suspend fun cachedConversation(userId: String, chatId: String, chatType: Int): CachedConversation? =
+        database(userId).cachedConversationDao().getConversation(chatId)?.takeIf { it.chatType == chatType }
+
     internal suspend fun cachedNoNotify(userId: String, chatId: String, chatType: Int): Boolean =
-        database(userId).cachedConversationDao().getConversation(chatId)
-            ?.takeIf { it.chatType == chatType }?.doNotDisturb == 1
+        cachedConversation(userId, chatId, chatType)?.doNotDisturb == 1
 
     internal suspend fun setNoNotify(userId: String, chatId: String, enabled: Boolean) {
         database(userId).cachedConversationDao().updateDoNotDisturb(

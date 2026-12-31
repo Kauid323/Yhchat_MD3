@@ -3,6 +3,7 @@ package com.yhchat.canary.data.endpoint.group
 import com.yhchat.canary.data.core.network.YhClient
 import com.yhchat.canary.data.core.network.protobufBody
 import com.yhchat.canary.data.core.session.AccountSession
+import com.yhchat.canary.data.core.session.SessionOwner
 import com.yhchat.canary.data.model.GroupDetail
 import com.yhchat.canary.proto.yh.CodeStatus
 import com.yhchat.canary.proto.yh.Group
@@ -16,7 +17,10 @@ import retrofit2.http.POST
 import retrofit2.http.Tag
 import javax.inject.Inject
 
-class FindGroupByKeyword @Inject constructor(private val client: YhClient) {
+class FindGroupByKeyword @Inject constructor(
+    private val client: YhClient,
+    private val owner: SessionOwner
+) {
     internal interface Api {
         @POST("v1/group/info-add-friend")
         suspend fun call(@Tag session: AccountSession, @Body body: RequestBody): Response<ResponseBody>
@@ -27,7 +31,7 @@ class FindGroupByKeyword @Inject constructor(private val client: YhClient) {
     suspend operator fun invoke(keyword: String): Result<GroupDetail> {
         val trimmed = keyword.trim()
         if (trimmed.isEmpty()) return Result.failure(IllegalArgumentException("请输入群口令"))
-        return client.protobuf(null, { session ->
+        return client.protobuf(owner, { session ->
             val request = InfoAddFriendRequest.newBuilder().setKeyword(trimmed).build()
             api.call(session, request.protobufBody())
         }, InfoAddFriendResponse.parser()) { response ->
