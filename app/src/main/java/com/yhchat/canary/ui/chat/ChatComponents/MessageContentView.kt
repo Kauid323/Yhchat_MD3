@@ -135,7 +135,8 @@ fun MessageContentView(
     /** 文章卡片单击回调；为空时继续打开文章详情。 */
     onMessageClick: (() -> Unit)? = null,
     /** 多选等模式可关闭文章卡片自身的单击/长按响应，把手势留给父级。 */
-    enablePostPreview: Boolean = true
+    enablePostPreview: Boolean = true,
+    onTranslate: (() -> Unit)? = null
 ) {
     val textColor = com.yhchat.canary.ui.chat.chatBubbleContentColor(isMyMessage)
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -178,6 +179,7 @@ fun MessageContentView(
                     if (showHtmlRawText) {
                         // 显示HTML原文 - 使用MessageSelectionContainer
                         MessageSelectionContainer(
+                            onTranslate = onTranslate,
                             onCopyAll = {
                                 // best-effort: copy raw html text
                                 val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
@@ -440,6 +442,7 @@ fun MessageContentView(
                     if (showA2UiRawText) {
                         // 显示A2UI原文
                         MessageSelectionContainer(
+                            onTranslate = onTranslate,
                             onQuote = { onQuote(message.msgId, text) },
                             onForward = { onForward(message) },
                             onEdit = if (message.contentType in listOf(1, 3, 8) && isMyMessage) {
@@ -508,6 +511,7 @@ fun MessageContentView(
                             }
                         } else if (text.isNotBlank()) {
                             MessageSelectionContainer(
+                                onTranslate = onTranslate,
                                 onQuote = { onQuote(message.msgId, text) },
                                 onForward = { onForward(message) },
                                 onEdit = if (message.contentType in listOf(1, 3, 8) && isMyMessage) {
@@ -546,6 +550,7 @@ fun MessageContentView(
                     if (showMarkdownRawText && !isMurexideEncrypted) {
                         // 显示Markdown原文 - 使用MessageSelectionContainer
                         MessageSelectionContainer(
+                            onTranslate = onTranslate,
                             onQuote = { onQuote(message.msgId, markdownText) },
                             onForward = { onForward(message) },
                             onEdit = if (message.contentType in listOf(1, 3, 8) && isMyMessage) {
@@ -571,6 +576,7 @@ fun MessageContentView(
                     } else {
                         // 正常渲染Markdown - 使用MessageSelectionContainer包裹
                         MessageSelectionContainer(
+                            onTranslate = onTranslate,
                             onQuote = { onQuote(message.msgId, markdownText) },
                             onForward = { onForward(message) },
                             onEdit = if (message.contentType in listOf(1, 3, 8) && isMyMessage) {
@@ -666,6 +672,7 @@ fun MessageContentView(
                 content.text?.let { text ->
                     // 使用自定义SelectionContainer，在文本选择菜单中添加消息操作
                             MessageSelectionContainer(
+                                onTranslate = onTranslate,
                                 onQuote = if (message.contentType in listOf(1, 3, 8)) {
                                     { onQuote(message.msgId, text) }
                                 } else null,

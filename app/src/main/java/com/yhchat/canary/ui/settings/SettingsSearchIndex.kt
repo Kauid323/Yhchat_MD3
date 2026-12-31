@@ -25,6 +25,7 @@ internal enum class SettingsPage(val label: String) {
     ChatEffects("聊天背景与模糊"),
     Navigation("底部导航栏设置"),
     Html("HTML设置"),
+    Translation("翻译 AI 设置"),
     OnlineDevices("在线设备"),
     AppInfo("应用详情"),
     SavedAudios("已保存的语音"),
@@ -92,7 +93,7 @@ private fun defaultSettingsHighlightSection(title: String, page: SettingsPage?):
         "HTML 渲染器测试" -> "渲染器测试"
         else -> null
     }
-    SettingsPage.Navigation, SettingsPage.LocalApi, SettingsPage.Share, SettingsPage.AvatarFrames -> null
+    SettingsPage.Translation, SettingsPage.Navigation, SettingsPage.LocalApi, SettingsPage.Share, SettingsPage.AvatarFrames -> null
     SettingsPage.AppInfo -> "应用信息"
     else -> when (title) {
         "布局设置", "底部导航栏设置" -> "布局与导航"
@@ -147,6 +148,15 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
             category = SettingsCategory.Appearance,
             page = null,
             keywords = listOf("导航", "导航栏", "底部", "标签栏", "tab", "navbar"),
+        )
+    )
+    add(
+        SettingsEntry(
+            title = "翻译 AI 设置",
+            section = SettingsCategory.Chat.title,
+            category = SettingsCategory.Chat,
+            page = SettingsPage.Translation,
+            keywords = listOf("翻译AI", "消息翻译", "目标语言", "自定义供应商", "模型", "优先级", "Chat Completions", "Responses", "Anthropic", "API Key"),
         )
     )
     add(
@@ -859,6 +869,7 @@ internal fun openSettingsPage(
         SettingsPage.Layout -> LayoutSettingsActivity::class.java
         SettingsPage.ChatEffects -> ChatEffectsSettingsActivity::class.java
         SettingsPage.Html -> HtmlSettingsActivity::class.java
+        SettingsPage.Translation -> TranslationSettingsActivity::class.java
         SettingsPage.OnlineDevices -> OnlineDevicesActivity::class.java
         SettingsPage.AppInfo -> AppInfoActivity::class.java
         SettingsPage.SavedAudios -> SavedAudiosActivity::class.java

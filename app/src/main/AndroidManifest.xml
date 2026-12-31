@@ -267,6 +267,13 @@
             android:theme="@style/Theme.YhchatCanary" />
 
         <activity
+            android:name=".ui.settings.TranslationSettingsActivity"
+            android:exported="false"
+            android:label="翻译 AI 设置"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.YhchatCanary" />
+
+        <activity
             android:name=".ui.settings.ContentSettingsActivity"
             android:exported="false"
             android:label="内容与文件"

@@ -248,6 +248,11 @@ fun MessageItem(
     val messageOperationText = remember(message.contentType, message.content) {
         message.content.operationText(message.contentType)
     }
+    val translationSource = remember(message.contentType, message.content) { message.translationSource() }
+    var showTranslation by remember(message.msgId, message.contentType, translationSource) { mutableStateOf(false) }
+    val translateMessage: (() -> Unit)? = if (translationSource != null && !isStreaming) {
+        { showTranslation = true }
+    } else null
     val copyAllMessage: () -> Unit = {
         if (messageOperationText.isNotBlank()) {
             val clip = android.content.ClipData.newPlainText("message", messageOperationText)
@@ -327,6 +332,7 @@ fun MessageItem(
     val showCustomActionContainer = rememberMessageActionMenuLauncher(
         enabled = !isMultiSelectMode,
         onCopyAll = copyAllMessage,
+        onTranslate = translateMessage,
         onFreeCopy = if (message.contentType in listOf(1, 3, 8, 14) && messageOperationText.isNotBlank()) {
             {
                 freeCopyText = messageOperationText
@@ -640,6 +646,7 @@ fun MessageItem(
                             modifier = Modifier.padding(12.dp),
                             onImageClick = { imageUrl -> onImageClick(imageUrl) },
                             onLongClick = openMessageActions,
+                            onTranslate = translateMessage,
                             onQuoteMessageClick = onQuoteMessageClick,
                             onQuote = onQuote,
                             onEdit = onEdit,
@@ -676,6 +683,7 @@ fun MessageItem(
                     showRecall = showRecall,
                     onDismiss = { showMessageDropdown = false },
                     onCopyAll = copyAllMessage,
+                    onTranslate = translateMessage,
                     onFreeCopy = {
                         freeCopyText = messageOperationText
                         showFreeCopyDialog = true
@@ -814,6 +822,13 @@ fun MessageItem(
     }
 
 
+    if (showTranslation && translationSource != null) {
+        MessageTranslationSheet(
+            source = translationSource,
+            html = message.contentType == 8,
+            onDismiss = { showTranslation = false }
+        )
+    }
     if (showFreeCopyDialog) {
         AlertDialog(
             onDismissRequest = { showFreeCopyDialog = false },

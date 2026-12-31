@@ -34,6 +34,7 @@ fun MessageSelectionContainer(
     onMultiSelect: (() -> Unit)? = null,
     onCopyAll: (() -> Unit)? = null,
     onFreeCopy: (() -> Unit)? = null,
+    onTranslate: (() -> Unit)? = null,
     onFavorite: (() -> Unit)? = null,
     onOpenInInternalBrowser: (() -> Unit)? = null,
     onExternalShare: ((String?) -> Unit)? = null,
@@ -53,6 +54,7 @@ fun MessageSelectionContainer(
         onMultiSelect,
         onCopyAll,
         onFreeCopy,
+        onTranslate,
         onFavorite,
         onOpenInInternalBrowser,
         onExternalShare
@@ -68,13 +70,14 @@ fun MessageSelectionContainer(
             onMultiSelect = onMultiSelect,
             onCopyAll = onCopyAll,
             onFreeCopy = onFreeCopy,
+            onTranslate = onTranslate,
             onFavorite = onFavorite,
             onOpenInInternalBrowser = onOpenInInternalBrowser,
             onExternalShare = onExternalShare
         )
     }
     
-    val customMenuModifier = remember(onQuote, onEdit, onDelete, onPlusOne, onForward, onMultiSelect, onCopyAll, onFreeCopy, onFavorite, onOpenInInternalBrowser, onExternalShare) {
+    val customMenuModifier = remember(onQuote, onEdit, onDelete, onPlusOne, onForward, onMultiSelect, onCopyAll, onFreeCopy, onTranslate, onFavorite, onOpenInInternalBrowser, onExternalShare) {
         Modifier.appendTextContextMenuComponents {
             onCopyAll?.let { action ->
                 item(
@@ -92,6 +95,12 @@ fun MessageSelectionContainer(
                     label = "自由复制",
                     leadingIcon = Resources.ID_NULL,
                 ) {
+                    action()
+                    close()
+                }
+            }
+            onTranslate?.let { action ->
+                item(key = MENU_ITEM_TRANSLATE, label = "翻译整条消息", leadingIcon = Resources.ID_NULL) {
                     action()
                     close()
                 }
@@ -213,6 +222,7 @@ private const val MENU_ITEM_BLOCK_USER = 1012
 private const val MENU_ITEM_SAVE_AUDIO = 1013
 private const val MENU_ITEM_SPEECH_TO_TEXT = 1014
 private const val MENU_ITEM_EXTERNAL_SHARE = 1015
+private const val MENU_ITEM_TRANSLATE = 1016
 
 /**
  * 非文本消息没有可选择文本，不能触发 SelectionContainer。
@@ -229,6 +239,7 @@ fun rememberMessageActionMenuLauncher(
     onMultiSelect: (() -> Unit)? = null,
     onCopyAll: (() -> Unit)? = null,
     onFreeCopy: (() -> Unit)? = null,
+    onTranslate: (() -> Unit)? = null,
     onFavorite: (() -> Unit)? = null,
     onOpenInInternalBrowser: (() -> Unit)? = null,
     onAddExpression: (() -> Unit)? = null,
@@ -247,6 +258,7 @@ fun rememberMessageActionMenuLauncher(
         onMultiSelect,
         onCopyAll,
         onFreeCopy,
+        onTranslate,
         onFavorite,
         onOpenInInternalBrowser,
         onAddExpression,
@@ -264,6 +276,7 @@ fun rememberMessageActionMenuLauncher(
             onMultiSelect = onMultiSelect,
             onCopyAll = onCopyAll,
             onFreeCopy = onFreeCopy,
+            onTranslate = onTranslate,
             onFavorite = onFavorite,
             onOpenInInternalBrowser = onOpenInInternalBrowser,
             onAddExpression = onAddExpression,
@@ -292,6 +305,7 @@ private data class MessageActionCallbacks(
     val onMultiSelect: (() -> Unit)?,
     val onCopyAll: (() -> Unit)?,
     val onFreeCopy: (() -> Unit)?,
+    val onTranslate: (() -> Unit)?,
     val onFavorite: (() -> Unit)?,
     val onOpenInInternalBrowser: (() -> Unit)?,
     val onAddExpression: (() -> Unit)?,
@@ -310,6 +324,7 @@ private data class MessageActionCallbacks(
             onMultiSelect,
             onCopyAll,
             onFreeCopy,
+            onTranslate,
             onFavorite,
             onOpenInInternalBrowser,
             onAddExpression,
@@ -329,6 +344,7 @@ private fun showMessageActionMode(
         override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
             callbacks.onCopyAll?.let { menu.add(0, MENU_ITEM_COPY_ALL, 1, "复制全部") }
             callbacks.onFreeCopy?.let { menu.add(0, MENU_ITEM_FREE_COPY, 2, "自由复制") }
+            callbacks.onTranslate?.let { menu.add(0, MENU_ITEM_TRANSLATE, 3, "翻译") }
             callbacks.onQuote?.let { menu.add(0, MENU_ITEM_QUOTE, 3, "引用") }
             callbacks.onPlusOne?.let { menu.add(0, MENU_ITEM_PLUS_ONE, 4, "+1") }
             callbacks.onEdit?.let { menu.add(0, MENU_ITEM_EDIT, 5, "编辑") }
@@ -351,6 +367,7 @@ private fun showMessageActionMode(
             val handled = when (item.itemId) {
                 MENU_ITEM_COPY_ALL -> callbacks.onCopyAll
                 MENU_ITEM_FREE_COPY -> callbacks.onFreeCopy
+                MENU_ITEM_TRANSLATE -> callbacks.onTranslate
                 MENU_ITEM_QUOTE -> callbacks.onQuote
                 MENU_ITEM_PLUS_ONE -> callbacks.onPlusOne
                 MENU_ITEM_EDIT -> callbacks.onEdit
@@ -395,6 +412,7 @@ private class CustomTextToolbar(
     private val onMultiSelect: (() -> Unit)?,
     private val onCopyAll: (() -> Unit)?,
     private val onFreeCopy: (() -> Unit)?,
+    private val onTranslate: (() -> Unit)?,
     private val onFavorite: (() -> Unit)?,
     private val onOpenInInternalBrowser: (() -> Unit)?,
     private val onExternalShare: ((String?) -> Unit)?
@@ -452,6 +470,10 @@ private class CustomTextToolbar(
                 }
                 
                 // 添加自定义操作
+                onTranslate?.let {
+                    menu.add(0, MENU_ITEM_TRANSLATE, 4, "翻译整条消息")
+                        .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+                }
                 onQuote?.let {
                     menu.add(0, MENU_ITEM_QUOTE, 10, "引用")
                         .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
@@ -520,6 +542,11 @@ private class CustomTextToolbar(
                     }
                     MENU_ITEM_FREE_COPY -> {
                         onFreeCopy?.invoke()
+                        mode.finish()
+                        true
+                    }
+                    MENU_ITEM_TRANSLATE -> {
+                        onTranslate?.invoke()
                         mode.finish()
                         true
                     }

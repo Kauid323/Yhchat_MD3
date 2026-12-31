@@ -273,6 +273,14 @@ fun SettingsScreen(
                     title = "聊天与交互",
                     items = listOf(
                         {
+                            SettingsItemCell(
+                                icon = Icons.Default.Translate,
+                                title = "翻译 AI 设置",
+                                subtitle = "目标语言、自定义供应商、模型与调用优先级",
+                                onClick = { openSettingsPage(context, SettingsPage.Translation) }
+                            )
+                        },
+                        {
                             SettingsSwitchItem(
                                 icon = Icons.Default.PlayArrow,
                                 title = "聊天界面动画",

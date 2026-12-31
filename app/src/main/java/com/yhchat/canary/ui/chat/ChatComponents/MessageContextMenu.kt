@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -69,6 +70,7 @@ fun MessageContextMenu(
     onSaveAudio: (() -> Unit)? = null,
     onAddToPlaylist: (() -> Unit)? = null,
     onSpeechToText: (() -> Unit)? = null,
+    onTranslate: (() -> Unit)? = null,
     onPlusOne: (() -> Unit)? = null,
     onFavorite: (() -> Unit)? = null,
     onMultiSelect: (() -> Unit)? = null,
@@ -87,6 +89,7 @@ fun MessageContextMenu(
     val items = buildList {
         add(MessageMenuEntry("引用", Icons.Default.FormatQuote, onQuote))
         add(MessageMenuEntry("转发", Icons.AutoMirrored.Filled.Send, onForward))
+        onTranslate?.let { add(MessageMenuEntry("翻译", Icons.Default.Translate, it)) }
         onSpeechToText?.let { add(MessageMenuEntry("转文字", Icons.Default.Edit, it)) }
         add(
             MessageMenuEntry(
