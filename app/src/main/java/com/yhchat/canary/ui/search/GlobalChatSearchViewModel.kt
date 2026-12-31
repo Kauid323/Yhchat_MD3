@@ -2,20 +2,15 @@ package com.yhchat.canary.ui.search
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.yhchat.canary.data.api.ApiService
+import com.yhchat.canary.data.endpoint.search.SearchChatMessages
 import com.yhchat.canary.data.model.ChatMessage
-import com.yhchat.canary.data.model.MessageContent
-import com.yhchat.canary.data.model.MessageSender
-import com.yhchat.canary.data.repository.TokenRepository
+import com.yhchat.canary.data.model.ChatSearchRequest
 import com.yhchat.canary.ui.share.SendToChatTarget
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONObject
 
 data class GlobalMessageResult(val target: SendToChatTarget, val message: ChatMessage) {
     val key: String get() = "${target.chatType}:${target.chatId}:${message.msgId}"
@@ -30,8 +25,7 @@ data class GlobalChatSearchState(
 /** Each conversation/type has its own cursor and buffer; merge only known newest heads. */
 @HiltViewModel
 class GlobalChatSearchViewModel @Inject constructor(
-    private val api: ApiService,
-    private val tokens: TokenRepository
+    private val searchChatMessages: SearchChatMessages
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(GlobalChatSearchState())
     val state = mutableState.asStateFlow()
@@ -68,13 +62,11 @@ class GlobalChatSearchViewModel @Inject constructor(
         job = viewModelScope.launch {
             val emitted = mutableListOf<GlobalMessageResult>()
             try {
-                val token = tokens.getTokenSync().orEmpty()
-                check(token.isNotBlank()) { "请先登录" }
                 // Fetch sequentially to bound load. Keep buffers so pagination never inserts
                 // newer results above already displayed messages from another conversation.
                 repeat(30) {
                     for (source in currentSources) {
-                        if (source.buffer.isEmpty() && !source.exhausted) fetch(source, word, token)
+                        if (source.buffer.isEmpty() && !source.exhausted) fetch(source, word)
                         ensureActive()
                     }
                     val next = currentSources.filter { it.buffer.isNotEmpty() }
@@ -100,33 +92,24 @@ class GlobalChatSearchViewModel @Inject constructor(
         }
     }
 
-    private suspend fun fetch(source: Source, word: String, token: String) {
-        val body = JSONObject().apply {
-            put("keyword", word); put("word", word)
-            put("chatId", source.target.chatId); put("chat_id", source.target.chatId)
-            put("chatType", source.target.chatType); put("chat_type", source.target.chatType)
-            put("type", source.type); put("size", 30); put("time", source.cursor); put("direction", 1)
-        }.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
-        val response = api.searchChatMessagesRaw(token, body)
+    private suspend fun fetch(source: Source, word: String) {
         currentCoroutineContext().ensureActive()
-        val payload = response.body()
-        check(response.isSuccessful && payload?.code == 1) { payload?.msg ?: "搜索请求失败 (${response.code()})" }
-        val rows = payload?.data?.list.orEmpty()
-        val fresh = rows.filter { source.seen.add(it.id) }
-        source.buffer += fresh.map { row ->
-            GlobalMessageResult(source.target, ChatMessage(
-                msgId = row.id,
-                sender = MessageSender(chatId = row.chatId, chatType = row.chatType,
-                    name = row.name, avatarUrl = row.avatarUrl.orEmpty(), tagOld = emptyList(), tag = emptyList()),
-                direction = "left", contentType = row.type.toIntOrNull() ?: 1,
-                content = MessageContent(text = row.content.takeIf { it.isNotBlank() }),
-                sendTime = row.time, cmd = null, msgDeleteTime = null, quoteMsgId = null,
-                msgSeq = row.sequence, editTime = null, chatId = source.target.chatId,
-                chatType = source.target.chatType, recvId = null
-            ))
-        }.sortedWith(compareByDescending<GlobalMessageResult> { it.message.sendTime }.thenByDescending { it.key })
-        val nextCursor = rows.minOfOrNull { it.time }
-        source.exhausted = rows.isEmpty() || fresh.isEmpty() || nextCursor == null
+        val messages = searchChatMessages(
+            ChatSearchRequest(
+                keyword = word,
+                chatId = source.target.chatId,
+                chatType = source.target.chatType,
+                type = source.type,
+                size = 30,
+                time = source.cursor,
+                direction = 1
+            )
+        ).getOrThrow()
+        val fresh = messages.filter { source.seen.add(it.msgId) }
+        source.buffer += fresh.map { message -> GlobalMessageResult(source.target, message) }
+            .sortedWith(compareByDescending<GlobalMessageResult> { it.message.sendTime }.thenByDescending { it.key })
+        val nextCursor = messages.minOfOrNull { it.sendTime }
+        source.exhausted = messages.isEmpty() || fresh.isEmpty() || nextCursor == null
         if (nextCursor != null) source.cursor = nextCursor
     }
 }
