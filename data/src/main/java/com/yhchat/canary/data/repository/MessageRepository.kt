@@ -2,8 +2,8 @@ package com.yhchat.canary.data.repository
 
 import android.util.Log
 import com.yhchat.canary.data.api.ApiService
-import com.yhchat.canary.data.api.AudioToTextRequest
 import com.yhchat.canary.data.model.*
+import com.yhchat.canary.data.api.AudioToTextRequest
 import com.yhchat.canary.proto.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -14,51 +14,8 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
-import java.security.SecureRandom
 import javax.inject.Inject
 import javax.inject.Singleton
-
-data class SendMessageMedia(
-    val fileKey: String,
-    val fileType: String,
-    val fileSize: Long? = null,
-    val fileHash: String? = null,
-    val fileSuffix: String? = null,
-    val imageWidth: Long? = null,
-    val imageHeight: Long? = null
-)
-
-data class SendMessagePayload(
-    val contentType: Int,
-    val text: String? = null,
-    val buttons: String? = null,
-    val imageKey: String? = null,
-    val fileName: String? = null,
-    val fileKey: String? = null,
-    val fileSize: Long? = null,
-    val form: String? = null,
-    val postId: String? = null,
-    val postTitle: String? = null,
-    val postContent: String? = null,
-    val postType: String? = null,
-    val expressionId: String? = null,
-    val videoKey: String? = null,
-    val audioKey: String? = null,
-    val audioTime: Long? = null,
-    val stickerItemId: Long? = null,
-    val stickerPackId: Long? = null,
-    val roomName: String? = null,
-    val quoteMsgId: String? = null,
-    val quoteMsgText: String? = null,
-    val quoteImageUrl: String? = null,
-    val quoteImageName: String? = null,
-    val quoteVideoUrl: String? = null,
-    val quoteVideoTime: Long? = null,
-    val commandId: Long? = null,
-    val mentionedIds: List<String>? = null,
-    val botLlmParams: String? = null,
-    val media: SendMessageMedia? = null
-)
 
 @Singleton
 class MessageRepository @Inject constructor(
@@ -67,70 +24,15 @@ class MessageRepository @Inject constructor(
     private val cacheRepository: CacheRepository
 ) {
     private val tag = "MessageRepository"
-    private var botLlmParamsProvider: ((chatId: String, chatType: Int) -> String?)? = null
-
-    private val ulidRandom = SecureRandom()
-
     private suspend fun <T> withIo(block: () -> T): T = withContext(Dispatchers.IO) {
         block()
     }
 
-    fun setBotLlmParamsProvider(provider: ((chatId: String, chatType: Int) -> String?)?) {
-        botLlmParamsProvider = provider
-    }
-    
-    // 常量
     private companion object {
         const val DEFAULT_MSG_COUNT = 20
-        const val CONTENT_TYPE_TEXT = 1
-        const val CONTENT_TYPE_IMAGE = 2
-        const val CONTENT_TYPE_FILE = 4
-        const val CONTENT_TYPE_POST = 6
-        const val CONTENT_TYPE_EXPRESSION = 7
-        const val CONTENT_TYPE_VIDEO = 10
-        const val CONTENT_TYPE_AUDIO = 11
-        const val CONTENT_TYPE_A2UI = 14
-        val HEX_CHARS = charArrayOf(
-            '0', '1', '2', '3', '4', '5', '6', '7',
-            '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'
-        )
     }
 
-    suspend fun forwardMessage(
-        msgId: String,
-        sourceChatType: Int,
-        receive: List<MsgForwardReceive>
-    ): Result<Boolean> {
-        return try {
-            val token = getToken()
-            if (token.isNullOrEmpty()) {
-                return Result.failure(Exception("用户未登录"))
-            }
-
-            val request = MsgForwardRequest(
-                msgId = msgId,
-                chatType = sourceChatType,
-                receive = receive
-            )
-
-            val response = apiService.forwardMessage(token, request)
-            if (response.isSuccessful) {
-                val body = response.body() ?: return Result.failure(Exception("响应体为空"))
-                if (body.code == 1) {
-                    Result.success(true)
-                } else {
-                    Result.failure(Exception(body.message))
-                }
-            } else {
-                Result.failure(Exception("转发失败: ${response.code()}"))
-            }
-        } catch (e: Exception) {
-            Log.e(tag, "❌ 转发消息异常", e)
-            Result.failure(e)
-        }
-    }
-
-    /** Emits the accumulated transcript as the server sends SSE data events. */
+    /** Stream server-side speech recognition text for one audio message. */
     fun audioToText(chatId: String, chatType: Int, msgId: String): Flow<String> = flow {
         val token = getToken()?.takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("用户未登录")
@@ -337,216 +239,6 @@ class MessageRepository @Inject constructor(
         }
     }
     
-    /**
-     * 发送文本/指令消息（便捷重载）
-     */
-    suspend fun sendMessage(
-        chatId: String,
-        chatType: Int,
-        text: String,
-        contentType: Int = CONTENT_TYPE_TEXT,
-        quoteMsgId: String? = null,
-        quoteMsgText: String? = null,
-        quoteImageUrl: String? = null,
-        quoteImageName: String? = null,
-        quoteVideoUrl: String? = null,
-        quoteVideoTime: Long? = null,
-        commandId: Long? = null,
-        mentionedIds: List<String>? = null
-    ): Result<Boolean> {
-        val buttons = if (contentType == CONTENT_TYPE_A2UI) text else null
-        val payload = SendMessagePayload(
-            contentType = contentType,
-            text = text,
-            buttons = buttons,
-            quoteMsgId = quoteMsgId,
-            quoteMsgText = quoteMsgText,
-            quoteImageUrl = quoteImageUrl,
-            quoteImageName = quoteImageName,
-            quoteVideoUrl = quoteVideoUrl,
-            quoteVideoTime = quoteVideoTime,
-            commandId = commandId,
-            mentionedIds = mentionedIds
-        )
-        return sendMessage(chatId, chatType, payload)
-    }
-
-    /**
-     * 发送通用载荷（图片/文件/语音/表单/A2UI等）
-     */
-    suspend fun sendMessage(
-        chatId: String,
-        chatType: Int,
-        payload: SendMessagePayload
-    ): Result<Boolean> = sendMessageWithId(chatId, chatType, payload).map { true }
-
-    /** Returns the actual client message ID for plugin send/recall chaining. */
-    suspend fun sendMessageWithId(
-        chatId: String,
-        chatType: Int,
-        payload: SendMessagePayload,
-        expectedToken: String? = null
-    ): Result<String> {
-        return try {
-            val token = getToken() ?: return Result.failure(Exception("用户未登录"))
-            if (expectedToken != null && token != expectedToken) {
-                return Result.failure(Exception("账号已切换，请重新操作"))
-            }
-
-            val msgId = generateUlid()
-            val contentBuilder = send_message_send.Content.newBuilder()
-            var hasPrimaryContent = false
-
-            fun markContent(block: () -> Unit) {
-                hasPrimaryContent = true
-                block()
-            }
-
-            val isSendTextAllowEmptySetting = true//TODO 不知道这里怎么读取设置
-            payload.text?.takeIf { it.isNotBlank() || isSendTextAllowEmptySetting }?.let { markContent { contentBuilder.text = it } }
-
-            val resolvedButtons = when {
-                payload.contentType == CONTENT_TYPE_A2UI && payload.buttons.isNullOrBlank() -> payload.text
-                else -> payload.buttons
-            }
-            resolvedButtons?.takeIf { it.isNotBlank() }?.let { markContent { contentBuilder.buttons = it } }
-            payload.form?.takeIf { it.isNotBlank() }?.let { markContent { contentBuilder.form = it } }
-            payload.roomName?.takeIf { it.isNotBlank() }?.let(contentBuilder::setRoomName)
-
-            payload.imageKey?.let { key ->
-                markContent { contentBuilder.image = key }
-                payload.fileSize?.let(contentBuilder::setFileSize)
-            }
-
-            payload.fileKey?.let { key ->
-                markContent {
-                    contentBuilder.file = key
-                    payload.fileName?.let(contentBuilder::setFileName)
-                    payload.fileSize?.let(contentBuilder::setFileSize)
-                }
-            }
-
-            payload.postId?.let { id ->
-                markContent {
-                    contentBuilder.postId = id
-                    contentBuilder.postTitle = payload.postTitle.orEmpty()
-                    contentBuilder.postContent = payload.postContent.orEmpty()
-                    contentBuilder.postType = payload.postType ?: "1"
-                }
-            }
-
-            payload.expressionId?.let { id ->
-                markContent { contentBuilder.expressionId = id }
-            }
-
-            payload.stickerItemId?.let(contentBuilder::setStickerItemId)
-            payload.stickerPackId?.let(contentBuilder::setStickerPackId)
-
-            payload.videoKey?.let { key ->
-                markContent { contentBuilder.video = key }
-            }
-
-            payload.audioKey?.let { key ->
-                markContent {
-                    contentBuilder.audio = key
-                    payload.audioTime?.let(contentBuilder::setAudioTime)
-                }
-            }
-
-            payload.quoteMsgText?.let(contentBuilder::setQuoteMsgText)
-            payload.quoteImageUrl?.let(contentBuilder::setQuoteImageUrl)
-            payload.quoteImageName?.let(contentBuilder::setQuoteImageName)
-            payload.quoteVideoUrl?.let(contentBuilder::setQuoteVideoUrl)
-            payload.quoteVideoTime?.takeIf { it > 0 }?.let(contentBuilder::setQuoteVideoTime)
-
-            payload.mentionedIds?.takeIf { it.isNotEmpty() }?.let(contentBuilder::addAllMentionedId)
-
-            val resolvedBotLlmParams = payload.botLlmParams
-                ?.takeIf { it.isNotBlank() }
-                ?: botLlmParamsProvider?.invoke(chatId, chatType)?.takeIf { it.isNotBlank() }
-            resolvedBotLlmParams?.let(contentBuilder::setBotLlmParams)
-
-            if (!hasPrimaryContent) {
-                return Result.failure(Exception("发送内容为空"))
-            }
-
-            val requestBuilder = send_message_send.newBuilder()
-                .setMsgId(msgId)
-                .setChatId(chatId)
-                .setChatType(chatType.toLong())
-                .setContent(contentBuilder.build())
-                .setContentType(payload.contentType.toLong())
-
-            payload.quoteMsgId?.let(requestBuilder::setQuoteMsgId)
-            payload.commandId?.let(requestBuilder::setCommandId)
-
-            payload.media?.let { media ->
-                val mediaBuilder = send_message_send.Media.newBuilder()
-                    .setFileKey(media.fileKey)
-                    .setFileKey2(media.fileKey)
-                    .setFileType(media.fileType)
-                media.fileHash?.let(mediaBuilder::setFileHash)
-                media.fileSize?.let(mediaBuilder::setFileSize)
-                media.imageWidth?.let(mediaBuilder::setImageWidth)
-                media.imageHeight?.let(mediaBuilder::setImageHeight)
-                media.fileSuffix?.let(mediaBuilder::setFileSuffix)
-                requestBuilder.setMedia(mediaBuilder.build())
-            }
-
-            val request = requestBuilder.build()
-            val requestBytes = withIo { request.toByteArray() }
-            val requestBody = requestBytes.toRequestBody("application/x-protobuf".toMediaType())
-
-            val response = apiService.sendMessage(token, requestBody)
-            if (response.isSuccessful) {
-                response.body()?.let { responseBody ->
-                    val sendResponse = withIo {
-                        responseBody.use { send_message.parseFrom(it.bytes()) }
-                    }
-                    if (sendResponse.status.code == 1) {
-                        Result.success(msgId)
-                    } else {
-                        Log.e(tag, "Send message error: ${sendResponse.status.msg}")
-                        Result.failure(Exception(sendResponse.status.msg))
-                    }
-                } ?: Result.failure(Exception("响应体为空"))
-            } else {
-                Log.e(tag, "HTTP error: ${response.code()}")
-                Result.failure(Exception("发送失败: ${response.code()}"))
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(tag, "Error sending message", e)
-            Result.failure(e)
-        }
-    }
-
-    private fun generateUlid(timestampMs: Long = System.currentTimeMillis()): String {
-        val bytes = ByteArray(16)
-        var time = timestampMs
-        for (i in 5 downTo 0) {
-            bytes[i] = (time and 0xFF).toByte()
-            time = time shr 8
-        }
-
-        val randomBytes = ByteArray(10)
-        ulidRandom.nextBytes(randomBytes)
-        System.arraycopy(randomBytes, 0, bytes, 6, randomBytes.size)
-
-        // 让格式更接近 UUID4：设置 version / variant 位，但仍保持 32 位十六进制字符串。
-        bytes[6] = ((bytes[6].toInt() and 0x0F) or 0x40).toByte()
-        bytes[8] = ((bytes[8].toInt() and 0x3F) or 0x80).toByte()
-
-        val hexChars = CharArray(32)
-        for (i in bytes.indices) {
-            val v = bytes[i].toInt() and 0xFF
-            hexChars[i * 2] = HEX_CHARS[v ushr 4]
-            hexChars[i * 2 + 1] = HEX_CHARS[v and 0x0F]
-        }
-        return String(hexChars)
-    }
-
     /**
      * 撤回消息
      * 使用protobuf的recall_msg_send

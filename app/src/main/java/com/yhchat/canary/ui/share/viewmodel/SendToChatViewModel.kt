@@ -6,14 +6,13 @@ import android.provider.OpenableColumns
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.yhchat.canary.data.api.ApiService
-import com.yhchat.canary.data.api.QiniuTokenResponse
 import com.yhchat.canary.data.api.QiniuUploadResponse
+import com.yhchat.canary.data.endpoint.msg.ForwardMessage
+import com.yhchat.canary.data.endpoint.msg.SendMessage
 import com.yhchat.canary.data.model.MsgForwardReceive
-import com.yhchat.canary.data.repository.MessageRepository
-import com.yhchat.canary.data.repository.SendMessageMedia
-import com.yhchat.canary.data.repository.SendMessagePayload
-import com.yhchat.canary.data.repository.TokenRepository
+import com.yhchat.canary.data.model.SendMessageMedia
+import com.yhchat.canary.data.model.SendMessagePayload
+import com.yhchat.canary.data.sync.UploadSync
 import com.yhchat.canary.ui.share.SendToChatContent
 import com.yhchat.canary.ui.share.SendToChatMediaItem
 import com.yhchat.canary.ui.share.SendToChatMediaKind
@@ -28,7 +27,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import retrofit2.Response
 import java.io.File
 import javax.inject.Inject
 
@@ -48,9 +46,9 @@ data class SendToChatProgress(
 @HiltViewModel
 class SendToChatViewModel @Inject constructor(
     @param:ApplicationContext private val context: Context,
-    private val messageRepository: MessageRepository,
-    private val apiService: ApiService,
-    private val tokenRepository: TokenRepository
+    private val sendMessageEndpoint: SendMessage,
+    private val forwardMessageEndpoint: ForwardMessage,
+    private val uploads: UploadSync
 ) : ViewModel() {
 
     private val tag = "SendToChatViewModel"
@@ -83,7 +81,7 @@ class SendToChatViewModel @Inject constructor(
                     setStatus("正在发送备注…")
                     try {
                         sendToAll("备注", targets) { target ->
-                            messageRepository.sendMessage(
+                            sendMessageEndpoint(
                                 chatId = target.chatId,
                                 chatType = target.chatType,
                                 text = remark
@@ -122,7 +120,7 @@ class SendToChatViewModel @Inject constructor(
         if (text.isBlank()) throw IllegalStateException("没有可发送的文本")
         setStatus("正在发送…")
         sendToAll("文本", targets) { target ->
-            messageRepository.sendMessage(
+            sendMessageEndpoint(
                 chatId = target.chatId,
                 chatType = target.chatType,
                 text = text
@@ -141,7 +139,7 @@ class SendToChatViewModel @Inject constructor(
 
         setStatus("正在发送…")
         sendToAll("文章", targets) { target ->
-            messageRepository.sendMessage(
+            sendMessageEndpoint(
                 chatId = target.chatId,
                 chatType = target.chatType,
                 payload = SendMessagePayload(
@@ -172,16 +170,17 @@ class SendToChatViewModel @Inject constructor(
 
             when (item.kind) {
                 SendToChatMediaKind.IMAGE -> {
-                    val uploadToken = getUploadToken("图片") { apiService.getQiniuImageToken(it) }
-                    val uploaded = ImageUploadUtil.uploadImage(
-                        context = context,
-                        imageUri = uri,
-                        uploadToken = uploadToken,
-                        onProgress = { updateProgress(it) }
-                    ).getOrElse { throw IllegalStateException("上传图片失败: ${it.message}") }
+                    val uploaded = uploads.image { ticket ->
+                        ImageUploadUtil.uploadImage(
+                            context = context,
+                            imageUri = uri,
+                            uploadToken = ticket,
+                            onProgress = { updateProgress(it) }
+                        ).getOrThrow()
+                    }.getOrElse { throw IllegalStateException("上传图片失败: ${it.message}") }
 
                     sendToAll("图片", targets) { target ->
-                        messageRepository.sendMessage(
+                        sendMessageEndpoint(
                             chatId = target.chatId,
                             chatType = target.chatType,
                             payload = imagePayload(uploaded)
@@ -190,16 +189,17 @@ class SendToChatViewModel @Inject constructor(
                 }
 
                 SendToChatMediaKind.VIDEO -> {
-                    val uploadToken = getUploadToken("视频") { apiService.getQiniuVideoToken(it) }
-                    val uploaded = VideoUploadUtil.uploadVideo(
-                        context = context,
-                        videoUri = uri,
-                        uploadToken = uploadToken,
-                        onProgress = { updateProgress(it) }
-                    ).getOrElse { throw IllegalStateException("上传视频失败: ${it.message}") }
+                    val uploaded = uploads.video { ticket ->
+                        VideoUploadUtil.uploadVideo(
+                            context = context,
+                            videoUri = uri,
+                            uploadToken = ticket,
+                            onProgress = { updateProgress(it) }
+                        ).getOrThrow()
+                    }.getOrElse { throw IllegalStateException("上传视频失败: ${it.message}") }
 
                     sendToAll("视频", targets) { target ->
-                        messageRepository.sendMessage(
+                        sendMessageEndpoint(
                             chatId = target.chatId,
                             chatType = target.chatType,
                             payload = videoPayload(uploaded, item.mimeType)
@@ -208,18 +208,19 @@ class SendToChatViewModel @Inject constructor(
                 }
 
                 SendToChatMediaKind.FILE -> {
-                    val uploadToken = getUploadToken("文件") { apiService.getQiniuFileToken(it) }
-                    val uploaded = FileUploadUtil.uploadFile(
-                        context = context,
-                        fileUri = uri,
-                        uploadToken = uploadToken,
-                        onProgress = { updateProgress(it) }
-                    ).getOrElse { throw IllegalStateException("上传附件失败: ${it.message}") }
+                    val uploaded = uploads.file { ticket ->
+                        FileUploadUtil.uploadFile(
+                            context = context,
+                            fileUri = uri,
+                            uploadToken = ticket,
+                            onProgress = { updateProgress(it) }
+                        ).getOrThrow()
+                    }.getOrElse { throw IllegalStateException("上传附件失败: ${it.message}") }
 
                     val fileName = queryDisplayName(uri)
 
                     sendToAll("附件", targets) { target ->
-                        messageRepository.sendMessage(
+                        sendMessageEndpoint(
                             chatId = target.chatId,
                             chatType = target.chatType,
                             payload = SendMessagePayload(
@@ -299,7 +300,7 @@ class SendToChatViewModel @Inject constructor(
 
         setStatus("正在转发…")
         content.msgIds.forEach { msgId ->
-            val result = messageRepository.forwardMessage(
+            val result = forwardMessageEndpoint(
                 msgId = msgId,
                 sourceChatType = content.sourceChatType,
                 receive = receive
@@ -333,22 +334,6 @@ class SendToChatViewModel @Inject constructor(
 
     private fun updateProgress(value: Float) {
         _progress.value = _progress.value.copy(progress = value)
-    }
-
-    private suspend fun getUploadToken(
-        label: String,
-        request: suspend (String) -> Response<QiniuTokenResponse>
-    ): String {
-        val userToken = tokenRepository.getTokenSync()
-        if (userToken.isNullOrBlank()) throw IllegalStateException("未登录")
-
-        val response = request(userToken)
-        val body = response.body()
-        val token = body?.data?.token
-        if (!response.isSuccessful || body?.code != 1 || token.isNullOrBlank()) {
-            throw IllegalStateException("获取${label}上传凭证失败")
-        }
-        return token
     }
 
     private fun queryDisplayName(uri: Uri): String {

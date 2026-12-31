@@ -51,6 +51,7 @@ object SplitFileUploader {
         chunkSize: Long = SplitFileManifest.DEFAULT_CHUNK_SIZE,
         originalName: String? = null,
         mime: String? = null,
+        checkCurrent: suspend () -> Unit = {},
         onProgress: (SplitUploadProgress) -> Unit = {}
     ): Result<File> = withContext(Dispatchers.IO) {
         val coroutine = currentCoroutineContext()
@@ -121,6 +122,8 @@ object SplitFileUploader {
             // ---- 2. 逐块上传 ----
             val parts = mutableListOf<SplitPartEntry>()
             chunkFiles.forEachIndexed { index, chunkFile ->
+                coroutine.ensureActive()
+                checkCurrent()
                 onProgress(
                     SplitUploadProgress(
                         currentChunk = index,
@@ -193,6 +196,8 @@ object SplitFileUploader {
             )
 
             Result.success(manifestFile)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.e(TAG, "分块上传失败", e)
             Result.failure(e)

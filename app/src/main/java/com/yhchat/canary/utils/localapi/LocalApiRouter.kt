@@ -326,8 +326,7 @@ class LocalApiRouter(private val context: Context) {
         val contentType = pick("contentType", "content_type")?.toIntOrNull() ?: 1
         val quoteMsgId = pick("quoteMsgId", "quote_msg_id")
 
-        val messageRepository = RepositoryFactory.getMessageRepository(appContext)
-        messageRepository.sendMessage(
+        com.yhchat.canary.data.di.EndpointAccess.from(appContext).sendMessage()(
             chatId = chatId,
             chatType = chatType,
             text = text,

@@ -17,20 +17,6 @@ import retrofit2.http.Streaming
  */
 interface ApiService {
     
-    // ==================== 用户相关API ====================
-    // 获取七牛云音频上传 token
-    @GET("v1/misc/qiniu-token-audio")
-    suspend fun getQiniuAudioToken(
-        @Header("token") token: String
-    ): Response<QiniuTokenResponse>
-    
-    // 发送语音消息
-    @POST("v1/msg/send-message")
-    suspend fun sendVoiceMessage(
-        @Header("token") token: String,
-        @Body request: ByteArray
-    ): Response<SendMessageResponse>
-    
     // ========== 消息相关API（使用protobuf） ==========
     
     /**
@@ -67,16 +53,7 @@ interface ApiService {
         @Body request: okhttp3.RequestBody
     ): Response<okhttp3.ResponseBody>
 
-    /**
-     * 发送消息 - 使用protobuf
-     */
-    @POST("v1/msg/send-message")
-    suspend fun sendMessage(
-        @Header("token") token: String,
-        @Body request: okhttp3.RequestBody
-    ): Response<okhttp3.ResponseBody>
-
-    /** Server-side speech recognition stream for an audio message. */
+    /** 请求语音消息转文字，服务端通过 SSE 持续返回识别文本。 */
     @Streaming
     @Headers("Accept: text/event-stream", "User-Agent: android 1.6.39")
     @POST("v1/msg/audio-to-text")
@@ -103,26 +80,11 @@ interface ApiService {
         @Body request: okhttp3.RequestBody
     ): Response<okhttp3.ResponseBody>
 
-    /**
-     * 转发消息 - JSON
-     */
-    @POST("v1/msg/msg-forward")
-    suspend fun forwardMessage(
-        @Header("token") token: String,
-        @Body request: MsgForwardRequest
-    ): Response<BaseResponse>
-
     @POST("v1/group/live-room")
     suspend fun getGroupLiveRooms(
         @Header("token") token: String,
         @Body request: GroupLiveRoomsRequest
     ): Response<LiveRoomsResponse>
-
-    @POST("v1/live/add")
-    suspend fun joinLiveRoom(
-        @Header("token") token: String,
-        @Body request: LiveJoinRequest
-    ): Response<LiveJoinResponse>
 
     @POST("v1/live/room-info")
     suspend fun getLiveRoomInfo(
@@ -916,15 +878,6 @@ interface ApiService {
      */
     @GET("v1/misc/qiniu-token2")
     suspend fun getQiniuFileToken(
-        @Header("token") token: String
-    ): Response<QiniuTokenResponse>
-    
-    /**
-     * 获取视频上传token
-     * GET /v1/misc/qiniu-token-video
-     */
-    @GET("v1/misc/qiniu-token-video")
-    suspend fun getQiniuVideoToken(
         @Header("token") token: String
     ): Response<QiniuTokenResponse>
     

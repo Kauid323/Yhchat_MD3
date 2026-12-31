@@ -8,7 +8,6 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import com.yhchat.canary.data.websocket.WebSocketHostRegistry
-import com.yhchat.canary.data.di.RepositoryFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -63,11 +62,9 @@ class NotificationReplyReceiver : BroadcastReceiver() {
         
         scope.launch {
             try {
-                val tokenRepository = RepositoryFactory.getTokenRepository(context)
-                val messageRepository = RepositoryFactory.getMessageRepository(context)
                 
                 // 发送消息
-                val result = messageRepository.sendMessage(
+                val result = com.yhchat.canary.data.di.EndpointAccess.from(context).sendMessage()(
                     chatId = chatId,
                     chatType = chatType,
                     text = replyText,

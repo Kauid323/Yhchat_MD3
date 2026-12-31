@@ -3,7 +3,7 @@ package com.yhchat.canary.ui.group
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.model.ChatMessage
-import com.yhchat.canary.data.endpoint.message.GetMessageById
+import com.yhchat.canary.data.endpoint.msg.GetMessageById
 import com.yhchat.canary.data.endpoint.search.SearchChatMessages
 import com.yhchat.canary.data.model.ChatSearchRequest
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -124,7 +124,7 @@ class ChatSearchViewModel @Inject constructor(
                     // Every non-exhausted type needs a known newest head before merging.
                     for (source in requestSources) {
                         if (source.buffer.isEmpty() && !source.exhausted) {
-                             fetchTypePage(source, chatId, chatType, query)
+                            fetchTypePage(source, chatId, chatType, query)
                         }
                         ensureActive()
                     }
@@ -163,7 +163,7 @@ class ChatSearchViewModel @Inject constructor(
         source: TypeSource,
         chatId: String,
         chatType: Int,
-        query: String,
+        query: String
     ) {
         val result = searchChatMessages(
             ChatSearchRequest(

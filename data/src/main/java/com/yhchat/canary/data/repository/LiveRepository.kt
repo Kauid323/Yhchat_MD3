@@ -3,20 +3,16 @@ package com.yhchat.canary.data.repository
 import com.yhchat.canary.data.api.ApiService
 import com.yhchat.canary.data.model.GroupLiveRoomsRequest
 import com.yhchat.canary.data.model.LiveHangUpRequest
-import com.yhchat.canary.data.model.LiveJoinRequest
+import com.yhchat.canary.data.endpoint.live.JoinLiveRoom
+import com.yhchat.canary.data.endpoint.msg.SendMessage
 import com.yhchat.canary.data.model.LiveJoinResponse
 import com.yhchat.canary.data.model.LiveRoomInfo
 import com.yhchat.canary.data.model.LiveRoomInfoRequest
 import com.yhchat.canary.data.model.LiveRoomItem
-import com.yhchat.canary.proto.send_message
-import com.yhchat.canary.proto.send_message_send
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.UUID
 import javax.inject.Inject
-import javax.inject.Singleton
 
 data class GroupVoiceCallStart(
     val roomId: String,
@@ -24,9 +20,10 @@ data class GroupVoiceCallStart(
     val title: String
 )
 
-@Singleton
 class LiveRepository @Inject constructor(
     private val apiService: ApiService,
+    private val sendMessage: SendMessage,
+    private val joinRoom: JoinLiveRoom,
     private val tokenRepository: TokenRepository
 ) {
     suspend fun getSessionToken(): String? = tokenRepository.getTokenSync()
@@ -51,23 +48,8 @@ class LiveRepository @Inject constructor(
         }
     }
 
-    suspend fun joinLiveRoom(roomId: String, chatId: String): Result<LiveJoinResponse> = withContext(Dispatchers.IO) {
-        runCatching {
-            val token = tokenRepository.getTokenSync().orEmpty()
-            require(token.isNotBlank()) { "未登录" }
-
-            val response = apiService.joinLiveRoom(
-                token = token,
-                request = LiveJoinRequest(roomId = roomId, chatId = chatId)
-            )
-
-            require(response.isSuccessful) { "加入房间失败: HTTP ${response.code()}" }
-            val body = response.body() ?: error("加入房间响应为空")
-            require(body.code == 1) { body.message.ifBlank { "加入房间失败" } }
-            require(body.data?.joinToken?.isNotBlank() == true) { "加入房间 token 为空" }
-            body
-        }
-    }
+    suspend fun joinLiveRoom(roomId: String, chatId: String): Result<LiveJoinResponse> =
+        joinRoom(roomId, chatId)
 
     suspend fun getLiveRoomInfo(roomId: String): Result<LiveRoomInfo> = withContext(Dispatchers.IO) {
         runCatching {
@@ -109,56 +91,15 @@ class LiveRepository @Inject constructor(
     suspend fun startGroupVoiceCall(
         groupId: String,
         roomName: String
-    ): Result<GroupVoiceCallStart> = withContext(Dispatchers.IO) {
-        runCatching {
-            val token = tokenRepository.getTokenSync().orEmpty()
-            require(token.isNotBlank()) { "未登录" }
-            val displayName = roomName.trim().take(60).ifBlank { "语音通话" }
-            val msgId = UUID.randomUUID().toString().replace("-", "")
-            val content = send_message_send.Content.newBuilder()
-                .setRoomName(displayName)
-                .build()
-            val request = send_message_send.newBuilder()
-                .setMsgId(msgId)
-                .setChatId(groupId)
-                .setChatType(2L)
-                .setContent(content)
-                .setContentType(13L)
-                .build()
-            val response = apiService.sendMessage(
-                token = token,
-                request = request.toByteArray().toRequestBody("application/x-protobuf".toMediaType())
-            )
-            if (!response.isSuccessful) {
-                val errorBytes = response.errorBody()?.use { it.bytes() } ?: ByteArray(0)
-                val serverMessage = runCatching { send_message.parseFrom(errorBytes).status.msg }
-                    .getOrNull()
-                    ?.takeIf { it.isNotBlank() }
-                    ?: errorBytes.toString(Charsets.UTF_8).trim()
-                        .takeIf { it.isNotBlank() && it.none { ch -> ch == '\u0000' } }
-                        ?.take(180)
-                error(
-                    "发送通话消息失败: HTTP ${response.code()}" +
-                        (serverMessage?.let { "，$it" } ?: "")
-                )
-            }
-            val body = response.body() ?: error("发起语音通话响应为空")
-            val parsed = body.use { send_message.parseFrom(it.bytes()) }
-            require(parsed.status.code == 1) {
-                "发送通话消息失败" +
-                    (parsed.status.msg.takeIf { it.isNotBlank() }?.let { "：$it" } ?: "：服务器拒绝了请求")
-            }
-            var joinToken = parsed.joinToken
-            if (joinToken.isBlank()) {
-                val joinResult = joinLiveRoom(msgId, groupId)
-                joinToken = joinResult.getOrNull()?.data?.joinToken.orEmpty()
-                require(joinToken.isNotBlank()) {
-                    val reason = joinResult.exceptionOrNull()?.message
-                    "语音通话消息已发送，但自动加入失败" +
-                        (reason?.takeIf { it.isNotBlank() }?.let { "：$it" } ?: "：服务器未返回入会凭据")
-                }
-            }
-            GroupVoiceCallStart(roomId = msgId, joinToken = joinToken, title = displayName)
+    ): Result<GroupVoiceCallStart> {
+        val displayName = roomName.trim().take(60).ifBlank { "语音通话" }
+        val msgId = UUID.randomUUID().toString().replace("-", "")
+        val issued = sendMessage.startCall(msgId, groupId, displayName).getOrElse { return Result.failure(it) }
+        val joinToken = issued.ifBlank {
+            joinRoom(msgId, groupId).getOrElse { error ->
+                return Result.failure(IllegalStateException("语音通话消息已发送，但自动加入失败：${error.message}", error))
+            }.data?.joinToken.orEmpty()
         }
+        return Result.success(GroupVoiceCallStart(roomId = msgId, joinToken = joinToken, title = displayName))
     }
 }

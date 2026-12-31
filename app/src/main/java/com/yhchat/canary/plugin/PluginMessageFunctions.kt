@@ -3,12 +3,12 @@ package com.yhchat.canary.plugin
 import android.content.Context
 import com.seanproctor.lua.LuaState
 import com.seanproctor.lua.LuaValue
-import com.yhchat.canary.data.di.RepositoryFactory
+import com.yhchat.canary.data.di.EndpointAccess
 import com.yhchat.canary.data.local.SecureTokenStorage
 import com.yhchat.canary.data.model.ChatMessage
 import com.yhchat.canary.data.model.MessageContent
 import com.yhchat.canary.data.model.MessageSender
-import com.yhchat.canary.data.repository.SendMessagePayload
+import com.yhchat.canary.data.model.SendMessagePayload
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 
@@ -48,10 +48,11 @@ internal object PluginMessageFunctions {
                         val token = checkNotNull(secure.getUserToken()) { "请先登录" }
                         beforeCall()
                         check(token.isNotBlank() && secure.getUserId() == userId && secure.getUserToken() == token && PluginSession.findPlugin(pluginId) === owner) { "账号或插件已停用" }
-                        val repository = RepositoryFactory.getMessageRepository(context)
-                        val id = if (sending) repository.sendMessageWithId(chatId, chatType,
-                            SendMessagePayload(contentType = 1, text = text, quoteMsgId = quote), expectedToken = token).getOrThrow()
+                        val endpoint = EndpointAccess.from(context).sendMessage()
+                        val id = if (sending) endpoint.sendWithId(chatId, chatType,
+                            SendMessagePayload(contentType = 1, text = text, quoteMsgId = quote)).getOrThrow()
                         else {
+                            val repository = com.yhchat.canary.data.di.RepositoryFactory.getMessageRepository(context)
                             check(repository.recallMessage(chatId, chatType, text, expectedToken = token).getOrThrow()) { "撤回失败" }
                             text
                         }

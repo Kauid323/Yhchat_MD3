@@ -5,24 +5,23 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.yhchat.canary.data.api.ApiService
-import com.yhchat.canary.data.repository.TokenRepository
+import com.yhchat.canary.data.endpoint.msg.SendMessage
+import com.yhchat.canary.data.model.SendMessagePayload
+import com.yhchat.canary.data.sync.UploadSync
 import com.yhchat.canary.utils.AudioUtils
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
-import java.util.*
 
 /**
  * 语音消息 ViewModel
  */
 class VoiceMessageViewModel(
-    private val apiService: ApiService,
-    private val tokenRepository: TokenRepository
+    private val uploads: UploadSync,
+    private val sendMessage: SendMessage
 ) : ViewModel() {
 
     private val tag = "VoiceMessageVM"
@@ -268,69 +267,15 @@ class VoiceMessageViewModel(
         try {
             _voiceState.value = _voiceState.value.copy(isUploading = true)
             
-            val token = tokenRepository.getTokenSync()
-            if (token.isNullOrEmpty()) {
-                _voiceState.value = _voiceState.value.copy(
-                    isUploading = false,
-                    isProcessing = false,
-                    error = "用户未登录"
-                )
-                return
-            }
-            
-            // 1. 获取七牛云上传 token
-            val tokenResponse = apiService.getQiniuAudioToken(token)
-            if (!tokenResponse.isSuccessful || tokenResponse.body()?.code != 1) {
-                Log.w(tag, "getQiniuAudioToken failed http=${tokenResponse.code()} body=${tokenResponse.body()?.msg}")
-                _voiceState.value = _voiceState.value.copy(
-                    isUploading = false,
-                    isProcessing = false,
-                    error = "获取上传凭证失败"
-                )
-                file.delete()
-                return
-            }
-            
-            val qiniuToken = tokenResponse.body()!!.data.token
-            
-            // 2. 获取上传域名 (从 token 提取 ak 并请求查询)
-            val accessKey = qiniuToken.split(":").firstOrNull()
-            if (accessKey.isNullOrEmpty()) {
-                _voiceState.value = _voiceState.value.copy(
-                    isUploading = false,
-                    isProcessing = false,
-                    error = "上传凭证格式错误"
-                )
-                file.delete()
-                return
-            }
-            
-            val uploadDomain = AudioUtils.getQiniuUploadDomain(accessKey)
-            if (uploadDomain.isNullOrEmpty()) {
-                Log.w(tag, "getQiniuUploadDomain failed accessKey=$accessKey")
-                _voiceState.value = _voiceState.value.copy(
-                    isUploading = false,
-                    isProcessing = false,
-                    error = "获取上传域名失败"
-                )
-                file.delete()
-                return
-            }
-            
-            // 3. 上传文件 (Multipart: token, key, file)
-            val uploadResponse = AudioUtils.uploadAudioToQiniu(file, qiniuToken, uploadDomain)
-            if (uploadResponse == null) {
-                Log.w(tag, "uploadAudioToQiniu failed")
-                _voiceState.value = _voiceState.value.copy(
-                    isUploading = false,
-                    isProcessing = false,
-                    error = "文件上传失败"
-                )
-                file.delete()
-                return
-            }
-            
-            // 4. 发送语音消息
+            val uploadResponse = uploads.audio { qiniuToken ->
+                val accessKey = qiniuToken.substringBefore(':').takeIf { it.isNotEmpty() }
+                    ?: error("上传凭证格式错误")
+                val uploadDomain = AudioUtils.getQiniuUploadDomain(accessKey)
+                    ?: error("获取上传域名失败")
+                AudioUtils.uploadAudioToQiniu(file, qiniuToken, uploadDomain)
+                    ?: error("文件上传失败")
+            }.getOrThrow()
+
             sendVoiceMessage(
                 chatId = chatId,
                 chatType = chatType,
@@ -342,9 +287,8 @@ class VoiceMessageViewModel(
                 onSuccess = onSuccess
             )
             
-            // 清理本地文件
-            file.delete()
-            
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.e(tag, "uploadAndSendVoice failed", e)
             _voiceState.value = _voiceState.value.copy(
@@ -352,6 +296,7 @@ class VoiceMessageViewModel(
                 isProcessing = false,
                 error = "上传失败: ${e.message}"
             )
+        } finally {
             file.delete()
         }
     }
@@ -370,72 +315,38 @@ class VoiceMessageViewModel(
         onSuccess: (String, String, Long, Long) -> Unit
     ) {
         try {
-            val token = tokenRepository.getTokenSync()
-            if (token.isNullOrEmpty()) {
-                _voiceState.value = _voiceState.value.copy(isUploading = false, isProcessing = false, error = "用户未登录")
-                return
-            }
-            
-            val msgId = UUID.randomUUID().toString().replace("-", "")
-
-            // 构造 Content (对应 proto 中的 Content 消息，标签为 5)
-            val contentData = com.yhchat.canary.proto.send_message_send.Content.newBuilder()
-                .setAudio(fileKey)
-                .setAudioTime(duration)
-                .build()
-
-            // 构造 Media (标签为 9)
-            val media = com.yhchat.canary.proto.send_message_send.Media.newBuilder()
-                .setFileKey(fileKey)
-                .setFileHash(fileHash)
-                .setFileType("video/mp4") // 必须固定为 video/mp4 才会显示音频
-                .setFileSize(fileSize)
-                .setFileKey2(fileKey)
-                .setFileSuffix(fileExtension.lowercase(Locale.getDefault()))
-                .build()
-
-            // 构造完整的发送消息请求
-            val sendMessage = com.yhchat.canary.proto.send_message_send.newBuilder()
-                .setMsgId(msgId)
-                .setChatId(chatId)
-                .setChatType(chatType)
-                .setContent(contentData)
-                .setContentType(11) // 11 为语音消息
-                .setMedia(media)
-                .build()
-
-            val requestBody = sendMessage.toByteArray().toRequestBody("application/x-protobuf".toMediaType())
-            
-            val response = apiService.sendMessage(token, requestBody)
-            
-            if (!response.isSuccessful) {
-                _voiceState.value = _voiceState.value.copy(isUploading = false, isProcessing = false, error = "发送请求失败: ${response.code()}")
-                return
-            }
-
-            // 解析响应 (send_message -> status -> code/msg)
-            val respBytes = response.body()?.bytes()
-            val sendResp = try {
-                if (respBytes != null) com.yhchat.canary.proto.send_message.parseFrom(respBytes) else null
-            } catch (e: Exception) {
-                Log.e(tag, "Parse response failed", e)
-                null
-            }
-
-            val status = sendResp?.status
-            if (status != null) {
-                if (status.code == 1) {
+            val result = sendMessage(
+                chatId = chatId,
+                chatType = chatType.toInt(),
+                payload = SendMessagePayload(
+                    contentType = 11,
+                    audioKey = fileKey,
+                    audioTime = duration,
+                    fileSize = fileSize,
+                    media = com.yhchat.canary.data.model.SendMessageMedia(
+                        fileKey = fileKey,
+                        fileType = "video/mp4",
+                        fileHash = fileHash,
+                        fileSize = fileSize,
+                        fileSuffix = fileExtension.lowercase(java.util.Locale.getDefault())
+                    )
+                )
+            )
+            result.fold(
+                onSuccess = {
                     _voiceState.value = _voiceState.value.copy(isUploading = false, isProcessing = false)
                     onSuccess(fileKey, fileHash, fileSize, duration)
-                } else {
-                    val errMsg = if (status.msg.isNullOrEmpty()) "发送失败(code=${status.code})" else status.msg
-                    _voiceState.value = _voiceState.value.copy(isUploading = false, isProcessing = false, error = errMsg)
+                },
+                onFailure = { error ->
+                    _voiceState.value = _voiceState.value.copy(
+                        isUploading = false, isProcessing = false,
+                        error = error.message ?: "发送失败"
+                    )
                 }
-            } else {
-                Log.w(tag, "sendMessage response has no status, treating as error")
-                _voiceState.value = _voiceState.value.copy(isUploading = false, isProcessing = false, error = "解析响应失败")
-            }
+            )
             
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.e(tag, "sendVoiceMessage fatal error", e)
             _voiceState.value = _voiceState.value.copy(isUploading = false, isProcessing = false, error = "发送错误: ${e.message}")

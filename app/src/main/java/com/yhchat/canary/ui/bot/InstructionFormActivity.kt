@@ -54,8 +54,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.yhchat.canary.data.di.RepositoryFactory
+import com.yhchat.canary.data.di.EndpointAccess
 import com.yhchat.canary.data.model.Instruction
-import com.yhchat.canary.data.repository.SendMessagePayload
+import com.yhchat.canary.data.model.SendMessagePayload
 import com.yhchat.canary.crash.CrashHandler
 import com.yhchat.canary.ui.base.BaseActivity
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
@@ -554,11 +555,11 @@ suspend fun sendFormMessage(
 ): Boolean {
     return withContext(Dispatchers.IO) {
         try {
-            val messageRepository = RepositoryFactory.getMessageRepository(context)
+            val sendMessage = EndpointAccess.from(context).sendMessage()
             val formJson = buildFormDataJson(formData)
             
             
-            val result = messageRepository.sendMessage(
+            val result = sendMessage(
                 chatId = chatId,
                 chatType = chatType,
                 payload = SendMessagePayload(

@@ -26,12 +26,14 @@ import com.yhchat.canary.data.model.GroupDetail
 import com.yhchat.canary.data.model.GroupMemberInfo
 import com.yhchat.canary.data.model.SplitUploadProgress
 import com.yhchat.canary.data.model.MsgForwardReceive
+import com.yhchat.canary.data.model.SendMessagePayload
+import com.yhchat.canary.data.model.SendMessageMedia
+import com.yhchat.canary.data.endpoint.msg.SendMessage
+import com.yhchat.canary.data.endpoint.msg.ForwardMessage
+import com.yhchat.canary.data.sync.UploadSync
 import com.yhchat.canary.data.repository.BlocklistRepository
 import com.yhchat.canary.data.repository.MessageRepository
 import com.yhchat.canary.data.repository.ChatMessagePagingSource
-import com.yhchat.canary.data.repository.SendMessageMedia
-import com.yhchat.canary.data.repository.SendMessagePayload
-import com.yhchat.canary.data.repository.TokenRepository
 import com.yhchat.canary.data.websocket.MessageEvent
 import com.yhchat.canary.data.websocket.WebSocketManager
 import com.yhchat.canary.proto.bot.board
@@ -95,14 +97,15 @@ private data class ChatPagingRequest(
 class ChatViewModel @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val messageRepository: MessageRepository,
-    private val tokenRepository: TokenRepository,
+    private val sendMessageEndpoint: SendMessage,
+    private val forwardMessageEndpoint: ForwardMessage,
+    private val uploads: UploadSync,
     private val webSocketManager: WebSocketManager,
     private val getGroupInfo: GetGroupInfo,
     private val listGroupMembers: ListGroupMembers,
     private val listGroupBots: ListGroupBots,
     private val sendMenuEvent: SendMenuEvent,
     private val readPositionStore: ReadPositionStore,
-    private val apiService: com.yhchat.canary.data.api.ApiService,
     private val botRepository: com.yhchat.canary.data.repository.BotRepository,
     private val draftStore: com.yhchat.canary.data.local.DraftStore
 ) : ViewModel() {
@@ -134,11 +137,7 @@ class ChatViewModel @Inject constructor(
         sourceChatType: Int,
         receive: List<MsgForwardReceive>
     ): Result<Boolean> {
-        return messageRepository.forwardMessage(
-            msgId = msgId,
-            sourceChatType = sourceChatType,
-            receive = receive
-        )
+        return forwardMessageEndpoint(msgId, sourceChatType, receive)
     }
 
     private var lastTextSendAtMs: Long = 0L
@@ -348,13 +347,6 @@ class ChatViewModel @Inject constructor(
     private var lastDraftSentTime = 0L
     
     init {
-        messageRepository.setBotLlmParamsProvider { chatId, chatType ->
-            if (chatId == currentChatId && chatType == currentChatType) {
-                getBotLlmParamsForSending()
-            } else {
-                null
-            }
-        }
         chatPrefs.registerOnSharedPreferenceChangeListener(chatPrefsListener)
         // 监听多端草稿同步
         viewModelScope.launch {
@@ -408,7 +400,9 @@ class ChatViewModel @Inject constructor(
             groupBots = emptyList(),
             groupBotBoards = emptyMap(),
             menuButtons = emptyList(),
-            scrollToMsgId = null
+            scrollToMsgId = null,
+            botLlmRefParams = emptyList(),
+            botLlmParamValues = emptyMap()
         )
         currentChatId = chatId
         currentChatType = chatType
@@ -453,9 +447,11 @@ class ChatViewModel @Inject constructor(
         // 消息列表由 Paging 3 首次加载；避免旧的整页请求再并行拉取一遍。
     }
 
-    private fun llmParamsPrefKey(chatId: String, chatType: Int): String = "${chatType}_$chatId"
+    private fun llmParamsPrefKey(chatId: String, chatType: Int): String =
+        "${currentUserId.length}:$currentUserId:$chatType:$chatId"
 
     private fun loadCachedBotLlmParams(chatId: String, chatType: Int): List<BotLlmParamValue> {
+        if (currentUserId.isBlank()) return emptyList()
         val key = llmParamsPrefKey(chatId, chatType)
         val raw = llmParamsPrefs.getString(key, null) ?: return emptyList()
         return runCatching {
@@ -465,6 +461,7 @@ class ChatViewModel @Inject constructor(
     }
 
     private fun saveCachedBotLlmParams(chatId: String, chatType: Int, values: List<BotLlmParamValue>) {
+        if (currentUserId.isBlank()) return
         val key = llmParamsPrefKey(chatId, chatType)
         llmParamsPrefs.edit().putString(key, gson.toJson(values)).apply()
     }
@@ -495,9 +492,13 @@ class ChatViewModel @Inject constructor(
     }
 
     private fun loadBotLlmRefParams(chatId: String, chatType: Int) {
+        val requestGeneration = chatGeneration
         viewModelScope.launch {
             botRepository.getBotLlmRefParams(chatId, chatType).fold(
                 onSuccess = { list ->
+                    if (requestGeneration != chatGeneration || currentChatId != chatId || currentChatType != chatType) {
+                        return@fold
+                    }
                     if (list.isEmpty()) {
                         _uiState.value = _uiState.value.copy(
                             botLlmRefParams = emptyList(),
@@ -527,6 +528,9 @@ class ChatViewModel @Inject constructor(
                     )
                 },
                 onFailure = {
+                    if (requestGeneration != chatGeneration || currentChatId != chatId || currentChatType != chatType) {
+                        return@fold
+                    }
                     _uiState.value = _uiState.value.copy(
                         botLlmRefParams = emptyList(),
                         botLlmParamValues = emptyMap()
@@ -537,7 +541,7 @@ class ChatViewModel @Inject constructor(
     }
 
     private fun persistCurrentBotLlmParams() {
-        if (currentChatId.isBlank()) return
+        if (currentChatId.isBlank() || currentUserId.isBlank()) return
         val flattened = _uiState.value.botLlmParamValues.values.flatten()
         saveCachedBotLlmParams(currentChatId, currentChatType, flattened)
     }
@@ -856,47 +860,6 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    /**
-     * 获取用户Token（辅助方法）
-     */
-    private suspend fun getUserToken(): String? {
-        val token = tokenRepository.getTokenSync()
-        currentCoroutineContext().ensureActive()
-        if (token.isNullOrEmpty()) {
-            Log.e(tag, "Token为空")
-            _uiState.value = _uiState.value.copy(error = "未登录")
-        }
-        return token
-    }
-
-    /**
-     * 获取七牛上传Token的通用方法
-     */
-    private suspend fun getQiniuUploadToken(
-        tokenType: String,
-        getTokenApi: suspend (String) -> retrofit2.Response<com.yhchat.canary.data.api.QiniuTokenResponse>
-    ): String? {
-        val userToken = getUserToken() ?: return null
-
-        val tokenResponse = getTokenApi(userToken)
-        currentCoroutineContext().ensureActive()
-
-        if (!tokenResponse.isSuccessful || tokenResponse.body()?.code != 1) {
-            Log.e(tag, "获取${tokenType}上传token失败: ${tokenResponse.code()}")
-            _uiState.value = _uiState.value.copy(error = "获取${tokenType}上传token失败")
-            return null
-        }
-
-        val uploadToken = tokenResponse.body()?.data?.token
-        if (uploadToken.isNullOrEmpty()) {
-            Log.e(tag, "${tokenType}上传token为空")
-            _uiState.value = _uiState.value.copy(error = "获取${tokenType}上传token失败")
-            return null
-        }
-
-        return uploadToken
-    }
-
     private var uploadJob: Job? = null
 
     private class AttachmentUpload(val chatId: String, val chatType: Int) {
@@ -950,7 +913,7 @@ class ChatViewModel @Inject constructor(
 
     private suspend fun sendUploadedAttachment(attachment: AttachmentUpload, payload: SendMessagePayload) {
         currentCoroutineContext().ensureActive()
-        val result = messageRepository.sendMessage(
+        val result = sendChatPayload(
             chatId = attachment.chatId,
             chatType = attachment.chatType,
             payload = payload
@@ -959,6 +922,19 @@ class ChatViewModel @Inject constructor(
         check(result.getOrThrow()) { "服务器未确认发送" }
         requestPostSendRefresh()
     }
+
+    private suspend fun sendChatPayload(
+        chatId: String,
+        chatType: Int,
+        payload: SendMessagePayload
+    ): Result<Boolean> = sendMessageEndpoint(
+        chatId = chatId,
+        chatType = chatType,
+        payload = payload.copy(
+            botLlmParams = payload.botLlmParams ?: getBotLlmParamsForSending()
+                .takeIf { chatId == currentChatId && chatType == currentChatType }
+        )
+    )
 
     fun cancelUpload() {
         val previous = uploadJob ?: return
@@ -981,18 +957,14 @@ class ChatViewModel @Inject constructor(
         quoteVideoTime: Long? = null
     ): Job {
         return startAttachmentUpload("发送图片失败") { attachment ->
-            val uploadToken = getQiniuUploadToken("图片") {
-                apiService.getQiniuImageToken(it)
-            } ?: return@startAttachmentUpload
-
-            val uploadResult = com.yhchat.canary.utils.ImageUploadUtil.uploadImage(
-                context = context,
-                imageUri = imageUri,
-                uploadToken = uploadToken,
-                onProgress = { attachment.report(it) }
-            )
-            currentCoroutineContext().ensureActive()
-            val uploadResponse = uploadResult.getOrThrow()
+            val uploadResponse = uploads.image { ticket ->
+                com.yhchat.canary.utils.ImageUploadUtil.uploadImage(
+                    context = context,
+                    imageUri = imageUri,
+                    uploadToken = ticket,
+                    onProgress = { attachment.report(it) }
+                ).getOrThrow()
+            }.getOrThrow()
 
             val width = uploadResponse.avinfo?.video?.width ?: 1080
             val height = uploadResponse.avinfo?.video?.height ?: 1920
@@ -1043,18 +1015,14 @@ class ChatViewModel @Inject constructor(
         quoteVideoTime: Long? = null
     ) {
         startAttachmentUpload("发送视频失败") { attachment ->
-            val uploadToken = getQiniuUploadToken("视频") {
-                apiService.getQiniuVideoToken(it)
-            } ?: return@startAttachmentUpload
-
-            val uploadResult = com.yhchat.canary.utils.VideoUploadUtil.uploadVideo(
-                context = context,
-                videoUri = videoUri,
-                uploadToken = uploadToken,
-                onProgress = { attachment.report(it) }
-            )
-            currentCoroutineContext().ensureActive()
-            val uploadResponse = uploadResult.getOrThrow()
+            val uploadResponse = uploads.video { ticket ->
+                com.yhchat.canary.utils.VideoUploadUtil.uploadVideo(
+                    context = context,
+                    videoUri = videoUri,
+                    uploadToken = ticket,
+                    onProgress = { attachment.report(it) }
+                ).getOrThrow()
+            }.getOrThrow()
 
             val videoSuffix = uploadResponse.key.substringAfterLast('.', "mp4").lowercase()
 
@@ -1117,18 +1085,14 @@ class ChatViewModel @Inject constructor(
                 return@startAttachmentUpload
             }
 
-            val uploadToken = getQiniuUploadToken("文件") {
-                apiService.getQiniuFileToken(it)
-            } ?: return@startAttachmentUpload
-
-            val uploadResult = com.yhchat.canary.utils.FileUploadUtil.uploadFile(
-                context = context,
-                fileUri = fileUri,
-                uploadToken = uploadToken,
-                onProgress = { attachment.report(it) }
-            )
-            currentCoroutineContext().ensureActive()
-            val uploadResponse = uploadResult.getOrThrow()
+            val uploadResponse = uploads.file { ticket ->
+                com.yhchat.canary.utils.FileUploadUtil.uploadFile(
+                    context = context,
+                    fileUri = fileUri,
+                    uploadToken = ticket,
+                    onProgress = { attachment.report(it) }
+                ).getOrThrow()
+            }.getOrThrow()
 
             val fileName = getFileNameFromUri(context, fileUri) ?: "未知文件"
 
@@ -1184,9 +1148,7 @@ class ChatViewModel @Inject constructor(
         quoteVideoTime: Long?
     ) {
         attachment.report(0f, SplitUploadProgress())
-        val uploadToken = getQiniuUploadToken("文件") {
-            apiService.getQiniuFileToken(it)
-        } ?: return
+        val uploadToken = uploads.file { it }.getOrThrow()
         val originalName = getFileNameFromUri(context, fileUri) ?: "未知文件"
         val chunkSize = com.yhchat.canary.utils.splitfile.SplitFileSettings.chunkSizeBytes(context)
         if (com.yhchat.canary.utils.splitfile.SplitFileSettings.uploadProtocol(context) ==
@@ -1194,8 +1156,14 @@ class ChatViewModel @Inject constructor(
         ) {
             com.yhchat.canary.utils.splitfile.RickkobeSplitUploader.upload(
                 context, fileUri, originalName, uploadToken, chunkSize,
-                messageRepository, attachment.chatId, attachment.chatType
-            ) { progress -> attachment.report(progress.fraction, progress) }
+                send = { payload ->
+                    check(sendChatPayload(attachment.chatId, attachment.chatType, payload).getOrThrow()) {
+                        "发送分块消息失败"
+                    }
+                },
+                checkCurrent = { uploads.checkCurrent() },
+                onProgress = { progress -> attachment.report(progress.fraction, progress) }
+            )
             currentCoroutineContext().ensureActive()
             requestPostSendRefresh()
             return
@@ -1212,14 +1180,17 @@ class ChatViewModel @Inject constructor(
                 manifestDirectory = manifestDir,
                 chunkSize = chunkSize,
                 originalName = originalName,
+                checkCurrent = { uploads.checkCurrent() },
                 onProgress = { progress -> attachment.report(progress.fraction, progress) }
             ).getOrThrow()
             currentCoroutineContext().ensureActive()
+            uploads.checkCurrent()
             val manifestUpload = com.yhchat.canary.utils.FileUploadUtil.uploadFile(
                 context = context,
                 fileUri = android.net.Uri.fromFile(manifestFile),
                 uploadToken = uploadToken
             ).getOrThrow()
+            uploads.checkCurrent()
             sendUploadedAttachment(
                 attachment = attachment,
                 payload = SendMessagePayload(
@@ -1254,9 +1225,7 @@ class ChatViewModel @Inject constructor(
         quoteVideoTime: Long? = null
     ) {
         startAttachmentUpload("发送音频失败") { attachment ->
-            val uploadToken = getQiniuUploadToken("音频") {
-                apiService.getQiniuAudioToken(it)
-            } ?: return@startAttachmentUpload
+            val uploadToken = uploads.audio { it }.getOrThrow()
             val audioFile = getFileFromUri(context, audioUri) ?: error("无法读取音频文件")
             try {
                 val accessKey = uploadToken.substringBefore(':').takeIf { it.isNotEmpty() }
@@ -1270,6 +1239,7 @@ class ChatViewModel @Inject constructor(
                     uploadUrl = uploadDomain,
                     onProgress = { attachment.report(it) }
                 ) ?: error("音频上传失败")
+                uploads.checkCurrent()
                 currentCoroutineContext().ensureActive()
                 val duration = com.yhchat.canary.utils.AudioUtils.getAudioDuration(audioFile)
                 val audioSuffix = uploadResponse.key.substringAfterLast('.', "m4a").lowercase()
@@ -1818,19 +1788,21 @@ class ChatViewModel @Inject constructor(
                     else -> ""
                 }
                 
-                val result = messageRepository.sendMessage(
+                val result = sendChatPayload(
                     chatId = currentChatId,
                     chatType = currentChatType,
-                    text = text,
-                    contentType = contentType,
-                    quoteMsgId = quoteMsgId,
-                    quoteMsgText = quoteMsgText,
-                    quoteImageUrl = quoteImageUrl,
-                    quoteImageName = quoteImageName,
-                    quoteVideoUrl = quoteVideoUrl,
-                    quoteVideoTime = quoteVideoTime,
-                    commandId = commandId,
-                    mentionedIds = mentionedIds
+                    payload = SendMessagePayload(
+                        contentType = contentType,
+                        text = text,
+                        quoteMsgId = quoteMsgId,
+                        quoteMsgText = quoteMsgText,
+                        quoteImageUrl = quoteImageUrl,
+                        quoteImageName = quoteImageName,
+                        quoteVideoUrl = quoteVideoUrl,
+                        quoteVideoTime = quoteVideoTime,
+                        commandId = commandId,
+                        mentionedIds = mentionedIds
+                    )
                 )
 
                 if (!isActive || chatGeneration != requestGeneration) return@launch
@@ -1886,7 +1858,7 @@ class ChatViewModel @Inject constructor(
             if (chatGeneration != requestGeneration) return@launch
             try {
                 
-                val result = messageRepository.sendMessage(
+                val result = sendChatPayload(
                     chatId = currentChatId,
                     chatType = currentChatType,
                     payload = SendMessagePayload(
@@ -1950,7 +1922,7 @@ class ChatViewModel @Inject constructor(
             if (chatGeneration != requestGeneration) return@launch
             try {
                 
-                val result = messageRepository.sendMessage(
+                val result = sendChatPayload(
                     chatId = currentChatId,
                     chatType = currentChatType,
                     payload = SendMessagePayload(
@@ -2035,7 +2007,7 @@ class ChatViewModel @Inject constructor(
                     else -> "image/jpeg"
                 }
                 
-                val result = messageRepository.sendMessage(
+                val result = sendChatPayload(
                     chatId = currentChatId,
                     chatType = currentChatType,
                     payload = SendMessagePayload(
@@ -2090,7 +2062,7 @@ class ChatViewModel @Inject constructor(
                 // 从URL提取文件key
                 val fileKey = fileUrl.substringAfterLast("/").substringBefore("?")
                 
-                val result = messageRepository.sendMessage(
+                val result = sendChatPayload(
                     chatId = currentChatId,
                     chatType = currentChatType,
                     payload = SendMessagePayload(
@@ -2139,7 +2111,7 @@ class ChatViewModel @Inject constructor(
                 val videoKey = videoUrl.substringAfterLast("/").substringBefore("?")
                 
                 val videoSuffix = videoKey.substringAfterLast('.', "mp4").lowercase()
-                val result = messageRepository.sendMessage(
+                val result = sendChatPayload(
                     chatId = currentChatId,
                     chatType = currentChatType,
                     payload = SendMessagePayload(
@@ -2191,7 +2163,7 @@ class ChatViewModel @Inject constructor(
                 val audioKey = audioUrl.substringAfterLast("/").substringBefore("?")
                 
                 val audioSuffix = audioKey.substringAfterLast('.', "m4a").lowercase()
-                val result = messageRepository.sendMessage(
+                val result = sendChatPayload(
                     chatId = currentChatId,
                     chatType = currentChatType,
                     payload = SendMessagePayload(
@@ -2240,7 +2212,7 @@ class ChatViewModel @Inject constructor(
             if (chatGeneration != requestGeneration) return@launch
             try {
                 
-                val result = messageRepository.sendMessage(
+                val result = sendChatPayload(
                     chatId = currentChatId,
                     chatType = currentChatType,
                     payload = SendMessagePayload(

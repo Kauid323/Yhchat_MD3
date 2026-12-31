@@ -11,11 +11,13 @@ import com.yhchat.canary.data.endpoint.group.InviteToGroup
 import com.yhchat.canary.data.endpoint.group.ListGroupMembers
 import com.yhchat.canary.data.endpoint.group.ListGroupBots
 import com.yhchat.canary.data.endpoint.group.RemoveGroupBot
+import com.yhchat.canary.data.endpoint.msg.SendMessage
 import com.yhchat.canary.data.endpoint.share.CreateShare
 import com.yhchat.canary.data.endpoint.user.GetUserDetail
 import com.yhchat.canary.data.sync.ContactSync
 import com.yhchat.canary.data.sync.AccountSync
 import com.yhchat.canary.data.sync.ProfileSync
+import com.yhchat.canary.data.sync.UploadSync
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -25,6 +27,8 @@ import dagger.hilt.components.SingletonComponent
 @EntryPoint
 @InstallIn(SingletonComponent::class)
 interface EndpointAccess {
+    fun sendMessage(): SendMessage
+    fun uploadSync(): UploadSync
     fun accountSync(): AccountSync
     fun listConversations(): ListConversations
     fun applyFriend(): ApplyFriend

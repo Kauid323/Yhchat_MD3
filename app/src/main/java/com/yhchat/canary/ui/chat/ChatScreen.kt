@@ -216,8 +216,8 @@ fun ChatScreen(
 
     val voiceMessageViewModel = remember(context) {
         VoiceMessageViewModel(
-            apiService = ApiClient.apiService,
-            tokenRepository = RepositoryFactory.getTokenRepository(context)
+            uploads = com.yhchat.canary.data.di.EndpointAccess.from(context).uploadSync(),
+            sendMessage = com.yhchat.canary.data.di.EndpointAccess.from(context).sendMessage()
         )
     }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()

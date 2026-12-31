@@ -1,4 +1,4 @@
-package com.yhchat.canary.data.endpoint.message
+package com.yhchat.canary.data.endpoint.msg
 
 import com.yhchat.canary.data.core.network.YhClient
 import com.yhchat.canary.data.core.network.protobufBody
