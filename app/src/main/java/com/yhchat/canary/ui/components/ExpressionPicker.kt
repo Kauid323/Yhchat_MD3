@@ -36,6 +36,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -56,15 +57,19 @@ import androidx.lifecycle.viewModelScope
 import coil.compose.AsyncImage
 import coil.decode.SvgDecoder
 import coil.request.ImageRequest
-import com.yhchat.canary.data.di.RepositoryFactory
+import androidx.hilt.navigation.compose.hiltViewModel
+import com.yhchat.canary.data.endpoint.expression.ListExpressions
 import com.yhchat.canary.data.model.Expression
 import com.yhchat.canary.data.model.StickerItem
 import com.yhchat.canary.data.model.StickerPack
-import com.yhchat.canary.data.repository.ExpressionRepository
-import com.yhchat.canary.data.di.EndpointAccess
 import com.yhchat.canary.data.endpoint.sticker.ListStickerPacks
 import com.yhchat.canary.ui.sticker.StickerPackManagerActivity
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.IOException
+import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -88,20 +93,18 @@ fun ExpressionPicker(
     transparentBackground: Boolean = false
 ) {
     val context = LocalContext.current
-    val viewModel = remember { ExpressionPickerViewModel() }
+    val viewModel: ExpressionPickerViewModel = hiltViewModel()
     val autoDismissAfterPick by rememberBooleanPreference(
         "display_settings",
         "auto_dismiss_expression_picker",
         true
     )
     
-    LaunchedEffect(Unit) {
-        viewModel.init(context)
-        viewModel.loadExpressions()
-        viewModel.loadStickerPacks()
-        viewModel.loadDefaultExpressions(context)
+    DisposableEffect(viewModel) {
+        viewModel.refresh()
+        onDispose { viewModel.closePicker() }
     }
-    
+
     val uiState by viewModel.uiState.collectAsState()
     var previewUrl by rememberSaveable { mutableStateOf<String?>(null) }
     var showSearch by rememberSaveable { mutableStateOf(false) }
@@ -187,9 +190,7 @@ fun ExpressionPicker(
                                 color = MaterialTheme.colorScheme.error
                             )
                             TextButton(onClick = { 
-                                viewModel.loadExpressions()
-                                viewModel.loadStickerPacks()
-                                viewModel.loadDefaultExpressions(context)
+                                viewModel.refresh()
                             }) {
                                 Text("重试")
                             }
@@ -391,9 +392,7 @@ fun ExpressionPicker(
                 }
             },
             onRetry = {
-                viewModel.loadExpressions()
-                viewModel.loadStickerPacks()
-                viewModel.loadDefaultExpressions(context)
+                viewModel.refresh()
             }
         )
     }
@@ -521,77 +520,54 @@ private fun ExpressionPickerTabItem(
 /**
  * 表情选择器ViewModel
  */
-class ExpressionPickerViewModel : ViewModel() {
-    private lateinit var expressionRepository: ExpressionRepository
-    private lateinit var listPacks: ListStickerPacks
-    
+@HiltViewModel
+class ExpressionPickerViewModel @Inject constructor(
+    private val listExpressions: ListExpressions,
+    private val listPacks: ListStickerPacks,
+    @ApplicationContext private val context: Context
+) : ViewModel() {
     private val _uiState = MutableStateFlow(ExpressionPickerUiState())
     val uiState: StateFlow<ExpressionPickerUiState> = _uiState.asStateFlow()
-    
-    fun init(context: Context) {
-        expressionRepository = RepositoryFactory.getExpressionRepository(context)
-        listPacks = EndpointAccess.from(context).listStickerPacks()
-    }
-    
-    fun loadExpressions() {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            
-            expressionRepository.getExpressionList().fold(
-                onSuccess = { expressions ->
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        expressions = expressions
-                    )
-                },
-                onFailure = { error ->
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = error.message
-                    )
+    private var loading: Job? = null
+
+    fun refresh() {
+        loading?.cancel()
+        _uiState.value = _uiState.value.copy(
+            isLoading = true, isLoadingStickerPacks = true, error = null, stickerPacksError = null
+        )
+        loading = viewModelScope.launch {
+            launch {
+                val result = listExpressions()
+                _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    expressions = result.getOrNull().orEmpty(),
+                    error = result.exceptionOrNull()?.let { it.message ?: "表情加载失败" }
+                )
+            }
+            launch {
+                val result = listPacks()
+                _uiState.value = _uiState.value.copy(
+                    isLoadingStickerPacks = false,
+                    stickerPacks = result.getOrNull().orEmpty(),
+                    stickerPacksError = result.exceptionOrNull()?.let { it.message ?: "表情包加载失败" }
+                )
+            }
+            if (_uiState.value.defaultExpressions.isEmpty()) {
+                val defaults = withContext(Dispatchers.IO) {
+                    try {
+                        context.assets.list("fengtwemoji").orEmpty().filter { it.endsWith(".svg") }.sorted()
+                    } catch (_: IOException) {
+                        emptyList()
+                    }
                 }
-            )
-        }
-    }
-    
-    fun loadStickerPacks() {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoadingStickerPacks = true, stickerPacksError = null)
-            listPacks().fold(
-                onSuccess = { stickerPacks ->
-                    _uiState.value = _uiState.value.copy(
-                        stickerPacks = stickerPacks,
-                        isLoadingStickerPacks = false
-                    )
-                },
-                onFailure = { error ->
-                    // 保留已加载的表情，并在搜索面板提供重试入口。
-                    _uiState.value = _uiState.value.copy(
-                        isLoadingStickerPacks = false,
-                        stickerPacksError = error.message ?: "表情包加载失败"
-                    )
-                    android.util.Log.e("ExpressionPicker", "加载表情包失败: ${error.message}")
-                }
-            )
+                _uiState.value = _uiState.value.copy(defaultExpressions = defaults)
+            }
         }
     }
 
-    fun loadDefaultExpressions(context: Context) {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val assets = context.assets.list("fengtwemoji")
-                if (assets != null) {
-                    val sortedAssets = assets.filter { it.endsWith(".svg") }.sorted()
-                    withContext(Dispatchers.Main) {
-                        _uiState.value = _uiState.value.copy(
-                            defaultExpressions = sortedAssets
-                        )
-                    }
-                }
-            } catch (e: Exception) {
-                android.util.Log.e("ExpressionPicker", "加载默认表情失败", e)
-            }
-        }
+    fun closePicker() {
+        loading?.cancel()
+        _uiState.value = ExpressionPickerUiState(defaultExpressions = _uiState.value.defaultExpressions)
     }
 }
 

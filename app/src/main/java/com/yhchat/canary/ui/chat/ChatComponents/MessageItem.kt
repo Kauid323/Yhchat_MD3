@@ -271,7 +271,6 @@ fun MessageItem(
             val expressionId = message.content.expressionId
             if (!expressionId.isNullOrEmpty()) {
                 onAddExpression(expressionId)
-                Toast.makeText(context, "已添加表情", Toast.LENGTH_SHORT).show()
             } else {
                 Toast.makeText(context, "无法获取表情ID", Toast.LENGTH_SHORT).show()
             }

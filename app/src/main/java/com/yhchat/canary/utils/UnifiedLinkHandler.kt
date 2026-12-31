@@ -280,7 +280,9 @@ object UnifiedLinkHandler {
         // 安全检查 2：只允许云湖图床。
         // 用后缀判断而不是写死某个子域名 —— 图床有 chat-img / chat-img3 等多套域名并存
         val host = runCatching { Uri.parse(imageUrl).host?.lowercase() }.getOrNull().orEmpty()
-        if (!host.endsWith("jwznb.com") && !host.endsWith("yhchat.com")) {
+        if (host != "jwznb.com" && !host.endsWith(".jwznb.com") &&
+            host != "yhchat.com" && !host.endsWith(".yhchat.com")
+        ) {
             Log.w(TAG, "拒绝非云湖图床的表情图片: $host")
             android.widget.Toast.makeText(context, "只支持云湖图床的图片", android.widget.Toast.LENGTH_SHORT).show()
             return
@@ -296,10 +298,9 @@ object UnifiedLinkHandler {
 
         // 收藏个人表情需要网络。UnifiedLinkHandler 是同步工具类，
         // 这里起一个协程做，不阻塞点击链路
+        val createExpression = com.yhchat.canary.data.di.EndpointAccess.from(context).createExpression()
         CoroutineScope(Dispatchers.IO).launch {
-            val repository = com.yhchat.canary.data.di.RepositoryFactory
-                .getExpressionRepository(context.applicationContext)
-            repository.addExpression(imageUrl).fold(
+            createExpression(imageUrl).fold(
                 onSuccess = {
                     withContext(Dispatchers.Main) {
                         android.widget.Toast.makeText(

@@ -117,51 +117,6 @@ interface ApiService {
         @Body request: FileDownloadRecordRequest
     ): Response<Map<String, Any>>
     
-    // ==================== 表情包相关API ====================
-    /**
-     * 获取个人表情收藏
-     */
-    @POST("v1/expression/list")
-    suspend fun getExpressionList(
-        @Header("token") token: String
-    ): Response<ExpressionListResponse>
-    
-    /**
-     * 添加图片到个人表情收藏
-     */
-    @POST("v1/expression/create")
-    suspend fun addExpression(
-        @Header("token") token: String,
-        @Body request: ExpressionActionRequest
-    ): Response<com.yhchat.canary.data.model.BaseResponse>
-    
-    /**
-     * 删除个人表情收藏中的表情
-     */
-    @POST("v1/expression/delete")
-    suspend fun deleteExpression(
-        @Header("token") token: String,
-        @Body request: ExpressionActionRequest
-    ): Response<com.yhchat.canary.data.model.BaseResponse>
-    
-    /**
-     * 置顶个人表情收藏中的表情
-     */
-    @POST("v1/expression/topping")
-    suspend fun topExpression(
-        @Header("token") token: String,
-        @Body request: ExpressionActionRequest
-    ): Response<com.yhchat.canary.data.model.BaseResponse>
-    
-    /**
-     * 添加已有表情包
-     */
-    @POST("v1/expression/add")
-    suspend fun addExistingExpression(
-        @Header("token") token: String,
-        @Body request: ExpressionActionRequest
-    ): Response<com.yhchat.canary.data.model.BaseResponse>
-    
     // ==================== 举报相关API ====================
     /**
      * 提交举报
@@ -484,17 +439,6 @@ interface ApiService {
         @Header("token") token: String
     ): Response<com.yhchat.canary.data.model.RecommendBotListResponse>
 
-    // ========== 表情相关API ==========
-    
-    /**
-     * 添加个人表情收藏
-     */
-    @POST("v1/expression/add")
-    suspend fun addExpression(
-        @Header("token") token: String,
-        @Body request: AddExpressionRequest
-    ): Response<ApiStatus>
-    
     // ========== Misc相关API ==========
     
     /**

@@ -16,7 +16,7 @@ import com.yhchat.canary.data.endpoint.msg.RecallMessage
 import com.yhchat.canary.data.endpoint.msg.SendMessage
 import com.yhchat.canary.data.endpoint.share.CreateShare
 import com.yhchat.canary.data.endpoint.sticker.GetStickerPackDetail
-import com.yhchat.canary.data.endpoint.sticker.ListStickerPacks
+import com.yhchat.canary.data.endpoint.expression.CreateExpression
 import com.yhchat.canary.data.endpoint.user.GetUserDetail
 import com.yhchat.canary.data.sync.ContactSync
 import com.yhchat.canary.data.sync.AccountSync
@@ -49,7 +49,7 @@ interface EndpointAccess {
     fun editBotGroupPermission(): EditBotGroupPermission
     fun createShare(): CreateShare
     fun getStickerPackDetail(): GetStickerPackDetail
-    fun listStickerPacks(): ListStickerPacks
+    fun createExpression(): CreateExpression
 
     companion object {
         fun from(context: Context): EndpointAccess =

@@ -32,6 +32,7 @@ import com.yhchat.canary.data.endpoint.bot.GetBotInfo
 import com.yhchat.canary.data.endpoint.bot.GetBotBoard
 import com.yhchat.canary.data.endpoint.chatbackground.ListChatBackgrounds
 import com.yhchat.canary.data.endpoint.bot.llm.GetBotLlmRefParams
+import com.yhchat.canary.data.endpoint.expression.AddExpression
 import com.yhchat.canary.data.endpoint.msg.SendMessage
 import com.yhchat.canary.data.endpoint.msg.RecallMessage
 import com.yhchat.canary.data.endpoint.msg.RecallMessagesBatch
@@ -106,6 +107,7 @@ class ChatViewModel @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val messageRepository: MessageRepository,
     private val getBotLlmRefParams: GetBotLlmRefParams,
+    private val addExpression: AddExpression,
     private val sendMessageEndpoint: SendMessage,
     private val recallMessageEndpoint: RecallMessage,
     private val recallMessagesBatchEndpoint: RecallMessagesBatch,
@@ -859,23 +861,21 @@ class ChatViewModel @Inject constructor(
     /**
      * 添加表情到个人收藏
      */
-    fun addExpressionToFavorites(expressionId: String) {
+    fun addExpressionToFavorites(expressionId: String, onSuccess: () -> Unit) {
+        val id = expressionId.toLongOrNull()?.takeIf { it > 0 } ?: run {
+            _uiState.value = _uiState.value.copy(error = "无效的表情 ID")
+            return
+        }
+        val generation = chatGeneration
         viewModelScope.launch {
-            try {
-                val result = messageRepository.addExpressionToFavorites(expressionId)
-                result.fold(
-                    onSuccess = {
-                        Log.d(tag, "添加表情成功: $expressionId")
-                    },
-                    onFailure = { error ->
-                        Log.e(tag, "添加表情失败: ${error.message}")
-                        _uiState.value = _uiState.value.copy(error = "添加表情失败: ${error.message}")
-                    }
-                )
-            } catch (e: Exception) {
-                Log.e(tag, "添加表情异常", e)
-                _uiState.value = _uiState.value.copy(error = "添加表情异常: ${e.message}")
-            }
+            val result = addExpression(id)
+            if (generation != chatGeneration) return@launch
+            result.fold(
+                onSuccess = { onSuccess() },
+                onFailure = { error ->
+                    _uiState.value = _uiState.value.copy(error = error.message ?: "添加表情失败")
+                }
+            )
         }
     }
 

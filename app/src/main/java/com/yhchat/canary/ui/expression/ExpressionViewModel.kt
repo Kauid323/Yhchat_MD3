@@ -1,118 +1,73 @@
 package com.yhchat.canary.ui.expression
 
-import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.yhchat.canary.data.di.RepositoryFactory
+import com.yhchat.canary.data.endpoint.expression.CreateExpression
+import com.yhchat.canary.data.endpoint.expression.DeleteExpression
+import com.yhchat.canary.data.endpoint.expression.ListExpressions
+import com.yhchat.canary.data.endpoint.expression.TopExpression
 import com.yhchat.canary.data.model.Expression
-import com.yhchat.canary.data.repository.ExpressionRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
-/**
- * 表情包ViewModel
- */
-class ExpressionViewModel : ViewModel() {
-    
-    private lateinit var expressionRepository: ExpressionRepository
-    
+@HiltViewModel
+class ExpressionViewModel @Inject constructor(
+    private val list: ListExpressions,
+    private val create: CreateExpression,
+    private val delete: DeleteExpression,
+    private val top: TopExpression
+) : ViewModel() {
     private val _uiState = MutableStateFlow(ExpressionUiState())
-    val uiState: StateFlow<ExpressionUiState> = _uiState.asStateFlow()
-    
-    /**
-     * 初始化
-     */
-    fun init(context: Context) {
-        expressionRepository = RepositoryFactory.getExpressionRepository(context)
+    val uiState = _uiState.asStateFlow()
+    private val writes = Mutex()
+    private var loading: Job? = null
+
+    init {
         loadExpressions()
     }
-    
-    /**
-     * 加载表情列表
-     */
+
     fun loadExpressions() {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true)
-            
-            expressionRepository.getExpressionList().fold(
-                onSuccess = { expressions ->
-                    _uiState.value = _uiState.value.copy(
-                        expressions = expressions,
-                        isLoading = false,
-                        error = null
-                    )
-                },
-                onFailure = { error ->
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = error.message
-                    )
-                }
-            )
+        loading?.cancel()
+        _uiState.update { it.copy(isLoading = true, error = null) }
+        loading = viewModelScope.launch {
+            val result = list()
+            _uiState.update { state ->
+                state.copy(
+                    expressions = result.getOrElse { state.expressions },
+                    isLoading = false,
+                    error = result.exceptionOrNull()?.let { it.message ?: "表情加载失败" }
+                )
+            }
         }
     }
-    
-    /**
-     * 添加表情
-     */
-    fun addExpression(imageUrl: String) {
+
+    fun addExpression(imageUrl: String) = write { create(imageUrl) }
+    fun deleteExpression(expressionId: Long) = write { delete(expressionId) }
+    fun topExpression(expressionId: Long) = write { top(expressionId) }
+
+    private fun write(action: suspend () -> Result<Unit>) {
         viewModelScope.launch {
-            expressionRepository.addExpression(imageUrl).fold(
-                onSuccess = {
-                    loadExpressions()  // 重新加载列表
-                },
-                onFailure = { error ->
-                    _uiState.value = _uiState.value.copy(error = error.message)
-                }
-            )
+            writes.withLock {
+                action().fold(
+                    onSuccess = { loadExpressions() },
+                    onFailure = { error -> _uiState.update { it.copy(error = error.message ?: "操作失败") } }
+                )
+            }
         }
     }
-    
-    /**
-     * 删除表情
-     */
-    fun deleteExpression(expressionId: Long) {
-        viewModelScope.launch {
-            expressionRepository.deleteExpression(expressionId).fold(
-                onSuccess = {
-                    loadExpressions()  // 重新加载列表
-                },
-                onFailure = { error ->
-                    _uiState.value = _uiState.value.copy(error = error.message)
-                }
-            )
-        }
-    }
-    
-    /**
-     * 置顶表情
-     */
-    fun topExpression(expressionId: Long) {
-        viewModelScope.launch {
-            expressionRepository.topExpression(expressionId).fold(
-                onSuccess = {
-                    loadExpressions()  // 重新加载列表
-                },
-                onFailure = { error ->
-                    _uiState.value = _uiState.value.copy(error = error.message)
-                }
-            )
-        }
-    }
-    
-    /**
-     * 清除错误
-     */
+
     fun clearError() {
-        _uiState.value = _uiState.value.copy(error = null)
+        _uiState.update { it.copy(error = null) }
     }
 }
 
-/**
- * 表情UI状态
- */
 data class ExpressionUiState(
     val expressions: List<Expression> = emptyList(),
     val isLoading: Boolean = false,

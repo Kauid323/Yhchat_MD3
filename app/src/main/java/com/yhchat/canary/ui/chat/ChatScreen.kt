@@ -1006,7 +1006,11 @@ fun ChatScreen(
                                     shouldShowKeyboard = false
                                 }
                             },
-                            onAddExpression = viewModel::addExpressionToFavorites,
+                            onAddExpression = { id ->
+                                viewModel.addExpressionToFavorites(id) {
+                                    Toast.makeText(context, "已添加表情", Toast.LENGTH_SHORT).show()
+                                }
+                            },
                             onQuote = quote@ { msgId, msgText ->
                                 if (editSubmitting) return@quote
                                 if (messageToEdit != null) finishEditing()

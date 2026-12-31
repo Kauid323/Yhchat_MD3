@@ -7,7 +7,6 @@ import com.yhchat.canary.data.repository.CacheRepository
 import com.yhchat.canary.data.repository.CoinRepository
 import com.yhchat.canary.data.repository.CommunityRepository
 import com.yhchat.canary.data.repository.DraftRepository
-import com.yhchat.canary.data.repository.ExpressionRepository
 import com.yhchat.canary.data.repository.LakesideRepository
 import com.yhchat.canary.data.repository.NavigationRepository
 import com.yhchat.canary.data.repository.ReportRepository
@@ -85,16 +84,6 @@ object RepositoryFactory {
             apiService = apiService,
             tokenRepository = getTokenRepository(context),
             context = context
-        )
-    }
-    
-    /**
-     * 获取表情包仓库实例
-     */
-    fun getExpressionRepository(context: Context): ExpressionRepository {
-        return ExpressionRepository(
-            apiService = apiService,
-            tokenRepository = getTokenRepository(context)
         )
     }
     
