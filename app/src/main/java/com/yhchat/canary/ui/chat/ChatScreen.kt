@@ -214,12 +214,7 @@ fun ChatScreen(
     val inputBackdropState = rememberHazeState()
     val liveRoomsViewModel: LiveRoomsViewModel = hiltViewModel()
 
-    val voiceMessageViewModel = remember(context) {
-        VoiceMessageViewModel(
-            uploads = com.yhchat.canary.data.di.EndpointAccess.from(context).uploadSync(),
-            sendMessage = com.yhchat.canary.data.di.EndpointAccess.from(context).sendMessage()
-        )
-    }
+    val voiceMessageViewModel: VoiceMessageViewModel = hiltViewModel()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val speechTranscripts by viewModel.speechTranscripts.collectAsStateWithLifecycle()
     val baseChatColorScheme = MaterialTheme.colorScheme
@@ -517,7 +512,6 @@ fun ChatScreen(
     LaunchedEffect(imageUriToSend) {
         imageUriToSend?.let { uri ->
             val imageSendJob = viewModel.uploadAndSendImage(
-                context = context,
                 imageUri = uri,
                 quoteMsgId = quotedMessageId,
                 quoteMsgText = quotedMessageText,
@@ -545,7 +539,6 @@ fun ChatScreen(
     LaunchedEffect(fileUriToSend) {
         fileUriToSend?.let { uri ->
             viewModel.uploadAndSendFile(
-                context = context,
                 fileUri = uri,
                 quoteMsgId = quotedMessageId,
                 quoteMsgText = quotedMessageText,
@@ -570,7 +563,6 @@ fun ChatScreen(
     LaunchedEffect(videoUriToSend) {
         videoUriToSend?.let { uri ->
             viewModel.uploadAndSendVideo(
-                context = context,
                 videoUri = uri,
                 quoteMsgId = quotedMessageId,
                 quoteMsgText = quotedMessageText,

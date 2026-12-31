@@ -1,8 +1,6 @@
 package com.yhchat.canary.ui.share.viewmodel
 
-import android.content.Context
 import android.net.Uri
-import android.provider.OpenableColumns
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -12,16 +10,12 @@ import com.yhchat.canary.data.endpoint.msg.SendMessage
 import com.yhchat.canary.data.model.MsgForwardReceive
 import com.yhchat.canary.data.model.SendMessageMedia
 import com.yhchat.canary.data.model.SendMessagePayload
-import com.yhchat.canary.data.sync.UploadSync
+import com.yhchat.canary.utils.upload.AttachmentUploader
 import com.yhchat.canary.ui.share.SendToChatContent
 import com.yhchat.canary.ui.share.SendToChatMediaItem
 import com.yhchat.canary.ui.share.SendToChatMediaKind
 import com.yhchat.canary.ui.share.SendToChatTarget
-import com.yhchat.canary.utils.FileUploadUtil
-import com.yhchat.canary.utils.ImageUploadUtil
-import com.yhchat.canary.utils.VideoUploadUtil
 import dagger.hilt.android.lifecycle.HiltViewModel
-import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -45,10 +39,9 @@ data class SendToChatProgress(
  */
 @HiltViewModel
 class SendToChatViewModel @Inject constructor(
-    @param:ApplicationContext private val context: Context,
     private val sendMessageEndpoint: SendMessage,
     private val forwardMessageEndpoint: ForwardMessage,
-    private val uploads: UploadSync
+    private val uploads: AttachmentUploader
 ) : ViewModel() {
 
     private val tag = "SendToChatViewModel"
@@ -170,14 +163,8 @@ class SendToChatViewModel @Inject constructor(
 
             when (item.kind) {
                 SendToChatMediaKind.IMAGE -> {
-                    val uploaded = uploads.image { ticket ->
-                        ImageUploadUtil.uploadImage(
-                            context = context,
-                            imageUri = uri,
-                            uploadToken = ticket,
-                            onProgress = { updateProgress(it) }
-                        ).getOrThrow()
-                    }.getOrElse { throw IllegalStateException("上传图片失败: ${it.message}") }
+                    val uploaded = uploads.image(uri, ::updateProgress)
+                        .getOrElse { throw IllegalStateException("上传图片失败: ${it.message}") }
 
                     sendToAll("图片", targets) { target ->
                         sendMessageEndpoint(
@@ -189,14 +176,8 @@ class SendToChatViewModel @Inject constructor(
                 }
 
                 SendToChatMediaKind.VIDEO -> {
-                    val uploaded = uploads.video { ticket ->
-                        VideoUploadUtil.uploadVideo(
-                            context = context,
-                            videoUri = uri,
-                            uploadToken = ticket,
-                            onProgress = { updateProgress(it) }
-                        ).getOrThrow()
-                    }.getOrElse { throw IllegalStateException("上传视频失败: ${it.message}") }
+                    val uploaded = uploads.video(uri, ::updateProgress)
+                        .getOrElse { throw IllegalStateException("上传视频失败: ${it.message}") }
 
                     sendToAll("视频", targets) { target ->
                         sendMessageEndpoint(
@@ -208,16 +189,10 @@ class SendToChatViewModel @Inject constructor(
                 }
 
                 SendToChatMediaKind.FILE -> {
-                    val uploaded = uploads.file { ticket ->
-                        FileUploadUtil.uploadFile(
-                            context = context,
-                            fileUri = uri,
-                            uploadToken = ticket,
-                            onProgress = { updateProgress(it) }
-                        ).getOrThrow()
-                    }.getOrElse { throw IllegalStateException("上传附件失败: ${it.message}") }
+                    val uploaded = uploads.file(uri, ::updateProgress)
+                        .getOrElse { throw IllegalStateException("上传附件失败: ${it.message}") }
 
-                    val fileName = queryDisplayName(uri)
+                    val fileName = uploads.displayName(uri)
 
                     sendToAll("附件", targets) { target ->
                         sendMessageEndpoint(
@@ -334,26 +309,6 @@ class SendToChatViewModel @Inject constructor(
 
     private fun updateProgress(value: Float) {
         _progress.value = _progress.value.copy(progress = value)
-    }
-
-    private fun queryDisplayName(uri: Uri): String {
-        val fromCursor = try {
-            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (nameIndex >= 0) cursor.getString(nameIndex) else null
-                } else {
-                    null
-                }
-            }
-        } catch (e: Exception) {
-            Log.w(tag, "无法获取文件名", e)
-            null
-        }
-
-        return fromCursor?.takeIf { it.isNotBlank() }
-            ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
-            ?: "file_${System.currentTimeMillis()}"
     }
 
     /** content:// / file:// / 绝对路径 都能处理 */

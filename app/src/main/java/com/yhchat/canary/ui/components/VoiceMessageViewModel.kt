@@ -7,8 +7,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.endpoint.msg.SendMessage
 import com.yhchat.canary.data.model.SendMessagePayload
-import com.yhchat.canary.data.sync.UploadSync
+import com.yhchat.canary.utils.upload.AttachmentUploader
 import com.yhchat.canary.utils.AudioUtils
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,8 +21,9 @@ import java.io.File
 /**
  * 语音消息 ViewModel
  */
-class VoiceMessageViewModel(
-    private val uploads: UploadSync,
+@HiltViewModel
+class VoiceMessageViewModel @Inject constructor(
+    private val uploads: AttachmentUploader,
     private val sendMessage: SendMessage
 ) : ViewModel() {
 
@@ -110,6 +113,8 @@ class VoiceMessageViewModel(
                 // 上传并发送
                 uploadAndSendVoice(renamedFile, chatId, chatType, duration, onSuccess)
                 
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 Log.e(tag, "stopRecordingAndUpload failed", e)
                 _voiceState.value = _voiceState.value.copy(
@@ -198,6 +203,8 @@ class VoiceMessageViewModel(
                 // 上传并发送
                 uploadAndSendVoice(renamedFile, chatId, chatType, duration, onSuccess)
                 
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 Log.e(tag, "uploadVoiceFile failed", e)
                 _voiceState.value = _voiceState.value.copy(
@@ -244,6 +251,8 @@ class VoiceMessageViewModel(
                 // 上传并发送
                 uploadAndSendVoice(file, chatId, chatType, duration, onSuccess)
                 
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 Log.e(tag, "selectAudioFromStorage failed", e)
                 _voiceState.value = _voiceState.value.copy(
@@ -267,14 +276,7 @@ class VoiceMessageViewModel(
         try {
             _voiceState.value = _voiceState.value.copy(isUploading = true)
             
-            val uploadResponse = uploads.audio { qiniuToken ->
-                val accessKey = qiniuToken.substringBefore(':').takeIf { it.isNotEmpty() }
-                    ?: error("上传凭证格式错误")
-                val uploadDomain = AudioUtils.getQiniuUploadDomain(accessKey)
-                    ?: error("获取上传域名失败")
-                AudioUtils.uploadAudioToQiniu(file, qiniuToken, uploadDomain)
-                    ?: error("文件上传失败")
-            }.getOrThrow()
+            val uploadResponse = uploads.audio(file).getOrThrow()
 
             sendVoiceMessage(
                 chatId = chatId,

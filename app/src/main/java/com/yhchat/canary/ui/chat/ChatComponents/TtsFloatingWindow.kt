@@ -40,7 +40,6 @@ fun TtsFloatingWindow(
                 coroutineScope.launch {
                     try {
                         viewModel.uploadAndSendAudio(
-                            context = context,
                             audioUri = audioUri,
                             quoteMsgId = quotedMessageId,
                             quoteMsgText = quotedMessageText,

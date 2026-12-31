@@ -30,7 +30,8 @@ import com.yhchat.canary.data.model.SendMessagePayload
 import com.yhchat.canary.data.model.SendMessageMedia
 import com.yhchat.canary.data.endpoint.msg.SendMessage
 import com.yhchat.canary.data.endpoint.msg.ForwardMessage
-import com.yhchat.canary.data.sync.UploadSync
+import com.yhchat.canary.utils.upload.AttachmentUploader
+import com.yhchat.canary.utils.upload.SplitAttachmentResult
 import com.yhchat.canary.data.repository.BlocklistRepository
 import com.yhchat.canary.data.repository.MessageRepository
 import com.yhchat.canary.data.repository.ChatMessagePagingSource
@@ -55,7 +56,6 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.io.File
 import javax.inject.Inject
 
 data class ChatUiState(
@@ -99,7 +99,7 @@ class ChatViewModel @Inject constructor(
     private val messageRepository: MessageRepository,
     private val sendMessageEndpoint: SendMessage,
     private val forwardMessageEndpoint: ForwardMessage,
-    private val uploads: UploadSync,
+    private val uploads: AttachmentUploader,
     private val webSocketManager: WebSocketManager,
     private val getGroupInfo: GetGroupInfo,
     private val listGroupMembers: ListGroupMembers,
@@ -947,7 +947,6 @@ class ChatViewModel @Inject constructor(
      * 上传并发送图片
      */
     fun uploadAndSendImage(
-        context: android.content.Context,
         imageUri: android.net.Uri,
         quoteMsgId: String? = null,
         quoteMsgText: String? = null,
@@ -957,14 +956,7 @@ class ChatViewModel @Inject constructor(
         quoteVideoTime: Long? = null
     ): Job {
         return startAttachmentUpload("发送图片失败") { attachment ->
-            val uploadResponse = uploads.image { ticket ->
-                com.yhchat.canary.utils.ImageUploadUtil.uploadImage(
-                    context = context,
-                    imageUri = imageUri,
-                    uploadToken = ticket,
-                    onProgress = { attachment.report(it) }
-                ).getOrThrow()
-            }.getOrThrow()
+            val uploadResponse = uploads.image(imageUri) { attachment.report(it) }.getOrThrow()
 
             val width = uploadResponse.avinfo?.video?.width ?: 1080
             val height = uploadResponse.avinfo?.video?.height ?: 1920
@@ -1005,7 +997,6 @@ class ChatViewModel @Inject constructor(
      * 上传并发送视频
      */
     fun uploadAndSendVideo(
-        context: android.content.Context,
         videoUri: android.net.Uri,
         quoteMsgId: String? = null,
         quoteMsgText: String? = null,
@@ -1015,14 +1006,7 @@ class ChatViewModel @Inject constructor(
         quoteVideoTime: Long? = null
     ) {
         startAttachmentUpload("发送视频失败") { attachment ->
-            val uploadResponse = uploads.video { ticket ->
-                com.yhchat.canary.utils.VideoUploadUtil.uploadVideo(
-                    context = context,
-                    videoUri = videoUri,
-                    uploadToken = ticket,
-                    onProgress = { attachment.report(it) }
-                ).getOrThrow()
-            }.getOrThrow()
+            val uploadResponse = uploads.video(videoUri) { attachment.report(it) }.getOrThrow()
 
             val videoSuffix = uploadResponse.key.substringAfterLast('.', "mp4").lowercase()
 
@@ -1053,7 +1037,6 @@ class ChatViewModel @Inject constructor(
      * 上传并发送文件
      */
     fun uploadAndSendFile(
-        context: android.content.Context,
         fileUri: android.net.Uri,
         quoteMsgId: String? = null,
         quoteMsgText: String? = null,
@@ -1063,47 +1046,36 @@ class ChatViewModel @Inject constructor(
         quoteVideoTime: Long? = null
     ) {
         startAttachmentUpload("发送文件失败") { attachment ->
-            // ---- 非 VIP 分块上传 ----
-            // 开关打开且文件超过阈值时，走「切块 → 逐块上传 → 生成 .splitfiles」这条路，
-            // 最终把清单本身当作一个小文件发出去。
-            val splitEnabled = com.yhchat.canary.ui.settings.isSplitUploadEnabled(context)
-            val sourceSize = queryFileSize(context, fileUri)
-            if (splitEnabled && sourceSize >
-                com.yhchat.canary.utils.splitfile.SplitFileSettings.SPLIT_THRESHOLD_BYTES
-            ) {
-                uploadSplitFile(
-                    attachment = attachment,
-                    context = context,
-                    fileUri = fileUri,
-                    quoteMsgId = quoteMsgId,
-                    quoteMsgText = quoteMsgText,
-                    quoteImageUrl = quoteImageUrl,
-                    quoteImageName = quoteImageName,
-                    quoteVideoUrl = quoteVideoUrl,
-                    quoteVideoTime = quoteVideoTime
-                )
-                return@startAttachmentUpload
-            }
-
-            val uploadResponse = uploads.file { ticket ->
-                com.yhchat.canary.utils.FileUploadUtil.uploadFile(
-                    context = context,
-                    fileUri = fileUri,
-                    uploadToken = ticket,
-                    onProgress = { attachment.report(it) }
+            val (fileName, uploadResponse) = if (uploads.shouldSplitFile(fileUri)) {
+                attachment.report(0f, SplitUploadProgress())
+                val split = uploads.splitFile(
+                    uri = fileUri,
+                    send = { payload ->
+                        check(sendChatPayload(attachment.chatId, attachment.chatType, payload).getOrThrow()) {
+                            "发送分块消息失败"
+                        }
+                    },
+                    onProgress = { progress -> attachment.report(progress.fraction, progress) }
                 ).getOrThrow()
-            }.getOrThrow()
-
-            val fileName = getFileNameFromUri(context, fileUri) ?: "未知文件"
-
-            val fileKey = uploadResponse.key
+                when (split) {
+                    SplitAttachmentResult.Sent -> {
+                        currentCoroutineContext().ensureActive()
+                        requestPostSendRefresh()
+                        return@startAttachmentUpload
+                    }
+                    is SplitAttachmentResult.Manifest -> split.name to split.upload
+                }
+            } else {
+                val uploaded = uploads.file(fileUri) { attachment.report(it) }.getOrThrow()
+                uploads.displayName(fileUri) to uploaded
+            }
 
             sendUploadedAttachment(
                 attachment = attachment,
                 payload = SendMessagePayload(
                     contentType = 4,
                     fileName = fileName,
-                    fileKey = fileKey,
+                    fileKey = uploadResponse.key,
                     fileSize = uploadResponse.fsize,
                     quoteMsgId = quoteMsgId,
                     quoteMsgText = quoteMsgText,
@@ -1116,106 +1088,10 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    /** 查询 content:// 或 file:// 的文件大小 */
-    private fun queryFileSize(context: android.content.Context, uri: android.net.Uri): Long {
-        return runCatching {
-            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
-                ?: runCatching {
-                    context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                        val idx = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
-                        if (cursor.moveToFirst() && idx >= 0) cursor.getLong(idx) else -1L
-                    }
-                }.getOrNull()
-                ?: -1L
-        }.getOrDefault(-1L)
-    }
-
-    /**
-     * 分块上传：切块 → 逐块传七牛 → 生成 .splitfiles → 把清单当小文件发出去。
-     *
-     * 复用的还是 [uploadAndSendFile] 那条发送链路，只是把「上传的对象」
-     * 从原文件换成了清单文件。
-     */
-    private suspend fun uploadSplitFile(
-        attachment: AttachmentUpload,
-        context: android.content.Context,
-        fileUri: android.net.Uri,
-        quoteMsgId: String?,
-        quoteMsgText: String?,
-        quoteImageUrl: String?,
-        quoteImageName: String?,
-        quoteVideoUrl: String?,
-        quoteVideoTime: Long?
-    ) {
-        attachment.report(0f, SplitUploadProgress())
-        val uploadToken = uploads.file { it }.getOrThrow()
-        val originalName = getFileNameFromUri(context, fileUri) ?: "未知文件"
-        val chunkSize = com.yhchat.canary.utils.splitfile.SplitFileSettings.chunkSizeBytes(context)
-        if (com.yhchat.canary.utils.splitfile.SplitFileSettings.uploadProtocol(context) ==
-            com.yhchat.canary.utils.splitfile.SplitFileSettings.RICKKOBE
-        ) {
-            com.yhchat.canary.utils.splitfile.RickkobeSplitUploader.upload(
-                context, fileUri, originalName, uploadToken, chunkSize,
-                send = { payload ->
-                    check(sendChatPayload(attachment.chatId, attachment.chatType, payload).getOrThrow()) {
-                        "发送分块消息失败"
-                    }
-                },
-                checkCurrent = { uploads.checkCurrent() },
-                onProgress = { progress -> attachment.report(progress.fraction, progress) }
-            )
-            currentCoroutineContext().ensureActive()
-            requestPostSendRefresh()
-            return
-        }
-
-        // 由发送任务持有临时目录；切换会话时，IO 尚未交回清单也能清理。
-        val manifestDir = File(context.cacheDir, "split_manifest_${java.util.UUID.randomUUID()}")
-        check(manifestDir.mkdir()) { "无法创建分块清单缓存" }
-        try {
-            val manifestFile = com.yhchat.canary.utils.splitfile.SplitFileUploader.splitAndUpload(
-                context = context,
-                fileUri = fileUri,
-                uploadToken = uploadToken,
-                manifestDirectory = manifestDir,
-                chunkSize = chunkSize,
-                originalName = originalName,
-                checkCurrent = { uploads.checkCurrent() },
-                onProgress = { progress -> attachment.report(progress.fraction, progress) }
-            ).getOrThrow()
-            currentCoroutineContext().ensureActive()
-            uploads.checkCurrent()
-            val manifestUpload = com.yhchat.canary.utils.FileUploadUtil.uploadFile(
-                context = context,
-                fileUri = android.net.Uri.fromFile(manifestFile),
-                uploadToken = uploadToken
-            ).getOrThrow()
-            uploads.checkCurrent()
-            sendUploadedAttachment(
-                attachment = attachment,
-                payload = SendMessagePayload(
-                    contentType = 4,
-                    fileName = manifestFile.name,
-                    fileKey = manifestUpload.key,
-                    fileSize = manifestUpload.fsize,
-                    quoteMsgId = quoteMsgId,
-                    quoteMsgText = quoteMsgText,
-                    quoteImageUrl = quoteImageUrl,
-                    quoteImageName = quoteImageName,
-                    quoteVideoUrl = quoteVideoUrl,
-                    quoteVideoTime = quoteVideoTime
-                )
-            )
-        } finally {
-            runCatching { manifestDir.deleteRecursively() }
-        }
-    }
-
     /**
      * 上传并发送音频（用于TTS合成的音频）
      */
     fun uploadAndSendAudio(
-        context: android.content.Context,
         audioUri: android.net.Uri,
         quoteMsgId: String? = null,
         quoteMsgText: String? = null,
@@ -1225,112 +1101,31 @@ class ChatViewModel @Inject constructor(
         quoteVideoTime: Long? = null
     ) {
         startAttachmentUpload("发送音频失败") { attachment ->
-            val uploadToken = uploads.audio { it }.getOrThrow()
-            val audioFile = getFileFromUri(context, audioUri) ?: error("无法读取音频文件")
-            try {
-                val accessKey = uploadToken.substringBefore(':').takeIf { it.isNotEmpty() }
-                    ?: error("上传凭证格式错误")
-                val uploadDomain = com.yhchat.canary.utils.AudioUtils.getQiniuUploadDomain(accessKey)
-                    ?: error("获取上传域名失败")
-                currentCoroutineContext().ensureActive()
-                val uploadResponse = com.yhchat.canary.utils.AudioUtils.uploadAudioToQiniu(
-                    file = audioFile,
-                    token = uploadToken,
-                    uploadUrl = uploadDomain,
-                    onProgress = { attachment.report(it) }
-                ) ?: error("音频上传失败")
-                uploads.checkCurrent()
-                currentCoroutineContext().ensureActive()
-                val duration = com.yhchat.canary.utils.AudioUtils.getAudioDuration(audioFile)
-                val audioSuffix = uploadResponse.key.substringAfterLast('.', "m4a").lowercase()
-                sendUploadedAttachment(
-                    attachment = attachment,
-                    payload = SendMessagePayload(
-                        contentType = 11,
-                        audioKey = uploadResponse.key,
-                        audioTime = duration,
+            val (uploadResponse, duration) = uploads.audio(audioUri) { attachment.report(it) }.getOrThrow()
+            val audioSuffix = uploadResponse.key.substringAfterLast('.', "m4a").lowercase()
+            sendUploadedAttachment(
+                attachment = attachment,
+                payload = SendMessagePayload(
+                    contentType = 11,
+                    audioKey = uploadResponse.key,
+                    audioTime = duration,
+                    fileSize = uploadResponse.fsize,
+                    quoteMsgId = quoteMsgId,
+                    quoteMsgText = quoteMsgText,
+                    quoteImageUrl = quoteImageUrl,
+                    quoteImageName = quoteImageName,
+                    quoteVideoUrl = quoteVideoUrl,
+                    quoteVideoTime = quoteVideoTime,
+                    media = SendMessageMedia(
+                        fileKey = uploadResponse.key,
+                        fileType = "audio/m4a",
+                        fileHash = uploadResponse.hash,
                         fileSize = uploadResponse.fsize,
-                        quoteMsgId = quoteMsgId,
-                        quoteMsgText = quoteMsgText,
-                        quoteImageUrl = quoteImageUrl,
-                        quoteImageName = quoteImageName,
-                        quoteVideoUrl = quoteVideoUrl,
-                        quoteVideoTime = quoteVideoTime,
-                        media = SendMessageMedia(
-                            fileKey = uploadResponse.key,
-                            fileType = "audio/m4a",
-                            fileHash = uploadResponse.hash,
-                            fileSize = uploadResponse.fsize,
-                            fileSuffix = audioSuffix
-                        )
+                        fileSuffix = audioSuffix
                     )
                 )
-            } finally {
-                audioFile.delete()
-            }
+            )
         }
-    }
-
-    /**
-     * 从URI获取文件（复制到临时目录）
-     */
-    private fun getFileFromUri(context: android.content.Context, uri: android.net.Uri): File? {
-        return try {
-            val inputStream = context.contentResolver.openInputStream(uri) ?: return null
-            val tempFile = java.io.File(context.cacheDir, "temp_audio_${System.currentTimeMillis()}.wav")
-
-            inputStream.use { input ->
-                tempFile.outputStream().use { output ->
-                    input.copyTo(output)
-                }
-            }
-
-            if (tempFile.exists() && tempFile.length() > 0) {
-                tempFile
-            } else {
-                null
-            }
-        } catch (e: Exception) {
-            null
-        }
-    }
-
-    /**
-     * 从URI获取文件名
-     */
-    private fun getFileNameFromUri(context: android.content.Context, uri: android.net.Uri): String? {
-        var fileName: String? = null
-
-        try {
-            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val nameIndex = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                    if (nameIndex >= 0) {
-                        fileName = cursor.getString(nameIndex)
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            Log.w(tag, "无法从ContentResolver获取文件名", e)
-        }
-
-        if (fileName == null) {
-            uri.lastPathSegment?.let { segment ->
-                fileName = if (segment.contains('/')) {
-                    segment.substringAfterLast('/')
-                } else if (segment.contains(':')) {
-                    segment.substringAfterLast(':')
-                } else {
-                    segment
-                }
-            }
-        }
-
-        if (fileName.isNullOrBlank()) {
-            fileName = "file_${System.currentTimeMillis()}"
-        }
-
-        return fileName
     }
 
     /**

@@ -185,7 +185,7 @@ object SplitFileUploader {
                 parts = parts.sortedBy { it.index }
             )
 
-            val manifestFile = writeManifest(context, manifest)
+            val manifestFile = writeManifest(manifestDirectory, manifest)
 
             onProgress(
                 SplitUploadProgress(
@@ -214,12 +214,13 @@ object SplitFileUploader {
      * 内容是可读的 JSON（带缩进），这样用户用文本编辑器打开也能看懂，
      * 排查问题时不必再写解析器。
      */
-    private fun writeManifest(context: Context, manifest: SplitFileManifest): File {
+    private fun writeManifest(directory: File, manifest: SplitFileManifest): File {
         val gson = com.google.gson.GsonBuilder().setPrettyPrinting().create()
         val json = gson.toJson(manifest)
 
-        val baseName = manifest.fileName.substringBeforeLast('.', manifest.fileName)
-        val outFile = File(context.cacheDir, "$baseName${SplitFileManifest.FILE_EXTENSION}")
+        val name = manifest.fileName.substringAfterLast('/').substringAfterLast('\\')
+        val baseName = name.substringBeforeLast('.').ifBlank { "file" }
+        val outFile = File(directory, "$baseName${SplitFileManifest.FILE_EXTENSION}")
         outFile.writeText(json, Charsets.UTF_8)
         return outFile
     }

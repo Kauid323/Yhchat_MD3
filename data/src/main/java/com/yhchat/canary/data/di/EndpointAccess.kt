@@ -17,7 +17,6 @@ import com.yhchat.canary.data.endpoint.user.GetUserDetail
 import com.yhchat.canary.data.sync.ContactSync
 import com.yhchat.canary.data.sync.AccountSync
 import com.yhchat.canary.data.sync.ProfileSync
-import com.yhchat.canary.data.sync.UploadSync
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -28,7 +27,6 @@ import dagger.hilt.components.SingletonComponent
 @InstallIn(SingletonComponent::class)
 interface EndpointAccess {
     fun sendMessage(): SendMessage
-    fun uploadSync(): UploadSync
     fun accountSync(): AccountSync
     fun listConversations(): ListConversations
     fun applyFriend(): ApplyFriend
