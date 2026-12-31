@@ -227,48 +227,12 @@ interface ApiService {
     ): Response<CreateStickerPackResponse>
 
     /**
-     * 重命名表情包
-     */
-    @POST("v1/sticker/rename-pack")
-    suspend fun renameStickerPack(
-        @Header("token") token: String,
-        @Body request: RenameStickerPackRequest
-    ): Response<BaseResponse>
-
-    /**
-     * 删除表情包
-     */
-    @POST("v1/sticker/delete-pack")
-    suspend fun deleteStickerPack(
-        @Header("token") token: String,
-        @Body request: StickerPackActionRequest
-    ): Response<BaseResponse>
-
-    /**
      * 添加表情至表情包
      */
     @POST("v1/sticker/add-sticker")
     suspend fun addSticker(
         @Header("token") token: String,
         @Body request: AddStickerRequest
-    ): Response<BaseResponse>
-
-    /**
-     * 重命名表情包里的表情
-     */
-    @POST("v1/sticker/rename-sticker")
-    suspend fun renameSticker(
-        @Header("token") token: String,
-        @Body request: RenameStickerRequest
-    ): Response<BaseResponse>
-
-    /**
-     * 删除表情
-     */
-    @POST("v1/sticker/remove-sticker")
-    suspend fun removeSticker(
-        @Header("token") token: String,
-        @Body request: StickerPackActionRequest
     ): Response<BaseResponse>
 
     /**
