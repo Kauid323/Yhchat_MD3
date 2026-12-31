@@ -4,7 +4,6 @@ import android.content.Context
 import com.seanproctor.lua.LuaState
 import com.seanproctor.lua.LuaValue
 import com.yhchat.canary.data.di.EndpointAccess
-import com.yhchat.canary.data.local.SecureTokenStorage
 import com.yhchat.canary.data.model.ChatMessage
 import com.yhchat.canary.data.model.MessageContent
 import com.yhchat.canary.data.model.MessageSender
@@ -43,24 +42,27 @@ internal object PluginMessageFunctions {
                     require(chatId.isNotBlank() && chatType != null && chatType in 1..3) { "需要 chatId 和 chatType（1/2/3）" }
                     require(text.isNotBlank()) { if (sending) "content 不能为空" else "msgId 不能为空" }
                     runBlocking(Dispatchers.IO) {
-                        val secure = SecureTokenStorage.getInstance(context)
-                        val userId = checkNotNull(secure.getUserId()) { "请先登录" }
-                        val token = checkNotNull(secure.getUserToken()) { "请先登录" }
-                        beforeCall()
-                        check(token.isNotBlank() && secure.getUserId() == userId && secure.getUserToken() == token && PluginSession.findPlugin(pluginId) === owner) { "账号或插件已停用" }
-                        val endpoint = EndpointAccess.from(context).sendMessage()
-                        val id = if (sending) endpoint.sendWithId(chatId, chatType,
-                            SendMessagePayload(contentType = 1, text = text, quoteMsgId = quote)).getOrThrow()
-                        else {
-                            val repository = com.yhchat.canary.data.di.RepositoryFactory.getMessageRepository(context)
-                            check(repository.recallMessage(chatId, chatType, text, expectedToken = token).getOrThrow()) { "撤回失败" }
+                        val access = EndpointAccess.from(context)
+                        val session = access.sessionOwner()
+                        val userId = checkNotNull(session.currentUserId()) { "请先登录" }
+                        // Check after endpoint creation so a login change cannot retarget this action.
+                        fun checkOwner() {
+                            beforeCall()
+                            check(session.currentUserId() == userId && PluginSession.findPlugin(pluginId) === owner) { "账号或插件已停用" }
+                        }
+                        val id = if (sending) {
+                            val send = access.sendMessage()
+                            checkOwner()
+                            send.sendWithId(chatId, chatType,
+                                SendMessagePayload(contentType = 1, text = text, quoteMsgId = quote)).getOrThrow()
+                        } else {
+                            val recall = access.recallMessage()
+                            checkOwner()
+                            recall(chatId, chatType, text).getOrThrow()
                             text
                         }
-                        val account = runCatching {
-                            com.yhchat.canary.data.local.AppDatabase.getDatabase(context)
-                                .savedAccountDao().getAccount(userId)
-                        }.getOrNull()
-                        if (secure.getUserId() == userId && secure.getUserToken() == token) {
+                        val account = if (sending) runCatching { access.accountSync().find(userId) }.getOrNull() else null
+                        if (session.currentUserId() == userId) {
                             PluginSystem.publishLocalMessage?.invoke(sending, ChatMessage(
                                 msgId = id,
                                 sender = MessageSender(if (sending) userId else "", 1,

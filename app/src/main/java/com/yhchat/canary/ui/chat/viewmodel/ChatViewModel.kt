@@ -29,6 +29,10 @@ import com.yhchat.canary.data.model.MsgForwardReceive
 import com.yhchat.canary.data.model.SendMessagePayload
 import com.yhchat.canary.data.model.SendMessageMedia
 import com.yhchat.canary.data.endpoint.msg.SendMessage
+import com.yhchat.canary.data.endpoint.msg.RecallMessage
+import com.yhchat.canary.data.endpoint.msg.RecallMessagesBatch
+import com.yhchat.canary.data.endpoint.msg.EditMessage
+import com.yhchat.canary.data.endpoint.msg.ReportButtonClick
 import com.yhchat.canary.data.endpoint.msg.ForwardMessage
 import com.yhchat.canary.utils.upload.AttachmentUploader
 import com.yhchat.canary.utils.upload.SplitAttachmentResult
@@ -98,6 +102,10 @@ class ChatViewModel @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val messageRepository: MessageRepository,
     private val sendMessageEndpoint: SendMessage,
+    private val recallMessageEndpoint: RecallMessage,
+    private val recallMessagesBatchEndpoint: RecallMessagesBatch,
+    private val editMessageEndpoint: EditMessage,
+    private val reportButtonClickEndpoint: ReportButtonClick,
     private val forwardMessageEndpoint: ForwardMessage,
     private val uploads: AttachmentUploader,
     private val webSocketManager: WebSocketManager,
@@ -2088,78 +2096,57 @@ class ChatViewModel @Inject constructor(
      * 撤回消息
      */
     fun recallMessage(msgId: String, originalMessage: ChatMessage? = null) {
+        val generation = chatGeneration
+        val chatId = currentChatId
+        val chatType = currentChatType
         viewModelScope.launch {
-            try {
-                
-                val result = messageRepository.recallMessage(
-                    chatId = currentChatId,
-                    chatType = currentChatType,
-                    msgId = msgId
-                )
-                
-                result.fold(
-                    onSuccess = {
-                        val message = _messages.firstOrNull { it.msgId == msgId }
-                            ?: originalMessage?.takeIf { it.msgId == msgId }
-                        if (message != null) {
-                            updateMessageOverlay(message.copy(msgDeleteTime = System.currentTimeMillis()))
-                        } else if (msgId in loadedPagedMessageIds) {
-                            activeMessagePagingSource?.invalidate()
-                        }
-                    },
-                    onFailure = { error ->
-                        Log.e(tag, "消息撤回失败: ${error.message}", error)
-                        _uiState.value = _uiState.value.copy(error = error.message)
-                    }
-                )
-            } catch (e: Exception) {
-                Log.e(tag, "撤回消息异常", e)
-                _uiState.value = _uiState.value.copy(error = e.message)
+            if (generation != chatGeneration) return@launch
+            val result = recallMessageEndpoint(chatId, chatType, msgId)
+            if (generation != chatGeneration) return@launch
+            result.onSuccess {
+                val message = _messages.firstOrNull { it.msgId == msgId }
+                    ?: originalMessage?.takeIf { it.msgId == msgId }
+                if (message != null) {
+                    updateMessageOverlay(message.copy(msgDeleteTime = System.currentTimeMillis()))
+                } else if (msgId in loadedPagedMessageIds) {
+                    activeMessagePagingSource?.invalidate()
+                }
+            }.onFailure { error ->
+                Log.e(tag, "消息撤回失败", error)
+                _uiState.value = _uiState.value.copy(error = error.message ?: "消息撤回失败")
             }
         }
     }
-    
-    /**
-     * 批量撤回消息
-     */
+
     fun recallMessagesBatch(
         msgIds: List<String>,
         originalMessages: List<ChatMessage> = emptyList()
     ) {
+        val generation = chatGeneration
+        val chatId = currentChatId
+        val chatType = currentChatType
+        val ids = msgIds.toList()
+        val messagesById = originalMessages.associateBy { it.msgId }
         viewModelScope.launch {
-            try {
-                
-                val result = messageRepository.recallMessagesBatch(
-                    chatId = currentChatId,
-                    chatType = currentChatType,
-                    msgIds = msgIds
-                )
-                
-                result.fold(
-                    onSuccess = {
-                        val currentTime = System.currentTimeMillis()
-                        val messagesById = originalMessages.associateBy { it.msgId }
-                        msgIds.forEach { msgId ->
-                            val message = _messages.firstOrNull { it.msgId == msgId }
-                                ?: messagesById[msgId]
-                            if (message != null) {
-                                updateMessageOverlay(message.copy(msgDeleteTime = currentTime))
-                            }
-                        }
-                        activeMessagePagingSource?.invalidate()
-                    },
-                    onFailure = { error ->
-                        Log.e(tag, "批量撤回失败: ${error.message}", error)
-                        _uiState.value = _uiState.value.copy(error = "批量撤回失败: ${error.message}")
+            if (generation != chatGeneration) return@launch
+            val result = recallMessagesBatchEndpoint(chatId, chatType, ids)
+            if (generation != chatGeneration) return@launch
+            result.onSuccess {
+                val currentTime = System.currentTimeMillis()
+                ids.forEach { msgId ->
+                    val message = _messages.firstOrNull { it.msgId == msgId } ?: messagesById[msgId]
+                    if (message != null) {
+                        updateMessageOverlay(message.copy(msgDeleteTime = currentTime))
                     }
-                )
-            } catch (e: Exception) {
-                Log.e(tag, "批量撤回消息异常", e)
-                _uiState.value = _uiState.value.copy(error = "批量撤回异常: ${e.message}")
+                }
+                activeMessagePagingSource?.invalidate()
+            }.onFailure { error ->
+                Log.e(tag, "批量撤回失败", error)
+                _uiState.value = _uiState.value.copy(error = "批量撤回失败: ${error.message}")
             }
         }
     }
-    
+
     /**
      * 编辑消息
      */
@@ -2179,7 +2166,12 @@ class ChatViewModel @Inject constructor(
         originalMessage: ChatMessage? = null,
         onFinished: (Boolean) -> Unit = {}
     ) {
+        val generation = chatGeneration
         viewModelScope.launch {
+            if (generation != chatGeneration || chatId != currentChatId || chatType != currentChatType) {
+                onFinished(false)
+                return@launch
+            }
             try {
                 // 历史消息由 Paging 提供，可能不在实时消息覆盖列表中。
                 val message = _messages.find { it.msgId == msgId }
@@ -2191,7 +2183,7 @@ class ChatViewModel @Inject constructor(
                     return@launch
                 }
                 
-                val result = messageRepository.editMessage(
+                val result = editMessageEndpoint(
                     chatId = chatId,
                     chatType = chatType,
                     msgId = msgId,
@@ -2206,9 +2198,12 @@ class ChatViewModel @Inject constructor(
                     buttons = buttons
                 )
                 
+                if (generation != chatGeneration) {
+                    onFinished(false)
+                    return@launch
+                }
                 result.fold(
-                    onSuccess = { success ->
-                        check(success) { "编辑消息失败" }
+                    onSuccess = {
                         val updatedMessage = message.copy(
                             content = message.content.copy(
                                 text = content,
@@ -2525,20 +2520,11 @@ class ChatViewModel @Inject constructor(
         buttonValue: String
     ) {
         viewModelScope.launch {
-            try {
-                messageRepository.reportButtonClick(
-                    chatId = chatId,
-                    chatType = chatType,
-                    msgId = msgId,
-                    senderId = senderId,
-                    buttonValue = buttonValue
-                )
-            } catch (e: Exception) {
-                Log.e(tag, "Failed to report button click", e)
-            }
+            reportButtonClickEndpoint(chatId, chatType, msgId, senderId, buttonValue)
+                .onFailure { Log.e(tag, "Failed to report button click", it) }
         }
     }
-    
+
     /**
      * 屏蔽用户
      */

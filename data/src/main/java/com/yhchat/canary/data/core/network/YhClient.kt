@@ -5,9 +5,11 @@ import com.google.protobuf.MessageLite
 import com.google.protobuf.Parser
 import com.yhchat.canary.data.api.ApiClient
 import com.yhchat.canary.data.core.session.AccountSession
+import com.yhchat.canary.data.core.session.SessionOwner
 import com.yhchat.canary.data.local.SecureTokenStorage
 import com.yhchat.canary.data.model.ApiStatus
 import com.yhchat.canary.data.model.LoginResponse
+import com.yhchat.canary.proto.yh.ThinResponse
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -70,6 +72,17 @@ class YhClient @Inject constructor(
         request: suspend (AccountSession) -> Response<ApiStatus>
     ): Result<Unit> = authenticated(expectedUserId, request) { body ->
         requireSuccess(body.code, body.message, failure)
+    }
+
+    internal suspend fun protobufCommand(
+        owner: SessionOwner,
+        failure: String,
+        request: suspend (AccountSession) -> Response<ResponseBody>
+    ): Result<Unit> = protobuf(owner.currentUserId(), { session ->
+        check(session.version == owner.version) { "当前账号已切换，请重新打开页面" }
+        request(session)
+    }, ThinResponse.parser()) { response ->
+        requireSuccess(response.header.codeValue, response.header.message, failure)
     }
 
     internal suspend fun <Wire : MessageLite, T> protobuf(

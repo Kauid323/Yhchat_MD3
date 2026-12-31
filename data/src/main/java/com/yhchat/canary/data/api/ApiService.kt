@@ -62,24 +62,6 @@ interface ApiService {
         @Body request: AudioToTextRequest
     ): Response<okhttp3.ResponseBody>
     
-    /**
-     * 撤回消息 - 使用protobuf
-     */
-    @POST("v1/msg/recall-msg")
-    suspend fun recallMessage(
-        @Header("token") token: String,
-        @Body request: okhttp3.RequestBody
-    ): Response<okhttp3.ResponseBody>
-    
-    /**
-     * 编辑消息 - 使用protobuf
-     */
-    @POST("v1/msg/edit-message")
-    suspend fun editMessage(
-        @Header("token") token: String,
-        @Body request: okhttp3.RequestBody
-    ): Response<okhttp3.ResponseBody>
-
     @POST("v1/group/live-room")
     suspend fun getGroupLiveRooms(
         @Header("token") token: String,
@@ -261,21 +243,6 @@ interface ApiService {
         @Body request: com.yhchat.canary.data.model.RemoveBotRequest
     ): Response<com.yhchat.canary.data.model.ApiStatus>
 
-    /**
-     * 批量撤回消息 - 使用protobuf
-     */
-    @POST("v1/msg/recall-msg-batch")
-    suspend fun recallMessagesBatchProto(
-        @Header("token") token: String,
-        @Body request: okhttp3.RequestBody
-    ): Response<okhttp3.ResponseBody>
-    
-    @POST("v1/msg/button-report")
-    suspend fun buttonReport(
-        @Header("token") token: String,
-        @Body request: okhttp3.RequestBody
-    ): Response<okhttp3.ResponseBody>
-    
     @POST("v1/msg/list-message-edit-record")
     suspend fun listMessageEditRecord(
         @Header("token") token: String,

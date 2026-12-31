@@ -1,6 +1,7 @@
 package com.yhchat.canary.data.di
 
 import android.content.Context
+import com.yhchat.canary.data.core.session.SessionOwner
 import com.yhchat.canary.data.endpoint.bot.SetBotStopped
 import com.yhchat.canary.data.endpoint.conversation.ListConversations
 import com.yhchat.canary.data.endpoint.friend.ApplyFriend
@@ -11,6 +12,7 @@ import com.yhchat.canary.data.endpoint.group.InviteToGroup
 import com.yhchat.canary.data.endpoint.group.ListGroupMembers
 import com.yhchat.canary.data.endpoint.group.ListGroupBots
 import com.yhchat.canary.data.endpoint.group.RemoveGroupBot
+import com.yhchat.canary.data.endpoint.msg.RecallMessage
 import com.yhchat.canary.data.endpoint.msg.SendMessage
 import com.yhchat.canary.data.endpoint.share.CreateShare
 import com.yhchat.canary.data.endpoint.user.GetUserDetail
@@ -26,6 +28,8 @@ import dagger.hilt.components.SingletonComponent
 @EntryPoint
 @InstallIn(SingletonComponent::class)
 interface EndpointAccess {
+    fun sessionOwner(): SessionOwner
+    fun recallMessage(): RecallMessage
     fun sendMessage(): SendMessage
     fun accountSync(): AccountSync
     fun listConversations(): ListConversations
