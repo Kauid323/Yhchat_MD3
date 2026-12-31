@@ -38,6 +38,10 @@ class YhClient @Inject constructor(
     private val storage by lazy { SecureTokenStorage.getInstance(context) }
     private val retrofit by lazy { ApiClient.authenticatedRetrofit { storage.isCurrent(it) } }
 
+    private val authenticatedWeb by lazy { ApiClient.authenticatedWebRetrofit { storage.isCurrent(it) } }
+
+    internal fun <T : Any> authenticatedWebEndpoint(type: Class<T>): T = authenticatedWeb.create(type)
+
     internal fun currentUserId(): String? = storage.getUserId()
 
     // Pin long-lived forms to the login that opened them, without retaining its credential.
@@ -65,6 +69,14 @@ class YhClient @Inject constructor(
         request: suspend () -> Response<Body>,
         decode: (Body) -> T
     ): Result<T> = execute(request, decode)
+
+    internal suspend fun command(
+        owner: SessionOwner,
+        failure: String,
+        request: suspend (AccountSession) -> Response<ApiStatus>
+    ): Result<Unit> = authenticated(owner, request) { body ->
+        requireSuccess(body.code, body.message, failure)
+    }
 
     internal suspend fun command(
         expectedUserId: String?,

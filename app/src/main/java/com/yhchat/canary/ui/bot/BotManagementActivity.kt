@@ -81,23 +81,23 @@ import com.yhchat.canary.ui.settings.SettingsCustomItem
 import com.yhchat.canary.ui.settings.SettingsGroup
 import com.yhchat.canary.ui.settings.SettingsItemCell
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
+import dagger.hilt.android.AndroidEntryPoint
 
 /**
  * 机器人管理 Activity
  * 用于管理我创建的机器人，采用 Material 3 Expressive 界面。
  */
+@AndroidEntryPoint
 class BotManagementActivity : BaseActivity() {
 
     companion object {
         const val EXTRA_BOT_ID = "botId"
         const val EXTRA_BOT_NAME = "botName"
-        const val EXTRA_BOT_TOKEN = "botToken"
 
-        fun start(context: Context, botId: String, botName: String, botToken: String = "") {
+        fun start(context: Context, botId: String, botName: String) {
             val intent = Intent(context, BotManagementActivity::class.java).apply {
                 putExtra(EXTRA_BOT_ID, botId)
                 putExtra(EXTRA_BOT_NAME, botName)
-                putExtra(EXTRA_BOT_TOKEN, botToken)
             }
             context.startActivity(intent)
         }
@@ -109,7 +109,6 @@ class BotManagementActivity : BaseActivity() {
 
         val botId = intent.getStringExtra(EXTRA_BOT_ID) ?: ""
         val botName = intent.getStringExtra(EXTRA_BOT_NAME) ?: "机器人"
-        val botToken = intent.getStringExtra(EXTRA_BOT_TOKEN) ?: ""
 
         if (botId.isEmpty()) {
             finish()
@@ -126,7 +125,6 @@ class BotManagementActivity : BaseActivity() {
                     BotManagementScreen(
                         botId = botId,
                         botName = botName,
-                        botToken = botToken,
                         onBackClick = { finish() }
                     )
                 }
@@ -139,7 +137,6 @@ class BotManagementActivity : BaseActivity() {
 private fun BotManagementScreen(
     botId: String,
     botName: String,
-    botToken: String,
     onBackClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -151,8 +148,7 @@ private fun BotManagementScreen(
     )
 
     LaunchedEffect(Unit) {
-        viewModel.init(context)
-        viewModel.load(botId, botToken)
+        viewModel.load(botId)
     }
 
     LaunchedEffect(uiState.actionMessage) {
@@ -202,7 +198,7 @@ private fun BotManagementScreen(
             uiState.error?.let { message ->
                 ErrorBanner(
                     message = message,
-                    onRetry = { viewModel.load(botId, botToken) },
+                    onRetry = { viewModel.load(botId) },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                 )
             }
@@ -232,7 +228,7 @@ private fun BotManagementScreen(
                             title = "机器人设置",
                             subtitle = "配置机器人参数",
                             onClick = {
-                                BotSettingsActivity.start(context, botId, botName, uiState.currentBotToken)
+                                BotSettingsActivity.start(context, botId, botName)
                             }
                         )
                     },

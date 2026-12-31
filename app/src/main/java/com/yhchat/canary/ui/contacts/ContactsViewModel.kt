@@ -76,7 +76,7 @@ data class ContactsUiState(
 class ContactsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val contacts: ContactSync,
-    private val botRepository: com.yhchat.canary.data.repository.BotRepository
+    private val listMyBots: com.yhchat.canary.data.endpoint.bot.ListMyBots
 ) : ViewModel() {
     
     private val tag = "ContactsViewModel"
@@ -275,7 +275,7 @@ class ContactsViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 
-                val result = botRepository.getMyBotList()
+                val result = listMyBots()
                 
                 result.fold(
                     onSuccess = { botList ->

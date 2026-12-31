@@ -3,7 +3,6 @@ package com.yhchat.canary.di
 import android.content.Context
 import com.yhchat.canary.data.api.ApiClient
 import com.yhchat.canary.data.api.ApiService
-import com.yhchat.canary.data.api.WebApiService
 import com.yhchat.canary.data.local.GlobalDatabase
 import com.yhchat.canary.data.local.KnownDeviceDao
 import com.yhchat.canary.data.local.SavedAccountDao
@@ -31,12 +30,6 @@ object AppModule {
     @Singleton
     fun provideApiService(): ApiService {
         return ApiClient.apiService
-    }
-
-    @Provides
-    @Singleton
-    fun provideWebApiService(): WebApiService {
-        return ApiClient.webApiService
     }
 
     @Provides

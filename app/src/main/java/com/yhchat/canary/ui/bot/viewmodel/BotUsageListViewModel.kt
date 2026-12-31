@@ -1,29 +1,22 @@
 package com.yhchat.canary.ui.bot.viewmodel
 
-import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.yhchat.canary.data.di.RepositoryFactory
-import com.yhchat.canary.data.repository.BotRepository
+import com.yhchat.canary.data.endpoint.bot.ListBotFollowers
+import com.yhchat.canary.data.endpoint.bot.ListBotJoinedGroups
+import com.yhchat.canary.data.endpoint.bot.RemoveBotFollower
+import com.yhchat.canary.data.endpoint.bot.RemoveBotGroup
+import com.yhchat.canary.data.model.BotUsageUser
+import com.yhchat.canary.data.model.BotUsageGroup
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-
-data class BotUsageUser(
-    val userId: String,
-    val name: String,
-    val avatarUrl: String,
-    val isVip: Boolean
-)
-
-data class BotUsageGroup(
-    val groupId: String,
-    val name: String,
-    val avatarUrl: String
-)
 
 data class PendingRemoval(
     val type: Int,
@@ -32,8 +25,8 @@ data class PendingRemoval(
 )
 
 data class BotUsageListUiState(
-    val isLoading: Boolean = false,
-    val error: String? = null,
+    val loadingTabs: Set<Int> = emptySet(),
+    val errors: Map<Int, String> = emptyMap(),
     val selectedTab: Int = 0,
     val botName: String = "",
     val userCount: Int = 0,
@@ -49,40 +42,31 @@ data class BotUsageListUiState(
     val keywordByTab: Map<Int, String> = emptyMap(),
     val pendingRemoval: PendingRemoval? = null,
     val toastMessage: String? = null
-)
+) {
+    val isLoading: Boolean get() = selectedTab in loadingTabs
+    val error: String? get() = errors[selectedTab]
+}
 
-class BotUsageListViewModel : ViewModel() {
-    private lateinit var botRepository: BotRepository
+@HiltViewModel
+class BotUsageListViewModel @Inject constructor(
+    private val listFollowers: ListBotFollowers,
+    private val listGroups: ListBotJoinedGroups,
+    private val removeFollower: RemoveBotFollower,
+    private val removeGroup: RemoveBotGroup
+) : ViewModel() {
     private var botId: String = ""
+    private val requests = mutableMapOf<Int, Job>()
+    private var removing = false
 
     private val _uiState = MutableStateFlow(BotUsageListUiState())
     val uiState: StateFlow<BotUsageListUiState> = _uiState.asStateFlow()
 
-    fun attach(context: Context) {
-        botRepository = RepositoryFactory.getBotRepository(context.applicationContext)
-    }
-
     fun start(botId: String, botName: String) {
+        if (this.botId == botId) return
         this.botId = botId
-        _uiState.update {
-            it.copy(
-                botName = botName,
-                error = null,
-                selectedTab = 0,
-                keywordByTab = mapOf(0 to "", 1 to ""),
-                users = emptyList(),
-                groups = emptyList(),
-                userPage = 1,
-                groupPage = 1,
-                hasMoreUsers = true,
-                hasMoreGroups = true,
-                userCount = 0,
-                groupCount = 0,
-                pendingRemoval = null,
-                toastMessage = null
-            )
-        }
-        loadBoth()
+        _uiState.value = BotUsageListUiState(botName = botName)
+        refresh(0)
+        refresh(1)
     }
 
     fun selectTab(tab: Int) {
@@ -90,43 +74,33 @@ class BotUsageListViewModel : ViewModel() {
     }
 
     fun updateKeyword(botId: String, keyword: String) {
+        if (botId != this.botId) return
         val tab = _uiState.value.selectedTab
-        val current = _uiState.value.keywordByTab[tab].orEmpty()
-        if (current == keyword) return
-        _uiState.update {
-            it.copy(
-                keywordByTab = it.keywordByTab + (tab to keyword),
-                users = if (tab == 0) emptyList() else it.users,
-                groups = if (tab == 1) emptyList() else it.groups,
-                userPage = if (tab == 0) 1 else it.userPage,
-                groupPage = if (tab == 1) 1 else it.groupPage,
-                hasMoreUsers = if (tab == 0) true else it.hasMoreUsers,
-                hasMoreGroups = if (tab == 1) true else it.hasMoreGroups
-            )
-        }
-        viewModelScope.launch {
-            delay(250)
-            if (_uiState.value.keywordByTab[tab] == keyword) {
-                loadCurrentPage(botId)
-            }
-        }
+        if (_uiState.value.keywordByTab[tab].orEmpty() == keyword) return
+        _uiState.update { it.copy(keywordByTab = it.keywordByTab + (tab to keyword)) }
+        refresh(tab, debounce = true)
     }
 
-    fun loadCurrentPage(botId: String) {
-        viewModelScope.launch {
-            when (_uiState.value.selectedTab) {
-                0 -> loadUsers(botId, refresh = true)
-                1 -> loadGroups(botId, refresh = true)
-            }
+    // Each tab owns its request. A search cancels its pending debounce or page, not the other tab.
+    private fun refresh(tab: Int, debounce: Boolean = false) {
+        requests[tab]?.cancel()
+        _uiState.update { state ->
+            val next = state.copy(loadingTabs = state.loadingTabs + tab, errors = state.errors - tab)
+            if (tab == 0) next.copy(users = emptyList(), userPage = 0, loadingMoreUsers = false, hasMoreUsers = false)
+            else next.copy(groups = emptyList(), groupPage = 0, loadingMoreGroups = false, hasMoreGroups = false)
+        }
+        requests[tab] = viewModelScope.launch {
+            if (debounce) delay(250)
+            if (tab == 0) loadUsers(botId, refresh = true) else loadGroups(botId, refresh = true)
+            _uiState.update { it.copy(loadingTabs = it.loadingTabs - tab) }
         }
     }
 
     fun loadMore(botId: String) {
-        viewModelScope.launch {
-            when (_uiState.value.selectedTab) {
-                0 -> loadUsers(botId, refresh = false)
-                1 -> loadGroups(botId, refresh = false)
-            }
+        val tab = _uiState.value.selectedTab
+        if (botId != this.botId || requests[tab]?.isActive == true) return
+        requests[tab] = viewModelScope.launch {
+            if (tab == 0) loadUsers(botId, refresh = false) else loadGroups(botId, refresh = false)
         }
     }
 
@@ -148,34 +122,23 @@ class BotUsageListViewModel : ViewModel() {
 
     fun confirmRemoval(botId: String) {
         val pending = _uiState.value.pendingRemoval ?: return
+        if (removing || botId != this.botId) return
+        removing = true
         viewModelScope.launch {
-            val result = if (pending.type == 0) {
-                botRepository.removeBotFollower(botId, pending.id)
-            } else {
-                botRepository.removeBotGroup(botId, pending.id)
-            }
-            result.fold(
-                onSuccess = {
-                    _uiState.update {
-                        it.copy(
-                            pendingRemoval = null,
-                            toastMessage = "已踢出"
-                        )
-                    }
-                    when (_uiState.value.selectedTab) {
-                        0 -> loadUsers(botId, refresh = true)
-                        1 -> loadGroups(botId, refresh = true)
-                    }
-                },
-                onFailure = { error ->
-                    _uiState.update {
-                        it.copy(
-                            pendingRemoval = null,
-                            toastMessage = error.message ?: "操作失败"
-                        )
-                    }
+            try {
+                val result = if (pending.type == 0) removeFollower(botId, pending.id)
+                    else removeGroup(botId, pending.id)
+                if (botId != this@BotUsageListViewModel.botId) return@launch
+                _uiState.update {
+                    it.copy(
+                        pendingRemoval = it.pendingRemoval?.takeUnless { item -> item == pending },
+                        toastMessage = if (result.isSuccess) "已踢出" else result.exceptionOrNull()?.message ?: "操作失败"
+                    )
                 }
-            )
+                if (result.isSuccess) refresh(pending.type)
+            } finally {
+                removing = false
+            }
         }
     }
 
@@ -183,88 +146,58 @@ class BotUsageListViewModel : ViewModel() {
         _uiState.update { it.copy(toastMessage = null) }
     }
 
-    private fun loadBoth() {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, error = null) }
-            loadUsers(botId, refresh = true)
-            loadGroups(botId, refresh = true)
-            _uiState.update { it.copy(isLoading = false) }
-        }
-    }
-
     private suspend fun loadUsers(botId: String, refresh: Boolean) {
         val current = _uiState.value
-        if (!refresh && (current.loadingMoreUsers || !current.hasMoreUsers)) return
-        if (refresh) {
-            _uiState.update { it.copy(loadingMoreUsers = false, userPage = 1, users = emptyList(), hasMoreUsers = true) }
-        } else {
-            _uiState.update { it.copy(loadingMoreUsers = true) }
-        }
+        if (!refresh && !current.hasMoreUsers) return
+        if (!refresh) _uiState.update { it.copy(loadingMoreUsers = true) }
         val nextPage = if (refresh) 1 else current.userPage + 1
         val keyword = current.keywordByTab[0].orEmpty()
-        botRepository.getBotFollowerList(botId = botId, page = nextPage, size = 20, keywords = keyword).fold(
-            onSuccess = { resp ->
-                val mapped = resp.userList.map {
-                    BotUsageUser(
-                        userId = it.userId,
-                        name = it.name,
-                        avatarUrl = it.avatarUrl,
-                        isVip = it.isVip == 1
-                    )
-                }
-                _uiState.update {
-                    it.copy(
-                        users = if (refresh) mapped else it.users + mapped,
-                        userCount = resp.total,
+        listFollowers(botId, page = nextPage, size = 20, keywords = keyword).fold(
+            onSuccess = { page ->
+                _uiState.update { state ->
+                    state.copy(
+                        users = (state.users + page.items).distinctBy { it.userId },
+                        userCount = page.total,
                         userPage = nextPage,
-                        hasMoreUsers = mapped.size >= 20,
+                        hasMoreUsers = page.items.size >= 20,
                         loadingMoreUsers = false,
-                        error = null
+                        errors = state.errors - 0
                     )
                 }
             },
             onFailure = { error ->
-                _uiState.update {
-                    it.copy(loadingMoreUsers = false, error = error.message)
-                }
+                _uiState.update { it.copy(
+                    loadingMoreUsers = false,
+                    errors = it.errors + (0 to (error.message ?: "获取用户列表失败"))
+                ) }
             }
         )
     }
 
     private suspend fun loadGroups(botId: String, refresh: Boolean) {
         val current = _uiState.value
-        if (!refresh && (current.loadingMoreGroups || !current.hasMoreGroups)) return
-        if (refresh) {
-            _uiState.update { it.copy(loadingMoreGroups = false, groupPage = 1, groups = emptyList(), hasMoreGroups = true) }
-        } else {
-            _uiState.update { it.copy(loadingMoreGroups = true) }
-        }
+        if (!refresh && !current.hasMoreGroups) return
+        if (!refresh) _uiState.update { it.copy(loadingMoreGroups = true) }
         val nextPage = if (refresh) 1 else current.groupPage + 1
         val keyword = current.keywordByTab[1].orEmpty()
-        botRepository.getBotJoinGroupList(botId = botId, page = nextPage, size = 20, keywords = keyword).fold(
-            onSuccess = { resp ->
-                val mapped = resp.groupList.map {
-                    BotUsageGroup(
-                        groupId = it.id,
-                        name = it.name,
-                        avatarUrl = it.avatarUrl
-                    )
-                }
-                _uiState.update {
-                    it.copy(
-                        groups = if (refresh) mapped else it.groups + mapped,
-                        groupCount = resp.total,
+        listGroups(botId, page = nextPage, size = 20, keywords = keyword).fold(
+            onSuccess = { page ->
+                _uiState.update { state ->
+                    state.copy(
+                        groups = (state.groups + page.items).distinctBy { it.groupId },
+                        groupCount = page.total,
                         groupPage = nextPage,
-                        hasMoreGroups = mapped.size >= 20,
+                        hasMoreGroups = page.items.size >= 20,
                         loadingMoreGroups = false,
-                        error = null
+                        errors = state.errors - 1
                     )
                 }
             },
             onFailure = { error ->
-                _uiState.update {
-                    it.copy(loadingMoreGroups = false, error = error.message)
-                }
+                _uiState.update { it.copy(
+                    loadingMoreGroups = false,
+                    errors = it.errors + (1 to (error.message ?: "获取群聊列表失败"))
+                ) }
             }
         )
     }

@@ -3,8 +3,6 @@ package com.yhchat.canary.data.di
 import android.content.Context
 import androidx.room.Room
 import com.yhchat.canary.data.api.ApiService
-import com.yhchat.canary.data.api.WebApiService
-import com.yhchat.canary.data.repository.BotRepository
 import com.yhchat.canary.data.repository.CacheRepository
 import com.yhchat.canary.data.repository.ChatBackgroundRepository
 import com.yhchat.canary.data.repository.CoinRepository
@@ -26,7 +24,6 @@ import retrofit2.converter.gson.GsonConverterFactory
 object RepositoryFactory {
     
     private const val BASE_URL = "https://chat-go.jwzhd.com/"
-    private const val WEB_BASE_URL = "https://chat-web-go.jwzhd.com/"
     
     private val retrofit: Retrofit by lazy {
         Retrofit.Builder()
@@ -36,27 +33,14 @@ object RepositoryFactory {
 
     }
     
-    private val webRetrofit: Retrofit by lazy {
-        Retrofit.Builder()
-            .baseUrl(WEB_BASE_URL)
-            .addConverterFactory(GsonConverterFactory.create())
-            .build()
-    }
-
     val apiService: ApiService by lazy {
         retrofit.create(ApiService::class.java)
-    }
-
-    val webApiService: WebApiService by lazy {
-        webRetrofit.create(WebApiService::class.java)
     }
 
     val communityRepository: CommunityRepository by lazy {
         CommunityRepository(apiService)
     }
 
-    // BotRepository 需要通过函数创建，因为需要 context 来获取 tokenRepository
-    
     /**
      * 获取社区仓库实例
      */
@@ -94,17 +78,6 @@ object RepositoryFactory {
      */
     fun getDraftRepository(context: Context): DraftRepository {
         return DraftRepository(context)
-    }
-    
-    /**
-     * 获取机器人仓库实例
-     */
-    fun getBotRepository(context: Context): BotRepository {
-        return BotRepository(
-            apiService = apiService,
-            webApiService = webApiService,
-            tokenRepository = getTokenRepository(context)
-        )
     }
     
     /**

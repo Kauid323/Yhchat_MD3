@@ -1,72 +1,34 @@
 package com.yhchat.canary.ui.bot
 
-import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.yhchat.canary.data.di.EndpointAccess
-import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.endpoint.bot.GetBotInfo
 import com.yhchat.canary.data.endpoint.bot.SetBotStopped
-import com.yhchat.canary.data.model.CreatedBot
-import com.yhchat.canary.data.repository.BotRepository
 import com.yhchat.canary.data.sync.ContactSync
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-class BotManagementViewModel : ViewModel() {
-    private lateinit var getBotInfo: GetBotInfo
-    private lateinit var contacts: ContactSync
-    private lateinit var setBotStopped: SetBotStopped
-    private lateinit var botRepository: BotRepository
-
+@HiltViewModel
+class BotManagementViewModel @Inject constructor(
+    private val getBotInfo: GetBotInfo,
+    private val contacts: ContactSync,
+    private val setBotStopped: SetBotStopped
+) : ViewModel() {
     private val _uiState = MutableStateFlow(BotManagementUiState())
     val uiState: StateFlow<BotManagementUiState> = _uiState.asStateFlow()
 
-    fun init(context: Context) {
-        if (::contacts.isInitialized) return
-        val appContext = context.applicationContext
-        val endpoints = EndpointAccess.from(appContext)
-        getBotInfo = endpoints.getBotInfo()
-        contacts = endpoints.contactSync()
-        setBotStopped = endpoints.setBotStopped()
-        botRepository = RepositoryFactory.getBotRepository(appContext)
-    }
-
-    fun load(botId: String, initialToken: String) {
+    fun load(botId: String) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, error = null, currentBotToken = initialToken) }
-
-            try {
-                botRepository.getMyBotList().fold(
-                    onSuccess = { bots ->
-                        val currentToken = bots.firstOrNull { it.botId == botId }?.token ?: initialToken
-                        _uiState.update { it.copy(botList = bots, currentBotToken = currentToken) }
-                    },
-                    onFailure = {
-                    }
-                )
-
-                getBotInfo(botId).fold(
-                    onSuccess = { botInfo ->
-                        _uiState.update {
-                            it.copy(
-                                isLoading = false,
-                                botIsStop = botInfo.stopped
-                            )
-                        }
-                    },
-                    onFailure = {
-                        _uiState.update { state -> state.copy(isLoading = false) }
-                    }
-                )
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (e: Exception) {
-                _uiState.update { it.copy(isLoading = false, error = e.message) }
-            }
+            _uiState.update { it.copy(isLoading = true, error = null) }
+            getBotInfo(botId).fold(
+                onSuccess = { bot -> _uiState.update { it.copy(isLoading = false, botIsStop = bot.stopped) } },
+                onFailure = { error -> _uiState.update { it.copy(isLoading = false, error = error.message) } }
+            )
         }
     }
 
@@ -130,12 +92,10 @@ class BotManagementViewModel : ViewModel() {
 }
 
 data class BotManagementUiState(
-    val botList: List<CreatedBot> = emptyList(),
     val isLoading: Boolean = true,
     val isStoppingBot: Boolean = false,
     val isDeletingBot: Boolean = false,
     val botIsStop: Boolean = false,
-    val currentBotToken: String = "",
     val error: String? = null,
     val actionMessage: String? = null,
     val deleteSuccess: Boolean = false

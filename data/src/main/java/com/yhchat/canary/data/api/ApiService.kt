@@ -80,48 +80,6 @@ interface ApiService {
         @Body request: LiveHangUpRequest
     ): Response<BaseResponse>
     
-    // ========== 机器人相关API（使用protobuf） ==========
-    
-    /**
-     * 获取机器人使用的用户列表 - ProtoBuf
-     */
-    @POST("v1/bot/follower-list")
-    suspend fun getBotFollowerList(
-        @Header("token") token: String,
-        @Body body: okhttp3.RequestBody
-    ): Response<okhttp3.ResponseBody>
-
-    /**
-     * 获取机器人加入的群聊列表 - ProtoBuf
-     */
-    @POST("v1/bot/join-group-list")
-    suspend fun getBotJoinGroupList(
-        @Header("token") token: String,
-        @Body body: okhttp3.RequestBody
-    ): Response<okhttp3.ResponseBody>
-
-    @POST("v1/bot/remove-follower")
-    suspend fun removeBotFollower(
-        @Header("token") token: String,
-        @Body request: BotUsageRemoveFollowerRequest
-    ): Response<ApiStatus>
-
-    @POST("v1/bot/remove-group")
-    suspend fun removeBotGroup(
-        @Header("token") token: String,
-        @Body request: BotUsageRemoveGroupRequest
-    ): Response<ApiStatus>
-    
-
-    /**
-     * 重置机器人token
-     */
-    @POST("v1/bot/reset-bot-token")
-    suspend fun resetBotToken(
-        @Header("token") token: String,
-        @Body request: com.yhchat.canary.data.model.BotIdRequest
-    ): Response<com.yhchat.canary.data.model.ResetBotTokenResponse>
-    
     /**
      * 获取机器人商店Banner
      */
@@ -147,34 +105,6 @@ interface ApiService {
         @Body request: com.yhchat.canary.data.model.BotDetailRequest
     ): Response<com.yhchat.canary.data.model.BotDetailResponse>
     
-    /**
-     * 获取机器人事件订阅设置
-     */
-    @POST("v1/event/list")
-    suspend fun getBotEventSettings(
-        @Header("token") token: String,
-        @Body request: com.yhchat.canary.data.model.BotIdRequest
-    ): Response<com.yhchat.canary.data.model.BotEventSettingsResponse>
-    
-    /**
-     * 设置机器人事件订阅
-     */
-    @POST("v1/event/edit")
-    suspend fun editBotEventSettings(
-        @Header("token") token: String,
-        @Body request: com.yhchat.canary.data.model.BotEventEditRequest
-    ): Response<com.yhchat.canary.data.model.BaseResponse>
-    
-    /**
-     * 删除群聊对机器人的添加
-     * POST /v1/bot/remove-group
-     */
-    @POST("v1/bot/remove-group")
-    suspend fun removeGroupBot(
-        @Header("token") token: String,
-        @Body request: com.yhchat.canary.data.model.RemoveBotRequest
-    ): Response<com.yhchat.canary.data.model.ApiStatus>
-
     @POST("v1/msg/list-message-edit-record")
     suspend fun listMessageEditRecord(
         @Header("token") token: String,
@@ -863,16 +793,6 @@ interface ApiService {
         @Header("token") token: String,
         @Body request: com.yhchat.canary.data.model.SearchRecommendGroupRequest
     ): Response<com.yhchat.canary.data.model.SearchRecommendGroupResponse>
-    
-    /**
-     * 设置机器人消息订阅接口
-     * POST /v1/bot/edit-subscribed-link
-     */
-    @POST("v1/bot/edit-subscribed-link")
-    suspend fun editBotSubscribedLink(
-        @Header("token") token: String,
-        @Body request: EditBotSubscribedLinkRequest
-    ): Response<com.yhchat.canary.data.model.BaseResponse>
     
     // ==================== 社区草稿相关API ====================
     
@@ -1575,18 +1495,6 @@ data class RelateUserTagRequest(
     val userId: String,
     @SerializedName("tagGroupId")
     val tagGroupId: Long
-)
-
-/**
- * 设置机器人消息订阅接口请求
- */
-data class EditBotSubscribedLinkRequest(
-    @SerializedName("botId")
-    val botId: String,
-    @SerializedName("link")
-    val link: String,
-    @SerializedName("subscribeType")
-    val subscribeType: Int
 )
 
 /**

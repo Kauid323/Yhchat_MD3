@@ -70,9 +70,11 @@ import androidx.compose.material3.TopAppBarDefaults
 import com.yhchat.canary.ui.group.GroupInfoActivity
 import com.yhchat.canary.ui.bot.viewmodel.BotUsageListViewModel
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
+import dagger.hilt.android.AndroidEntryPoint
 import com.yhchat.canary.ui.user.UserDetailActivity
 import kotlinx.coroutines.flow.collectLatest
 
+@AndroidEntryPoint
 class BotUsageListActivity : BaseActivity() {
     companion object {
         private const val EXTRA_BOT_ID = "extra_bot_id"
@@ -124,7 +126,6 @@ private fun BotUsageListRoute(
     val groupListState = rememberLazyListState()
 
     LaunchedEffect(botId) {
-        viewModel.attach(context)
         viewModel.start(botId, botName)
     }
 

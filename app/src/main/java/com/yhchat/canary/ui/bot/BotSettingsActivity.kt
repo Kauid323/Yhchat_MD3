@@ -64,6 +64,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
+import com.yhchat.canary.data.endpoint.event.BotEvent
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
@@ -71,13 +72,11 @@ class BotSettingsActivity : BaseActivity() {
     companion object {
         private const val EXTRA_BOT_ID = "extra_bot_id"
         private const val EXTRA_BOT_NAME = "extra_bot_name"
-        private const val EXTRA_BOT_TOKEN = "extra_bot_token"
 
-        fun start(context: Context, botId: String, botName: String, botToken: String = "") {
+        fun start(context: Context, botId: String, botName: String) {
             val intent = Intent(context, BotSettingsActivity::class.java).apply {
                 putExtra(EXTRA_BOT_ID, botId)
                 putExtra(EXTRA_BOT_NAME, botName)
-                putExtra(EXTRA_BOT_TOKEN, botToken)
             }
             context.startActivity(intent)
         }
@@ -88,7 +87,6 @@ class BotSettingsActivity : BaseActivity() {
         enableEdgeToEdge()
         val botId = intent.getStringExtra(EXTRA_BOT_ID) ?: ""
         val botName = intent.getStringExtra(EXTRA_BOT_NAME) ?: "机器人"
-        val initialBotToken = intent.getStringExtra(EXTRA_BOT_TOKEN) ?: ""
         if (botId.isEmpty()) { finish(); return }
 
         setContent {
@@ -96,7 +94,6 @@ class BotSettingsActivity : BaseActivity() {
                 BotSettingsScreen(
                     botId = botId,
                     botName = botName,
-                    initialBotToken = initialBotToken,
                     onBack = { finish() }
                 )
             }
@@ -110,17 +107,16 @@ class BotSettingsActivity : BaseActivity() {
 private fun BotSettingsScreen(
     botId: String,
     botName: String,
-    initialBotToken: String,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val viewModel: BotSettingsViewModel = hiltViewModel()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val botCredential = uiState.connection?.displayValue().orEmpty()
 
     LaunchedEffect(botId) {
-        viewModel.init(context)
-        viewModel.loadInitial(botId, initialBotToken)
+        viewModel.loadInitial(botId)
     }
 
     LaunchedEffect(uiState.actionMessage) {
@@ -183,7 +179,7 @@ private fun BotSettingsScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         OutlinedTextField(
-                                            value = uiState.token,
+                                            value = botCredential,
                                             onValueChange = { },
                                             modifier = Modifier.weight(1f),
                                             placeholder = { Text("暂无 Token") },
@@ -193,12 +189,12 @@ private fun BotSettingsScreen(
                                             trailingIcon = {
                                                 IconButton(
                                                     onClick = {
-                                                        if (uiState.token.isNotBlank()) {
-                                                            clipboard.setText(AnnotatedString(uiState.token))
+                                                        if (botCredential.isNotBlank()) {
+                                                            clipboard.setText(AnnotatedString(botCredential))
                                                             Toast.makeText(context, "已复制机器人 Token", Toast.LENGTH_SHORT).show()
                                                         }
                                                     },
-                                                    enabled = uiState.token.isNotBlank()
+                                                    enabled = botCredential.isNotBlank()
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Default.ContentCopy,
@@ -209,7 +205,7 @@ private fun BotSettingsScreen(
                                         )
                                         Spacer(modifier = Modifier.width(8.dp))
                                         OutlinedButton(
-                                            onClick = { viewModel.resetBotToken(botId) },
+                                            onClick = { viewModel.rotateConnection(botId) },
                                             enabled = !uiState.isLoading
                                         ) {
                                             Icon(imageVector = Icons.Default.Refresh, contentDescription = null)
@@ -276,8 +272,8 @@ private fun BotSettingsScreen(
                         {
                             SettingsCustomItem {
                                 Column(modifier = Modifier.padding(16.dp)) {
-                                    val wsSubscribeUrl = remember(uiState.token) {
-                                        val tok = uiState.token.takeIf { it.isNotBlank() } ?: "{token}"
+                                    val wsSubscribeUrl = remember(botCredential) {
+                                        val tok = botCredential.takeIf { it.isNotBlank() } ?: "{token}"
                                         "wss://ws.jwzhd.com/subscribe?token=$tok"
                                     }
 
@@ -329,7 +325,7 @@ private fun BotSettingsScreen(
                                                     context = context,
                                                     botId = botId,
                                                     botName = botName,
-                                                    botToken = uiState.token,
+                                                    botToken = botCredential,
                                                     wsUrl = wsSubscribeUrl
                                                 )
                                             },
@@ -410,7 +406,7 @@ private fun BotSettingsScreen(
                                 title = "普通消息事件",
                                 subtitle = "机器人收到普通消息时推送",
                                 checked = uiState.messageReceiveNormal,
-                                onCheckedChange = { viewModel.toggleEvent(botId, "messageReceiveNormal", it) }
+                                onCheckedChange = { viewModel.toggleEvent(botId, BotEvent.MessageReceiveNormal, it) }
                             )
                         },
                         {
@@ -419,7 +415,7 @@ private fun BotSettingsScreen(
                                 title = "指令消息事件",
                                 subtitle = "机器人收到指令消息时推送",
                                 checked = uiState.messageReceiveInstruction,
-                                onCheckedChange = { viewModel.toggleEvent(botId, "messageReceiveInstruction", it) }
+                                onCheckedChange = { viewModel.toggleEvent(botId, BotEvent.MessageReceiveInstruction, it) }
                             )
                         },
                         {
@@ -428,7 +424,7 @@ private fun BotSettingsScreen(
                                 title = "关注机器人事件",
                                 subtitle = "有用户关注机器人时推送",
                                 checked = uiState.botFollowed,
-                                onCheckedChange = { viewModel.toggleEvent(botId, "botFollowed", it) }
+                                onCheckedChange = { viewModel.toggleEvent(botId, BotEvent.BotFollowed, it) }
                             )
                         },
                         {
@@ -437,7 +433,7 @@ private fun BotSettingsScreen(
                                 title = "取关机器人事件",
                                 subtitle = "有用户取关机器人时推送",
                                 checked = uiState.botUnfollowed,
-                                onCheckedChange = { viewModel.toggleEvent(botId, "botUnfollowed", it) }
+                                onCheckedChange = { viewModel.toggleEvent(botId, BotEvent.BotUnfollowed, it) }
                             )
                         },
                         {
@@ -446,7 +442,7 @@ private fun BotSettingsScreen(
                                 title = "加入群事件",
                                 subtitle = "机器人被拉入群聊时推送",
                                 checked = uiState.groupJoin,
-                                onCheckedChange = { viewModel.toggleEvent(botId, "groupJoin", it) }
+                                onCheckedChange = { viewModel.toggleEvent(botId, BotEvent.GroupJoin, it) }
                             )
                         },
                         {
@@ -455,7 +451,7 @@ private fun BotSettingsScreen(
                                 title = "退出群事件",
                                 subtitle = "机器人被移出群聊时推送",
                                 checked = uiState.groupLeave,
-                                onCheckedChange = { viewModel.toggleEvent(botId, "groupLeave", it) }
+                                onCheckedChange = { viewModel.toggleEvent(botId, BotEvent.GroupLeave, it) }
                             )
                         },
                         {
@@ -464,7 +460,7 @@ private fun BotSettingsScreen(
                                 title = "机器人设置消息事件",
                                 subtitle = "机器人被修改设置时推送",
                                 checked = uiState.botSetting,
-                                onCheckedChange = { viewModel.toggleEvent(botId, "botSetting", it) }
+                                onCheckedChange = { viewModel.toggleEvent(botId, BotEvent.BotSetting, it) }
                             )
                         }
                     )

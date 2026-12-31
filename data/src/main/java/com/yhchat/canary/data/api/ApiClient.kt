@@ -84,8 +84,14 @@ object ApiClient {
 
     // Public and third-party requests never use this client. A redirect must not forward
     // the custom token header to another host, nor replay a write after a lost response.
-    internal fun authenticatedRetrofit(isCurrent: (AccountSession) -> Boolean): Retrofit {
-        val origin = retrofit.baseUrl()
+    internal fun authenticatedRetrofit(isCurrent: (AccountSession) -> Boolean): Retrofit =
+        authenticated(retrofit, isCurrent)
+
+    internal fun authenticatedWebRetrofit(isCurrent: (AccountSession) -> Boolean): Retrofit =
+        authenticated(webRetrofit, isCurrent)
+
+    private fun authenticated(base: Retrofit, isCurrent: (AccountSession) -> Boolean): Retrofit {
+        val origin = base.baseUrl()
         val authenticated = okHttpClient.newBuilder()
             .followRedirects(false)
             .followSslRedirects(false)
@@ -101,14 +107,10 @@ object ApiClient {
                 chain.proceed(request.newBuilder().header("token", session.token).build())
             }
             .build()
-        return retrofit.newBuilder().client(authenticated).build()
+        return base.newBuilder().client(authenticated).build()
     }
 
     val apiService: ApiService by lazy {
         retrofit.create(ApiService::class.java)
-    }
-
-    val webApiService: WebApiService by lazy {
-        webRetrofit.create(WebApiService::class.java)
     }
 }

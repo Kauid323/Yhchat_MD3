@@ -1,18 +1,16 @@
 package com.yhchat.canary.ui.bot
 
-import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.yhchat.canary.data.api.ApiClient
-import com.yhchat.canary.data.api.EditBotSubscribedLinkRequest
-import com.yhchat.canary.data.di.RepositoryFactory
-import com.yhchat.canary.data.model.BotEventEditRequest
-import com.yhchat.canary.data.model.BotIdRequest
-import com.yhchat.canary.data.model.BotInstruction
-import com.yhchat.canary.data.model.BotInstructionRequest
+import com.yhchat.canary.data.endpoint.bot.EditBotSubscribedLink
+import com.yhchat.canary.data.endpoint.bot.ResetBotLink
+import com.yhchat.canary.data.endpoint.event.BotEvent
+import com.yhchat.canary.data.endpoint.event.EditBotEventSettings
+import com.yhchat.canary.data.endpoint.event.GetBotEventSettings
 import com.yhchat.canary.data.endpoint.instruction.GetInstructionList
-import com.yhchat.canary.data.repository.BotRepository
-import com.yhchat.canary.data.repository.TokenRepository
+import com.yhchat.canary.data.model.BotInstruction
+import com.yhchat.canary.data.sync.BotConnection
+import com.yhchat.canary.data.sync.BotSettingsSync
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,90 +21,46 @@ import kotlinx.coroutines.launch
 
 @HiltViewModel
 class BotSettingsViewModel @Inject constructor(
-    private val getInstructionList: GetInstructionList
+    private val getInstructionList: GetInstructionList,
+    private val settings: BotSettingsSync,
+    private val getEvents: GetBotEventSettings,
+    private val editEvent: EditBotEventSettings,
+    private val editLink: EditBotSubscribedLink,
+    private val restoreLink: ResetBotLink
 ) : ViewModel() {
-    private val apiService = ApiClient.apiService
-    private val webApiService = ApiClient.webApiService
-
-    private lateinit var tokenRepository: TokenRepository
-    private lateinit var botRepository: BotRepository
-
     private val _uiState = MutableStateFlow(BotSettingsUiState())
     val uiState: StateFlow<BotSettingsUiState> = _uiState.asStateFlow()
+    private val pendingEvents = mutableSetOf<BotEvent>()
+    private var started = false
 
-    fun init(context: Context) {
-        val appContext = context.applicationContext
-        tokenRepository = RepositoryFactory.getTokenRepository(appContext)
-        botRepository = RepositoryFactory.getBotRepository(appContext)
-    }
-
-    fun loadInitial(botId: String, initialBotToken: String) {
+    fun loadInitial(botId: String) {
+        if (started) return
+        started = true
+        _uiState.update { it.copy(isLoading = true, error = null, isLoadingInstructions = true) }
         viewModelScope.launch {
-            val userToken = tokenRepository.getTokenSync() ?: return@launch
-
-            _uiState.update {
-                it.copy(
-                    token = initialBotToken,
-                    isLoading = true,
-                    error = null,
-                    isLoadingInstructions = true
-                )
-            }
-
-            if (initialBotToken.isBlank()) {
-                botRepository.getMyBotList().fold(
-                    onSuccess = { bots ->
-                        val found = bots.firstOrNull { bot -> bot.botId == botId }
-                        _uiState.update {
-                            it.copy(
-                                token = found?.token ?: "",
-                                webhookUrl = found?.link ?: ""
-                            )
-                        }
-                    },
-                    onFailure = {
+            settings.load(botId).fold(
+                onSuccess = { data ->
+                    _uiState.update { it.copy(connection = data.connection, webhookUrl = data.link) }
+                },
+                onFailure = { error -> _uiState.update { it.copy(error = error.message) } }
+            )
+            getEvents(botId).fold(
+                onSuccess = { events ->
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            messageReceiveNormal = events?.messageReceiveNormal == 1,
+                            messageReceiveInstruction = events?.messageReceiveInstruction == 1,
+                            botFollowed = events?.botFollowed == 1,
+                            botUnfollowed = events?.botUnfollowed == 1,
+                            groupJoin = events?.groupJoin == 1,
+                            groupLeave = events?.groupLeave == 1,
+                            botSetting = events?.botSetting == 1
+                        )
                     }
-                )
-            } else {
-                botRepository.getMyBotList().fold(
-                    onSuccess = { bots ->
-                        val found = bots.firstOrNull { bot -> bot.botId == botId }
-                        _uiState.update { it.copy(webhookUrl = found?.link ?: "") }
-                    },
-                    onFailure = {
-                    }
-                )
-            }
-
-            runCatching {
-                apiService.getBotEventSettings(userToken, BotIdRequest(botId))
-            }.onSuccess { resp ->
-                _uiState.update { it.copy(isLoading = false) }
-                if (resp.body()?.code == 1) {
-                    resp.body()?.data?.list?.let { settings ->
-                        _uiState.update {
-                            it.copy(
-                                messageReceiveNormal = settings.messageReceiveNormal == 1,
-                                messageReceiveInstruction = settings.messageReceiveInstruction == 1,
-                                botFollowed = settings.botFollowed == 1,
-                                botUnfollowed = settings.botUnfollowed == 1,
-                                groupJoin = settings.groupJoin == 1,
-                                groupLeave = settings.groupLeave == 1,
-                                botSetting = settings.botSetting == 1
-                            )
-                        }
-                    }
-                } else {
-                    _uiState.update { it.copy(error = resp.body()?.msg ?: "加载失败") }
-                }
-            }.onFailure { error ->
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        error = error.message
-                    )
-                }
-            }
+                },
+                onFailure = { error -> _uiState.update { it.copy(isLoading = false, error = error.message) } }
+            )
 
             getInstructionList(botId).fold(
                 onSuccess = { instructions ->
@@ -117,118 +71,38 @@ class BotSettingsViewModel @Inject constructor(
         }
     }
 
-    fun resetBotToken(botId: String) {
+    fun rotateConnection(botId: String) {
+        if (_uiState.value.isLoading) return
+        _uiState.update { it.copy(isLoading = true, error = null) }
         viewModelScope.launch {
-            val userToken = tokenRepository.getTokenSync() ?: return@launch
-            _uiState.update { it.copy(isLoading = true, error = null) }
-
-            runCatching { apiService.resetBotToken(userToken, BotIdRequest(botId)) }
-                .onSuccess { resp ->
-                    if (resp.body()?.code == 1) {
-                        _uiState.update {
-                            it.copy(
-                                isLoading = false,
-                                token = resp.body()?.data?.token ?: it.token
-                            )
-                        }
-                    } else {
-                        _uiState.update {
-                            it.copy(
-                                isLoading = false,
-                                error = resp.body()?.msg ?: "重置失败"
-                            )
-                        }
-                    }
-                }
-                .onFailure { error ->
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            error = error.message
-                        )
-                    }
-                }
+            settings.rotate(botId).fold(
+                onSuccess = { updated -> _uiState.update { it.copy(isLoading = false, connection = updated) } },
+                onFailure = { error -> _uiState.update { it.copy(isLoading = false, error = error.message) } }
+            )
         }
     }
 
     fun saveWebhook(botId: String) {
+        val state = _uiState.value
+        if (state.isSavingWebhook || state.isResettingLink || state.isLoading) return
+        _uiState.update { it.copy(isSavingWebhook = true, error = null) }
         viewModelScope.launch {
-            val userToken = tokenRepository.getTokenSync() ?: return@launch
-            val state = _uiState.value
-
-            _uiState.update { it.copy(isSavingWebhook = true, error = null) }
-            val subscribeType = if (state.callbackMode == 1) 1 else 0
-
-            runCatching {
-                apiService.editBotSubscribedLink(
-                    userToken,
-                    EditBotSubscribedLinkRequest(
-                        botId = botId,
-                        link = state.webhookUrl,
-                        subscribeType = subscribeType
-                    )
-                )
-            }.onSuccess { resp ->
-                if (resp.body()?.code == 1) {
-                    _uiState.update {
-                        it.copy(
-                            isSavingWebhook = false,
-                            actionMessage = "订阅地址保存成功"
-                        )
-                    }
-                } else {
-                    _uiState.update {
-                        it.copy(
-                            isSavingWebhook = false,
-                            error = resp.body()?.message ?: "保存失败"
-                        )
-                    }
-                }
-            }.onFailure { error ->
-                _uiState.update {
-                    it.copy(
-                        isSavingWebhook = false,
-                        error = error.message
-                    )
-                }
-            }
+            editLink(botId, state.webhookUrl, websocket = state.callbackMode == 1).fold(
+                onSuccess = { _uiState.update { it.copy(isSavingWebhook = false, actionMessage = "订阅地址保存成功") } },
+                onFailure = { error -> _uiState.update { it.copy(isSavingWebhook = false, error = error.message) } }
+            )
         }
     }
 
     fun resetBotLink(botId: String) {
+        val state = _uiState.value
+        if (state.isSavingWebhook || state.isResettingLink || state.isLoading) return
+        _uiState.update { it.copy(isResettingLink = true, error = null) }
         viewModelScope.launch {
-            val userToken = tokenRepository.getTokenSync() ?: return@launch
-            _uiState.update { it.copy(isResettingLink = true, error = null) }
-
-            runCatching {
-                webApiService.resetBotLink(
-                    token = userToken,
-                    request = mapOf("botId" to botId)
-                )
-            }.onSuccess { resp ->
-                if (resp.body()?.code == 1) {
-                    _uiState.update {
-                        it.copy(
-                            isResettingLink = false,
-                            actionMessage = "订阅链接已恢复"
-                        )
-                    }
-                } else {
-                    _uiState.update {
-                        it.copy(
-                            isResettingLink = false,
-                            error = resp.body()?.message ?: "恢复失败"
-                        )
-                    }
-                }
-            }.onFailure { error ->
-                _uiState.update {
-                    it.copy(
-                        isResettingLink = false,
-                        error = error.message
-                    )
-                }
-            }
+            restoreLink(botId).fold(
+                onSuccess = { _uiState.update { it.copy(isResettingLink = false, actionMessage = "订阅链接已恢复") } },
+                onFailure = { error -> _uiState.update { it.copy(isResettingLink = false, error = error.message) } }
+            )
         }
     }
 
@@ -240,35 +114,39 @@ class BotSettingsViewModel @Inject constructor(
         _uiState.update { it.copy(webhookUrl = url) }
     }
 
-    fun toggleEvent(botId: String, typ: String, enabled: Boolean) {
-        _uiState.update {
-            when (typ) {
-                "messageReceiveNormal" -> it.copy(messageReceiveNormal = enabled)
-                "messageReceiveInstruction" -> it.copy(messageReceiveInstruction = enabled)
-                "botFollowed" -> it.copy(botFollowed = enabled)
-                "botUnfollowed" -> it.copy(botUnfollowed = enabled)
-                "groupJoin" -> it.copy(groupJoin = enabled)
-                "groupLeave" -> it.copy(groupLeave = enabled)
-                "botSetting" -> it.copy(botSetting = enabled)
-                else -> it
-            }
-        }
-
+    fun toggleEvent(botId: String, event: BotEvent, enabled: Boolean) {
+        if (_uiState.value.isLoading || !pendingEvents.add(event)) return
+        val previous = _uiState.value
+        _uiState.update { it.withEvent(event, enabled).copy(error = null) }
         viewModelScope.launch {
-            val userToken = tokenRepository.getTokenSync() ?: return@launch
-            val value = if (enabled) 1 else 0
-            val req = when (typ) {
-                "messageReceiveNormal" -> BotEventEditRequest(botId, messageReceiveNormal = value, typ = typ)
-                "messageReceiveInstruction" -> BotEventEditRequest(botId, messageReceiveInstruction = value, typ = typ)
-                "botFollowed" -> BotEventEditRequest(botId, botFollowed = value, typ = typ)
-                "botUnfollowed" -> BotEventEditRequest(botId, botUnfollowed = value, typ = typ)
-                "groupJoin" -> BotEventEditRequest(botId, groupJoin = value, typ = typ)
-                "groupLeave" -> BotEventEditRequest(botId, groupLeave = value, typ = typ)
-                "botSetting" -> BotEventEditRequest(botId, botSetting = value, typ = typ)
-                else -> BotEventEditRequest(botId, typ = typ)
+            try {
+                editEvent(botId, event, enabled).onFailure { error ->
+                    _uiState.update { it.withEvent(event, previous.enabled(event)).copy(error = error.message) }
+                }
+            } finally {
+                pendingEvents.remove(event)
             }
-            runCatching { apiService.editBotEventSettings(userToken, req) }
         }
+    }
+
+    private fun BotSettingsUiState.enabled(event: BotEvent): Boolean = when (event) {
+        BotEvent.MessageReceiveNormal -> messageReceiveNormal
+        BotEvent.MessageReceiveInstruction -> messageReceiveInstruction
+        BotEvent.BotFollowed -> botFollowed
+        BotEvent.BotUnfollowed -> botUnfollowed
+        BotEvent.GroupJoin -> groupJoin
+        BotEvent.GroupLeave -> groupLeave
+        BotEvent.BotSetting -> botSetting
+    }
+
+    private fun BotSettingsUiState.withEvent(event: BotEvent, value: Boolean) = when (event) {
+        BotEvent.MessageReceiveNormal -> copy(messageReceiveNormal = value)
+        BotEvent.MessageReceiveInstruction -> copy(messageReceiveInstruction = value)
+        BotEvent.BotFollowed -> copy(botFollowed = value)
+        BotEvent.BotUnfollowed -> copy(botUnfollowed = value)
+        BotEvent.GroupJoin -> copy(groupJoin = value)
+        BotEvent.GroupLeave -> copy(groupLeave = value)
+        BotEvent.BotSetting -> copy(botSetting = value)
     }
 
     fun consumeActionMessage() {
@@ -277,7 +155,7 @@ class BotSettingsViewModel @Inject constructor(
 }
 
 data class BotSettingsUiState(
-    val token: String = "",
+    val connection: BotConnection? = null,
     val webhookUrl: String = "",
     val isLoading: Boolean = false,
     val isResettingLink: Boolean = false,
