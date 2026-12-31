@@ -1,7 +1,7 @@
 package com.yhchat.canary.data.sync
 
 import com.yhchat.canary.data.core.session.SessionOwner
-import com.yhchat.canary.data.endpoint.bot.ListMyBots
+import com.yhchat.canary.data.endpoint.bot.console.ListMyBots
 import com.yhchat.canary.data.endpoint.bot.ResetBotToken
 import javax.inject.Inject
 

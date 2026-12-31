@@ -72,7 +72,7 @@ class VoiceMessageViewModel @Inject constructor(
         context: Context,
         chatId: String,
         chatType: Long,
-        onSuccess: (String, String, Long, Long) -> Unit
+        onSuccess: (String) -> Unit
     ) {
         viewModelScope.launch {
             try {
@@ -180,7 +180,7 @@ class VoiceMessageViewModel @Inject constructor(
         file: File,
         chatId: String,
         chatType: Long,
-        onSuccess: (String, String, Long, Long) -> Unit
+        onSuccess: (String) -> Unit
     ) {
         viewModelScope.launch {
             try {
@@ -223,7 +223,7 @@ class VoiceMessageViewModel @Inject constructor(
         uri: Uri,
         chatId: String,
         chatType: Long,
-        onSuccess: (String, String, Long, Long) -> Unit
+        onSuccess: (String) -> Unit
     ) {
         viewModelScope.launch {
             try {
@@ -271,7 +271,7 @@ class VoiceMessageViewModel @Inject constructor(
         chatId: String,
         chatType: Long,
         duration: Long,
-        onSuccess: (String, String, Long, Long) -> Unit
+        onSuccess: (String) -> Unit
     ) {
         try {
             _voiceState.value = _voiceState.value.copy(isUploading = true)
@@ -314,10 +314,10 @@ class VoiceMessageViewModel @Inject constructor(
         fileSize: Long,
         duration: Long,
         fileExtension: String,
-        onSuccess: (String, String, Long, Long) -> Unit
+        onSuccess: (String) -> Unit
     ) {
         try {
-            val result = sendMessage(
+            val result = sendMessage.sendWithId(
                 chatId = chatId,
                 chatType = chatType.toInt(),
                 payload = SendMessagePayload(
@@ -335,9 +335,9 @@ class VoiceMessageViewModel @Inject constructor(
                 )
             )
             result.fold(
-                onSuccess = {
+                onSuccess = { messageId ->
                     _voiceState.value = _voiceState.value.copy(isUploading = false, isProcessing = false)
-                    onSuccess(fileKey, fileHash, fileSize, duration)
+                    onSuccess(messageId)
                 },
                 onFailure = { error ->
                     _voiceState.value = _voiceState.value.copy(

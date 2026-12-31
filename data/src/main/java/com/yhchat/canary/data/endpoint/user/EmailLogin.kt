@@ -19,6 +19,6 @@ class EmailLogin @Inject constructor(private val client: YhClient) {
 
     internal suspend operator fun invoke(email: String, password: String, deviceId: String): Result<PendingLogin> =
         client.signIn {
-            api.call(LoginRequest(email = email, password = password, deviceId = deviceId, platform = "yhchat canary 21.7 dev"))
+            api.call(LoginRequest(email = email, password = password, deviceId = deviceId, platform = "yhchat canary 21.8 dev"))
         }
 }

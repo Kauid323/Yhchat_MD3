@@ -5,6 +5,9 @@ package com.yhchat.canary.ui.components
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.fadeIn
@@ -119,7 +122,7 @@ fun ChatInputBar(
     shouldShowKeyboard: Boolean = false, // 是否应该显示键盘
     mentionedUsers: Map<String, String> = emptyMap(), // 被@的用户映射 (userId -> userName)
     onAddMentionUser: ((String, String) -> Unit)? = null, // 添加@用户回调 (userId, userName)
-    onVoiceMessageSend: ((String, String, Long, Long) -> Unit)? = null, // 语音消息发送回调 (fileKey, fileHash, fileSize, audioDuration)
+    onVoiceMessageSent: ((String) -> Unit)? = null, // 发送成功的消息 ID
     chatId: String? = null, // 聊天ID
     chatType: Long = 1L, // 聊天类型：1-用户，2-群聊，3-机器人
     voiceViewModel: VoiceMessageViewModel? = null, // 语音消息 ViewModel
@@ -127,6 +130,7 @@ fun ChatInputBar(
     editSubmitting: Boolean = false,
     onCancelEdit: () -> Unit = {},
     editingOriginalText: String = "",
+    enableAnimations: Boolean = true,
     innerBlurModifier: Modifier = Modifier
 ) {
     val ctx = LocalContext.current
@@ -205,8 +209,8 @@ fun ChatInputBar(
                     uri = uri,
                     chatId = chatId,
                     chatType = chatType,
-                    onSuccess = { fileKey, fileHash, fileSize, duration ->
-                        onVoiceMessageSend?.invoke(fileKey, fileHash, fileSize, duration)
+                    onSuccess = { messageId ->
+                        onVoiceMessageSent?.invoke(messageId)
                         isVoiceMode = false
                     }
                 )
@@ -363,28 +367,44 @@ fun ChatInputBar(
                 }
             }
         }
-        val start = mentionStart
-        if (groupId != null && start != null && editor.text == text && !editSubmitting && !isVoiceMode && !showExpandedEditor) {
+        if (groupId != null) {
+            val start = mentionStart
             val cursor = fieldValue.selection.start
-            val selectedIds = mentionedUsers.filterValues { name -> text.contains("@$name ") }.keys
-            GroupMemberMentionPicker(
-                groupId = groupId,
-                keyword = text.substring(start + 1, cursor),
-                selectedIds = selectedIds,
-                // 先测量输入框、引用和指令栏，成员面板只使用剩余高度。
+            val keyword = if (start != null && start in 0 until cursor && editor.text == text &&
+                !editSubmitting && !isVoiceMode && !showExpandedEditor
+            ) text.substring(start + 1, cursor) else null
+            AnimatedVisibility(
+                visible = keyword != null,
+                // 权重留在 Column 的直接子项上，避免键盘展开时挤走输入框。
                 modifier = Modifier.weight(1f, fill = false).padding(horizontal = 8.dp),
-                onMemberSelected = { member ->
-                    if (mentionStart != start || editor != fieldValue || member.userId in selectedIds) return@GroupMemberMentionPicker
-                    val replacement = "@${member.name} "
-                    val newText = text.replaceRange(start, cursor, replacement)
-                    mentionStart = null
-                    editor = TextFieldValue(newText, TextRange(start + replacement.length))
-                    onAddMentionUser?.invoke(member.userId, member.name)
-                    onTextChange(newText)
-                    onDraftChange?.invoke(newText)
-                },
-                onDismiss = { mentionStart = null }
-            )
+                enter = if (enableAnimations) {
+                    expandVertically(tween(220), expandFrom = Alignment.Bottom) + fadeIn(tween(150))
+                } else EnterTransition.None,
+                exit = if (enableAnimations) {
+                    shrinkVertically(tween(170), shrinkTowards = Alignment.Bottom) + fadeOut(tween(120))
+                } else ExitTransition.None
+            ) {
+                val selectedIds = mentionedUsers.filterValues { name -> text.contains("@$name ") }.keys
+                GroupMemberMentionPicker(
+                    groupId = groupId,
+                    keyword = keyword,
+                    selectedIds = selectedIds,
+                    enableAnimations = enableAnimations,
+                    onMemberSelected = { member ->
+                        if (start == null || keyword == null || mentionStart != start || editor != fieldValue ||
+                            member.userId in selectedIds
+                        ) return@GroupMemberMentionPicker
+                        val replacement = "@${member.name} "
+                        val newText = text.replaceRange(start, cursor, replacement)
+                        mentionStart = null
+                        editor = TextFieldValue(newText, TextRange(start + replacement.length))
+                        onAddMentionUser?.invoke(member.userId, member.name)
+                        onTextChange(newText)
+                        onDraftChange?.invoke(newText)
+                    },
+                    onDismiss = { mentionStart = null }
+                )
+            }
         }
 
         // 表情选择器（显示在输入框上方，贴输入区而不是贴屏幕底部）
@@ -942,8 +962,8 @@ fun ChatInputBar(
                             file = file,
                             chatId = chatId,
                             chatType = chatType,
-                            onSuccess = { fileKey, fileHash, fileSize, duration ->
-                                onVoiceMessageSend?.invoke(fileKey, fileHash, fileSize, duration)
+                            onSuccess = { messageId ->
+                                onVoiceMessageSent?.invoke(messageId)
                                 isVoiceMode = false
                             }
                         )

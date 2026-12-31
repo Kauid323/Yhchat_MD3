@@ -15,7 +15,7 @@ android {
     namespace = "com.yhchat.canary"
     compileSdk = 37
     compileSdkMinor = 1
-    val baseVersionName = "21.7.3"
+    val baseVersionName = "21.8"
     val ciVersionNameSuffix = providers.gradleProperty("ciVersionNameSuffix").orNull
         ?.trim()
         ?.takeIf { it.isNotEmpty() }

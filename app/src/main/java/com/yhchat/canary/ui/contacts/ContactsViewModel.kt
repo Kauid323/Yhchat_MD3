@@ -75,7 +75,7 @@ data class ContactsUiState(
 class ContactsViewModel @Inject constructor(
     private val blocklist: BlocklistStore,
     private val contacts: ContactSync,
-    private val listMyBots: com.yhchat.canary.data.endpoint.bot.ListMyBots
+    private val listMyBots: com.yhchat.canary.data.endpoint.bot.console.ListMyBots
 ) : ViewModel() {
     
     private val tag = "ContactsViewModel"

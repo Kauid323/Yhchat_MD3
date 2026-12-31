@@ -71,6 +71,7 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.*
 import kotlin.math.abs
@@ -278,10 +279,17 @@ fun ChatScreen(
     val messageItemKeys = remember(reversedMessages) {
         buildMessageItemKeys(reversedMessages)
     }
-    // Animate only live messages newly inserted ahead of the existing window.
-    // History loads, refreshes and reopening a chat must not replay insertion.
-    val seenMessageKeys = remember(chatId, chatType) { messageItemKeys.toMutableSet() }
-    val insertingMessageKeys = remember(chatId, chatType, messageItemKeys) {
+    // A send can arrive via Paging alone, or via WebSocket before its HTTP response.
+    // Match the receipt against the merged list, never against a change in row count.
+    val pendingSentIds = viewModel.pendingSentMessageIds.toSet()
+    val displayedSentIds: Set<String> = remember(pendingSentIds, reversedMessages) {
+        if (pendingSentIds.isEmpty()) emptySet() else reversedMessages.mapNotNullTo(mutableSetOf()) {
+            it.msgId.takeIf(pendingSentIds::contains)
+        }
+    }
+    // Only unsolicited live arrivals use the head-of-window rule. Don't replay history.
+    val seenMessageKeys = remember(userId, chatId, chatType) { messageItemKeys.toMutableSet() }
+    val insertingMessageKeys = remember(userId, chatId, chatType, messageItemKeys) {
         val liveMessageIds = liveMessages.mapTo(mutableSetOf()) { it.msgId }
         messageItemKeys.takeWhile { it !in seenMessageKeys }
             .filterIndexed { index, _ -> reversedMessages[index].msgId in liveMessageIds }
@@ -686,6 +694,8 @@ fun ChatScreen(
     // WebSocket 新消息处理：仅在底部时自动滚动
     LaunchedEffect(uiState.newMessageReceived) {
         if (uiState.newMessageReceived) {
+            viewModel.resetNewMessageFlag()
+            if (displayedSentIds.isNotEmpty()) return@LaunchedEffect
             // 记录是否需要在“消息真正插入后”执行自动滚动/保持当前可视位置
             if (shouldStickToBottom) {
                 pendingAutoScrollToBottom = true
@@ -702,14 +712,23 @@ fun ChatScreen(
                     )
                 }
             }
-
-            // 重置新消息标记
-            viewModel.resetNewMessageFlag()
         }
     }
 
-    // 消息数量变化后再执行自动滚动，避免时序问题导致“未滚到最新”
-    LaunchedEffect(messageListIdentity, pendingAutoScrollToBottom, pendingPreserveVisibleAnchor) {
+    // 本地发送优先于收到消息时保留的阅读位置。等真实消息行进入列表后再滚动。
+    LaunchedEffect(messageListIdentity, displayedSentIds, pendingAutoScrollToBottom, pendingPreserveVisibleAnchor) {
+        if (displayedSentIds.isNotEmpty()) {
+            pendingPreserveVisibleAnchor = null
+            pendingAutoScrollToBottom = false
+            shouldStickToBottom = true
+            listState.requestScrollToItem(0)
+            // Keep the receipt until the lazy list measures the new head, including
+            // when the previous viewport was several pages away from the bottom.
+            snapshotFlow { listState.layoutInfo.visibleItemsInfo }
+                .first { rows -> rows.any { it.index == 0 && it.key == messageItemKeys.first() } }
+            viewModel.consumeSentMessages(displayedSentIds)
+            return@LaunchedEffect
+        }
         if (pendingAutoScrollToBottom) {
             listState.scrollToItem(0)
             pendingAutoScrollToBottom = false
@@ -896,6 +915,7 @@ fun ChatScreen(
                             enableAnimations = enableAnimations &&
                                 shouldStickToBottom &&
                                 messageItemKeys[index] in insertingMessageKeys,
+                            animateSentMessage = enableAnimations && message.msgId in displayedSentIds,
                             isHighlighted = message.msgId == highlightedMessageId,
                             isMultiSelectMode = isMultiSelectMode,
                             isSelected = selectedMessageIds.contains(message.msgId),
@@ -1515,6 +1535,7 @@ fun ChatScreen(
         // 底部输入栏
             ChatInputBar(
                 innerBlurModifier = inputInnerBlurModifier,
+                enableAnimations = enableAnimations,
                 text = inputText,
                 onTextChange = { if (!editSubmitting) inputText = it },
                 isEditing = messageToEdit != null,
@@ -1576,12 +1597,6 @@ fun ChatScreen(
                                 quotedVideoTime = null
                                 // 清除选中的指令
                                 selectedInstruction = null
-                                // 发送消息后自动滚动到最新消息
-                                coroutineScope.launch {
-                                    shouldStickToBottom = true
-                                    pendingAutoScrollToBottom = false
-                                    listState.scrollToItem(0)
-                                }
                                 // 发送成功后清除草稿
                                 viewModel.clearDraft()
                             },
@@ -1607,12 +1622,7 @@ fun ChatScreen(
                     // 使用从ChatActivity传递的回调
                     onVideoPickerClick()
                 },
-                onVoiceMessageSend = { fileKey, fileHash, fileSize, audioDuration ->
-                    android.util.Log.w(
-                        "ChatScreen",
-                        "🎤 voice message sent: chatId=$chatId chatType=$chatType key=$fileKey hash=$fileHash size=$fileSize duration=$audioDuration"
-                    )
-                },
+                onVoiceMessageSent = { id -> viewModel.onVoiceMessageSent(chatId, chatType, id) },
                 onDraftChange = { draftText ->
                     if (messageToEdit == null) viewModel.sendDraftInput(chatId, chatType, draftText)
                 },

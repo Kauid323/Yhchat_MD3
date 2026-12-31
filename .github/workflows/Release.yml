@@ -118,14 +118,8 @@ jobs:
           echo "CANARY_KEY_ALIAS=${{ secrets.CANARY_KEY_ALIAS }}" >> $GITHUB_ENV
           echo "CANARY_KEY_PASSWORD=${{ secrets.CANARY_KEY_PASSWORD }}" >> $GITHUB_ENV
 
-      - name: Get commit hash
-        id: commit
-        run: |
-          COMMIT_HASH=$(git rev-parse --short HEAD)
-          echo "hash=$COMMIT_HASH" >> $GITHUB_OUTPUT
-
       - name: Build ${{ matrix.flavor }} release APK
-        run: ./gradlew ${{ matrix.gradle_task }} -PciVersionNameSuffix=${{ steps.commit.outputs.hash }}
+        run: ./gradlew ${{ matrix.gradle_task }}
 
       - name: Collect ${{ matrix.flavor }} APK
         run: |
@@ -338,6 +332,7 @@ jobs:
             release-assets/mapping-*.txt
           name: Canary ${{ steps.version.outputs.release_name }}
           tag_name: ${{ steps.release_meta.outputs.tag_name }}
+          target_commitish: ${{ github.sha }}
           body_path: release-body.md
           draft: false
           prerelease: false

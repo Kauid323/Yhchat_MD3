@@ -1,6 +1,8 @@
 package com.yhchat.canary.ui.components
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,6 +23,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -47,21 +50,31 @@ import kotlinx.coroutines.ensureActive
 @Composable
 fun GroupMemberMentionPicker(
     groupId: String,
-    keyword: String,
+    keyword: String?,
     selectedIds: Set<String>,
     onMemberSelected: (GroupMemberInfo) -> Unit,
     onDismiss: () -> Unit,
+    enableAnimations: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val listGroupMembers = remember(context) { EndpointAccess.from(context).listGroupMembers() }
-    var members by remember(groupId, keyword) { mutableStateOf<List<GroupMemberInfo>>(emptyList()) }
-    var isLoading by remember(groupId, keyword) { mutableStateOf(true) }
-    var errorText by remember(groupId, keyword) { mutableStateOf<String?>(null) }
+    // 空字符串表示刚输入 @；null 表示正在退场，保留最后一帧并取消搜索。
+    var lastKeyword by remember(groupId) { mutableStateOf("") }
+    var members by remember(groupId) { mutableStateOf<List<GroupMemberInfo>>(emptyList()) }
+    var isLoading by remember(groupId) { mutableStateOf(true) }
+    var errorText by remember(groupId) { mutableStateOf<String?>(null) }
+    val query = keyword ?: lastKeyword
+    val loading = isLoading || query != lastKeyword
+    val canSelect = keyword != null && !loading
 
-    BackHandler { onDismiss() }
+    BackHandler(enabled = keyword != null) { onDismiss() }
 
     LaunchedEffect(groupId, keyword) {
+        if (keyword == null) return@LaunchedEffect
+        lastKeyword = keyword
+        isLoading = true
+        errorText = null
         if (keyword.isNotEmpty()) delay(200)
         val result = listGroupMembers(groupId = groupId, keywords = keyword, page = 1)
         currentCoroutineContext().ensureActive()
@@ -70,6 +83,7 @@ fun GroupMemberMentionPicker(
                 members = list.distinctBy { it.userId }
             },
             onFailure = { error ->
+                members = emptyList()
                 errorText = error.message ?: "加载失败"
             }
         )
@@ -82,7 +96,12 @@ fun GroupMemberMentionPicker(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shadowElevation = 2.dp
     ) {
-        LazyColumn(modifier = Modifier.fillMaxWidth()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().then(
+                if (enableAnimations) Modifier.animateContentSize(tween(180), alignment = Alignment.BottomCenter)
+                else Modifier
+            )
+        ) {
             // 标题随列表滚动，键盘展开后即使只剩一行高度也能滚到成员。
             item {
                 Row(
@@ -90,21 +109,25 @@ fun GroupMemberMentionPicker(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (keyword.isEmpty()) "选择群成员 · 继续输入以筛选" else "选择群成员 · @$keyword",
+                        text = if (query.isEmpty()) "选择群成员 · 继续输入以筛选" else "选择群成员 · @$query",
                         modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.titleSmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    IconButton(onClick = onDismiss) {
+                    IconButton(onClick = onDismiss, enabled = keyword != null) {
                         Icon(Icons.Default.Close, contentDescription = "取消选择群成员")
                     }
                 }
-                HorizontalDivider()
+                if (loading && members.isNotEmpty()) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp))
+                } else {
+                    HorizontalDivider()
+                }
             }
 
             when {
-                isLoading -> item {
+                loading && members.isEmpty() -> item {
                     Text(
                         text = "加载中...",
                         style = MaterialTheme.typography.bodySmall,
@@ -132,6 +155,7 @@ fun GroupMemberMentionPicker(
                     GroupMemberMentionRow(
                         member = member,
                         isSelected = selectedIds.contains(member.userId),
+                        enabled = canSelect,
                         onSelected = onMemberSelected
                     )
                 }
@@ -144,6 +168,7 @@ fun GroupMemberMentionPicker(
 private fun GroupMemberMentionRow(
     member: GroupMemberInfo,
     isSelected: Boolean,
+    enabled: Boolean,
     onSelected: (GroupMemberInfo) -> Unit
 ) {
     val badgeText = when (member.permissionLevel) {
@@ -160,13 +185,14 @@ private fun GroupMemberMentionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = !isSelected) { onSelected(member) }
+            .clickable(enabled = enabled && !isSelected) { onSelected(member) }
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Checkbox(
             checked = isSelected,
+            enabled = enabled,
             onCheckedChange = null
         )
 

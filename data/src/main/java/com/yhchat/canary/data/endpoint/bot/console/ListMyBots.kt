@@ -1,4 +1,4 @@
-package com.yhchat.canary.data.endpoint.bot
+package com.yhchat.canary.data.endpoint.bot.console
 
 import com.yhchat.canary.data.core.network.YhClient
 import com.yhchat.canary.data.core.network.requireSuccess
@@ -16,11 +16,11 @@ class ListMyBots @Inject constructor(
     private val owner: SessionOwner
 ) {
     internal interface Api {
-        @POST("v1/bot/bot-group-list")
+        @POST("v1/bot/console/my-bots")
         suspend fun call(@Tag session: AccountSession): Response<MyBotListResponse>
     }
 
-    private val api = client.authenticatedWebEndpoint(Api::class.java)
+    private val api = client.endpoint(Api::class.java)
 
     // Only the settings flow needs the connection details. Never expose them to contacts.
     suspend operator fun invoke(): Result<List<Summary>> = fetch().map { bots ->
@@ -31,6 +31,6 @@ class ListMyBots @Inject constructor(
 
     internal suspend fun fetch(): Result<List<CreatedBot>> = client.authenticated(owner, api::call) { body ->
         requireSuccess(body.code, body.message, "获取机器人列表失败")
-        body.data.list.bots.orEmpty()
+        body.data?.list?.bots.orEmpty()
     }
 }

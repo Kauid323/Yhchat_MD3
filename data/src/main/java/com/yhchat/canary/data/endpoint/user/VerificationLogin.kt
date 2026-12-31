@@ -19,6 +19,6 @@ class VerificationLogin @Inject constructor(private val client: YhClient) {
 
     internal suspend operator fun invoke(mobile: String, captcha: String, deviceId: String): Result<PendingLogin> =
         client.signIn {
-            api.call(LoginRequest(mobile = mobile, captcha = captcha, deviceId = deviceId, platform = "yhchat canary 21.7 dev"))
+            api.call(LoginRequest(mobile = mobile, captcha = captcha, deviceId = deviceId, platform = "yhchat canary 21.8 dev"))
         }
 }

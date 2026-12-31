@@ -217,6 +217,24 @@ class ChatViewModel @Inject constructor(
 
     private val _messages = mutableStateListOf<ChatMessage>()
     val messages: List<ChatMessage> = _messages
+    // A private chat may only echo our send through the next Paging snapshot.
+    private val pendingSentIds = mutableStateListOf<String>()
+    val pendingSentMessageIds: List<String> = pendingSentIds
+
+    private fun trackSentMessage(id: String) {
+        if (pendingSentIds.size >= 128) pendingSentIds.removeAt(0)
+        pendingSentIds.add(id)
+    }
+
+    fun consumeSentMessages(ids: Set<String>) {
+        pendingSentIds.removeAll(ids)
+    }
+
+    fun onVoiceMessageSent(chatId: String, chatType: Int, id: String) {
+        if (chatId != currentChatId || chatType != currentChatType || owner.currentUserId() != currentUserId) return
+        trackSentMessage(id)
+        requestPostSendRefresh()
+    }
     private val pagingChat = MutableStateFlow<ChatPagingRequest?>(null)
     private var pagingRequestGeneration = 0L
     @Volatile private var activeMessagePagingSource: ChatMessagePagingSource? = null
@@ -418,6 +436,7 @@ class ChatViewModel @Inject constructor(
      */
     fun initChat(chatId: String, chatType: Int, userId: String) {
         chatGeneration += 1
+        pendingSentIds.clear()
         pendingEditRefreshes.clear()
         streamRenderJob?.cancel()
         streamRenderJob = null
@@ -957,14 +976,22 @@ class ChatViewModel @Inject constructor(
         chatId: String,
         chatType: Int,
         payload: SendMessagePayload
-    ): Result<Boolean> = sendMessageEndpoint(
-        chatId = chatId,
-        chatType = chatType,
-        payload = payload.copy(
-            botLlmParams = payload.botLlmParams ?: getBotLlmParamsForSending()
-                .takeIf { chatId == currentChatId && chatType == currentChatType }
-        )
-    )
+    ): Result<Boolean> {
+        val generation = chatGeneration
+        return sendMessageEndpoint.sendWithId(
+            chatId = chatId,
+            chatType = chatType,
+            payload = payload.copy(
+                botLlmParams = payload.botLlmParams ?: getBotLlmParamsForSending()
+                    .takeIf { chatId == currentChatId && chatType == currentChatType }
+            )
+        ).map { id ->
+            if (generation == chatGeneration && chatId == currentChatId && chatType == currentChatType) {
+                trackSentMessage(id)
+            }
+            true
+        }
+    }
 
     fun cancelUpload() {
         val previous = uploadJob ?: return
@@ -2410,7 +2437,9 @@ class ChatViewModel @Inject constructor(
 
         if (currentUserId.isNotBlank()) {
             if (message.sender.chatId == currentUserId) {
-                return message.recvId?.takeIf { it.isNotBlank() } ?: chatId
+                // Some private echoes address this device (recvId == self), not the peer.
+                return chatId?.takeUnless { it == currentUserId }
+                    ?: message.recvId?.takeIf { it.isNotBlank() } ?: chatId
             }
             if (message.sender.chatId.isNotBlank()) {
                 return message.sender.chatId

@@ -25,7 +25,7 @@ class GetVerificationCode @Inject constructor(private val client: YhClient) {
         send { api.image(SmsCaptchaRequest(mobile, code, id)) }
 
     suspend fun slide(mobile: String, id: String, x: Int): Result<Unit> =
-        send { api.slide(SlideSmsCaptchaRequest(mobile, "yhchat canary 21.7 dev", id = id, x = x)) }
+        send { api.slide(SlideSmsCaptchaRequest(mobile, "yhchat canary 21.8 dev", id = id, x = x)) }
 
     private suspend fun send(request: suspend () -> Response<ApiStatus>) = client.beforeLogin(request) {
         requireSuccess(it.code, it.message, "获取短信验证码失败")

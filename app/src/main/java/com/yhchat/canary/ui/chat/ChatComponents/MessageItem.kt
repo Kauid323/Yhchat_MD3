@@ -11,6 +11,7 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -46,6 +47,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -1141,6 +1143,7 @@ fun AnimatedMessageItem(
     conversationChatType: Int,
     modifier: Modifier = Modifier,
     enableAnimations: Boolean = true,
+    animateSentMessage: Boolean = false,
     isHighlighted: Boolean = false,
     isMultiSelectMode: Boolean = false,
     isSelected: Boolean = false,
@@ -1175,16 +1178,18 @@ fun AnimatedMessageItem(
     /** 点击 .splitfiles 分块清单文件的回调 */
     onSplitFileClick: (String, String) -> Unit = { _, _ -> }
 ) {
-    // Save the consumed entrance with the keyed lazy item so scrolling back to it
-    // cannot replay the insertion. The list decides which arrivals are new.
-    val animateInsertion = remember(message.msgId) { enableAnimations }
-    var isVisible by rememberSaveable(message.msgId) { mutableStateOf(!animateInsertion) }
-    LaunchedEffect(message.msgId) {
-        isVisible = true
+    // A late send receipt can start an entrance even if this row was already composed.
+    // Latch it once so consuming the receipt won't interrupt it or replay a WS entrance.
+    val liveArrival = remember(message.msgId) { enableAnimations }
+    var entered by rememberSaveable(message.msgId) { mutableStateOf(false) }
+    val animateInsertion = liveArrival || animateSentMessage || entered
+    val visibility = remember(message.msgId, animateInsertion) {
+        MutableTransitionState(!animateInsertion || entered).apply { targetState = true }
     }
+    if (animateInsertion && !entered) SideEffect { entered = true }
 
     AnimatedVisibility(
-        visible = isVisible,
+        visibleState = visibility,
         // Grow the actual measured row from its bottom edge. In the reversed
         // list this moves older messages up continuously as room is created.
         enter = if (animateInsertion) expandVertically(

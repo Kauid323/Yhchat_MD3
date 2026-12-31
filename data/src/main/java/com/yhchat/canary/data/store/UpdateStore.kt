@@ -9,7 +9,7 @@ import javax.inject.Singleton
 @Singleton
 class UpdateStore @Inject constructor(@ApplicationContext context: Context) {
     companion object {
-        const val DEFAULT_VERSION_TAG = "v0.0.21-5"
+        const val DEFAULT_VERSION_TAG = "v0.0.21-8"
         private const val VERSION_KEY = "current_version"
     }
 

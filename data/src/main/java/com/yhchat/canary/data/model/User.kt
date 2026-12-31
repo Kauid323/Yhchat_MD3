@@ -1004,11 +1004,11 @@ data class BotInfo(
 data class MyBotListResponse(
     @SerializedName("code")
     val code: Int,
-    
+
     @SerializedName("data")
-    val data: MyBotListData,
-    
-    @SerializedName("message")
+    val data: MyBotListData?,
+
+    @SerializedName(value = "msg", alternate = ["message"])
     val message: String?
 )
 
@@ -1017,12 +1017,12 @@ data class MyBotListData(
     val botsTotal: Int,
     
     @SerializedName("list")
-    val list: MyBotList
+    val list: MyBotList?
 )
 
 data class MyBotList(
     @SerializedName("bots")
-    val bots: List<CreatedBot>
+    val bots: List<CreatedBot>?
 )
 
 data class CreatedBot(
