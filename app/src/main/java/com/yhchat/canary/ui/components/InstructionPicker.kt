@@ -1,8 +1,6 @@
 @file:OptIn(ExperimentalMaterial3Api::class)
 package com.yhchat.canary.ui.components
 
-import android.content.Context
-import android.util.Log
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,14 +36,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.yhchat.canary.data.di.RepositoryFactory
+import com.yhchat.canary.data.endpoint.instruction.GetBotInstructionList
 import com.yhchat.canary.data.model.Instruction
-import com.yhchat.canary.data.repository.GroupRepository
+import com.yhchat.canary.data.sync.GroupInstructionSync
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -63,11 +64,9 @@ fun InstructionPicker(
     modifier: Modifier = Modifier,
     transparentBackground: Boolean = false
 ) {
-    val context = LocalContext.current
-    val viewModel = remember { InstructionPickerViewModel() }
+    val viewModel: InstructionPickerViewModel = hiltViewModel(key = "instructions:$groupId:$botId")
     
     LaunchedEffect(groupId, botId) {
-        viewModel.init(context)
         when {
             groupId != null -> viewModel.loadGroupInstructions(groupId)
             botId != null -> viewModel.loadBotInstructions(botId)
@@ -306,96 +305,27 @@ private fun InstructionItem(
 /**
  * 指令选择器ViewModel
  */
-class InstructionPickerViewModel : ViewModel() {
-    private lateinit var groupRepository: GroupRepository
-    
+@HiltViewModel
+class InstructionPickerViewModel @Inject constructor(
+    private val groupInstructions: GroupInstructionSync,
+    private val getBotInstructionList: GetBotInstructionList
+) : ViewModel() {
     private val _uiState = MutableStateFlow(InstructionPickerUiState())
     val uiState: StateFlow<InstructionPickerUiState> = _uiState.asStateFlow()
-    
-    companion object {
-        private const val TAG = "InstructionPicker"
-    }
-    
-    fun init(context: Context) {
-        groupRepository = RepositoryFactory.getGroupRepository(context)
-    }
-    
-    fun loadGroupInstructions(groupId: String) {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            
-            // 同时请求两个API
-            val protobufResult = groupRepository.getGroupBotList(groupId)
-            val jsonResult = groupRepository.getInstructionList(groupId)
-            
-            // 合并数据
-            val protobufInstructions = protobufResult.getOrNull() ?: emptyList()
-            val jsonInstructions = jsonResult.getOrNull() ?: emptyList()
-            
-            
-            // 使用Map去重，ProtoBuf数据优先（因为更详细）
-            val instructionMap = mutableMapOf<Long, Instruction>()
-            
-            // 先加载JSON数据（auth字段只在JSON中有）
-            jsonInstructions.forEach { instruction ->
-                instructionMap[instruction.id] = instruction
-                Log.d(TAG, "  📝 JSON指令: id=${instruction.id}, name=${instruction.name}, auth=${instruction.auth}")
-            }
-            
-            // 再加载ProtoBuf数据，覆盖已有的（但保留auth字段）
-            protobufInstructions.forEach { protobufInstruction ->
-                val existingAuth = instructionMap[protobufInstruction.id]?.auth ?: 0
-                instructionMap[protobufInstruction.id] = protobufInstruction.copy(auth = existingAuth)
-                Log.d(TAG, "  🔧 ProtoBuf指令: id=${protobufInstruction.id}, name=${protobufInstruction.name}, type=${protobufInstruction.type}, hintText=${protobufInstruction.hintText}, defaultText=${protobufInstruction.defaultText}")
-            }
-            
-            val mergedInstructions = instructionMap.values
-                .sortedBy { it.sort }
-                .toList()
-            
-            mergedInstructions.forEach { instruction ->
-                Log.d(TAG, "  ✨ 最终指令: id=${instruction.id}, name=/${instruction.name}, type=${instruction.type}, auth=${instruction.auth}, botName=${instruction.botName}")
-            }
-            
-            if (mergedInstructions.isNotEmpty()) {
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    instructions = mergedInstructions
-                )
-            } else {
-                // 两个API都失败了，显示错误
-                val error = protobufResult.exceptionOrNull()?.message 
-                    ?: jsonResult.exceptionOrNull()?.message 
-                    ?: "获取指令失败"
-                Log.e(TAG, "❌ 指令加载失败: $error")
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    error = error
-                )
-            }
-        }
-    }
+    private var loading: Job? = null
 
-    fun loadBotInstructions(botId: String) {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+    fun loadGroupInstructions(groupId: String) = load { groupInstructions.load(groupId) }
 
-            val result = groupRepository.getBotInstructionList(botId)
-            val instructions = result.getOrNull() ?: emptyList()
+    fun loadBotInstructions(botId: String) = load { getBotInstructionList(botId) }
 
-            if (instructions.isNotEmpty()) {
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    instructions = instructions
-                )
-            } else {
-                val error = result.exceptionOrNull()?.message ?: "获取指令失败"
-                Log.e(TAG, "❌ 机器人指令加载失败: $error")
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    error = error
-                )
-            }
+    private fun load(request: suspend () -> Result<List<Instruction>>) {
+        loading?.cancel()
+        loading = viewModelScope.launch {
+            _uiState.value = InstructionPickerUiState(isLoading = true)
+            _uiState.value = request().fold(
+                onSuccess = { InstructionPickerUiState(instructions = it) },
+                onFailure = { InstructionPickerUiState(error = it.message ?: "获取指令失败") }
+            )
         }
     }
 }

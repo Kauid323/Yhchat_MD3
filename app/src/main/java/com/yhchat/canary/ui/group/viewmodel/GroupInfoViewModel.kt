@@ -3,6 +3,7 @@ package com.yhchat.canary.ui.group
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.yhchat.canary.data.endpoint.group.EditMyGroupNickname
 import com.yhchat.canary.data.endpoint.group.GetGroupInfo
 import com.yhchat.canary.data.endpoint.group.GagGroupMember
 import com.yhchat.canary.data.endpoint.group.ListGroupMembers
@@ -35,6 +36,7 @@ data class GroupInfoUiState(
 
 @HiltViewModel
 class GroupInfoViewModel @Inject constructor(
+    private val editMyGroupNickname: EditMyGroupNickname,
     private val getGroupInfo: GetGroupInfo,
     private val listGroupMembers: ListGroupMembers,
     private val removeGroupMember: RemoveGroupMember,
@@ -47,6 +49,9 @@ class GroupInfoViewModel @Inject constructor(
     
     private val _uiState = MutableStateFlow(GroupInfoUiState())
     val uiState: StateFlow<GroupInfoUiState> = _uiState.asStateFlow()
+
+    suspend fun updateNickname(groupId: String, nickname: String): Result<Unit> =
+        editMyGroupNickname(groupId, nickname).onSuccess { loadGroupInfo(groupId) }
     
     /**
      * 加载群聊信息

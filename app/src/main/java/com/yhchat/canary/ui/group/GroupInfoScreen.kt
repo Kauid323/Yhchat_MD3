@@ -75,7 +75,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.yhchat.canary.data.di.EndpointAccess
-import com.yhchat.canary.data.di.RepositoryFactory
 import com.yhchat.canary.data.model.GroupDetail
 import com.yhchat.canary.data.model.GroupMemberInfo
 import com.yhchat.canary.data.sync.ContactSync
@@ -86,9 +85,7 @@ import com.yhchat.canary.ui.settings.SettingsCustomItem
 import com.yhchat.canary.ui.settings.SettingsGroup
 import com.yhchat.canary.ui.settings.SettingsItemCell
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -240,7 +237,7 @@ fun GroupInfoScreenRoot(
                             onSearchChatClick = onSearchChatClick,
                             onInviteClick = { showInviteDialog = true },
                             onExitClick = { showExitGroupDialog = true },
-                            onRefresh = { viewModel.loadGroupInfo(groupId) },
+                            onUpdateNickname = { viewModel.updateNickname(groupId, it) },
                             scrollBehavior = scrollBehavior,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -339,7 +336,7 @@ private fun GroupInfoContent(
     onSearchChatClick: () -> Unit = {},
     onInviteClick: () -> Unit = {},
     onExitClick: () -> Unit = {},
-    onRefresh: () -> Unit = {},
+    onUpdateNickname: suspend (String) -> Result<Unit>,
     scrollBehavior: TopAppBarScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState()),
     modifier: Modifier = Modifier
 ) {
@@ -625,30 +622,17 @@ private fun GroupInfoContent(
                 Button(
                     onClick = {
                         isUpdatingNickname = true
-                        scope.launch(Dispatchers.IO) {
-                            try {
-                                val groupRepository = RepositoryFactory.getGroupRepository(context)
-                                val result = groupRepository.editMyGroupNickname(groupId, nicknameInput)
-                                withContext(Dispatchers.Main) {
-                                    result.fold(
-                                        onSuccess = {
-                                            android.widget.Toast.makeText(context, "群昵称修改成功", android.widget.Toast.LENGTH_SHORT).show()
-                                            isUpdatingNickname = false
-                                            showNicknameDialog = false
-                                            onRefresh()
-                                        },
-                                        onFailure = { error ->
-                                            android.widget.Toast.makeText(context, "修改失败：${error.message}", android.widget.Toast.LENGTH_SHORT).show()
-                                            isUpdatingNickname = false
-                                        }
-                                    )
-                                }
-                            } catch (e: Exception) {
-                                withContext(Dispatchers.Main) {
-                                    android.widget.Toast.makeText(context, "修改失败：${e.message}", android.widget.Toast.LENGTH_SHORT).show()
-                                    isUpdatingNickname = false
-                                }
-                            }
+                        scope.launch {
+                            val result = onUpdateNickname(nicknameInput)
+                            isUpdatingNickname = false
+                            val message = result.fold(
+                                onSuccess = {
+                                    showNicknameDialog = false
+                                    "群昵称修改成功"
+                                },
+                                onFailure = { "修改失败：${it.message}" }
+                            )
+                            android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
                         }
                     },
                     enabled = !isUpdatingNickname

@@ -51,7 +51,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.yhchat.canary.data.model.BotLlmParamValue
 import com.yhchat.canary.proto.bot.board
-import com.yhchat.canary.proto.group.Bot_data
+import com.yhchat.canary.data.model.GroupBot
 import com.yhchat.canary.ui.components.ImageUtils
 import com.yhchat.canary.ui.components.MarkdownText
 import com.yhchat.canary.ui.components.htmltext.HtmlTextMessage
@@ -208,7 +208,7 @@ fun BotLlmParamsDialog(
 
 @Composable
 fun GroupBotBoardsSection(
-    groupBots: List<Bot_data>,
+    groupBots: List<GroupBot>,
     groupBotBoards: Map<String, board.Board_data>,
     botLlmRefParams: Map<String, String>,
     botLlmParamValues: Map<String, List<BotLlmParamValue>>,

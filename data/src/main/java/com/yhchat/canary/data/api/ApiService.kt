@@ -263,16 +263,6 @@ interface ApiService {
     ): Response<com.yhchat.canary.data.model.BotDetailResponse>
     
     /**
-     * 获取机器人私聊指令（ProtoBuf）
-     * POST /v1/instruction/list
-     */
-    @POST("v1/instruction/list")
-    suspend fun getBotInstructionListProto(
-        @Header("token") token: String,
-        @Body request: okhttp3.RequestBody
-    ): Response<okhttp3.ResponseBody>
-
-    /**
      * 获取机器人事件订阅设置
      */
     @POST("v1/event/list")
@@ -309,48 +299,6 @@ interface ApiService {
         @Body request: com.yhchat.canary.data.model.RemoveBotRequest
     ): Response<com.yhchat.canary.data.model.ApiStatus>
 
-    /**
-     * 编辑机器人在群聊中的管理权限
-     */
-    @POST("v1/bot/group-permission-edit")
-    suspend fun editBotGroupPermission(
-        @Header("token") token: String,
-        @Body request: BotGroupPermissionEditRequest
-    ): Response<ApiStatus>
-
-    /**
-     * 获取机器人在群聊中的管理权限
-     */
-    @POST("v1/bot/group-permission-get")
-    suspend fun getBotGroupPermission(
-        @Header("token") token: String,
-        @Body request: BotGroupPermissionGetRequest
-    ): Response<BotGroupPermissionGetResponse>
-
-    /**
-     * 获取机器人自己的设置表单（结构由机器人的 setting 定义决定）
-     * POST /v1/bot/get-user-settings-json
-     */
-    @POST("v1/bot/get-user-settings-json")
-    suspend fun getBotUserSettings(
-        @Header("token") token: String,
-        @Body request: BotUserSettingsGetRequest
-    ): Response<com.yhchat.canary.data.model.BotSettingsResponse>
-
-    /**
-     * 提交机器人设置
-     * POST /v1/bot/send-setting-json
-     *
-     * 用 JsonObject 而不是 data class：settingJson 是「序列化后再塞进字符串」的
-     * 双层结构，而且里面 value 的类型随控件变（switch 布尔、其余字符串），
-     * 用强类型模型反而要靠自定义 TypeAdapter 才能表达。
-     */
-    @POST("v1/bot/send-setting-json")
-    suspend fun sendBotSettings(
-        @Header("token") token: String,
-        @Body request: com.google.gson.JsonObject
-    ): Response<com.yhchat.canary.data.model.ApiStatus>
-    
     /**
      * 批量撤回消息 - 使用protobuf
      */
@@ -1046,24 +994,6 @@ interface ApiService {
     ): Response<ApiStatus>
     
     /**
-     * 设置我的群昵称
-     */
-    @POST("v1/group/edit-my-group-nickname")
-    suspend fun editMyGroupNickname(
-        @Header("token") token: String,
-        @Body request: Map<String, String>
-    ): Response<Map<String, Any>>
-    
-    /**
-     * 设置群口令（仅群主）
-     */
-    @POST("v1/group/edit-group-keyword")
-    suspend fun editGroupKeyword(
-        @Header("token") token: String,
-        @Body request: Map<String, String>
-    ): Response<ApiStatus>
-    
-    /**
      * 获取标签绑定的用户列表（ProtoBuf）
      */
     @POST("v1/group-tag/members")
@@ -1081,81 +1011,6 @@ interface ApiService {
         @Header("token") token: String,
         @Body request: com.yhchat.canary.data.model.SearchRecommendGroupRequest
     ): Response<com.yhchat.canary.data.model.SearchRecommendGroupResponse>
-    
-    /**
-     * 获取群机器人列表（ProtoBuf，包含详细指令信息）
-     * POST /v1/group/bot-list
-     */
-    @POST("v1/group/bot-list")
-    suspend fun getGroupBotList(
-        @Header("token") token: String,
-        @Body request: okhttp3.RequestBody
-    ): Response<okhttp3.ResponseBody>
-
-    @POST("v1/group/edit-auto-delete-message")
-    suspend fun editAutoDeleteMessage(
-        @Header("token") token: String,
-        @Body request: EditAutoDeleteMessageRequest
-    ): Response<ApiStatus>
-    
-    /**
-     * 获取群指令列表（JSON API）
-     * POST /v1/group/instruction-list
-     */
-    @POST("v1/group/instruction-list")
-    suspend fun getInstructionList(
-        @Header("token") token: String,
-        @Body request: com.yhchat.canary.data.model.GroupIdRequest
-    ): Response<com.yhchat.canary.data.model.InstructionListResponse>
-    
-    /**
-     * 邀请加入群聊
-     * POST /v1/group/invite
-     */
-    @POST("v1/group/invite")
-    suspend fun inviteToGroup(
-        @Header("token") token: String,
-        @Body request: com.yhchat.canary.data.model.InviteGroupRequest
-    ): Response<com.yhchat.canary.data.model.ApiStatus>
-    
-    /**
-     * 移除群聊机器人
-     */
-    @POST("v1/group/remove-bot")
-    suspend fun removeGroupBot(
-        @Header("token") token: String,
-        @Body request: com.yhchat.canary.data.model.RemoveGroupBotRequest
-    ): Response<com.yhchat.canary.data.model.ApiStatus>
-    
-    /**
-     * 创建群聊
-     * POST /v1/group/create-group
-     */
-    @POST("v1/group/create-group")
-    suspend fun createGroup(
-        @Header("token") token: String,
-        @Body request: okhttp3.RequestBody
-    ): Response<okhttp3.ResponseBody>
-    
-    /**
-     * 创建机器人
-     * POST /v1/bot/create-bot
-     */
-    @POST("v1/bot/create-bot")
-    suspend fun createBot(
-        @Header("token") token: String,
-        @Body request: okhttp3.RequestBody
-    ): Response<okhttp3.ResponseBody>
-    
-    /**
-     * 点击消息输入框上面按钮的反馈
-     * POST /v1/menu/event
-     */
-    @POST("v1/menu/event")
-    suspend fun menuEvent(
-        @Header("token") token: String,
-        @Body request: MenuEventRequest
-    ): Response<BaseResponse>
     
     /**
      * 设置机器人消息订阅接口
@@ -1448,13 +1303,6 @@ data class BaManageSettingRequest(
     val userId: String,
     @SerializedName("userLevel")
     val userLevel: Int
-)
-
-data class EditAutoDeleteMessageRequest(
-    @SerializedName("groupId")
-    val groupId: String,
-    @SerializedName("autoDeleteMessage")
-    val autoDeleteMessage: Int
 )
 
 /**
@@ -1885,20 +1733,6 @@ data class SortGroupTagItem(
     val tagId: String,
     @SerializedName("sort")
     val sort: String
-)
-
-/**
- * 菜单按钮点击事件请求
- */
-data class MenuEventRequest(
-    @SerializedName("id")
-    val id: Long, // 按钮id
-    @SerializedName("chatId")
-    val chatId: String, // 聊天id
-    @SerializedName("chatType")
-    val chatType: Int, // 会话类型
-    @SerializedName("value")
-    val value: String = "" // 按钮的值
 )
 
 /**

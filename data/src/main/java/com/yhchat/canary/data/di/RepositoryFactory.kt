@@ -12,7 +12,6 @@ import com.yhchat.canary.data.repository.CommunityRepository
 import com.yhchat.canary.data.repository.DiskRepository
 import com.yhchat.canary.data.repository.DraftRepository
 import com.yhchat.canary.data.repository.ExpressionRepository
-import com.yhchat.canary.data.repository.GroupRepository
 import com.yhchat.canary.data.repository.LakesideRepository
 import com.yhchat.canary.data.repository.NavigationRepository
 import com.yhchat.canary.data.repository.ReportRepository
@@ -89,12 +88,6 @@ object RepositoryFactory {
     fun getNavigationRepository(context: Context): NavigationRepository {
         return NavigationRepository(context)
     }
-    
-    /**
-     * 获取群组仓库实例
-     */
-    fun getGroupRepository(context: Context): GroupRepository =
-        GroupRepository(apiService, getTokenRepository(context))
     
     /**
      * 获取草稿仓库实例

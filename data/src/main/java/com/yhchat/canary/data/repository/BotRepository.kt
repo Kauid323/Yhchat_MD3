@@ -20,8 +20,6 @@ import com.yhchat.canary.proto.bot.board
 import com.yhchat.canary.proto.bot.board_send
 import com.yhchat.canary.proto.bot.bot_info
 import com.yhchat.canary.proto.bot.bot_info_send
-import com.yhchat.canary.proto.bot.create_bot
-import com.yhchat.canary.proto.bot.create_bot_send
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import javax.inject.Inject
@@ -495,88 +493,6 @@ class BotRepository @Inject constructor(
         }
     }
     
-    /**
-     * 移除群聊中的机器人
-     */
-    suspend fun removeGroupBot(botId: String, groupId: String): Result<Boolean> {
-        return try {
-            
-            val token = tokenRepository.getTokenSync()
-            if (token.isNullOrEmpty()) {
-                Log.e(TAG, "Token 为空")
-                return Result.failure(Exception("未登录"))
-            }
-            
-            val request = com.yhchat.canary.data.model.RemoveGroupBotRequest(
-                groupId = groupId,
-                botId = botId
-            )
-            
-            val response = apiService.removeGroupBot(token, request)
-            
-            if (response.isSuccessful && response.body()?.code == 1) {
-                Result.success(true)
-        } else {
-                val errorMsg = response.body()?.message ?: "移除失败"
-                Log.e(TAG, "❌ 移除群机器人失败: $errorMsg")
-                Result.failure(Exception(errorMsg))
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "移除群机器人异常", e)
-            Result.failure(e)
-        }
-    }
-    
-    /**
-     * 创建机器人
-     */
-    suspend fun createBot(
-        name: String,
-        introduction: String,
-        avatarUrl: String,
-        isPrivate: Boolean
-    ): Result<String> {
-        return try {
-            val token = tokenRepository.getTokenSync()
-            if (token.isNullOrEmpty()) {
-                Log.e(TAG, "Token 为空")
-                return Result.failure(Exception("未登录"))
-            }
-            
-            // 构建ProtoBuf请求
-            val request = create_bot_send.newBuilder()
-                .setName(name)
-                .setIntroduction(introduction)
-                .setAvatarUrl(avatarUrl)
-                .setPrivate(if (isPrivate) 1 else 0)
-                .build()
-            
-            val requestBody = request.toByteArray().toRequestBody("application/x-protobuf".toMediaType())
-            
-            val response = apiService.createBot(token, requestBody)
-            
-            if (response.isSuccessful) {
-                val responseBody = response.body()?.bytes()
-                if (responseBody != null) {
-                    val createBotResponse = create_bot.parseFrom(responseBody)
-                    
-                    if (createBotResponse.status.code == 1) {
-                        val botId = createBotResponse.data.botId
-                        Result.success(botId)
-                    } else {
-                        Result.failure(Exception(createBotResponse.status.msg))
-                    }
-                } else {
-                    Result.failure(Exception("响应体为空"))
-                }
-        } else {
-                Result.failure(Exception("请求失败: ${response.code()}"))
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "创建机器人失败", e)
-            Result.failure(e)
-        }
-    }
     suspend fun removeBotFollower(botId: String, userId: String): Result<Unit> {
         return try {
             val token = tokenRepository.getTokenSync()

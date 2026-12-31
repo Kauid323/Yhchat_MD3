@@ -14,17 +14,19 @@ import androidx.paging.cachedIn
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.yhchat.canary.data.endpoint.group.GetGroupInfo
+import com.yhchat.canary.data.endpoint.group.ListGroupBots
 import com.yhchat.canary.data.endpoint.group.ListGroupMembers
+import com.yhchat.canary.data.endpoint.menu.SendMenuEvent
 import com.yhchat.canary.data.local.ReadPositionStore
 import com.yhchat.canary.data.model.BotLlmParamValue
 import com.yhchat.canary.data.model.BotLlmRefParamItem
 import com.yhchat.canary.data.model.ChatMessage
+import com.yhchat.canary.data.model.GroupBot
 import com.yhchat.canary.data.model.GroupDetail
 import com.yhchat.canary.data.model.GroupMemberInfo
 import com.yhchat.canary.data.model.SplitUploadProgress
 import com.yhchat.canary.data.model.MsgForwardReceive
 import com.yhchat.canary.data.repository.BlocklistRepository
-import com.yhchat.canary.data.repository.GroupRepository
 import com.yhchat.canary.data.repository.MessageRepository
 import com.yhchat.canary.data.repository.ChatMessagePagingSource
 import com.yhchat.canary.data.repository.SendMessageMedia
@@ -34,7 +36,6 @@ import com.yhchat.canary.data.websocket.MessageEvent
 import com.yhchat.canary.data.websocket.WebSocketManager
 import com.yhchat.canary.proto.bot.board
 import com.yhchat.canary.proto.bot.bot_info
-import com.yhchat.canary.proto.group.Bot_data
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -64,7 +65,7 @@ data class ChatUiState(
     val groupMemberCount: Int = 0,
     val botInfo: bot_info? = null,
     val botBoard: board? = null,  // 机器人看板（单个机器人聊天）
-    val groupBots: List<Bot_data> = emptyList(),  // 群聊中的机器人列表
+    val groupBots: List<GroupBot> = emptyList(),  // 群聊中的机器人列表
     val groupBotBoards: Map<String, board.Board_data> = emptyMap(),  // 群聊机器人看板：botId -> board_data
     val botLlmRefParams: List<BotLlmRefParamItem> = emptyList(),
     val botLlmParamValues: Map<String, List<BotLlmParamValue>> = emptyMap(),
@@ -98,7 +99,8 @@ class ChatViewModel @Inject constructor(
     private val webSocketManager: WebSocketManager,
     private val getGroupInfo: GetGroupInfo,
     private val listGroupMembers: ListGroupMembers,
-    private val groupRepository: GroupRepository,
+    private val listGroupBots: ListGroupBots,
+    private val sendMenuEvent: SendMenuEvent,
     private val readPositionStore: ReadPositionStore,
     private val apiService: com.yhchat.canary.data.api.ApiService,
     private val botRepository: com.yhchat.canary.data.repository.BotRepository,
@@ -403,6 +405,9 @@ class ChatViewModel @Inject constructor(
         messageJumpJob = null
         messageJumpTarget = null
         _uiState.value = _uiState.value.copy(
+            groupBots = emptyList(),
+            groupBotBoards = emptyMap(),
+            menuButtons = emptyList(),
             scrollToMsgId = null
         )
         currentChatId = chatId
@@ -437,7 +442,6 @@ class ChatViewModel @Inject constructor(
         if (chatType == 2) { // 群聊
             loadGroupInfo(chatId)
             loadGroupBotsAndBoards(chatId)
-            loadGroupMenuButtons(chatId)
         } else if (chatType == 3) { // 机器人
             loadBotInfo(chatId)
             loadBotBoard(chatId, 3)
@@ -645,14 +649,16 @@ class ChatViewModel @Inject constructor(
      * 加载群聊中的机器人列表和他们的看板
      */
     private fun loadGroupBotsAndBoards(chatId: String) {
+        val generation = chatGeneration
         viewModelScope.launch {
-            groupRepository.getGroupBots(chatId).fold(
-                onSuccess = { bots ->
+            listGroupBots.chatControls(chatId).fold(
+                onSuccess = { controls ->
+                    if (generation != chatGeneration) return@launch
                     _uiState.value = _uiState.value.copy(
-                        groupBots = bots,
-                        groupBotBoards = emptyMap()
+                        groupBots = controls.bots,
+                        menuButtons = controls.buttons
                     )
-                    if (bots.isNotEmpty()) {
+                    if (controls.bots.isNotEmpty()) {
                         // 只需要调用一次API，获取所有机器人的看板
                         loadGroupBotBoards(chatId)
                     }
@@ -669,10 +675,12 @@ class ChatViewModel @Inject constructor(
      * @param chatId 群聊ID
      */
     private fun loadGroupBotBoards(chatId: String) {
+        val generation = chatGeneration
         viewModelScope.launch {
             // 使用chatType=2获取群聊的看板
             botRepository.getBotBoard(chatId, 2).fold(
                 onSuccess = { boardResponse ->
+                    if (generation != chatGeneration) return@launch
                     val boardsDataList = boardResponse.boardList
                     val boardsMap = boardsDataList.associateBy { it.botId }
                     _uiState.value = _uiState.value.copy(groupBotBoards = boardsMap)
@@ -696,30 +704,16 @@ class ChatViewModel @Inject constructor(
     }
 
     /**
-     * 加载群菜单按钮
-     */
-    fun loadGroupMenuButtons(chatId: String) {
-        viewModelScope.launch {
-            groupRepository.getGroupMenuButtons(chatId).fold(
-                onSuccess = { buttons ->
-                    _uiState.value = _uiState.value.copy(menuButtons = buttons)
-                },
-                onFailure = { error ->
-                    Log.e(tag, "加载群聊菜单按钮失败", error)
-                }
-            )
-        }
-    }
-
-    /**
      * 点击群菜单按钮
      */
     fun clickMenuButton(button: com.yhchat.canary.data.model.MenuButton) {
+        val chatId = currentChatId
+        val chatType = currentChatType
         viewModelScope.launch {
-            groupRepository.clickMenuButton(
+            sendMenuEvent(
                 buttonId = button.id,
-                chatId = currentChatId,
-                chatType = currentChatType,
+                chatId = chatId,
+                chatType = chatType,
                 value = button.content
             ).fold(
                 onSuccess = {

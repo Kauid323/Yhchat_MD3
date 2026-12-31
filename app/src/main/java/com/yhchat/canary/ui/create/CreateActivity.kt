@@ -195,7 +195,7 @@ fun CreateGroupContent(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         uri?.let {
-            viewModel.uploadGroupAvatar(context, it) { url ->
+            viewModel.uploadGroupAvatar(it) { url ->
                 avatarUrl = url
             }
         }
@@ -336,7 +336,7 @@ fun CreateBotContent(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         uri?.let {
-            viewModel.uploadBotAvatar(context, it) { url ->
+            viewModel.uploadBotAvatar(it) { url ->
                 avatarUrl = url
             }
         }

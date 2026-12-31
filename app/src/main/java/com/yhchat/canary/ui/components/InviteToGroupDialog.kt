@@ -1,7 +1,6 @@
 @file:OptIn(ExperimentalMaterial3Api::class)
 package com.yhchat.canary.ui.components
 
-import android.content.Context
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -31,14 +30,16 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import coil.compose.AsyncImage
-import com.yhchat.canary.data.di.EndpointAccess
-import com.yhchat.canary.data.di.RepositoryFactory
+import com.yhchat.canary.data.endpoint.group.InviteToGroup
 import com.yhchat.canary.data.sync.ContactSync
-import com.yhchat.canary.data.repository.GroupRepository
 import com.yhchat.canary.ui.contacts.Contact
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -54,11 +55,9 @@ fun InviteToGroupDialog(
     onDismiss: () -> Unit,
     onSuccess: () -> Unit
 ) {
-    val context = LocalContext.current
-    val viewModel = remember { InviteDialogViewModel() }
-    
-    LaunchedEffect(Unit) {
-        viewModel.init(context)
+    val viewModel: InviteDialogViewModel = hiltViewModel(key = "invite:$groupId")
+
+    LaunchedEffect(viewModel) {
         viewModel.loadFriends()
     }
     
@@ -185,6 +184,7 @@ fun InviteToGroupDialog(
                             FriendInviteItem(
                                 friend = friend,
                                 isInviting = uiState.invitingFriendId == friend.chatId,
+                                enabled = uiState.invitingFriendId == null,
                                 onClick = {
                                     viewModel.inviteFriend(
                                         chatId = friend.chatId,
@@ -208,6 +208,7 @@ fun InviteToGroupDialog(
 private fun FriendInviteItem(
     friend: Contact,
     isInviting: Boolean,
+    enabled: Boolean,
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -215,7 +216,7 @@ private fun FriendInviteItem(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick, enabled = !isInviting),
+            .clickable(onClick = onClick, enabled = enabled),
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
@@ -259,6 +260,7 @@ private fun FriendInviteItem(
             } else {
                 Button(
                     onClick = onClick,
+                    enabled = enabled,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                 ) {
                     Text("邀请")
@@ -271,21 +273,19 @@ private fun FriendInviteItem(
 /**
  * 邀请对话框ViewModel
  */
-class InviteDialogViewModel : ViewModel() {
-    private lateinit var contacts: ContactSync
-    private lateinit var groupRepository: GroupRepository
-    
+@HiltViewModel
+class InviteDialogViewModel @Inject constructor(
+    private val contacts: ContactSync,
+    private val inviteToGroup: InviteToGroup
+) : ViewModel() {
     private val _uiState = MutableStateFlow(InviteDialogUiState())
     val uiState: StateFlow<InviteDialogUiState> = _uiState.asStateFlow()
-    
-    fun init(context: Context) {
-        contacts = EndpointAccess.from(context).contactSync()
-        groupRepository = RepositoryFactory.getGroupRepository(context)
-    }
-    
+    private var loading: Job? = null
+
     fun loadFriends() {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+        loading?.cancel()
+        loading = viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null, friends = emptyList())
             
             contacts.directory().fold(
                 onSuccess = { data ->
@@ -305,10 +305,11 @@ class InviteDialogViewModel : ViewModel() {
     }
     
     fun inviteFriend(chatId: String, groupId: String, onSuccess: () -> Unit) {
+        if (_uiState.value.invitingFriendId != null) return
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(invitingFriendId = chatId)
             
-            groupRepository.inviteToGroup(
+            inviteToGroup(
                 chatId = chatId,
                 chatType = 1,  // 用户类型
                 groupId = groupId

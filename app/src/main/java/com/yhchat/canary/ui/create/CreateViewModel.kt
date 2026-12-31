@@ -1,13 +1,12 @@
 package com.yhchat.canary.ui.create
 
-import android.content.Context
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.yhchat.canary.data.repository.BotRepository
-import com.yhchat.canary.data.repository.GroupRepository
-import com.yhchat.canary.utils.ImageUploadUtil
+import com.yhchat.canary.data.endpoint.bot.CreateBot
+import com.yhchat.canary.data.endpoint.group.CreateGroup
+import com.yhchat.canary.utils.upload.AvatarUploader
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,10 +14,9 @@ import kotlinx.coroutines.launch
 
 @dagger.hilt.android.lifecycle.HiltViewModel
 class CreateViewModel @javax.inject.Inject constructor(
-    private val groupRepository: GroupRepository,
-    private val botRepository: BotRepository,
-    private val tokenRepository: com.yhchat.canary.data.repository.TokenRepository,
-    private val apiService: com.yhchat.canary.data.api.ApiService
+    private val createGroupEndpoint: CreateGroup,
+    private val createBotEndpoint: CreateBot,
+    private val avatarUploader: AvatarUploader
 ) : ViewModel() {
 
     private val _groupUiState = MutableStateFlow(CreateUiState())
@@ -31,77 +29,23 @@ class CreateViewModel @javax.inject.Inject constructor(
         private const val TAG = "CreateViewModel"
     }
 
-    fun uploadGroupAvatar(context: Context, uri: Uri, onSuccess: (String) -> Unit) {
+    fun uploadGroupAvatar(uri: Uri, onSuccess: (String) -> Unit) =
+        uploadAvatar(uri, _groupUiState, onSuccess)
+
+    fun uploadBotAvatar(uri: Uri, onSuccess: (String) -> Unit) =
+        uploadAvatar(uri, _botUiState, onSuccess)
+
+    private fun uploadAvatar(uri: Uri, state: MutableStateFlow<CreateUiState>, onSuccess: (String) -> Unit) {
+        if (state.value.isLoading) return
         viewModelScope.launch {
-            _groupUiState.value = _groupUiState.value.copy(isLoading = true, error = null)
-            try {
-                val userToken = tokenRepository.getTokenSync()
-                if (userToken.isNullOrEmpty()) {
-                    throw Exception("未登录")
-                }
-
-                val tokenResponse = apiService.getQiniuImageToken(userToken)
-                if (!tokenResponse.isSuccessful || tokenResponse.body()?.code != 1) {
-                    throw Exception("获取上传token失败")
-                }
-
-                val uploadToken = tokenResponse.body()?.data?.token ?: throw Exception("上传token为空")
-
-                val uploadResult = ImageUploadUtil.uploadImage(context, uri, uploadToken)
-                uploadResult.fold(
-                    onSuccess = { response ->
-                        val imageUrl = "https://chat-img.jwznb.com/${response.key}"
-                        onSuccess(imageUrl)
-                        _groupUiState.value = _groupUiState.value.copy(isLoading = false)
-                    },
-                    onFailure = { error ->
-                        throw error
-                    }
-                )
-            } catch (e: Exception) {
-                Log.e(TAG, "❌ 群聊头像上传失败", e)
-                _groupUiState.value = _groupUiState.value.copy(
-                    isLoading = false,
-                    error = "头像上传失败: ${e.message}"
-                )
-            }
-        }
-    }
-
-    fun uploadBotAvatar(context: Context, uri: Uri, onSuccess: (String) -> Unit) {
-        viewModelScope.launch {
-            _botUiState.value = _botUiState.value.copy(isLoading = true, error = null)
-            try {
-                val userToken = tokenRepository.getTokenSync()
-                if (userToken.isNullOrEmpty()) {
-                    throw Exception("未登录")
-                }
-
-                val tokenResponse = apiService.getQiniuImageToken(userToken)
-                if (!tokenResponse.isSuccessful || tokenResponse.body()?.code != 1) {
-                    throw Exception("获取上传token失败")
-                }
-
-                val uploadToken = tokenResponse.body()?.data?.token ?: throw Exception("上传token为空")
-
-                val uploadResult = ImageUploadUtil.uploadImage(context, uri, uploadToken)
-                uploadResult.fold(
-                    onSuccess = { response ->
-                        val imageUrl = "https://chat-img.jwznb.com/${response.key}"
-                        onSuccess(imageUrl)
-                        _botUiState.value = _botUiState.value.copy(isLoading = false)
-                    },
-                    onFailure = { error ->
-                        throw error
-                    }
-                )
-            } catch (e: Exception) {
-                Log.e(TAG, "❌ 机器人头像上传失败", e)
-                _botUiState.value = _botUiState.value.copy(
-                    isLoading = false,
-                    error = "头像上传失败: ${e.message}"
-                )
-            }
+            state.value = CreateUiState(isLoading = true)
+            avatarUploader.upload(uri).fold(
+                onSuccess = { url ->
+                    state.value = CreateUiState()
+                    onSuccess(url)
+                },
+                onFailure = { state.value = CreateUiState(error = "头像上传失败: ${it.message}") }
+            )
         }
     }
 
@@ -113,10 +57,11 @@ class CreateViewModel @javax.inject.Inject constructor(
         categoryId: Int,
         onSuccess: (String) -> Unit
     ) {
+        if (_groupUiState.value.isLoading) return
         viewModelScope.launch {
             _groupUiState.value = _groupUiState.value.copy(isLoading = true, error = null)
 
-            groupRepository.createGroup(
+            createGroupEndpoint(
                 name = name,
                 introduction = introduction,
                 avatarUrl = avatarUrl,
@@ -145,10 +90,11 @@ class CreateViewModel @javax.inject.Inject constructor(
         isPrivate: Boolean,
         onSuccess: (String) -> Unit
     ) {
+        if (_botUiState.value.isLoading) return
         viewModelScope.launch {
             _botUiState.value = _botUiState.value.copy(isLoading = true, error = null)
 
-            botRepository.createBot(
+            createBotEndpoint(
                 name = name,
                 introduction = introduction,
                 avatarUrl = avatarUrl,
