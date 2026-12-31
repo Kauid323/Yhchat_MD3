@@ -169,7 +169,7 @@ class YhClient @Inject constructor(
         parser: Parser<Wire>,
         decode: (Wire) -> T
     ): Result<T> = authenticated(owner, request) { body ->
-        decode(parser.parseFrom(body.byteStream()))
+        decode(body.readProtobuf(parser))
     }
 
     internal suspend fun <Wire : MessageLite, T> protobuf(
@@ -178,7 +178,7 @@ class YhClient @Inject constructor(
         parser: Parser<Wire>,
         decode: (Wire) -> T
     ): Result<T> = authenticated(expectedUserId, request) { body ->
-        decode(parser.parseFrom(body.byteStream()))
+        decode(body.readProtobuf(parser))
     }
 
     internal suspend fun <Body : Any, T> authenticated(
@@ -217,16 +217,18 @@ class YhClient @Inject constructor(
         withContext(Dispatchers.IO) {
             ensureActive()
             val response = request()
-            if (!response.isSuccessful) {
-                response.errorBody()?.close()
-                error("请求失败: HTTP ${response.code()}")
-            }
-            val body = requireNotNull(response.body()) { "响应体为空" }
+            val body = response.body()
             val result = try {
                 ensureActive()
                 validate()
-                decode(body)
+                check(response.isSuccessful) { response.httpFailure() }
+                decode(requireNotNull(body) { "响应体为空" })
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                throw response.safeFailure(failure)
             } finally {
+                response.errorBody()?.close()
                 (body as? java.io.Closeable)?.close()
             }
             ensureActive()

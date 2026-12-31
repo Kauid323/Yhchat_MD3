@@ -2,6 +2,7 @@ package com.yhchat.canary.data.endpoint.user
 
 import com.yhchat.canary.data.core.network.PendingLogin
 import com.yhchat.canary.data.core.network.YhClient
+import com.yhchat.canary.data.core.network.readProtobuf
 import com.yhchat.canary.data.core.network.requireSuccess
 import com.yhchat.canary.data.core.session.AccountSession
 import com.yhchat.canary.data.core.session.SessionOwner
@@ -29,7 +30,7 @@ class GetUserInfo @Inject constructor(private val client: YhClient) {
 
     internal suspend fun verify(pending: PendingLogin): Result<UserProfile> =
         client.beforeLogin({ loginApi.call(pending) }) { body ->
-            UserInfoResponse.parseFrom(body.byteStream()).toUserProfile()
+            body.readProtobuf(UserInfoResponse.parser()).toUserProfile()
         }
 
     internal suspend operator fun invoke(owner: SessionOwner): Result<UserProfile> =
