@@ -2,11 +2,13 @@ package com.yhchat.canary.ui.components
 
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -24,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import com.yhchat.canary.data.model.NavigationItem
@@ -149,19 +152,17 @@ private fun AnimatedBottomNavigationBar(
     isVisible: Boolean = true,
     badgeItemIds: Set<String> = emptySet()
 ) {
-    // 使用Material风格的tween动画，模拟LibChecker的HideBottomViewOnScrollBehavior
-    // LinearOutSlowInEasing = 缓出效果，更有缓冲感
-    val offsetY by animateDpAsState(
-        targetValue = if (isVisible) 0.dp else 100.dp,
-        animationSpec = tween(
-            durationMillis = 275, // 加长动画时长，增加缓冲感
-            easing = LinearOutSlowInEasing // 缓出效果，从匀速到慢速
-        ),
-        label = "navBarOffset"
+    val hiddenFraction by animateFloatAsState(
+        targetValue = if (isVisible) 0f else 1f,
+        animationSpec = tween(durationMillis = 275, easing = LinearOutSlowInEasing),
+        label = "navBarHiddenFraction"
     )
-    
+
     NavigationBar(
-        modifier = modifier.offset(y = offsetY)
+        // 在 Material 背景外消耗系统栏边距，隐藏时按含边距的实测高度移出。
+        modifier = modifier
+            .graphicsLayer { translationY = size.height * hiddenFraction }
+            .navigationBarsPadding()
     ) {
         visibleItems.forEach { item ->
             NavigationBarItem(

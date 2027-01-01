@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
-import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Refresh
@@ -75,6 +75,7 @@ private fun LakesideMineScreen(model: LakesideMineViewModel, onBack: () -> Unit)
                     else -> CenteredFeedState("还没有在湖畔发布过内容")
                 }
             } else {
+                val entrance = rememberLakesideEntrance()
                 LazyVerticalStaggeredGrid(
                     columns = StaggeredGridCells.Adaptive(144.dp),
                     contentPadding = PaddingValues(12.dp),
@@ -82,8 +83,10 @@ private fun LakesideMineScreen(model: LakesideMineViewModel, onBack: () -> Unit)
                     verticalItemSpacing = 12.dp,
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(state.cards, key = { it.id }) { card ->
-                        LakesideFeedCard(card) { LakesideDetailActivity.start(context, card.id) }
+                    itemsIndexed(state.cards, key = { _, card -> card.id }) { index, card ->
+                        LakesideFeedCard(card, Modifier.animateItem().lakesideEntrance(entrance, index)) {
+                            LakesideDetailActivity.start(context, card.id)
+                        }
                     }
                     item(span = StaggeredGridItemSpan.FullLine) {
                         Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {

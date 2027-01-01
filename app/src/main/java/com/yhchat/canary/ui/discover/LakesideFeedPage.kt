@@ -5,6 +5,10 @@
 
 package com.yhchat.canary.ui.discover
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollable
@@ -32,7 +36,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SecondaryScrollableTabRow
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,15 +44,19 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
@@ -76,7 +84,7 @@ fun LakesideFeedPage(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val grids = rememberSaveableStateHolder()
     Column(modifier = modifier.fillMaxSize()) {
-        SecondaryScrollableTabRow(selectedTabIndex = uiState.selectedTab, edgePadding = 16.dp) {
+        PrimaryTabRow(selectedTabIndex = uiState.selectedTab) {
             LAKESIDE_FEED_TABS.forEachIndexed { index, title ->
                 Tab(
                     selected = uiState.selectedTab == index,
@@ -166,6 +174,7 @@ private fun LakesideGrid(
                     }
                 }
             } else {
+                val entrance = rememberLakesideEntrance()
                 LazyVerticalStaggeredGrid(
                     columns = StaggeredGridCells.Adaptive(minSize = 144.dp),
                     state = listState,
@@ -177,8 +186,10 @@ private fun LakesideGrid(
                     itemsIndexed(
                         items = uiState.cards,
                         key = { index, card -> card.id.ifBlank { "lakeside-$index" } }
-                    ) { _, card ->
-                        LakesideFeedCard(card) { LakesideDetailActivity.start(context, card.id) }
+                    ) { index, card ->
+                        LakesideFeedCard(card, Modifier.animateItem().lakesideEntrance(entrance, index)) {
+                            LakesideDetailActivity.start(context, card.id)
+                        }
                     }
                     if (uiState.error != null) {
                         item(key = "lakeside-more-error") {
@@ -229,18 +240,43 @@ internal fun CenteredFeedState(label: String, loading: Boolean = false, onRetry:
     }
 }
 
+// 首屏共用一次入场进度，切回缓存标签或滚动时不重播。后续增删由 animateItem 处理。
 @Composable
-internal fun LakesideFeedCard(card: LakesideCard, onClick: () -> Unit) {
+internal fun rememberLakesideEntrance(): State<Float> {
+    var entered by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) { entered = true }
+    return animateFloatAsState(
+        targetValue = if (entered) 1f else 0f,
+        animationSpec = tween(360, easing = LinearEasing),
+        label = "lakesideEntrance"
+    )
+}
+
+internal fun Modifier.lakesideEntrance(progress: State<Float>, index: Int): Modifier = graphicsLayer {
+    val delay = index.coerceAtMost(6) * 0.05f
+    val fraction = LinearOutSlowInEasing.transform(((progress.value - delay) / 0.7f).coerceIn(0f, 1f))
+    alpha = fraction
+    translationY = 16.dp.toPx() * (1f - fraction)
+}
+
+@Composable
+internal fun LakesideFeedCard(card: LakesideCard, modifier: Modifier, onClick: () -> Unit) {
     val content = card.content
     val source = card.source
     val title = cardTitle(card)
+    val countLabel = when (card.type) {
+        1 -> (card.group?.headcount ?: source?.headcount)?.let { "$it 人" }
+        2 -> (card.board?.memberCount ?: source?.memberCount)?.let { "$it 人" }
+        3 -> source?.likeCount?.takeIf { it > 0 }?.let { "$it 赞" }
+        else -> null
+    }
     val (banner, icon, paletteUrl) = rememberLakesideArtwork(card)
     val cardForeground = MaterialTheme.colorScheme.onSurface
     val cardMutedForeground = cardForeground.copy(alpha = 0.86f)
 
     ElevatedCard(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.elevatedCardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -272,18 +308,35 @@ internal fun LakesideFeedCard(card: LakesideCard, onClick: () -> Unit) {
                         )
                         Spacer(Modifier.width(10.dp))
                     }
-                    Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        title,
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                // 人数优先占位，不和可变长度的简介或发布者昵称共用空间。
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        lakesideTypeLabel(card.type),
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    countLabel?.let {
                         Text(
-                            title,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            lakesideTypeLabel(card.type),
+                            it,
                             style = MaterialTheme.typography.labelMedium,
-                            color = cardForeground
+                            color = cardMutedForeground,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -302,30 +355,15 @@ internal fun LakesideFeedCard(card: LakesideCard, onClick: () -> Unit) {
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        card.publisher?.nickname?.takeIf(String::isNotBlank)
-                            ?: source?.senderNickname?.takeIf(String::isNotBlank)
-                            ?: "湖畔用户",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = cardMutedForeground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    val countLabel = when (card.type) {
-                        1 -> (card.group?.headcount ?: source?.headcount)?.let { "$it 人" }
-                        2 -> (card.board?.memberCount ?: source?.memberCount)?.let { "$it 人" }
-                        3 -> source?.likeCount?.takeIf { it > 0 }?.let { "$it 赞" }
-                        else -> null
-                    }
-                    countLabel?.let {
-                        Text(it, style = MaterialTheme.typography.labelMedium, color = cardMutedForeground)
-                    }
-                }
+                Text(
+                    card.publisher?.nickname?.takeIf(String::isNotBlank)
+                        ?: source?.senderNickname?.takeIf(String::isNotBlank)
+                        ?: "湖畔用户",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = cardMutedForeground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

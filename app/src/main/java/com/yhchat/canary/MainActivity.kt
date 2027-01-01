@@ -1,8 +1,8 @@
 package com.yhchat.canary
 
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -11,7 +11,6 @@ import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -21,18 +20,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.yhchat.canary.data.store.NavigationStore
 import com.yhchat.canary.data.websocket.WebSocketService
 import com.yhchat.canary.ui.base.BaseActivity
+import com.yhchat.canary.ui.base.SystemBarUtils
 import com.yhchat.canary.ui.chat.ChatScreen
 import com.yhchat.canary.ui.community.*
 import com.yhchat.canary.ui.components.AdaptiveNavigationBar
@@ -64,7 +64,6 @@ import kotlin.Int
 import kotlin.String
 import kotlin.Suppress
 import kotlin.Unit
-import kotlin.and
 import kotlin.apply
 import kotlin.let
 import kotlin.or
@@ -77,19 +76,28 @@ class MainActivity : BaseActivity() {
     /** WebSocket 服务：用于申请/邀请红点状态 */
     @Inject
     lateinit var webSocketService: WebSocketService
-    
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         runCatching {
-            enableEdgeToEdge()
+            enableEdgeToEdge(
+                navigationBarStyle = SystemBarStyle.auto(
+                    android.graphics.Color.TRANSPARENT,
+                    android.graphics.Color.TRANSPARENT
+                )
+            )
         }
+        SystemBarUtils.setupTransparentSystemBars(this)
         // 重建页面时不重复弹出已经处理过的链接。
         if (savedInstanceState == null) handleDeepLink()
         
         setContent {
             YhchatCanaryTheme {
-                // 设置系统导航栏颜色，让手势线自动适配应用的导航栏颜色
-                SetSystemNavigationBarColor()
+                val darkNavigationIcons = MaterialTheme.colorScheme.background.luminance() > 0.5f
+                SideEffect {
+                    WindowCompat.getInsetsController(window, window.decorView)
+                        .isAppearanceLightNavigationBars = darkNavigationIcons
+                }
                 
                 Surface(
                     modifier = Modifier.fillMaxSize(),
@@ -99,70 +107,6 @@ class MainActivity : BaseActivity() {
                 }
             }
         }
-    }
-    
-    /**
-     * 设置系统导航栏颜色，让手势线自动适配应用主题
-     */
-    @Composable
-    private fun SetSystemNavigationBarColor() {
-        // 导航栏背景设为透明，让手势条区域完全透明
-        val navigationBarColor = Color.Transparent
-        val isLightTheme = !isSystemInDarkTheme()
-        
-        SideEffect {
-            runCatching {
-                // 设置系统导航栏背景色
-                @Suppress("DEPRECATION")
-                window.navigationBarColor = navigationBarColor.toArgb()
-            }
-            
-            // Android 8.0+ 支持设置导航栏图标颜色
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                runCatching {
-                    applyLightNavigationBarIconsForOAndAbove(isLightTheme)
-                }
-            }
-            
-            // Android 10+ 禁用系统强制对比度，完全使用我们设置的颜色
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                runCatching {
-                    disableNavigationBarContrastForQAndAbove()
-                }
-            }
-            
-            // Android 11+ 使用新的API设置导航栏外观
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                runCatching {
-                    applyNavigationBarAppearanceForRAndAbove(isLightTheme)
-                }
-            }
-        }
-    }
-
-    @androidx.annotation.RequiresApi(Build.VERSION_CODES.O)
-    @Suppress("DEPRECATION")
-    private fun applyLightNavigationBarIconsForOAndAbove(isLightTheme: Boolean) {
-        window.decorView.systemUiVisibility = if (isLightTheme) {
-            window.decorView.systemUiVisibility or
-                android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-        } else {
-            window.decorView.systemUiVisibility and
-                android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR.inv()
-        }
-    }
-
-    @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
-    private fun disableNavigationBarContrastForQAndAbove() {
-        window.isNavigationBarContrastEnforced = false
-    }
-
-    @androidx.annotation.RequiresApi(Build.VERSION_CODES.R)
-    private fun applyNavigationBarAppearanceForRAndAbove(isLightTheme: Boolean) {
-        window.insetsController?.setSystemBarsAppearance(
-            if (isLightTheme) android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS else 0,
-            android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-        )
     }
     
     @Composable
