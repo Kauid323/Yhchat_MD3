@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
-data class BlocklistSnapshot(val enabled: Boolean, val users: List<BlockedUser>)
+data class BlocklistSnapshot(val enabled: Boolean, val users: List<BlockedUser>, val pendingCount: Int = 0)
 
 /** Long-lived conversation and socket consumers must always supply the event's account. */
 @Singleton
@@ -34,8 +34,14 @@ class BlocklistFilter @Inject constructor(@ApplicationContext private val contex
         return context.getSharedPreferences("blocklist_settings_$account", Context.MODE_PRIVATE)
     }
 
+    @Synchronized
     internal fun setEnabled(account: String, enabled: Boolean) {
         settings(account).edit().putBoolean(ENABLED, enabled).apply()
+    }
+
+    @Synchronized
+    internal fun enableIfUnset(account: String) {
+        if (!settings(account).contains(ENABLED)) setEnabled(account, true)
     }
 
     private fun enabled(account: String) = callbackFlow<Boolean> {

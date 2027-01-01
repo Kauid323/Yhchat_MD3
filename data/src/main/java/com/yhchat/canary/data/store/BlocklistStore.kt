@@ -6,7 +6,9 @@ import androidx.room.withTransaction
 import com.yhchat.canary.data.core.session.SessionOwner
 import com.yhchat.canary.data.local.BlockedUser
 import com.yhchat.canary.data.local.BlockedUserDao
+import com.yhchat.canary.data.local.PendingMessageBlock
 import com.yhchat.canary.data.local.SecureTokenStorage
+import com.yhchat.canary.data.sync.BlocklistSync
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -14,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onEach
@@ -25,12 +28,18 @@ import org.json.JSONObject
 class BlocklistStore @Inject constructor(
     @ApplicationContext private val context: Context,
     private val owner: SessionOwner,
-    private val filter: BlocklistFilter
+    private val filter: BlocklistFilter,
+    private val sync: BlocklistSync
 ) {
     private fun account(): String = checkNotNull(owner.currentUserId()) { "当前账号已切换，请重新打开页面" }
 
     fun observe(): Flow<BlocklistSnapshot> = flow {
-        emitAll(filter.observe(account()).onEach { account() })
+        val id = account()
+        sync.request(owner)
+        val pending = filter.database(id).blockedUserDao().observePendingCount()
+        emitAll(combine(filter.observe(id), pending) { state, count ->
+            state.copy(pendingCount = count)
+        }.onEach { account() })
     }
 
     suspend fun activeIds(): Set<String> {
@@ -77,13 +86,26 @@ class BlocklistStore @Inject constructor(
 
     suspend fun block(userId: String, userName: String, avatarUrl: String?) = perform {
         require(userId.isNotBlank()) { "缺少用户 ID" }
-        write { insertBlockedUser(BlockedUser(userId, userName, avatarUrl = avatarUrl)) }
+        write {
+            if (!isUserBlocked(userId)) {
+                insertBlockedUser(BlockedUser(userId, userName, avatarUrl = avatarUrl))
+            }
+            enqueue(PendingMessageBlock(userId, true))
+        }
         setEnabled(true).getOrThrow()
+        sync.request(owner)
     }
 
     suspend fun update(user: BlockedUser) = perform { write { updateBlockedUser(user) } }
 
-    suspend fun unblock(userId: String) = perform { write { deleteBlockedUserById(userId) } }
+    suspend fun unblock(userId: String) = perform {
+        require(userId.isNotBlank()) { "缺少用户 ID" }
+        write {
+            deleteBlockedUserById(userId)
+            enqueue(PendingMessageBlock(userId, false))
+        }
+        sync.request(owner)
+    }
 
     suspend fun exportTo(uri: Uri) = perform {
         val users = filter.database(account()).blockedUserDao().getAllBlockedUsersSync()
@@ -129,9 +151,16 @@ class BlocklistStore @Inject constructor(
         }
         // Validate the entire backup before touching existing rows. Replacement is all-or-nothing.
         write {
-            if (!merge) clearAllBlockedUsers()
+            if (!merge) {
+                // A local backup is not authority to unblock anyone on the server.
+                discardPendingAdds()
+                clearAllBlockedUsers()
+            }
             insertBlockedUsers(users)
+            for (user in users) enqueue(PendingMessageBlock(user.userId, true))
         }
+        if (users.isNotEmpty()) filter.enableIfUnset(account())
+        sync.request(owner)
         users.size
     }
 }

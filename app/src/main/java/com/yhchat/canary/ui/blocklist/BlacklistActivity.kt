@@ -221,18 +221,22 @@ fun BlacklistScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "启用黑名单",
+                            text = "本地消息过滤",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = if (uiState.blocklistEnabled) 
-                                "屏蔽黑名单中的用户消息" 
-                            else 
-                                "黑名单已关闭，不过滤任何消息",
+                            text = "名单自动合并。关闭本地过滤不会解除服务器屏蔽。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (uiState.pendingCount > 0) {
+                            Text(
+                                text = "${uiState.pendingCount} 项待同步，服务器不支持的用户仍保留在本地。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                     
                     Switch(
@@ -433,7 +437,7 @@ fun EditBlockedUserDialog(
                 OutlinedTextField(
                     value = reason,
                     onValueChange = { reason = it },
-                    label = { Text("屏蔽原因") },
+                    label = { Text("屏蔽原因（仅本地）") },
                     placeholder = { Text("可选") },
                     modifier = Modifier.fillMaxWidth(),
                     maxLines = 3
@@ -531,7 +535,7 @@ fun ImportModeDialog(
                                 color = MaterialTheme.colorScheme.error
                             )
                             Text(
-                                text = "清空现有黑名单，使用导入的数据",
+                                text = "替换本地名单，服务器已有的屏蔽会重新合并到本地",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

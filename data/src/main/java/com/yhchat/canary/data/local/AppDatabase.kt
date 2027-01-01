@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.yhchat.canary.data.model.SavedAccount
 import java.util.concurrent.ConcurrentHashMap
 
@@ -17,7 +19,8 @@ import java.util.concurrent.ConcurrentHashMap
         UserToken::class, 
         CachedConversation::class, 
         CachedMessage::class, 
-        BlockedUser::class, 
+        BlockedUser::class,
+        PendingMessageBlock::class,
         SavedAccount::class,
         CachedDiscoverData::class,
         CachedProfileData::class,
@@ -26,7 +29,7 @@ import java.util.concurrent.ConcurrentHashMap
         AudioPlaylist::class,
         AudioPlaylistItem::class
     ],
-    version = 10,
+    version = 11,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -44,6 +47,16 @@ abstract class AppDatabase : RoomDatabase() {
     
     companion object {
         private val INSTANCES = ConcurrentHashMap<String, AppDatabase>()
+
+        private val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE pending_message_blocks (userId TEXT NOT NULL PRIMARY KEY, blocked INTEGER NOT NULL)"
+                )
+                // The old list was local-only. Protect every row until the server confirms it.
+                db.execSQL("INSERT INTO pending_message_blocks (userId, blocked) SELECT userId, 1 FROM blocked_users")
+            }
+        }
         
         fun getDatabase(context: Context, userId: String? = null): AppDatabase {
             val appContext = context.applicationContext
@@ -63,6 +76,7 @@ abstract class AppDatabase : RoomDatabase() {
                         AppDatabase::class.java,
                         dbName
                     )
+                        .addMigrations(MIGRATION_10_11)
                         .fallbackToDestructiveMigration(dropAllTables = true)
                         .build()
                     INSTANCES[resolvedUserId] = db

@@ -2,6 +2,7 @@ package com.yhchat.canary
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.yhchat.canary.data.sync.BlocklistSync
 import com.yhchat.canary.data.sync.DeviceStartupSync
 import com.yhchat.canary.data.sync.LoginSync
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -14,7 +15,8 @@ import kotlinx.coroutines.launch
 @HiltViewModel
 class MainViewModel @Inject constructor(
     private val login: LoginSync,
-    private val devices: DeviceStartupSync
+    private val devices: DeviceStartupSync,
+    private val blocklist: BlocklistSync
 ) : ViewModel() {
     private val _isInitialized = MutableStateFlow(false)
     val isInitialized = _isInitialized.asStateFlow()
@@ -38,6 +40,7 @@ class MainViewModel @Inject constructor(
 
     fun onLoginSuccess(userId: String) {
         _userId.value = userId
+        blocklist.onLogin(userId)
         viewModelScope.launch { devices.refresh(userId) }
     }
 }

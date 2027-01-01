@@ -25,6 +25,7 @@ import com.yhchat.canary.data.endpoint.ws.ChatSocket
 import com.yhchat.canary.data.model.ChatMessage
 import com.yhchat.canary.data.store.BlocklistFilter
 import com.yhchat.canary.data.store.ConversationStore
+import com.yhchat.canary.data.sync.BlocklistSync
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -44,6 +45,7 @@ import javax.inject.Singleton
 class WebSocketService @Inject constructor(
     @ApplicationContext private val context: Context,
     private val blocklist: BlocklistFilter,
+    private val blocklistSync: BlocklistSync,
     private val conversations: ConversationStore,
     private val client: YhClient
 ) {
@@ -188,6 +190,7 @@ class WebSocketService @Inject constructor(
                 _connectionState.value = ConnectionState.Connected
                 startHeartbeat(socket)
             }
+            blocklistSync.request(socket.owner)
         }
 
         override fun received(socket: ChatSocket, bytes: ByteArray?) {

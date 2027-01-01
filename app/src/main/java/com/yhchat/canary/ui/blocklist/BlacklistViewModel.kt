@@ -30,6 +30,7 @@ class BlacklistViewModel @Inject constructor(private val blocklist: BlocklistSto
                 _uiState.value = _uiState.value.copy(
                     blockedUsers = state.users,
                     blocklistEnabled = state.enabled,
+                    pendingCount = state.pendingCount,
                     isLoading = false
                 )
             }
@@ -40,7 +41,7 @@ class BlacklistViewModel @Inject constructor(private val blocklist: BlocklistSto
         blocklist.setEnabled(enabled).onSuccess {
             _uiState.value = _uiState.value.copy(
                 blocklistEnabled = enabled,
-                message = if (enabled) "黑名单已启用" else "黑名单已关闭"
+                message = if (enabled) "已启用本地过滤" else "已关闭本地过滤，服务器屏蔽不变"
             )
         }.onFailure { error ->
             _uiState.value = _uiState.value.copy(error = error.message)
@@ -52,7 +53,7 @@ class BlacklistViewModel @Inject constructor(private val blocklist: BlocklistSto
             blocklist.unblock(userId).fold(
                 onSuccess = {
                     _uiState.value = _uiState.value.copy(
-                        message = "已移除屏蔽"
+                        message = "已从本地移除，将同步到服务器"
                     )
                 },
                 onFailure = { error ->
@@ -122,6 +123,7 @@ class BlacklistViewModel @Inject constructor(private val blocklist: BlocklistSto
 data class BlacklistUiState(
     val blockedUsers: List<BlockedUser> = emptyList(),
     val blocklistEnabled: Boolean = false,
+    val pendingCount: Int = 0,
     val isLoading: Boolean = true,
     val error: String? = null,
     val message: String? = null
