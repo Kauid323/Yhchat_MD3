@@ -63,6 +63,8 @@ import com.yhchat.canary.data.model.RecommendGroup
 import com.yhchat.canary.ui.chat.ChatActivity
 import com.yhchat.canary.ui.components.ImageUtils
 import com.yhchat.canary.ui.components.ScrollAwareNavigationState
+import com.yhchat.canary.ui.components.mainListPadding
+import com.yhchat.canary.ui.components.mainScreenInsets
 import com.yhchat.canary.ui.components.rememberBooleanPreference
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -96,6 +98,7 @@ fun DiscoverScreen(
         motionScheme = MotionScheme.expressive()
     ) {
         Scaffold(
+            contentWindowInsets = mainScreenInsets(),
             // Lakeside attaches this connection inside its refresh container instead.
             modifier = if (lakesideModel == null) modifier.nestedScroll(scrollBehavior.nestedScrollConnection) else modifier,
             topBar = {
@@ -205,7 +208,7 @@ private fun DiscoverRecommendations(userId: String, navigationState: ScrollAware
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = mainListPadding(vertical = 16.dp, horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // 机器人卡片

@@ -2,13 +2,11 @@ package com.yhchat.canary.ui.components
 
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -26,7 +24,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import com.yhchat.canary.data.model.NavigationItem
@@ -37,7 +34,7 @@ import com.yhchat.canary.data.model.NavigationItem
  * 特点：
  * - 大屏设备显示侧边导航栏（NavigationRail）
  * - 小屏设备显示底部导航栏（NavigationBar）
- * - 支持滚动时自动隐藏
+ * - 底栏的滚动隐藏动画由主页面与内容区域同步控制
  * - Material Design 3 风格
  *
  * @param badgeItemIds 需要在图标右上角显示红点的导航项 id 集合
@@ -48,7 +45,6 @@ fun AdaptiveNavigationBar(
     visibleItems: List<NavigationItem>,
     onScreenChange: (String) -> Unit,
     modifier: Modifier = Modifier,
-    isVisible: Boolean = true,
     badgeItemIds: Set<String> = emptySet()
 ) {
     val configuration = LocalConfiguration.current
@@ -72,13 +68,11 @@ fun AdaptiveNavigationBar(
             badgeItemIds = badgeItemIds
         )
     } else {
-        // 底部导航栏 - 手机模式，支持自动隐藏
-        AnimatedBottomNavigationBar(
+        BottomNavigationBar(
             currentScreen = currentScreen,
             visibleItems = visibleItems,
             onScreenChange = onScreenChange,
             modifier = modifier,
-            isVisible = isVisible,
             badgeItemIds = badgeItemIds
         )
     }
@@ -136,34 +130,17 @@ private fun NavigationRailBar(
 }
 
 /**
- * 带动画的底部导航栏 - 支持滚动时自动隐藏
- * 参考LibChecker的实现：使用offset让整个导航栏滑出屏幕
- * 
- * LibChecker使用HideBottomViewOnScrollBehavior，内部动画参数：
- * - 时长: 225ms (ENTER_ANIMATION_DURATION / EXIT_ANIMATION_DURATION)
- * - 插值器: FastOutSlowInInterpolator (Material标准缓动)
+ * 由 NavigationBar 在背景内部处理系统栏边距，隐藏时连同这段背景一起移出。
  */
 @Composable
-private fun AnimatedBottomNavigationBar(
+private fun BottomNavigationBar(
     currentScreen: String,
     visibleItems: List<NavigationItem>,
     onScreenChange: (String) -> Unit,
     modifier: Modifier = Modifier,
-    isVisible: Boolean = true,
     badgeItemIds: Set<String> = emptySet()
 ) {
-    val hiddenFraction by animateFloatAsState(
-        targetValue = if (isVisible) 0f else 1f,
-        animationSpec = tween(durationMillis = 275, easing = LinearOutSlowInEasing),
-        label = "navBarHiddenFraction"
-    )
-
-    NavigationBar(
-        // 在 Material 背景外消耗系统栏边距，隐藏时按含边距的实测高度移出。
-        modifier = modifier
-            .graphicsLayer { translationY = size.height * hiddenFraction }
-            .navigationBarsPadding()
-    ) {
+    NavigationBar(modifier = modifier) {
         visibleItems.forEach { item ->
             NavigationBarItem(
                 icon = { NavItemIcon(item, item.id in badgeItemIds) },

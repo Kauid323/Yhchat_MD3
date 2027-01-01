@@ -8,7 +8,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
@@ -20,9 +19,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -37,6 +39,7 @@ import com.yhchat.canary.ui.chat.ChatScreen
 import com.yhchat.canary.ui.community.*
 import com.yhchat.canary.ui.components.AdaptiveNavigationBar
 import com.yhchat.canary.ui.components.isLargeScreenLayout
+import com.yhchat.canary.ui.components.mainBottomInset
 import com.yhchat.canary.ui.components.rememberBooleanPreference
 import com.yhchat.canary.ui.components.rememberScrollAwareNavigationState
 import com.yhchat.canary.ui.contacts.ContactsScreen
@@ -268,7 +271,6 @@ class MainActivity : BaseActivity() {
                             currentScreen = currentPageItem,
                             visibleItems = visibleNavItems,
                             onScreenChange = onNavItemClick,
-                            isVisible = true,
                             badgeItemIds = navBadgeItemIds
                         )
                         
@@ -687,21 +689,20 @@ class MainActivity : BaseActivity() {
                 } else {
                     // 小屏设备：使用Box布局，导航栏覆盖在内容上方（像LibChecker一样）
                     Box(modifier = Modifier.fillMaxSize()) {
-                        // 底部padding动态变化 - 当导航栏隐藏时变为0
-                        val bottomPadding by animateDpAsState(
-                            targetValue = if (navigationState.isVisible) 80.dp else 0.dp,
-                            animationSpec = tween(
-                                durationMillis = 400,
-                                easing = LinearOutSlowInEasing
-                            ),
-                            label = "contentBottomPadding"
+                        // 底栏位移和页面共用同一进度。系统栏安全距离由列表末尾保留，不能再算一次。
+                        var barHeightPx by remember { mutableIntStateOf(0) }
+                        val hiddenFraction by animateFloatAsState(
+                            targetValue = if (navigationState.isVisible) 0f else 1f,
+                            animationSpec = tween(durationMillis = 275, easing = LinearOutSlowInEasing),
+                            label = "navBarHiddenFraction"
                         )
-                        
-                        // 主内容区域 - 底部留出导航栏空间
+                        val visibleHeight = with(LocalDensity.current) { barHeightPx.toDp() } * (1f - hiddenFraction)
+                        val bottomPadding = (visibleHeight - mainBottomInset()).coerceAtLeast(0.dp)
+
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(bottom = bottomPadding) // 导航栏高度动态调整
+                                .padding(bottom = bottomPadding)
                         ) {
                             if (visibleNavItems.isNotEmpty()) {
                                 val navItem = visibleNavItems.firstOrNull { it.id == currentPageItem } ?: visibleNavItems.first()
@@ -803,9 +804,10 @@ class MainActivity : BaseActivity() {
                             currentScreen = currentPageItem,
                             visibleItems = visibleNavItems,
                             onScreenChange = onNavItemClick,
-                            isVisible = navigationState.isVisible,
                             badgeItemIds = navBadgeItemIds,
                             modifier = Modifier.align(Alignment.BottomCenter)
+                                .onSizeChanged { barHeightPx = it.height }
+                                .graphicsLayer { translationY = size.height * hiddenFraction }
                         )
                     }
                 }

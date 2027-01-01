@@ -88,6 +88,8 @@ import com.yhchat.canary.data.model.CommunityPost
 import com.yhchat.canary.ui.community.CommunityPostCard
 import com.yhchat.canary.ui.components.ScrollAwareNavigationState
 import com.yhchat.canary.ui.components.TopBarActionButton
+import com.yhchat.canary.ui.components.mainListPadding
+import com.yhchat.canary.ui.components.mainScreenInsets
 import com.yhchat.canary.ui.components.observeScrollForNavigation
 import com.yhchat.canary.ui.components.rememberBooleanPreference
 import com.yhchat.canary.ui.settings.SettingsCustomItem
@@ -320,6 +322,7 @@ fun CommunityTabScreen(
     val mainContent: @Composable () -> Unit = {
         Scaffold(
             modifier = modifier.fillMaxSize(),
+            contentWindowInsets = mainScreenInsets(),
             topBar = {
                 TopAppBar(
                     title = {
@@ -561,7 +564,7 @@ private fun CommunityFeedScreen(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
+                        contentPadding = mainListPadding(vertical = 16.dp, horizontal = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(latestState.posts, key = { it.id }) { post ->
@@ -654,7 +657,7 @@ private fun CommunityFeedScreen(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
+                        contentPadding = mainListPadding(vertical = 16.dp, horizontal = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(hotState.posts, key = { it.id }) { post ->

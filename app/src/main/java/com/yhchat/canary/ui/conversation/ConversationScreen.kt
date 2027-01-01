@@ -142,6 +142,9 @@ import com.yhchat.canary.data.model.StickyItem
 import com.yhchat.canary.data.websocket.ConnectionState
 import com.yhchat.canary.ui.components.ImageLoadPolicy
 import com.yhchat.canary.ui.components.ImageUtils
+import com.yhchat.canary.ui.components.mainBottomInset
+import com.yhchat.canary.ui.components.mainListPadding
+import com.yhchat.canary.ui.components.mainScreenInsets
 import com.yhchat.canary.ui.components.observeScrollForNavigation
 import com.yhchat.canary.ui.components.rememberBooleanPreference
 import com.yhchat.canary.ui.components.rememberScrollAwareNavigationState
@@ -444,6 +447,7 @@ fun ConversationScreen(
 
     Scaffold(
         modifier = modifier,
+        contentWindowInsets = mainScreenInsets(),
         topBar = {
             ConversationTopBar(
                 onAcknowledgeHint = acknowledgeHint,
@@ -557,7 +561,7 @@ fun ConversationScreen(
             LazyColumn(
                 state = searchListState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(vertical = 8.dp)
+                contentPadding = mainListPadding(vertical = 8.dp)
             ) {
                 // 本地会话匹配结果
                 if (filteredConversations.isNotEmpty()) {
@@ -746,7 +750,7 @@ fun ConversationScreen(
                         modifier = Modifier.fillMaxSize()
                             .nestedScroll(scrollBehavior.nestedScrollConnection)
                             .onGloballyPositioned { gestures.viewport = it.boundsInRoot() },
-                        contentPadding = PaddingValues(vertical = 8.dp)
+                        contentPadding = mainListPadding(vertical = 8.dp)
                     ) {
                         // 置顶会话列表
                         if (moving != null && savedPins.isEmpty() && stickyList.isEmpty()) {
@@ -930,7 +934,7 @@ fun ConversationScreen(
         } // end if isSearchActive / else
         } // end Column
             if (moving != null && moving.chat.chatId in stickyChatIds) {
-                Surface(Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp)
+                Surface(Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp + mainBottomInset())
                     .onGloballyPositioned { gestures.unpin = it.boundsInRoot() },
                     shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.errorContainer,
                     contentColor = MaterialTheme.colorScheme.onErrorContainer, shadowElevation = 5.dp) {

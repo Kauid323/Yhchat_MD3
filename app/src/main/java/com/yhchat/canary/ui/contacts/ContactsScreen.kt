@@ -11,7 +11,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -70,6 +69,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
 import com.yhchat.canary.ui.chat.ChatActivity
 import com.yhchat.canary.ui.components.ImageUtils
+import com.yhchat.canary.ui.components.mainListPadding
+import com.yhchat.canary.ui.components.mainScreenInsets
 import com.yhchat.canary.ui.components.rememberBooleanPreference
 import com.yhchat.canary.ui.search.SearchActivity
 
@@ -111,6 +112,7 @@ fun ContactsScreen(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
 
     Scaffold(
+        contentWindowInsets = mainScreenInsets(),
         topBar = {
             LargeTopAppBar(
                 title = {
@@ -174,7 +176,7 @@ fun ContactsScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .nestedScroll(scrollBehavior.nestedScrollConnection),
-                        contentPadding = PaddingValues(vertical = 8.dp)
+                        contentPadding = mainListPadding(vertical = 8.dp)
                     ) {
                         if (showRequests) {
                             item(key = "header_requests") {
@@ -773,4 +775,3 @@ private fun InfoLine(label: String, value: String) {
     }
     Spacer(modifier = Modifier.height(8.dp))
 }
-

@@ -1,8 +1,13 @@
 package com.yhchat.canary.ui.components
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -13,6 +18,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+// 主页面只在顶部和两侧避开系统栏，底部让列表滚到手势条后面。
+@Composable
+internal fun mainScreenInsets() = ScaffoldDefaults.contentWindowInsets.only(
+    WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+)
+
+@Composable
+internal fun mainBottomInset(): Dp =
+    ScaffoldDefaults.contentWindowInsets.asPaddingValues().calculateBottomPadding()
+
+@Composable
+internal fun mainListPadding(vertical: Dp, horizontal: Dp = 0.dp) = PaddingValues(
+    start = horizontal, top = vertical, end = horizontal, bottom = vertical + mainBottomInset()
+)
 
 /**
  * 滚动感知导航栏控制器
