@@ -32,7 +32,12 @@ import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 
 @Composable
-internal fun ConversationSortSettings(quickAccess: Boolean = false) {
+internal fun ConversationSortSettings(
+    quickAccess: Boolean = false,
+    legacyPinOrder: Boolean? = null,
+    onLegacyPinOrderChange: (Boolean) -> Unit = {},
+    updatingPins: Boolean = false
+) {
     val settings = rememberConversationSort()
     val prefs = rememberSharedPreferences(ConversationSort.PREFS)
     val dragEnabled by rememberPinDragEnabled()
@@ -58,11 +63,22 @@ internal fun ConversationSortSettings(quickAccess: Boolean = false) {
                 title = "置顶会话自由排序",
                 subtitle = when {
                     !showPins -> "先开启「显示置顶会话」才能拖动"
-                    dragEnabled -> "长按会话拖到置顶区，松手插入。拖动已置顶项可换位。"
-                    else -> "关闭后使用服务器顺序，保留本机排序"
+                    !dragEnabled -> "关闭拖动，按服务器顺序显示"
+                    legacyPinOrder == true -> "长按拖动置顶会话，顺序仅在本机生效"
+                    quickAccess -> "长按拖动置顶会话，松手后同步到服务器"
+                    else -> "长按会话拖到置顶区，拖动已置顶项可换位"
                 },
-                checked = dragEnabled, enabled = showPins,
+                checked = dragEnabled, enabled = showPins && !updatingPins,
                 onCheckedChange = { prefs.edit().putBoolean(ConversationSort.PIN_DRAG, it).apply() }
+            )
+        }
+        if (legacyPinOrder != null && dragEnabled) add {
+            SettingsSwitchItem(
+                icon = Icons.Default.DragHandle,
+                title = "使用旧版本机排序",
+                subtitle = "仅本账号生效。关闭后使用服务器顺序，不上传旧排序。",
+                checked = legacyPinOrder, enabled = showPins && !updatingPins,
+                onCheckedChange = onLegacyPinOrderChange
             )
         }
         add {

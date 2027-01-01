@@ -3,6 +3,7 @@ package com.yhchat.canary.data.endpoint.sticky
 import com.yhchat.canary.data.core.network.YhClient
 import com.yhchat.canary.data.core.network.requireSuccess
 import com.yhchat.canary.data.core.session.AccountSession
+import com.yhchat.canary.data.core.session.SessionOwner
 import com.yhchat.canary.data.model.StickyData
 import com.yhchat.canary.data.model.StickyResponse
 import javax.inject.Inject
@@ -18,9 +19,11 @@ class ListSticky @Inject constructor(private val client: YhClient) {
 
     private val api = client.endpoint(Api::class.java)
 
-    suspend operator fun invoke(userId: String): Result<StickyData> =
-        client.authenticated(userId, api::call) { response ->
+    suspend operator fun invoke(owner: SessionOwner): Result<StickyData> =
+        client.authenticated(owner, api::call) { response ->
             requireSuccess(response.code, response.message, "获取置顶会话失败")
-            requireNotNull(response.data) { "获取置顶会话失败：响应数据为空" }
+            val data = requireNotNull(response.data) { "获取置顶会话失败：响应数据为空" }
+            requireNotNull(data.sticky) { "获取置顶会话失败：缺少列表" }
+            data
         }
 }

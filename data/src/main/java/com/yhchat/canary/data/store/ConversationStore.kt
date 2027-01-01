@@ -28,6 +28,15 @@ class ConversationStore @Inject constructor(
     private fun preferences(userId: String) =
         context.getSharedPreferences("conversation_local_$userId", Context.MODE_PRIVATE)
 
+    // Only older installations which already saved an order can opt back into it.
+    fun hasLegacyPinOrder(userId: String) = preferences(userId).contains("pin_order")
+
+    fun legacyPinOrderEnabled(userId: String) = preferences(userId).getBoolean("use_legacy_pin_order", false)
+
+    fun setLegacyPinOrderEnabled(userId: String, enabled: Boolean) {
+        preferences(userId).edit().putBoolean("use_legacy_pin_order", enabled).apply()
+    }
+
     fun readPinOrder(userId: String): List<String> {
         val raw = preferences(userId).getString("pin_order", null) ?: return emptyList()
         val order = try { JSONArray(raw) } catch (_: org.json.JSONException) { return emptyList() }

@@ -44,6 +44,7 @@ import kotlin.math.roundToInt
 
 internal class ChatHit(val key: String) {
     lateinit var chat: Conversation
+    var pinned = true
     var row = Rect.Zero
     var badge = Rect.Zero
     var card: StickyItem? = null
@@ -182,6 +183,7 @@ internal fun Modifier.conversationDrags(state: ConversationGestures, canPin: Boo
             }
             if (hit == null) return@awaitEachGesture
             val chat = hit.chat
+            val allowAdd = !hit.pinned
             val originalRow = hit.row
             val badge = !hit.badge.isEmpty && hit.badge.inflate(6.dp.toPx()).contains(start)
             val slop = viewConfiguration.touchSlop
@@ -223,7 +225,7 @@ internal fun Modifier.conversationDrags(state: ConversationGestures, canPin: Boo
                                 if (!row.contains(overlay.point)) state.model.markConversationAsRead(chat.chatId)
                             }
                             state.moved && state.unpin.contains(overlay.point) -> state.model.setPinPosition(chat, null)
-                            else -> state.slot?.let { state.model.setPinPosition(chat, it) }
+                            else -> state.slot?.let { state.model.setPinPosition(chat, it, allowAdd) }
                         }
                         break
                     }
@@ -262,6 +264,7 @@ internal fun SwipeConversation(
 ) {
     val key = (if (pinRow) "pin:" else "chat:") + chat.chatId
     val hit = rememberHit(state, key, chat)
+    SideEffect { hit.pinned = pinned }
     val showBadge = badges && chat.unreadMessage > 0 && (chat.doNotDisturb != 1 || manual)
     if (!showBadge) SideEffect { hit.badge = Rect.Zero }
     val drag = state.overlay.floating?.takeIf { it.origin == key }
@@ -269,7 +272,10 @@ internal fun SwipeConversation(
     val pinText = if (pinned) "取消置顶" else "置顶"
     val read = manual || chat.at > 0 || (chat.unreadMessage > 0 && chat.doNotDisturb != 1)
     val markText = if (read) "标为已读" else "标为未读"
-    val pin = { state.openRow = null; state.model.setPinPosition(chat, if (pinned) null else 0) }
+    val pin = {
+        state.openRow = null
+        state.model.setPinPosition(chat, if (pinned) null else 0, allowAdd = !pinned)
+    }
     val mark = {
         state.openRow = null
         if (read) state.model.markConversationAsRead(chat.chatId) else state.model.markLocalUnread(chat.chatId)

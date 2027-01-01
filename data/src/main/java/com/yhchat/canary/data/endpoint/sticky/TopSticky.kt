@@ -2,6 +2,7 @@ package com.yhchat.canary.data.endpoint.sticky
 
 import com.yhchat.canary.data.core.network.YhClient
 import com.yhchat.canary.data.core.session.AccountSession
+import com.yhchat.canary.data.core.session.SessionOwner
 import com.yhchat.canary.data.model.ApiStatus
 import com.yhchat.canary.data.model.StickyTopRequest
 import javax.inject.Inject
@@ -18,8 +19,8 @@ class TopSticky @Inject constructor(private val client: YhClient) {
 
     private val api = client.endpoint(Api::class.java)
 
-    suspend operator fun invoke(userId: String, id: Int): Result<Unit> =
-        client.command(userId, "置顶会话失败") { session ->
+    suspend operator fun invoke(owner: SessionOwner, id: Int): Result<Unit> =
+        client.command(owner, "置顶会话失败") { session ->
             api.call(session, StickyTopRequest(id = id))
         }
 }

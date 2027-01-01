@@ -80,7 +80,7 @@ class ConversationViewModel @Inject constructor(
     val manualUnread = localUnread.asStateFlow()
     // 请求期间只隐藏松手时已存在的未读，保留原始数据以便失败时恢复。
     private val pendingReads = MutableStateFlow<Map<String, Long>>(emptyMap())
-    private val localOrder = MutableStateFlow<List<String>>(emptyList())
+    private val localOrder = MutableStateFlow<List<String>?>(null)
     // Keep local reminders out of the Room and server message counts.
     val conversations = combine(_conversations, localUnread, pendingReads) { rows, reminders, pending ->
         if (reminders.isEmpty() && pending.isEmpty()) rows else rows.map { row ->
@@ -107,14 +107,25 @@ class ConversationViewModel @Inject constructor(
     // 置顶会话数据
     private val _stickyData = MutableStateFlow<StickyData?>(null)
     val serverStickyData = _stickyData.asStateFlow()
-    val stickyData = combine(_stickyData, localOrder) { data, order ->
+    val legacyStickyData = combine(_stickyData, localOrder) { data, order ->
+        if (order == null) return@combine data
         val ranks = order.withIndex().associate { it.value to it.index }
         data?.copy(sticky = data.sticky.distinctBy { it.chatId }.sortedBy { ranks[it.chatId] ?: Int.MAX_VALUE })
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    fun setLegacyPinOrder(enabled: Boolean) {
+        val userId = currentActiveUserId ?: return
+        if (pinJob?.isActive == true || !store.hasLegacyPinOrder(userId)) return
+        store.setLegacyPinOrderEnabled(userId, enabled)
+        localOrder.value = if (enabled) store.readPinOrder(userId) else null
+        _uiState.value = _uiState.value.copy(legacyPinOrder = enabled)
+        if (!enabled) loadStickyConversations()
+    }
+
     private fun savePinOrder(ids: List<String>) {
-        localOrder.value = ids.distinct()
-        currentActiveUserId?.let { store.savePinOrder(it, localOrder.value) }
+        val order = ids.distinct()
+        localOrder.value = order
+        currentActiveUserId?.let { store.savePinOrder(it, order) }
     }
 
     private var pinJob: Job? = null
@@ -151,7 +162,9 @@ class ConversationViewModel @Inject constructor(
             _conversations.value = emptyList()
             _stickyData.value = null
             localUnread.value = store.reminders(userId)
-            localOrder.value = store.readPinOrder(userId)
+            val legacy = store.legacyPinOrderEnabled(userId) && store.hasLegacyPinOrder(userId)
+            localOrder.value = if (legacy) store.readPinOrder(userId) else null
+            _uiState.value = _uiState.value.copy(legacyPinOrder = legacy)
         }
 
         // 绑定新账号对应数据库的 Flow
@@ -165,7 +178,6 @@ class ConversationViewModel @Inject constructor(
                     firstSnapshot = false
                     if (NetworkUtils.isNetworkAvailable(context)) {
                         refreshConversationsIfStale(userId)
-                        loadStickyConversations()
                     }
                 }
             }
@@ -187,6 +199,7 @@ class ConversationViewModel @Inject constructor(
         val lastLoadedAt = lastConversationsLoadedAtMs
         if (lastLoadedAt != 0L && now - lastLoadedAt < CONVERSATION_REFRESH_STALE_MS) return
         loadConversations(isForceOrPullRefresh = _conversations.value.isEmpty())
+        loadStickyConversations()
     }
 
     /**
@@ -286,6 +299,7 @@ class ConversationViewModel @Inject constructor(
      */
     fun loadStickyConversations() {
         val userId = currentActiveUserId ?: return
+        if (_uiState.value.updatingPins) return
         val generation = accountGeneration
         stickyLoadJob?.cancel()
         stickyLoadJob = viewModelScope.launch {
@@ -323,15 +337,42 @@ class ConversationViewModel @Inject constructor(
         }
     }
     
-    /**
-     * 置顶会话
-     */
-    fun setPinPosition(conversation: Conversation, index: Int?) {
+    fun hasLegacyPinOrder(): Boolean = currentActiveUserId?.let(store::hasLegacyPinOrder) == true
+
+    fun setPinPosition(conversation: Conversation, index: Int?, allowAdd: Boolean = false) {
         val userId = currentActiveUserId ?: return
         if (pinJob?.isActive == true) return
+        if (_uiState.value.legacyPinOrder) {
+            setLegacyPinPosition(userId, conversation, index)
+            return
+        }
+        val generation = accountGeneration
+        stickyLoadJob?.cancel()
+        _stickyLoading.value = false
+        _uiState.value = _uiState.value.copy(updatingPins = true, error = null)
+        pinJob = viewModelScope.launch {
+            try {
+                val update = sync.positionPin(userId, conversation.chatId, conversation.chatType, index, allowAdd)
+                coroutineContext.ensureActive()
+                if (generation != accountGeneration) return@launch
+                _stickyData.value = update.data
+                if (update.error != null) _uiState.value = _uiState.value.copy(error = update.error)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (generation == accountGeneration) {
+                    _uiState.value = _uiState.value.copy(error = error.message ?: "置顶操作失败，请下拉刷新")
+                }
+            } finally {
+                if (generation == accountGeneration) _uiState.value = _uiState.value.copy(updatingPins = false)
+            }
+        }
+    }
+
+    private fun setLegacyPinPosition(userId: String, conversation: Conversation, index: Int?) {
         val generation = accountGeneration
         val id = conversation.chatId
-        val ids = stickyData.value?.sticky.orEmpty().map { it.chatId }
+        val ids = legacyStickyData.value?.sticky.orEmpty().map { it.chatId }
         val updated = ids.filterNot { it == id }.toMutableList()
         if (index != null) updated.add(index.coerceIn(0, updated.size), id)
         if ((id in ids) == (index != null)) {
@@ -382,6 +423,8 @@ class ConversationViewModel @Inject constructor(
  */
 data class ConversationUiState(
     val isLoading: Boolean = false,
+    val updatingPins: Boolean = false,
+    val legacyPinOrder: Boolean = false,
     val syncing: Boolean = false,
     val syncFailed: Boolean = false,
     val error: String? = null

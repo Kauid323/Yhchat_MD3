@@ -235,11 +235,12 @@ fun ConversationScreen(
     val overlay = LocalConversationOverlay.current
     val pinRowState = rememberLazyListState()
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val gestures = remember(overlay, viewModel, pinRowState, rtl) {
+    val gestures = remember(userId, overlay, viewModel, pinRowState, rtl) {
         ConversationGestures(overlay, viewModel, pinRowState, rtl)
     }
     val pinDragEnabled by rememberPinDragEnabled()
-    val stickyData by (if (pinDragEnabled) viewModel.stickyData else viewModel.serverStickyData).collectAsStateWithLifecycle()
+    val pinSource = if (pinDragEnabled && uiState.legacyPinOrder) viewModel.legacyStickyData else viewModel.serverStickyData
+    val stickyData by pinSource.collectAsStateWithLifecycle()
     var showSorting by rememberSaveable { mutableStateOf(false) }
     val stickyLoading by viewModel.stickyLoading.collectAsStateWithLifecycle()
     
@@ -261,7 +262,7 @@ fun ConversationScreen(
         observeScrollForNavigation(listState, navigationState)
     }
 
-    val syncing = uiState.syncing || stickyLoading
+    val syncing = uiState.syncing || stickyLoading || uiState.updatingPins
     var refreshing by remember(userId) { mutableStateOf(false) }
     LaunchedEffect(syncing, refreshing) { if (!syncing) refreshing = false }
 
@@ -509,7 +510,8 @@ fun ConversationScreen(
             )
         }
     ) { innerPadding ->
-        Box(Modifier.fillMaxSize().conversationDrags(gestures, pinDragEnabled && showStickyConversations && !isSearchActive)) {
+        val canDragPins = pinDragEnabled && showStickyConversations && !isSearchActive && !uiState.updatingPins
+        Box(Modifier.fillMaxSize().conversationDrags(gestures, canDragPins)) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -947,7 +949,12 @@ fun ConversationScreen(
             )
         ) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-                ConversationSortSettings(quickAccess = true)
+                ConversationSortSettings(
+                    quickAccess = true,
+                    legacyPinOrder = uiState.legacyPinOrder.takeIf { viewModel.hasLegacyPinOrder() },
+                    onLegacyPinOrderChange = viewModel::setLegacyPinOrder,
+                    updatingPins = uiState.updatingPins
+                )
             }
         }
     }
