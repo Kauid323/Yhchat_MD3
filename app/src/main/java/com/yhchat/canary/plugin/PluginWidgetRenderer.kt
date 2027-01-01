@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.yhchat.canary.ui.components.ControlledSlider
 import coil.Coil
 import coil.request.ImageRequest
 import coil.request.SuccessResult
@@ -202,7 +203,7 @@ fun PluginWidgetRenderer(
                 mutableStateOf((numberValue(external) ?: min).coerceIn(min, max))
             }
             Column(modifier = base.fillMaxWidth()) {
-                Slider(
+                ControlledSlider(
                     value = value.coerceIn(min, max),
                     enabled = enabled && max > min,
                     onValueChange = { new ->

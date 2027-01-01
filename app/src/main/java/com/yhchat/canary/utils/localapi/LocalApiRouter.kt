@@ -166,7 +166,7 @@ class LocalApiRouter(private val context: Context) {
                 "isVip" to detail.isVip,
                 "registerTime" to detail.registerTime,
                 "onlineDay" to detail.onlineDay,
-                "ipGeo" to (detail.ipGeo ?: ""),
+                "ipGeo" to detail.ipGeo,
                 // medalList 声明为非空 List<MedalInfo>，不需要 ?: 兜底。
                 // 之前写成 `?: emptyList<Any>()` 会把整个表达式推断成 List<Any>，
                 // 于是 it.name 找不到 —— 这里直接用即可。
@@ -193,7 +193,7 @@ class LocalApiRouter(private val context: Context) {
                 "adminIds" to detail.adminIds,
                 "categoryName" to detail.categoryName,
                 "isPrivate" to detail.isPrivate,
-                "communityName" to (detail.communityName ?: "")
+                "communityName" to detail.communityName
             )
         )
     }

@@ -135,14 +135,7 @@ object TTSUtils {
             })
             
             // 合成到文件
-            val synthesizeResult = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                ttsEngine.synthesizeToFile(text, null, outputFile, utteranceId)
-            } else {
-                @Suppress("DEPRECATION")
-                val params = HashMap<String, String>()
-                params[TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID] = utteranceId
-                ttsEngine.synthesizeToFile(text, params, outputFile.absolutePath)
-            }
+            val synthesizeResult = ttsEngine.synthesizeToFile(text, null, outputFile, utteranceId)
             
             if (synthesizeResult != TextToSpeech.SUCCESS) {
                 Log.e(TAG, "TTS合成请求失败: $synthesizeResult")

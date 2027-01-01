@@ -682,7 +682,7 @@ class LiveRoomActivity : ComponentActivity() {
                     continue
                 }
                 val body = response.body
-                if (!response.isSuccessful || body == null) {
+                if (!response.isSuccessful) {
                     response.close()
                     return null
                 }

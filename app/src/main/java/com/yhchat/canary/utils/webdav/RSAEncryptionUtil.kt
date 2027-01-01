@@ -56,8 +56,7 @@ yQGy3WJ+xqP1aUJardDi1g5VPLp0jQcg7k0QP98NfxhdOb2jiH0ClkcCAwEAAQ==
             
             val response = client.newCall(request).execute()
             if (response.isSuccessful) {
-                val bytes = response.body?.bytes()
-                bytes
+                response.body.bytes()
             } else {
                 android.util.Log.w("RSAEncryptionUtil", "获取公钥失败: HTTP ${response.code}，使用硬编码公钥")
                 // 如果获取失败，使用硬编码的公钥

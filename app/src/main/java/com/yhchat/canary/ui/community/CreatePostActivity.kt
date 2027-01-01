@@ -3,9 +3,7 @@
 package com.yhchat.canary.ui.community
 
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
-import android.view.View
 import com.yhchat.canary.ui.base.TransitionActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -28,6 +26,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.OutputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -60,16 +61,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.input.OffsetMapping
-import androidx.compose.ui.text.input.TransformedText
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -100,12 +95,13 @@ import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 
 /** Keep list markers attached to their text without changing Markdown or caret offsets. */
 private val MarkdownListPrefix = Regex("(?m)^([ \\t]*(?:[-+*]|[0-9]+[.)]))( +)(?=\\S)")
-private val MarkdownListWrapTransformation = VisualTransformation { original ->
-    val display = original.text.toCharArray()
-    MarkdownListPrefix.findAll(original.text).forEach { match ->
-        match.groups[2]?.range?.forEach { index -> display[index] = '\u00a0' }
+private val MarkdownListWrapTransformation = OutputTransformation {
+    val original = toString()
+    MarkdownListPrefix.findAll(original).forEach { match ->
+        match.groups[2]?.range?.forEach { index ->
+            if (index < length) replace(index, index + 1, "\u00a0")
+        }
     }
-    TransformedText(AnnotatedString(String(display)), OffsetMapping.Identity)
 }
 
 /**
@@ -154,54 +150,14 @@ class CreatePostActivity : TransitionActivity() {
     }
 
     @Composable
-    @Suppress("DEPRECATION")
     private fun SetSystemNavigationBarColor() {
         val isLightTheme = !isSystemInDarkTheme()
-        
+
+        // onCreate 已设置透明系统栏，主题变化时只需同步图标亮度。
         SideEffect {
-            // 状态栏保持透明，让 TopAppBar 绘制到状态栏下方，避免顶部出现一块白色区域
-            window.statusBarColor = Color.Transparent.toArgb()
-            // 导航栏保持透明
-            window.navigationBarColor = Color.Transparent.toArgb()
-            
             WindowCompat.getInsetsController(window, window.decorView).apply {
                 isAppearanceLightStatusBars = isLightTheme
                 isAppearanceLightNavigationBars = isLightTheme
-            }
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                var flags = window.decorView.systemUiVisibility
-                flags = if (isLightTheme) {
-                    flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-                } else {
-                    flags and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    flags = if (isLightTheme) {
-                        flags or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-                    } else {
-                        flags and View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR.inv()
-                    }
-                }
-                window.decorView.systemUiVisibility = flags
-            }
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                window.isNavigationBarContrastEnforced = false
-            }
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val appearance = if (isLightTheme) {
-                    android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
-                        android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-                } else {
-                    0
-                }
-                window.insetsController?.setSystemBarsAppearance(
-                    appearance,
-                    android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
-                        android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-                )
             }
         }
     }
@@ -228,9 +184,18 @@ fun CreatePostScreen(
     postId: Int = 0
 ) {
     var title by remember { mutableStateOf(draftTitle) }
-    // 正文用 TextFieldValue 而不是 String：Markdown 工具栏要往光标位置插符号，
-    // 纯 String 拿不到 selection，只能追加到末尾，那样工具栏基本没法用。
-    var content by remember { mutableStateOf(TextFieldValue(draftContent)) }
+    // 正文和光标由同一个状态管理，Markdown 工具栏仍使用 TextFieldValue 交换选区。
+    val contentState = rememberTextFieldState(draftContent)
+    fun currentContent(): TextFieldValue = TextFieldValue(
+        text = contentState.text.toString(),
+        selection = contentState.selection
+    )
+    fun setContent(value: TextFieldValue) {
+        contentState.edit {
+            replace(0, length, value.text)
+            selection = value.selection
+        }
+    }
     var isMarkdownMode by remember { mutableStateOf(draftMarkdownMode) }
 
     // 输入框是否已获得焦点。Markdown 工具栏只在编辑正文时贴在框上面，
@@ -260,7 +225,7 @@ fun CreatePostScreen(
     )
     LaunchedEffect(insertState.pendingMarkdown) {
         if (insertState.pendingMarkdown.isNotEmpty()) {
-            content = insertAtCursor(content, insertState.pendingMarkdown, pendingInsertPosition)
+            setContent(insertAtCursor(currentContent(), insertState.pendingMarkdown, pendingInsertPosition))
             pendingInsertPosition = null
             contentFocused = true
             viewModel.imagesInserted()
@@ -278,7 +243,7 @@ fun CreatePostScreen(
     // 发布草稿时由同步层负责在发布成功后再删除原件。
     val isEditingPost = postId > 0
     val isEditingDraft = !isEditingPost && !draftId.isNullOrBlank()
-    val hasChanges = if (isEditingPost) title != draftTitle || content.text != draftContent || isMarkdownMode != draftMarkdownMode else title.isNotBlank() || content.text.isNotBlank()
+    val hasChanges = if (isEditingPost) title != draftTitle || contentState.text.toString() != draftContent || isMarkdownMode != draftMarkdownMode else title.isNotBlank() || contentState.text.isNotBlank()
     
     // 监听创建结果
     LaunchedEffect(createPostState.isSuccess) {
@@ -404,18 +369,18 @@ fun CreatePostScreen(
                 // 发布按钮
                 IconButton(
                     onClick = {
-                        if (title.isNotBlank() && content.text.isNotBlank()) {
-                            if (isEditingPost) viewModel.editPost(postId, title.trim(), content.text.trim(), if (isMarkdownMode) 2 else 1)
+                        if (title.isNotBlank() && contentState.text.isNotBlank()) {
+                            if (isEditingPost) viewModel.editPost(postId, title.trim(), contentState.text.toString().trim(), if (isMarkdownMode) 2 else 1)
                             else viewModel.createPost(
                                 draftId = draftId,
                                 boardId = boardId,
                                 title = title.trim(),
-                                content = content.text.trim(),
+                                content = contentState.text.toString().trim(),
                                 contentType = if (isMarkdownMode) 2 else 1
                             )
                         }
                     },
-                    enabled = title.isNotBlank() && content.text.isNotBlank() &&
+                    enabled = title.isNotBlank() && contentState.text.isNotBlank() &&
                         !createPostState.isLoading && !draftSaveState.isSaving && !insertState.isUploading
                 ) {
                     if (createPostState.isLoading) {
@@ -551,9 +516,9 @@ fun CreatePostScreen(
                     val viewportWidth = maxWidth
                     Box(Modifier.then(if (noWrap) Modifier.horizontalScroll(horizontalScrollState) else Modifier)) {
                     BasicTextField(
-                        value = content,
-                        onValueChange = { content = it },
-                        visualTransformation = if (isMarkdownMode && !noWrap) MarkdownListWrapTransformation else VisualTransformation.None,
+                        state = contentState,
+                        outputTransformation = MarkdownListWrapTransformation.takeIf { isMarkdownMode && !noWrap },
+                        lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 8),
                         modifier = Modifier
                             .then(if (noWrap) Modifier.widthIn(min = viewportWidth) else Modifier.fillMaxWidth())
                             .onFocusChanged { contentFocused = it.isFocused },
@@ -565,16 +530,14 @@ fun CreatePostScreen(
                         cursorBrush = androidx.compose.ui.graphics.SolidColor(
                             MaterialTheme.colorScheme.primary
                         ),
-                        // 不设 maxLines / 不套固定高度：内容多高它就多高，
-                        // 外层 Column + verticalScroll 负责滚动，全文始终能看全
-                        minLines = 8,
-                        decorationBox = { innerTextField ->
+                        // 行数由 state-based API 的 lineLimits 控制，外层 Column + verticalScroll 负责滚动。
+                        decorator = { innerTextField ->
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(vertical = 4.dp)
                             ) {
-                                if (content.text.isEmpty()) {
+                                if (contentState.text.isEmpty()) {
                                     Text(
                                         text = if (isMarkdownMode)
                                             "支持 Markdown 语法，如：\n# 标题\n**粗体**  *斜体*\n- 列表\n`代码`"
@@ -613,15 +576,15 @@ fun CreatePostScreen(
                     .fillMaxWidth()
             ) {
                 MarkdownToolbar(
-                    value = content,
-                    onValueChange = { content = it },
+                    value = currentContent(),
+                    onValueChange = ::setContent,
                     visible = true,
                     onPickImagesClick = pick@ {
                         if (insertState.isUploading || createPostState.isLoading || draftSaveState.isSaving) return@pick
                         // 记下点按钮这一刻的光标位置。
                         // 图片是异步上传的，等传完光标可能已经变了（甚至失焦重置），
                         // 所以必须现在就把位置存下来，插入时按它来。
-                        pendingInsertPosition = content.selection.min
+                        pendingInsertPosition = contentState.selection.min
                         imagePickerLauncher.launch(
                             PickVisualMediaRequest(
                                 ActivityResultContracts.PickVisualMedia.ImageOnly
@@ -653,13 +616,13 @@ fun CreatePostScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        if (!draftSaveState.isSaving && (title.isNotBlank() || content.text.isNotBlank())) {
+                        if (!draftSaveState.isSaving && (title.isNotBlank() || contentState.text.isNotBlank())) {
                             pendingExitAfterDraftSave = true
                             draftViewModel.saveDraft(
                                 boardId = boardId,
                                 boardName = boardName,
                                 title = title.trim(),
-                                content = content.text.trim(),
+                                content = contentState.text.toString().trim(),
                                 contentType = if (isMarkdownMode) 2 else 1,
                                 draftId = draftId
                             )

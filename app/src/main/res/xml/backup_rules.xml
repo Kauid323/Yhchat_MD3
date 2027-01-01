@@ -6,6 +6,7 @@
    See https://developer.android.com/about/versions/12/backup-restore
 -->
 <full-backup-content>
+    <exclude domain="sharedpref" path="yhchat_secure_tokens.xml"/>
     <exclude domain="sharedpref" path="yhchat_translation.xml"/>
     <!--
    <include domain="sharedpref" path="."/>

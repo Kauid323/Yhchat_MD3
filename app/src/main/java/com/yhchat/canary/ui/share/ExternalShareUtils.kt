@@ -10,6 +10,7 @@ import android.content.pm.ResolveInfo
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import com.google.gson.Gson
@@ -118,7 +119,7 @@ object ExternalShareUtils {
             .map { info ->
                 ExternalShareTargetApp(
                     packageName = info.activityInfo.packageName,
-                    label = info.loadLabel(context.packageManager)?.toString().orEmpty().ifBlank { info.activityInfo.packageName },
+                    label = info.loadLabel(context.packageManager).toString().ifBlank { info.activityInfo.packageName },
                     resolveInfo = info
                 )
             }
@@ -248,12 +249,9 @@ object ExternalShareUtils {
 
 class ExternalShareChosenReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val component: ComponentName? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.getParcelableExtra(Intent.EXTRA_CHOSEN_COMPONENT, ComponentName::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            intent.getParcelableExtra(Intent.EXTRA_CHOSEN_COMPONENT)
-        }
+        val component = IntentCompat.getParcelableExtra(
+            intent, Intent.EXTRA_CHOSEN_COMPONENT, ComponentName::class.java
+        )
         val packageName = component?.packageName ?: return
         if (packageName == context.packageName) return
         val scope = intent.getStringExtra(EXTRA_CHOOSER_SCOPE) ?: return

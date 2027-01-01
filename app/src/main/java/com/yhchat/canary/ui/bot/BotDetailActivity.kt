@@ -51,7 +51,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import com.yhchat.canary.ui.components.HtmlWebView
@@ -319,8 +318,7 @@ private fun BotDetailScreen(
         // 点菜单项不再自动关掉弹窗：只有「会跳转到其它页面」的项才关闭，
         // 弹对话框（机器人信息/分享/清空确认/举报/删除确认）和开关保持打开。
         ModalBottomSheet(
-            onDismissRequest = { showMoreSheet = false },
-            sheetState = rememberModalBottomSheetState()
+            onDismissRequest = { showMoreSheet = false }
         ) {
             Column(
                 modifier = Modifier

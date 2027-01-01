@@ -164,7 +164,7 @@ private fun LakesideSourceList(state: LakesidePickerState, onSelect: (LakesideCh
         }
         items(state.choices, key = { it.id }) { choice ->
             ListItem(
-                headlineContent = { Text(choice.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                content = { Text(choice.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                 supportingContent = { Text("ID：${choice.id}") },
                 modifier = Modifier.clickable { onSelect(choice) }
             )

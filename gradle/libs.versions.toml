@@ -34,7 +34,7 @@ koalaplot = "0.10.4" # Last stable Android artifact with minSdk 23; 0.11.0+ requ
 desugarJdkLibs = "2.1.5"
 lottie = "6.7.1"
 documentfile = "1.1.0"
-securityCrypto = "1.1.0"
+encryptedPrefs = "1.1.1"
 accompanist = "0.37.3"
 
 [libraries]
@@ -42,7 +42,7 @@ codehigh-parser = { module = "io.github.huarangmeng:codehighlight-parser", versi
 coil-svg = { group = "io.coil-kt", name = "coil-svg", version.ref = "coil" }
 androidx-lifecycle-runtime-compose = { group = "androidx.lifecycle", name = "lifecycle-runtime-compose", version.ref = "lifecycleRuntimeKtx" }
 androidx-documentfile = { group = "androidx.documentfile", name = "documentfile", version.ref = "documentfile" }
-androidx-security-crypto = { group = "androidx.security", name = "security-crypto", version.ref = "securityCrypto" }
+encrypted-prefs = { module = "dev.spght:encryptedprefs-core", version.ref = "encryptedPrefs" }
 accompanist-permissions = { group = "com.google.accompanist", name = "accompanist-permissions", version.ref = "accompanist" }
 lottie-compose = { group = "com.airbnb.android", name = "lottie-compose", version.ref = "lottie" }
 desugar-jdk-libs = { group = "com.android.tools", name = "desugar_jdk_libs", version.ref = "desugarJdkLibs" }

@@ -61,7 +61,7 @@ object STTUtils {
                 return@runCatching null
             }
             
-            val bytes = response.body?.bytes() ?: return@runCatching null
+            val bytes = response.body.bytes()
             
             // 生成文件名
             val actualFileName = fileName ?: run {

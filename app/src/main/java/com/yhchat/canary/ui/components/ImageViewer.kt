@@ -511,7 +511,7 @@ private fun ZoomableImagePage(
             } finally { onGestureLockChange(false) }
         }
     }
-    val transformableState = rememberTransformableState { zoomChange, panChange, _ ->
+    val transformableState = rememberTransformableState { _, zoomChange, panChange, _ ->
         zoomAnimation?.cancel()
         if (!zoomChange.isFinite() || zoomChange <= 0f) return@rememberTransformableState
         val newScale = (scale * zoomChange).coerceIn(0.5f, 5f)

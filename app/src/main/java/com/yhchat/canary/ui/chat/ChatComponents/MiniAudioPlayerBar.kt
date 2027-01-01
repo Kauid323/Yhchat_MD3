@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import com.yhchat.canary.ui.components.ControlledSlider
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -1171,7 +1172,7 @@ private fun AudioPlayerBottomSheet(
                             label = "SmoothPlayerProgress"
                         )
 
-                        Slider(
+                        ControlledSlider(
                             value = smoothProgress,
                             onValueChange = { v ->
                                 isDragging = true

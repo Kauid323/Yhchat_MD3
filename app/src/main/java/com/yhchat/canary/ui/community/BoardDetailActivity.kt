@@ -675,7 +675,7 @@ private fun BoardHeader(
 
     if (showImageViewer && !board?.avatar.isNullOrBlank()) {
         com.yhchat.canary.ui.components.ImageViewer(
-            imageUrl = board?.avatar.orEmpty(),
+            imageUrl = board.avatar.orEmpty(),
             onDismiss = { showImageViewer = false }
         )
     }

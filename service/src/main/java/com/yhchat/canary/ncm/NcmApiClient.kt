@@ -75,7 +75,7 @@ object NcmApiClient {
                 .build()
 
             httpClient.newCall(request).execute().use { response ->
-                val bodyStr = response.body?.string() ?: return@withContext Result.success(emptyList())
+                val bodyStr = response.body.string()
                 val json = JSONObject(bodyStr)
                 if (json.optInt("code", -1) != 200) {
                     return@withContext Result.success(emptyList())
@@ -173,7 +173,7 @@ object NcmApiClient {
                 .build()
 
             httpClient.newCall(request).execute().use { response ->
-                val bodyStr = response.body?.string() ?: return@withContext Result.success(null)
+                val bodyStr = response.body.string()
                 val json = JSONObject(bodyStr)
                 if (json.optInt("code", -1) != 200) {
                     return@withContext Result.success(null)
@@ -237,7 +237,7 @@ object NcmApiClient {
                 .build()
 
             httpClient.newCall(request).execute().use { response ->
-                val bodyStr = response.body?.string() ?: return@withContext Result.success(emptyList())
+                val bodyStr = response.body.string()
                 val json = JSONObject(bodyStr)
                 if (json.optInt("code", -1) != 200) {
                     return@withContext Result.success(emptyList())
@@ -335,7 +335,7 @@ object NcmApiClient {
                 .build()
 
             httpClient.newCall(request).execute().use { response ->
-                val respBytes = response.body?.bytes() ?: return@withContext Result.success(null)
+                val respBytes = response.body.bytes()
                 val decryptedJsonStr = NcmCrypto.decryptEApi(respBytes)
 
                 if (decryptedJsonStr.isBlank()) {
@@ -484,7 +484,7 @@ object NcmApiClient {
 
 
             httpClient.newCall(request).execute().use { response ->
-                val respBytes = response.body?.bytes() ?: return@withContext Result.failure(Exception("响应体为空"))
+                val respBytes = response.body.bytes()
                 val decryptedJsonStr = NcmCrypto.decryptEApi(respBytes)
 
                 if (decryptedJsonStr.isBlank()) {

@@ -37,6 +37,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -54,7 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -144,9 +147,8 @@ fun ChatInputBar(
 
     var showAttachMenu by remember { mutableStateOf(false) }
 
-    var inputLineCount by remember { mutableStateOf(1) }
     var showExpandedEditor by remember { mutableStateOf(false) }
-    var expandedEditorText by remember { mutableStateOf(text) }
+    var inputLineCount by remember { mutableStateOf(1) }
 
     // 读取内容设置：是否允许发送空文本消息设置
     val isSendTextAllowEmptySetting by rememberBooleanPreference("send_text_settings", "send_text_allow_empty", false)
@@ -182,12 +184,6 @@ fun ChatInputBar(
         when {
             showExpressionPicker -> showExpressionPicker = false
             showInstructionPicker -> showInstructionPicker = false
-        }
-    }
-
-    LaunchedEffect(text) {
-        if (!showExpandedEditor) {
-            expandedEditorText = text
         }
     }
 
@@ -250,19 +246,27 @@ fun ChatInputBar(
     LaunchedEffect(voiceState?.error) {
         voiceState?.error?.let { error ->
             Toast.makeText(ctx, error, Toast.LENGTH_SHORT).show()
-            voiceViewModel?.clearError()
+            voiceViewModel.clearError()
         }
     }
     val coroutineScope = rememberCoroutineScope()
 
     // Only an @ typed into this editor opens the picker. Cursor/composition updates
     // stay local; external changes (drafts, send, edit) must not reopen it.
+    val editorState = remember(chatId, groupId, isEditing) {
+        TextFieldState(initialText = text, initialSelection = TextRange(text.length))
+    }
     var editor by remember(chatId, groupId, isEditing) { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
     var mentionStart by remember(chatId, groupId, isEditing) { mutableStateOf<Int?>(null) }
-    val fieldValue = if (editor.text == text) editor else TextFieldValue(text, TextRange(text.length))
-    if (editor.text != text) {
-        SideEffect {
-            editor = fieldValue
+    val fieldValue = TextFieldValue(editorState.text.toString(), editorState.selection)
+    val currentEditorText = fieldValue.text
+    val currentOnTextChange by rememberUpdatedState(onTextChange)
+    val currentOnDraftChange by rememberUpdatedState(onDraftChange)
+    val currentOnAddMentionUser by rememberUpdatedState(onAddMentionUser)
+    LaunchedEffect(editorState, text) {
+        if (editor.text != text) {
+            editorState.setTextAndPlaceCursorAtEnd(text)
+            editor = TextFieldValue(text, editorState.selection)
             mentionStart = null
         }
     }
@@ -284,9 +288,14 @@ fun ChatInputBar(
             }
         }
         if (next.text != previous.text) {
-            onTextChange(next.text)
-            onDraftChange?.invoke(next.text)
+            currentOnTextChange(next.text)
+            currentOnDraftChange?.invoke(next.text)
         }
+    }
+
+    LaunchedEffect(editorState) {
+        snapshotFlow { TextFieldValue(editorState.text.toString(), editorState.selection) }
+            .collect { updateInput(it) }
     }
 
     val chatPrefs = remember {
@@ -328,7 +337,7 @@ fun ChatInputBar(
     }
 
     // 使用 rememberUpdatedState 保证 pointerInput 内部逻辑捕获最新状态，且不触发 pointerInput 重启
-    val currentText by rememberUpdatedState(text)
+    val currentText by rememberUpdatedState(currentEditorText)
     val currentOnSendMessage by rememberUpdatedState(onSendMessage)
     val currentMtc by rememberUpdatedState(onMessageTypeChange)
     val currentSelectedMessageType by rememberUpdatedState(selectedMessageType)
@@ -370,9 +379,9 @@ fun ChatInputBar(
         if (groupId != null) {
             val start = mentionStart
             val cursor = fieldValue.selection.start
-            val keyword = if (start != null && start in 0 until cursor && editor.text == text &&
+            val keyword = if (start != null && start in 0 until cursor && editor.text == currentEditorText &&
                 !editSubmitting && !isVoiceMode && !showExpandedEditor
-            ) text.substring(start + 1, cursor) else null
+            ) currentEditorText.substring(start + 1, cursor) else null
             AnimatedVisibility(
                 visible = keyword != null,
                 // 权重留在 Column 的直接子项上，避免键盘展开时挤走输入框。
@@ -384,7 +393,7 @@ fun ChatInputBar(
                     shrinkVertically(tween(170), shrinkTowards = Alignment.Bottom) + fadeOut(tween(120))
                 } else ExitTransition.None
             ) {
-                val selectedIds = mentionedUsers.filterValues { name -> text.contains("@$name ") }.keys
+                val selectedIds = mentionedUsers.filterValues { name -> currentEditorText.contains("@$name ") }.keys
                 GroupMemberMentionPicker(
                     groupId = groupId,
                     keyword = keyword,
@@ -395,12 +404,17 @@ fun ChatInputBar(
                             member.userId in selectedIds
                         ) return@GroupMemberMentionPicker
                         val replacement = "@${member.name} "
-                        val newText = text.replaceRange(start, cursor, replacement)
+                        val newText = currentEditorText.replaceRange(start, cursor, replacement)
                         mentionStart = null
-                        editor = TextFieldValue(newText, TextRange(start + replacement.length))
-                        onAddMentionUser?.invoke(member.userId, member.name)
-                        onTextChange(newText)
-                        onDraftChange?.invoke(newText)
+                        val newSelection = TextRange(start + replacement.length)
+                        editorState.edit {
+                            replace(start, cursor, replacement)
+                            selection = newSelection
+                        }
+                        editor = TextFieldValue(newText, newSelection)
+                        currentOnAddMentionUser?.invoke(member.userId, member.name)
+                        currentOnTextChange(newText)
+                        currentOnDraftChange?.invoke(newText)
                     },
                     onDismiss = { mentionStart = null }
                 )
@@ -423,7 +437,7 @@ fun ChatInputBar(
                     showExpressionPicker = false
                 },
                 onDefaultExpressionClick = { expressionName ->
-                    onTextChange(text + expressionName)
+                    onTextChange(currentEditorText + expressionName)
                 },
                 onDismiss = { showExpressionPicker = false },
                 modifier = Modifier.padding(horizontal = 8.dp),
@@ -685,10 +699,11 @@ fun ChatInputBar(
                     } else {
                         // 文本模式：显示输入框
                         BasicTextField(
+                            state = editorState,
                             cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
                             readOnly = editSubmitting,
-                            value = fieldValue,
-                            onValueChange = ::updateInput,
+                            lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 3),
+                            onTextLayout = { getResult -> inputLineCount = getResult()?.lineCount ?: 1 },
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 36.dp, max = 90.dp)
@@ -714,16 +729,12 @@ fun ChatInputBar(
                             textStyle = MaterialTheme.typography.bodyLarge.copy(
                                 color = MaterialTheme.colorScheme.onSurface
                             ),
-                            maxLines = 3,
-                            onTextLayout = { result ->
-                                inputLineCount = result.lineCount
-                            },
-                            decorationBox = { innerTextField ->
+                            decorator = { innerTextField ->
                                 Box(
                                     modifier = Modifier.fillMaxWidth(),
                                     contentAlignment = Alignment.CenterStart
                                 ) {
-                                    if (text.isEmpty()) {
+                                    if (currentEditorText.isEmpty()) {
                                         val effectivePlaceholder = when {
                                             isEditing -> "编辑消息…"
                                             selectedInstruction != null && selectedInstruction.hintText.isNotEmpty() -> 
@@ -742,10 +753,9 @@ fun ChatInputBar(
                         )
 
                         // 当输入内容过多（超过2行或含换行或字数多）时，显示展开按钮
-                        if (inputLineCount >= 2 || text.contains("\n") || text.length > 50) {
+                        if (inputLineCount >= 2 || currentEditorText.contains("\n") || currentEditorText.length > 50) {
                             IconButton(
                                 onClick = {
-                                    expandedEditorText = text
                                     showExpandedEditor = true
                                     showAttachMenu = false
                                     showExpressionPicker = false
@@ -822,7 +832,7 @@ fun ChatInputBar(
                         modifier = Modifier
                             .size(32.dp)
                             .background(
-                                if (text.isNotEmpty()) 
+                                if (currentEditorText.isNotEmpty())
                                     MaterialTheme.colorScheme.primary 
                                 else 
                                     MaterialTheme.colorScheme.surfaceVariant,
@@ -861,7 +871,7 @@ fun ChatInputBar(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Send,
                             contentDescription = if (isEditing) "保存修改" else "发送",
-                            tint = if (text.isNotEmpty())
+                            tint = if (currentEditorText.isNotEmpty())
                                 MaterialTheme.colorScheme.onPrimary
                             else
                                 MaterialTheme.colorScheme.onSurfaceVariant,
@@ -933,11 +943,10 @@ fun ChatInputBar(
 
             if (showExpandedEditor) {
                 ExpandedInputEditorSheet(
-                    text = expandedEditorText,
+                    text = currentEditorText,
                     placeholder = placeholder,
                     selectedInstruction = selectedInstruction,
-                    onTextChange = { expandedEditorText = it },
-                    onDismiss = {
+                    onDismiss = { expandedEditorText ->
                         onTextChange(expandedEditorText)
                         onDraftChange?.invoke(expandedEditorText)
                         showExpandedEditor = false
@@ -1136,11 +1145,11 @@ private fun ExpandedInputEditorSheet(
     text: String,
     placeholder: String,
     selectedInstruction: com.yhchat.canary.data.model.Instruction?,
-    onTextChange: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: (String) -> Unit
 ) {
+    val editorState = remember { TextFieldState(text) }
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { onDismiss(editorState.text.toString()) },
         sheetState = rememberBottomSheetState(
             initialValue = SheetValue.Hidden,
             enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
@@ -1168,8 +1177,8 @@ private fun ExpandedInputEditorSheet(
                 ) {
                     BasicTextField(
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
-                        value = text,
-                        onValueChange = onTextChange,
+                        state = editorState,
+                        lineLimits = TextFieldLineLimits.MultiLine(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
@@ -1177,9 +1186,9 @@ private fun ExpandedInputEditorSheet(
                         textStyle = MaterialTheme.typography.bodyLarge.copy(
                             color = MaterialTheme.colorScheme.onSurface
                         ),
-                        decorationBox = { innerTextField ->
+                        decorator = { innerTextField ->
                             Box(modifier = Modifier.fillMaxSize()) {
-                                if (text.isEmpty()) {
+                                if (editorState.text.isEmpty()) {
                                     Text(
                                         text = selectedInstruction?.hintText?.takeIf { it.isNotEmpty() } ?: placeholder,
                                         style = MaterialTheme.typography.bodyLarge,

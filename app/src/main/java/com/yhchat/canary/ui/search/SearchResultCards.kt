@@ -238,7 +238,7 @@ fun BotResultCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = bot.nickname ?: "未知机器人",
+                        text = bot.nickname,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
@@ -270,18 +270,16 @@ fun BotResultCard(
                 }
                 
                 Text(
-                    text = "机器人ID: ${bot.botId ?: "-"}",
+                    text = "机器人ID: ${bot.botId}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                
-                bot.headcount?.let { count ->
-                    Text(
-                        text = "$count 人使用",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+
+                Text(
+                    text = "${bot.headcount} 人使用",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

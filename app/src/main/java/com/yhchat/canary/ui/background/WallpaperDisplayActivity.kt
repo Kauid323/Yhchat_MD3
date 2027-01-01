@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.yhchat.canary.ui.base.BaseActivity
+import com.yhchat.canary.ui.components.ControlledSlider
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 import kotlin.math.max
 
@@ -154,7 +155,7 @@ private fun WallpaperDisplayScreen(wallpaperUrl: String, onClose: () -> Unit) {
                     }
                 }
                 Text("缩放：${(zoom * 100).toInt()}%", style = MaterialTheme.typography.labelLarge)
-                Slider(value = zoom, onValueChange = { zoom = it }, valueRange = 1f..4f, enabled = loaded)
+                ControlledSlider(value = zoom, onValueChange = { zoom = it }, valueRange = 1f..4f, enabled = loaded)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton(onClick = { zoom = 1f; positionX = 0.5f; positionY = 0.5f }) { Text("重置为居中") }
                     TextButton(onClick = onClose) { Text("取消") }

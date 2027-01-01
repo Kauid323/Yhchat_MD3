@@ -229,7 +229,7 @@ class UserProfileViewModel @Inject constructor(
                 onSuccess = { groupInfo ->
                     groupInfoCache[groupId] = groupInfo
                     val currentUserId = accountStore.currentUserId()
-                    val isOwner = groupInfo.ownerId == currentUserId || groupInfo.permissionLevel.toInt() == 100
+                    val isOwner = groupInfo.ownerId == currentUserId || groupInfo.permissionLevel == 100
                     
                     
                     // 加载群成员信息

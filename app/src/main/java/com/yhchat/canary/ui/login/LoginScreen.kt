@@ -63,6 +63,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -73,7 +74,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.drop
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,7 +86,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import coil.compose.AsyncImage
@@ -90,14 +94,17 @@ import coil.request.ImageRequest
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.yhchat.canary.R
 import com.yhchat.canary.data.sync.LoginSync
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * 登录界面 - 原生质感、符合人体工学交互
@@ -109,7 +116,8 @@ fun LoginScreen(
     viewModel: LoginViewModel = viewModel()
 ) {
     val focusManager = LocalFocusManager.current
-    val clipboardManager = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val coroutineScope = rememberCoroutineScope()
     val uiState by viewModel.uiState.collectAsState()
     val captchaData by viewModel.captchaData.collectAsState()
     val slideCaptcha by viewModel.slideCaptcha.collectAsState()
@@ -119,8 +127,14 @@ fun LoginScreen(
     var imageCaptcha by remember { mutableStateOf("") }
     var smsCaptcha by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var tokenInput by remember { mutableStateOf("") }
+    val passwordFieldState = remember { TextFieldState() }
+    val password = passwordFieldState.text.toString()
+    val tokenFieldState = remember { TextFieldState() }
+    val tokenInput = tokenFieldState.text.toString()
+    LaunchedEffect(passwordFieldState, tokenFieldState) {
+        snapshotFlow { passwordFieldState.text to tokenFieldState.text }
+            .drop(1).collect { viewModel.clearError() }
+    }
     var isRegistering by rememberSaveable { mutableStateOf(false) }
     var nickname by rememberSaveable { mutableStateOf("") }
     var inviteCode by rememberSaveable { mutableStateOf("") }
@@ -175,7 +189,7 @@ fun LoginScreen(
     fun submitManualLogin() {
         if (selectedTab != 2 || tokenInput.isBlank() || uiState.isLoading) return
         val action = LoginSync.ManualSignIn(tokenInput)
-        tokenInput = ""
+        tokenFieldState.clearText()
         viewModel.loginManually(action)
     }
     val scrollState = rememberScrollState()
@@ -591,9 +605,8 @@ fun LoginScreen(
 
                             1 -> {
                                 PasswordLoginFields(
-                                    account = email, password = password,
+                                    account = email, passwordFieldState = passwordFieldState,
                                     onAccountChange = { email = it; viewModel.clearError() },
-                                    onPasswordChange = { password = it; viewModel.clearError() },
                                     canSubmit = targetTab == selectedTab && isFormValid && !uiState.isLoading,
                                     onSubmit = ::loginWithPassword
                                 )
@@ -601,12 +614,8 @@ fun LoginScreen(
 
                             2 -> {
                                 // Token 输入
-                                OutlinedTextField(
-                                    value = tokenInput,
-                                    onValueChange = { 
-                                        tokenInput = it
-                                        viewModel.clearError()
-                                    },
+                                OutlinedSecureTextField(
+                                    state = tokenFieldState,
                                     label = { Text("账号 Token") },
                                     placeholder = { Text("粘贴已有的用户 Token 凭证...") },
                                     leadingIcon = {
@@ -620,10 +629,11 @@ fun LoginScreen(
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             if (tokenInput.isEmpty()) {
                                                 IconButton(onClick = {
-                                                    val clip = clipboardManager.getText()?.text
-                                                    if (!clip.isNullOrBlank()) {
-                                                        tokenInput = clip.trim()
-                                                        viewModel.clearError()
+                                                    coroutineScope.launch {
+                                                        val clip = clipboard.getClipEntry()?.clipData?.getItemAt(0)?.text?.toString()
+                                                        if (!clip.isNullOrBlank()) {
+                                                            tokenFieldState.setTextAndPlaceCursorAtEnd(clip.trim())
+                                                        }
                                                     }
                                                 }) {
                                                     Icon(
@@ -632,26 +642,25 @@ fun LoginScreen(
                                                     )
                                                 }
                                             } else {
-                                                IconButton(onClick = { tokenInput = "" }) {
+                                                IconButton(onClick = { tokenFieldState.clearText() }) {
                                                     Icon(imageVector = Icons.Default.Clear, contentDescription = "清除")
                                                 }
                                             }
                                         }
                                     },
-                                    visualTransformation = PasswordVisualTransformation(),
+                                    textObfuscationMode = TextObfuscationMode.Hidden,
                                     keyboardOptions = KeyboardOptions(
                                         keyboardType = KeyboardType.Password,
                                         imeAction = ImeAction.Done
                                     ),
-                                    keyboardActions = KeyboardActions(
-                                        onDone = {
-                                            if (isFormValid) {
-                                                focusManager.clearFocus()
-                                                submitManualLogin()
-                                            }
+                                    onKeyboardAction = {
+                                        if (isFormValid) {
+                                            focusManager.clearFocus()
+                                            submitManualLogin()
+                                        } else {
+                                            it()
                                         }
-                                    ),
-                                    maxLines = 3,
+                                    },
                                     modifier = Modifier.fillMaxWidth()
                                 )
 
@@ -782,9 +791,8 @@ fun LoginScreen(
 @Composable
 private fun PasswordLoginFields(
     account: String,
-    password: String,
+    passwordFieldState: TextFieldState,
     onAccountChange: (String) -> Unit,
-    onPasswordChange: (String) -> Unit,
     canSubmit: Boolean,
     onSubmit: () -> Unit
 ) {
@@ -824,11 +832,8 @@ private fun PasswordLoginFields(
     )
 
     // 密码输入
-    OutlinedTextField(
-        value = password,
-        onValueChange = {
-            onPasswordChange(it)
-        },
+    OutlinedSecureTextField(
+        state = passwordFieldState,
         label = { Text("登录密码") },
         placeholder = { Text("请输入密码") },
         leadingIcon = {
@@ -838,19 +843,19 @@ private fun PasswordLoginFields(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
         },
-        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+        textObfuscationMode = if (passwordVisible) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
         keyboardOptions = KeyboardOptions(
             keyboardType = KeyboardType.Password,
             imeAction = ImeAction.Done
         ),
-        keyboardActions = KeyboardActions(
-            onDone = {
-                if (canSubmit) {
-                    focusManager.clearFocus()
-                    onSubmit()
-                }
+        onKeyboardAction = {
+            if (canSubmit) {
+                focusManager.clearFocus()
+                onSubmit()
+            } else {
+                it()
             }
-        ),
+        },
         trailingIcon = {
             IconButton(onClick = { passwordVisible = !passwordVisible }) {
                 Icon(
@@ -859,7 +864,6 @@ private fun PasswordLoginFields(
                 )
             }
         },
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true
+        modifier = Modifier.fillMaxWidth()
     )
 }

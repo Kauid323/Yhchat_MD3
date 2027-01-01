@@ -123,7 +123,7 @@ internal fun CssStyle.toComposeTextStyle(fallback: TextStyle = TextStyle.Default
     val resolvedFontSize = fontSize ?: fallback.fontSize.takeIf { it != TextUnit.Unspecified } ?: 14.sp
     val resolvedLineHeight = when {
         lineHeight != null -> lineHeight
-        lineHeightMultiplier != null -> resolvedFontSize * (lineHeightMultiplier ?: 1f)
+        lineHeightMultiplier != null -> resolvedFontSize * lineHeightMultiplier
         else -> TextUnit.Unspecified
     }
     return TextStyle(

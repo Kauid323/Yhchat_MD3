@@ -16,7 +16,6 @@ import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -31,6 +30,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.yhchat.canary.ui.components.ControlledSlider
 import com.yhchat.canary.ui.components.rememberBooleanPreference
 import com.yhchat.canary.utils.splitfile.SplitFileSettings
 
@@ -171,7 +171,7 @@ internal fun SplitUploadSettingsGroup(context: Context) {
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    Slider(
+                    ControlledSlider(
                         value = chunkMb,
                         onValueChange = { v ->
                             chunkMb = v

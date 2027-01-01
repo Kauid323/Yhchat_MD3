@@ -39,6 +39,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -60,7 +61,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yhchat.canary.data.translation.TranslationConfig
@@ -280,11 +281,11 @@ private fun ProviderEditor(draft: TranslationProviderDraft, enabled: Boolean, fe
             )
         }
         item {
-            OutlinedTextField(
-                draft.newKey, { draft.newKey = it }, Modifier.fillMaxWidth(), enabled = enabled,
-                label = { Text("API Key（可选）") }, singleLine = true,
+            OutlinedSecureTextField(
+                state = draft.keyState, modifier = Modifier.fillMaxWidth(), enabled = enabled,
+                label = { Text("API Key（可选）") },
                 isError = draft.needsKeyDecision,
-                visualTransformation = PasswordVisualTransformation(),
+                textObfuscationMode = TextObfuscationMode.Hidden,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 supportingText = {
                     Text(when {

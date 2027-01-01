@@ -105,14 +105,6 @@ object WebDAVDownloader {
             }
             
             val responseBody = response.body
-            if (responseBody == null) {
-                Log.e(TAG, "响应体为空")
-                withContext(Dispatchers.Main) {
-                    onError("下载失败: 响应体为空")
-                }
-                return@withContext
-            }
-            
             val totalBytes = responseBody.contentLength()
             var downloadedBytes = 0L
             

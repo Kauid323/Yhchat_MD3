@@ -1,5 +1,6 @@
 package com.yhchat.canary.ui.settings
 
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -24,7 +25,9 @@ internal class TranslationProviderDraft(original: TranslationProvider?) {
     )
     val isNew = original == null
     var provider by mutableStateOf(initial)
-    var newKey by mutableStateOf("")
+    var keyState by mutableStateOf(TextFieldState())
+        private set
+    val newKey get() = keyState.text.toString()
     var clearKey by mutableStateOf(false)
     var manualModel by mutableStateOf("")
     var fetching by mutableStateOf(false)
@@ -35,7 +38,7 @@ internal class TranslationProviderDraft(original: TranslationProvider?) {
 
     fun changeAddress(value: String) {
         // 即使是刚填的密钥也不能跟随地址发往其他服务。
-        if (value.trim() != provider.baseUrl.trim()) newKey = ""
+        if (value.trim() != provider.baseUrl.trim()) keyState = TextFieldState()
         provider = provider.copy(baseUrl = value)
     }
 

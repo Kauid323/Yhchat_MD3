@@ -148,7 +148,7 @@ private suspend fun downloadPageResponse(
                     report("HTTP ${response.code}：${response.request.url}", true)
                     var html: String? = null
                     if (response.isSuccessful) {
-                        val body = response.body ?: error("页面响应正文为空")
+                        val body = response.body
                         stage("正在读取 HTML 正文")
                         val sink = ByteArrayOutputStream()
                         body.byteStream().use { stream ->

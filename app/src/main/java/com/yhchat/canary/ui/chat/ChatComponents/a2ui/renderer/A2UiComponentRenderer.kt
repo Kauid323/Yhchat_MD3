@@ -53,22 +53,24 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SecondaryTabRow
-import androidx.compose.material3.Slider
+import com.yhchat.canary.ui.components.ControlledSlider
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,8 +81,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -508,15 +511,12 @@ internal fun RenderA2UiComponent(
                 "password", "obscured" -> KeyboardType.Password
                 else -> KeyboardType.Text
             }
-            val visualTransformation = if (
-                fieldVariant.equals("password", ignoreCase = true) ||
-                fieldVariant.equals("obscured", ignoreCase = true)
-            ) {
-                PasswordVisualTransformation()
+            val isPasswordField = keyboardType == KeyboardType.Password
+            var textFieldValue by if (isPasswordField) {
+                remember(component.id, scopePath) { mutableStateOf(currentValue) }
             } else {
-                VisualTransformation.None
+                rememberSaveable(component.id, scopePath) { mutableStateOf(currentValue) }
             }
-            var textFieldValue by rememberSaveable(component.id, scopePath) { mutableStateOf(currentValue) }
             var errorMessage by rememberSaveable(component.id, scopePath) { mutableStateOf<String?>(null) }
             var showDatePicker by remember { mutableStateOf(false) }
             var showTimePicker by remember { mutableStateOf(false) }
@@ -554,6 +554,17 @@ internal fun RenderA2UiComponent(
                         }
                     } catch (e: Exception) { }
                 }
+            }
+            val onInput: (String) -> Unit = { newValue ->
+                textFieldValue = newValue
+                errorMessage = validateA2UiInput(
+                    component = component,
+                    input = newValue,
+                    spec = spec,
+                    dataModel = dataModel,
+                    scopePath = scopePath
+                )
+                if (valuePath != null) onDataModelChange(valuePath, newValue)
             }
             
             // Date picker dialog
@@ -614,94 +625,108 @@ internal fun RenderA2UiComponent(
                 showTimePicker = false
             }
 
-            OutlinedTextField(
-                value = textFieldValue,
-                onValueChange = { newValue ->
-                    textFieldValue = newValue
-                    errorMessage = validateA2UiInput(
-                        component = component,
-                        input = newValue,
-                        spec = spec,
-                        dataModel = dataModel,
-                        scopePath = scopePath
-                    )
-                    if (valuePath != null) {
-                        onDataModelChange(valuePath, newValue)
+            val fieldModifier = baseModifier
+                .then(
+                    if (parentAxis == "row") {
+                        Modifier.width(200.dp) // 在行布局中使用固定宽度
+                    } else {
+                        Modifier.fillMaxWidth()
                     }
-                },
-                modifier = baseModifier
-                    .then(
-                        if (parentAxis == "row") {
-                            Modifier.width(200.dp) // 在行布局中使用固定宽度
-                        } else {
-                            Modifier.fillMaxWidth()
-                        }
-                    )
-                    .then(
-                        if (isDateTimeInput) {
-                            Modifier.clickable { 
-                                if (enableDate) {
-                                    showDatePicker = true
-                                } else if (enableTime) {
-                                    showTimePicker = true
-                                }
-                            }
-                        } else Modifier
-                    ),
-                label = {
-                    if (label.isNotBlank()) {
-                        Text(if (component.required == true) "$label *" else label)
-                    }
-                },
-                placeholder = {
-                    if (placeholder.isNotBlank()) {
-                        Text(placeholder)
-                    }
-                },
-                trailingIcon = if (isDateTimeInput) {
-                    {
-                        IconButton(onClick = { 
+                )
+                .then(
+                    if (isDateTimeInput) {
+                        Modifier.clickable {
                             if (enableDate) {
                                 showDatePicker = true
                             } else if (enableTime) {
                                 showTimePicker = true
                             }
-                        }) {
-                            Icon(
-                                imageVector = Icons.Filled.CalendarMonth,
-                                contentDescription = "选择日期时间",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
                         }
+                    } else Modifier
+                )
+            val fieldLabel: @Composable () -> Unit = {
+                if (label.isNotBlank()) {
+                    Text(if (component.required == true) "$label *" else label)
+                }
+            }
+            val fieldPlaceholder: @Composable () -> Unit = {
+                if (placeholder.isNotBlank()) Text(placeholder)
+            }
+            val fieldTrailingIcon: (@Composable () -> Unit)? = if (isDateTimeInput) {
+                {
+                    IconButton(onClick = {
+                        if (enableDate) {
+                            showDatePicker = true
+                        } else if (enableTime) {
+                            showTimePicker = true
+                        }
+                    }) {
+                        Icon(
+                            imageVector = Icons.Filled.CalendarMonth,
+                            contentDescription = "选择日期时间",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
                     }
-                } else null,
-                supportingText = if (parentAxis != "row") {
-                    {
-                        when {
-                            errorMessage != null -> Text(
-                                text = errorMessage.orEmpty(),
-                                color = MaterialTheme.colorScheme.error
-                            )
+                }
+            } else null
+            val fieldSupportingText: (@Composable () -> Unit)? = if (parentAxis != "row") {
+                {
+                    when {
+                        errorMessage != null -> Text(
+                            text = errorMessage.orEmpty(),
+                            color = MaterialTheme.colorScheme.error
+                        )
 
-                            isDateTimeInput -> {
-                                val parts = buildList {
-                                    if (enableDate) add("date")
-                                    if (enableTime) add("time")
-                                }
-                                if (parts.isNotEmpty()) {
-                                    Text("点击图标选择 ${parts.joinToString(" + ")}")
-                                }
+                        isDateTimeInput -> {
+                            val parts = buildList {
+                                if (enableDate) add("date")
+                                if (enableTime) add("time")
                             }
-
-                            description.isNotBlank() -> Text(description)
+                            if (parts.isNotEmpty()) Text("点击图标选择 ${parts.joinToString(" + ")}")
                         }
+
+                        description.isNotBlank() -> Text(description)
                     }
-                } else null, // 在行布局中不显示支持文本以节省空间
-                singleLine = !fieldVariant.equals("longText", ignoreCase = true),
-                keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-                visualTransformation = visualTransformation,
-                isError = errorMessage != null
-            )
+                }
+            } else null
+            if (isPasswordField) {
+                val secureFieldState = remember(component.id, scopePath) { TextFieldState(currentValue) }
+                val currentOnInput by rememberUpdatedState(onInput)
+                LaunchedEffect(secureFieldState, currentValue) {
+                    if (secureFieldState.text.toString() != currentValue) {
+                        secureFieldState.setTextAndPlaceCursorAtEnd(currentValue)
+                    }
+                }
+                LaunchedEffect(secureFieldState) {
+                    snapshotFlow { secureFieldState.text.toString() }.collect { value ->
+                        if (value != textFieldValue) currentOnInput(value)
+                    }
+                }
+                OutlinedSecureTextField(
+                    state = secureFieldState,
+                    modifier = fieldModifier,
+                    label = { fieldLabel() },
+                    placeholder = fieldPlaceholder,
+                    trailingIcon = fieldTrailingIcon,
+                    supportingText = fieldSupportingText,
+                    textObfuscationMode = TextObfuscationMode.Hidden,
+                    keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+                    isError = errorMessage != null
+                )
+            } else {
+                OutlinedTextField(
+                    value = textFieldValue,
+                    onValueChange = onInput,
+                    modifier = fieldModifier,
+                    label = fieldLabel,
+                    placeholder = fieldPlaceholder,
+                    trailingIcon = fieldTrailingIcon,
+                    supportingText = fieldSupportingText,
+                    singleLine = !fieldVariant.equals("longText", ignoreCase = true),
+                    keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+                    isError = errorMessage != null
+                )
+            }
         }
 
         componentType == "choicepicker" -> {
@@ -841,8 +866,7 @@ internal fun RenderA2UiComponent(
 
             if (visible && contentId != null) {
                 ModalBottomSheet(
-                    onDismissRequest = { visible = false },
-                    sheetState = rememberModalBottomSheetState()
+                    onDismissRequest = { visible = false }
                 ) {
                     val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
                     val sheetColor = MaterialTheme.colorScheme.surface
@@ -881,7 +905,7 @@ internal fun RenderA2UiComponent(
                         style = MaterialTheme.typography.labelMedium
                     )
                 }
-                Slider(
+                ControlledSlider(
                     value = currentValue.coerceIn(min, max),
                     onValueChange = { newValue ->
                         if (valuePath != null) {

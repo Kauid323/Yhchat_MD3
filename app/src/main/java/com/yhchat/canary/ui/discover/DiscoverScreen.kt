@@ -14,7 +14,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Article
+import androidx.compose.material.icons.automirrored.filled.Article
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Refresh
@@ -113,7 +113,7 @@ fun DiscoverScreen(
                                 }) { Icon(Icons.Default.Edit, contentDescription = "发布到湖畔") }
                                 IconButton(onClick = {
                                     context.startActivity(Intent(context, LakesideMineActivity::class.java))
-                                }) { Icon(Icons.Default.Article, contentDescription = "我发布的") }
+                                }) { Icon(Icons.AutoMirrored.Filled.Article, contentDescription = "我发布的") }
                                 IconButton(
                                     onClick = lakesideModel::refresh,
                                     enabled = !feed.isLoading && !feed.isRefreshing

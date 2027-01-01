@@ -75,7 +75,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -567,8 +566,7 @@ fun UserDetailScreen(
             // 弹对话框（账号信息/分享/举报/删除确认等）、开关和原地执行的动作保持打开，
             // 免得点一下整个弹窗就没了、还得重新打开。
             ModalBottomSheet(
-                onDismissRequest = viewModel::dismissMoreSheet,
-                sheetState = rememberModalBottomSheetState()
+                onDismissRequest = viewModel::dismissMoreSheet
             ) {
                 val scrollState = rememberScrollState()
                 Column(

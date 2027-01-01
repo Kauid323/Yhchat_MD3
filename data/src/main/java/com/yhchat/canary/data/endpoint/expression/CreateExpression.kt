@@ -28,6 +28,5 @@ class CreateExpression @Inject constructor(
             api.call(session, ExpressionActionRequest(url = imageUrl))
         }) { body ->
             if (body.code != 200) requireSuccess(body.code, body.message, "添加图片到收藏失败")
-            Unit
         }
 }

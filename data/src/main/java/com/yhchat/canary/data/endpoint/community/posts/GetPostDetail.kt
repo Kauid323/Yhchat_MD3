@@ -31,7 +31,8 @@ class GetPostDetail @Inject constructor(
             api.call(session, PostDetailRequest(id = postId))
         }) { body ->
             requireSuccess(body.code, body.msg, "获取文章详情失败")
-            val post = checkNotNull(body.data?.post) { "未获取到文章详情，请重试" }
+            val data = checkNotNull(body.data) { "未获取到文章详情，请重试" }
+            val post = checkNotNull(data.post) { "未获取到文章详情，请重试" }
             checkNotNull(post.content) { "未获取到文章正文，请重试" }
             body
         }

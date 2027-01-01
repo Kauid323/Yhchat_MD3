@@ -27,7 +27,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import io.github.koalaplot.core.bar.VerticalBarPlot
 import io.github.koalaplot.core.bar.verticalSolidBar
-import io.github.koalaplot.core.line.LinePlot
+import io.github.koalaplot.core.line.LinePlot2
 import io.github.koalaplot.core.pie.DefaultSlice
 import io.github.koalaplot.core.pie.PieChart
 import io.github.koalaplot.core.style.KoalaPlotTheme
@@ -141,7 +141,7 @@ private fun NativeCartesian(option: KoalaEChartsOption, foreground: Color) {
         option.series.forEachIndexed { index, series ->
             val color = series.color ?: nativeChartPalette[index % nativeChartPalette.size]
             if (series.type == "line") {
-                LinePlot(data = series.data.map { DefaultPoint(it.x, it.value) }, lineStyle = LineStyle(SolidColor(color), strokeWidth = 2.dp))
+                LinePlot2(data = series.data.map { DefaultPoint(it.x, it.value) }, lineStyle = LineStyle(SolidColor(color), strokeWidth = 2.dp))
             } else {
                 val barIndex = barSeries.indexOf(series)
                 val width = .8f / barSeries.size.coerceAtLeast(1)

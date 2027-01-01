@@ -44,7 +44,7 @@ data class FileListResponse(
     val code: Int,
     
     @SerializedName("data")
-    val data: FileListData,
+    val data: FileListData?,
     
     @SerializedName("msg")
     val msg: String

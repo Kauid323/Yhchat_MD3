@@ -544,7 +544,6 @@ class AudioPlayerService : Service() {
                         AudioPlayMode.SEQUENCE -> {
                             if (currentIdx in 0 until items.size - 1) currentIdx + 1 else null
                         }
-                        else -> null
                     }
 
                     if (nextIdx != null && nextIdx in items.indices) {
@@ -896,7 +895,7 @@ class AudioPlayerService : Service() {
                  .build()
              okHttpClient.newCall(request).execute().use { response ->
                  if (!response.isSuccessful) return@withContext null
-                 return@withContext response.body?.bytes()
+                 return@withContext response.body.bytes()
              }
          } catch (e: Exception) {
              Log.e(TAG, "下载音频失败", e)
@@ -924,9 +923,8 @@ class AudioPlayerService : Service() {
                   .addHeader("Range", "bytes=0-524288")
                   .build()
               okHttpClient.newCall(req).execute().use { resp ->
-                  val body = resp.body ?: return@withContext null
                   tempFile.outputStream().use { out ->
-                      body.byteStream().copyTo(out)
+                      resp.body.byteStream().copyTo(out)
                   }
               }
               if (tempFile.exists() && tempFile.length() > 0) {
@@ -1305,21 +1303,19 @@ class AudioPlayerService : Service() {
                 try {
                     val req = Request.Builder().url(newCoverUrl).build()
                     okHttpClient.newCall(req).execute().use { resp ->
-                        val bytes = resp.body?.bytes()
-                        if (bytes != null) {
-                            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                            if (bmp != null) {
-                                currentCoverBitmap = bmp
-                                val updatedMeta = MediaMetadataCompat.Builder(mediaSession.controller.metadata)
-                                    .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, bmp)
-                                    .putBitmap(MediaMetadataCompat.METADATA_KEY_ART, bmp)
-                                    .build()
-                                mediaSession.setMetadata(updatedMeta)
-                                withContext(Dispatchers.Main) {
-                                    val status = if (isPlaying) "正在播放" else "已暂停"
-                                    val subtext = if (currentArtist.isNotBlank()) "$currentArtist · $status" else status
-                                    updateNotification(currentTitle, subtext)
-                                }
+                        val bytes = resp.body.bytes()
+                        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        if (bmp != null) {
+                            currentCoverBitmap = bmp
+                            val updatedMeta = MediaMetadataCompat.Builder(mediaSession.controller.metadata)
+                                .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, bmp)
+                                .putBitmap(MediaMetadataCompat.METADATA_KEY_ART, bmp)
+                                .build()
+                            mediaSession.setMetadata(updatedMeta)
+                            withContext(Dispatchers.Main) {
+                                val status = if (isPlaying) "正在播放" else "已暂停"
+                                val subtext = if (currentArtist.isNotBlank()) "$currentArtist · $status" else status
+                                updateNotification(currentTitle, subtext)
                             }
                         }
                     }

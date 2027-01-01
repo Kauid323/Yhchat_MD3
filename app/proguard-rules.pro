@@ -123,15 +123,11 @@
 }
 
 # ---------------------------------------------------------------------------
-# AndroidX security-crypto is referenced directly by SecureTokenStorage. Its AAR
-# consumer rules state that the library is safe to shrink, and Tink ships its own
-# rule for the shaded Protobuf fields read by reflection.
+# Encrypted preferences use Tink's shaded Protobuf fields via reflection.
 # ---------------------------------------------------------------------------
 -keepclassmembers,allowoptimization class * extends com.google.crypto.tink.shaded.protobuf.GeneratedMessageLite {
     <fields>;
 }
--dontwarn androidx.security.crypto.**
--dontwarn com.google.crypto.tink.**
 
 # ---------------------------------------------------------------------------
 # 直播设置面板 <-> WebView 的 Gson 载荷

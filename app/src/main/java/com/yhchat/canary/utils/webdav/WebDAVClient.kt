@@ -74,7 +74,7 @@ object WebDAVClient {
                 return@withContext Result.failure(Exception("WebDAV 请求失败: ${response.code} ${response.message}"))
             }
             
-            val responseBody = response.body?.string() ?: return@withContext Result.failure(Exception("响应体为空"))
+            val responseBody = response.body.string()
             
             // 解析 XML 响应
             // currentPath 是完整的路径，用于在解析响应时过滤当前目录

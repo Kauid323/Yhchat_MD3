@@ -28,6 +28,5 @@ class AddExpression @Inject constructor(
             api.call(session, AddExpressionRequest(id = expressionId))
         }) { body ->
             if (body.code != 200) requireSuccess(body.code, body.message, "收藏表情失败")
-            Unit
         }
 }

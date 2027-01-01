@@ -59,7 +59,7 @@ dependencies {
     ksp(libs.room.compiler)
     api(libs.androidx.paging.common)
     api("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
-    implementation(libs.androidx.security.crypto)
+    implementation(libs.encrypted.prefs)
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
     implementation("io.coil-kt:coil:${libs.versions.coil.get()}")

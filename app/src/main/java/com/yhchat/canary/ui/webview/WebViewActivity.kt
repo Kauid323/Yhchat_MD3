@@ -662,7 +662,6 @@ private fun WebView.setupWebViewSettings(isNcmLogin: Boolean = false) {
     settings.apply {
         javaScriptEnabled = true
         domStorageEnabled = true
-        databaseEnabled = true
         useWideViewPort = true
         loadWithOverviewMode = true
         setSupportZoom(true)

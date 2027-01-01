@@ -63,8 +63,10 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.text.ClickableText
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -139,9 +141,12 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -149,6 +154,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -477,12 +483,11 @@ fun PostBottomActionBarDuo3(
     onRewardClick: () -> Unit,
     onCommentInputToggle: () -> Unit,
     isSearchExpanded: Boolean,
-    searchText: String,
+    searchState: TextFieldState,
     searchResultCount: Int,
     currentSearchResult: Int,
     onPreviousSearchResult: () -> Unit,
     onNextSearchResult: () -> Unit,
-    onSearchTextChange: (String) -> Unit,
     onSearchToggle: () -> Unit,
     /** 嵌入详情中展开评论侧栏并发送草稿；默认弹起评论输入面板。 */
     onCommentCompose: () -> Unit = onCommentInputToggle,
@@ -492,6 +497,7 @@ fun PostBottomActionBarDuo3(
     commentActionSending: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val searchText = searchState.text
     val searchFieldAlpha by animateFloatAsState(
         targetValue = if (isSearchExpanded) 1f else 0f,
         animationSpec = tween(180),
@@ -714,17 +720,16 @@ fun PostBottomActionBarDuo3(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         BasicTextField(
-                            value = searchText,
-                            onValueChange = onSearchTextChange,
-                            singleLine = true,
+                            state = searchState,
+                            lineLimits = TextFieldLineLimits.SingleLine,
                             textStyle = MaterialTheme.typography.bodyMedium.copy(
                                 color = MaterialTheme.colorScheme.onSurface
                             ),
                             modifier = Modifier
                                 .weight(1f)
                                 .alpha(searchFieldAlpha),
-                            decorationBox = { innerTextField ->
-                                if (searchText.isEmpty()) {
+                            decorator = { innerTextField ->
+                                if (searchState.text.isEmpty()) {
                                     Text(
                                         text = "搜索正文",
                                         style = MaterialTheme.typography.bodyMedium,
@@ -2180,7 +2185,8 @@ fun PostDetailScreen(
     
     // 评论输入状态
     var isSearchExpanded by remember { mutableStateOf(false) }
-    var searchText by remember { mutableStateOf("") }
+    val searchState = remember(postId) { TextFieldState() }
+    val searchText = searchState.text.toString()
     var renderAsHtml by rememberSaveable(postId) { mutableStateOf(false) }
     val articleSearch = remember(postId, renderAsHtml, searchText.trim()) { RenderedTextSearchState(searchText.trim()) }
     var searchNavigationJob by remember { mutableStateOf<Job?>(null) }
@@ -2292,7 +2298,7 @@ fun PostDetailScreen(
     // 删除确认对话框状态
     var showDeleteDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    val clipboardManager = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
 
     // 复制原文：标题 + 空行 + 正文。
     //
@@ -2315,8 +2321,10 @@ fun PostDetailScreen(
             if (text.isBlank()) {
                 Toast.makeText(context, "没有可复制的内容", Toast.LENGTH_SHORT).show()
             } else {
-                clipboardManager.setText(AnnotatedString(text))
-                Toast.makeText(context, "已复制原文", Toast.LENGTH_SHORT).show()
+                coroutineScope.launch {
+                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("文章原文", text)))
+                    Toast.makeText(context, "已复制原文", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -2617,15 +2625,14 @@ fun PostDetailScreen(
                     commentActionEnabled = !embeddedCommentsVisible || commentDraft.isNotBlank(),
                     commentActionSending = embeddedCommentsVisible && commentSending,
                     isSearchExpanded = isSearchExpanded,
-                    searchText = searchText,
+                    searchState = searchState,
                     searchResultCount = articleSearch.resultCount,
                     currentSearchResult = articleSearch.currentResult,
                     onPreviousSearchResult = { navigateSearch(false) },
                     onNextSearchResult = { navigateSearch(true) },
-                    onSearchTextChange = { searchText = it },
                     onSearchToggle = {
                         if (isSearchExpanded) {
-                            searchText = ""
+                            searchState.clearText()
                         }
                         isSearchExpanded = !isSearchExpanded
                     }
@@ -3264,53 +3271,41 @@ fun ArticleLinkText(
                 append(text.substring(lastEnd, start))
             }
             
-            // 添加链接文本 - 醒目的样式
-            pushStringAnnotation(tag = "URL", annotation = url)
-            withStyle(
-                style = SpanStyle(
+            val link = LinkAnnotation.Clickable(
+                tag = url,
+                styles = TextLinkStyles(style = SpanStyle(
                     color = linkColor,
                     textDecoration = TextDecoration.Underline,
                     fontWeight = FontWeight.Medium
-                )
-            ) {
-                append(url)
-            }
-            pop()
-            
-            lastEnd = end
-        }
-        
-        // 添加剩余的普通文本
-        if (lastEnd < text.length) {
-            append(text.substring(lastEnd))
-        }
-    }
-    
-    @Suppress("DEPRECATION")
-    ClickableText(
-        text = annotatedString,
-        style = style.copy(color = MaterialTheme.colorScheme.onSurface), // 确保使用正确的主题颜色
-        modifier = modifier,
-        onClick = { offset ->
-            annotatedString.getStringAnnotations(tag = "URL", start = offset, end = offset)
-                .firstOrNull()?.let { annotation ->
-                    val url = annotation.item
-                    
-                    // 使用统一的链接处理器
+                )),
+                linkInteractionListener = {
                     if (UnifiedLinkHandler.isHandleableLink(url)) {
                         UnifiedLinkHandler.handleLink(context, url)
                     } else {
-                        // 使用系统浏览器打开其他链接
                         try {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                            context.startActivity(intent)
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                         } catch (e: Exception) {
                             CrashHandler.showCaughtException(context, e)
                             Toast.makeText(context, "无法打开链接", Toast.LENGTH_SHORT).show()
                         }
                     }
                 }
+            )
+            withLink(link) { append(url) }
+
+            lastEnd = end
         }
+
+        // 添加剩余的普通文本
+        if (lastEnd < text.length) {
+            append(text.substring(lastEnd))
+        }
+    }
+
+    Text(
+        text = annotatedString,
+        style = style.copy(color = MaterialTheme.colorScheme.onSurface),
+        modifier = modifier
     )
 }
 

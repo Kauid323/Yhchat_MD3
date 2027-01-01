@@ -1,5 +1,6 @@
 package com.yhchat.canary.ui.settings
 
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.endpoint.user.GetCaptcha
@@ -19,8 +20,6 @@ data class ChangePasswordUiState(
     val captchaId: String = "",
     val captchaImage: String? = null,
     val emailVerificationCode: String = "",
-    val newPassword: String = "",
-    val confirmPassword: String = "",
     val showPassword: Boolean = false,
     val showConfirmPassword: Boolean = false,
     val isLoading: Boolean = false,
@@ -36,6 +35,9 @@ class ChangePasswordViewModel @Inject constructor(
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(ChangePasswordUiState())
     val uiState: StateFlow<ChangePasswordUiState> = _uiState.asStateFlow()
+    // 只在当前页面的 ViewModel 中持有输入，提交时直接读取，避免异步回写遗漏最后一次输入。
+    val newPassword = TextFieldState()
+    val confirmPassword = TextFieldState()
 
     fun initialize(email: String) {
         if (_uiState.value.email.isBlank()) {
@@ -45,8 +47,6 @@ class ChangePasswordViewModel @Inject constructor(
     }
     fun updateCaptchaCode(value: String) = _uiState.update { it.copy(captchaCode = value) }
     fun updateEmailVerificationCode(value: String) = _uiState.update { it.copy(emailVerificationCode = value) }
-    fun updateNewPassword(value: String) = _uiState.update { it.copy(newPassword = value) }
-    fun updateConfirmPassword(value: String) = _uiState.update { it.copy(confirmPassword = value) }
     fun togglePasswordVisibility() = _uiState.update { it.copy(showPassword = !it.showPassword) }
     fun toggleConfirmPasswordVisibility() = _uiState.update { it.copy(showConfirmPassword = !it.showConfirmPassword) }
     fun clearMessage() = _uiState.update { it.copy(message = null) }
@@ -79,14 +79,15 @@ class ChangePasswordViewModel @Inject constructor(
 
     fun changePassword() {
         val state = _uiState.value
+        val password = newPassword.text.toString()
         when {
             state.emailVerificationCode.isBlank() -> { _uiState.update { it.copy(message = "请输入邮箱验证码") }; return }
-            state.newPassword.isBlank() -> { _uiState.update { it.copy(message = "请输入新密码") }; return }
-            state.newPassword != state.confirmPassword -> { _uiState.update { it.copy(message = "两次输入的密码不一样") }; return }
+            password.isBlank() -> { _uiState.update { it.copy(message = "请输入新密码") }; return }
+            !password.contentEquals(confirmPassword.text) -> { _uiState.update { it.copy(message = "两次输入的密码不一样") }; return }
         }
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, message = null) }
-            resetPasswordEndpoint(state.email, state.emailVerificationCode, state.newPassword)
+            resetPasswordEndpoint(state.email, state.emailVerificationCode, password)
                 .onSuccess { _uiState.update { it.copy(isLoading = false, success = true) } }
                 .onFailure { error -> _uiState.update { it.copy(isLoading = false, message = error.message ?: "更改密码失败") } }
         }

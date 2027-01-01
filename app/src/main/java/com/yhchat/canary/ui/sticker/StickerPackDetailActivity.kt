@@ -61,7 +61,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -75,11 +74,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.runtime.rememberCoroutineScope
+import android.content.ClipData
+import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -373,8 +375,7 @@ fun StickerPackDetailScreen(
     if (uiState.showStickerActionSheet && uiState.selectedStickerForAction != null) {
         val selectedSticker = uiState.selectedStickerForAction!!
         ModalBottomSheet(
-            onDismissRequest = { viewModel.dismissStickerActionSheet() },
-            sheetState = rememberModalBottomSheetState()
+            onDismissRequest = { viewModel.dismissStickerActionSheet() }
         ) {
             Column(
                 modifier = Modifier
@@ -649,7 +650,14 @@ fun StickerPackDetailContent(
     onCreatorClick: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
-    val clipboardManager = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    fun copyText(label: String, value: String) {
+        scope.launch {
+            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(label, value)))
+            Toast.makeText(context, "已复制$label", Toast.LENGTH_SHORT).show()
+        }
+    }
     val stickerPack = stickerPackData.stickerPack
     val creator = stickerPackData.user
     val stickerItems = stickerPack.stickerItems.orEmpty()
@@ -690,8 +698,7 @@ fun StickerPackDetailContent(
                             modifier = Modifier
                                 .weight(1f)
                                 .clickable {
-                                    clipboardManager.setText(buildAnnotatedString { append(stickerPack.name) })
-                                    Toast.makeText(context, "已复制表情包名称", Toast.LENGTH_SHORT).show()
+                                    copyText("表情包名称", stickerPack.name)
                                 }
                         )
                         Spacer(modifier = Modifier.width(12.dp))
@@ -700,8 +707,7 @@ fun StickerPackDetailContent(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.clickable {
-                                clipboardManager.setText(buildAnnotatedString { append(stickerPack.id.toString()) })
-                                Toast.makeText(context, "已复制表情包ID", Toast.LENGTH_SHORT).show()
+                                copyText("表情包ID", stickerPack.id.toString())
                             }
                         )
                     }

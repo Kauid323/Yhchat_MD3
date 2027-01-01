@@ -24,6 +24,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.IconButton
@@ -42,11 +45,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -88,7 +88,8 @@ fun ConversationPicker(
         pageCount = { tabs.size }
     )
     val scope = rememberCoroutineScope()
-    var query by rememberSaveable { mutableStateOf("") }
+    val queryState = rememberTextFieldState()
+    val query = queryState.text.toString()
 
     LaunchedEffect(pagerState.settledPage) {
         prefs.edit().putInt("selected_tab", pagerState.settledPage).apply()
@@ -125,15 +126,14 @@ fun ConversationPicker(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 BasicTextField(
-                    value = query,
-                    onValueChange = { query = it },
+                    state = queryState,
                     enabled = enabled,
-                    singleLine = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     modifier = Modifier.weight(1f)
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(16.dp)),
-                    decorationBox = { input ->
+                    decorator = { input ->
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 14.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -152,7 +152,7 @@ fun ConversationPicker(
                                 input()
                             }
                             if (query.isNotEmpty()) {
-                                IconButton(onClick = { query = "" }, enabled = enabled) {
+                                IconButton(onClick = queryState::clearText, enabled = enabled) {
                                     Icon(Icons.Default.Close, "清除搜索", Modifier.size(18.dp))
                                 }
                             }
@@ -165,11 +165,10 @@ fun ConversationPicker(
             }
         } else {
             OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
+                state = queryState,
                 placeholder = { Text("搜索名称或会话 ID") },
                 enabled = enabled,
-                singleLine = true,
+                lineLimits = TextFieldLineLimits.SingleLine,
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
             )

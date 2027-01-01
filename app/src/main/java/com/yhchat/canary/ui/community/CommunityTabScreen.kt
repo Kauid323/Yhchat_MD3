@@ -545,7 +545,7 @@ private fun CommunityFeedScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = latestState.error ?: "加载失败",
+                            text = latestState.error,
                             color = MaterialTheme.colorScheme.error
                         )
                     }
@@ -638,7 +638,7 @@ private fun CommunityFeedScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = hotState.error ?: "加载失败",
+                            text = hotState.error,
                             color = MaterialTheme.colorScheme.error
                         )
                     }

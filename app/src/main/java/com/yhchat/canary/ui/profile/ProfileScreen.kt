@@ -68,7 +68,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -612,7 +611,7 @@ private fun UserProfileContent(
                         // 内测信息弹窗
                         if (showBetaInfo) {
                             BetaInfoDialog(
-                                betaInfo = betaState.betaInfo!!,
+                                betaInfo = betaState.betaInfo,
                                 onDismiss = { showBetaInfo = false }
                             )
                         }
@@ -842,8 +841,7 @@ private fun CoinMenuBottomSheet(
     val context = LocalContext.current
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState()
+        onDismissRequest = onDismiss
     ) {
         val activity = context as? Activity
         val sheetColor = MaterialTheme.colorScheme.surface
@@ -1527,8 +1525,7 @@ private fun InviteCodeMenuBottomSheet(
     val context = LocalContext.current
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState()
+        onDismissRequest = onDismiss
     ) {
         val activity = context as? Activity
         val sheetColor = MaterialTheme.colorScheme.surface

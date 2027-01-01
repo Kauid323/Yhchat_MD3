@@ -245,6 +245,20 @@ class WebSocketService @Inject constructor(
     internal fun sendDraftInput(owner: SessionOwner, chatId: String, input: String): Boolean =
         synchronized(connectionLock) { isConnected && webSocket?.draft(owner, chatId, input) == true }
 
+    // 只在原账号的活动连接上清空草稿。断线不重放，以免清掉重连后的新输入。
+    internal fun clearDraftAfterSend(version: Long, chatId: String) {
+        synchronized(connectionLock) {
+            val socket = webSocket ?: return
+            if (!isConnected || socket.owner.version != version) return
+            try {
+                socket.clearDraft(chatId)
+            } catch (e: RuntimeException) {
+                // 消息已经被服务器确认；草稿同步失败不能让调用方重发消息。
+                Log.w(tag, "清空远端草稿失败: ${e.javaClass.simpleName}")
+            }
+        }
+    }
+
     fun disconnect() {
         synchronized(connectionLock) {
             reconnectJob?.cancel()

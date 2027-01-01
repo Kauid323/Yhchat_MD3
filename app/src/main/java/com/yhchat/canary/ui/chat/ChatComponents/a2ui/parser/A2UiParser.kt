@@ -199,17 +199,8 @@ private fun parseA2UiSpacing(rawValue: Any?): A2UiSpacing? {
 
 // Helper function to safely get number from JSONObject (for API < 33 compatibility)
 private fun safeOptNumber(jsonObject: JSONObject, key: String): Number? {
-    return when {
-        jsonObject.has(key) && !jsonObject.isNull(key) -> {
-            val value = jsonObject.opt(key)
-            when (value) {
-                is Number -> value
-                is String -> value.toDoubleOrNull()
-                else -> null
-            }
-        }
-        else -> null
-    }
+    val value = jsonObject.opt(key) ?: return null
+    return if (value is Number) value else (value as? String)?.toDoubleOrNull()
 }
 
 private fun parseA2UiAction(actionObject: JSONObject?): A2UiAction? {

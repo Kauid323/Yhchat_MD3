@@ -314,7 +314,7 @@ fun BotInfoDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = bot.nickname ?: "未知机器人",
+                        text = bot.nickname,
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center
@@ -336,34 +336,26 @@ fun BotInfoDialog(
                 Spacer(modifier = Modifier.height(8.dp))
                 
                 // 机器人信息
-                InfoItem(label = "机器人ID", value = bot.botId ?: "-")
-                bot.headcount?.let {
-                    InfoItem(label = "使用人数", value = "$it 人")
-                }
-                bot.createBy?.let {
-                    InfoItem(label = "创建者", value = it)
-                }
-                bot.createTime?.let {
-                    InfoItem(label = "创建时间", value = formatTimestamp(it))
-                }
+                InfoItem(label = "机器人ID", value = bot.botId)
+                InfoItem(label = "使用人数", value = "${bot.headcount} 人")
+                InfoItem(label = "创建者", value = bot.createBy)
+                InfoItem(label = "创建时间", value = formatTimestamp(bot.createTime))
                 
                 // 机器人简介
-                bot.introduction?.let { intro ->
-                    if (intro.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            text = "机器人简介",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = intro,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
-                        )
-                    }
+                if (bot.introduction.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text(
+                        text = "机器人简介",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = bot.introduction,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
                 }
                 
                 Spacer(modifier = Modifier.height(24.dp))

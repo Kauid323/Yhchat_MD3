@@ -63,7 +63,7 @@ private class CssVariableResolver(style: String, inherited: Map<String, String>)
             // !important is a declaration priority only when outside quotes / groups.
             val suffix = variableImportant.find(rawValue)
             val important = suffix != null && isTopLevel(rawValue, suffix.range.first)
-            val value = if (important) rawValue.substring(0, suffix!!.range.first).trimEnd() else rawValue
+            val value = if (important) rawValue.substring(0, suffix.range.first).trimEnd() else rawValue
             val previous = winners[name]
             if (previous == null || important || !previous.important) {
                 winners[name] = VariableDeclaration(name, value, important, order)

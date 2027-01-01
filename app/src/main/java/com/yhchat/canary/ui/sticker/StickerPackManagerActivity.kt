@@ -199,7 +199,7 @@ private fun StickerPackManagerScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = uiState.error ?: "加载失败",
+                            text = uiState.error,
                             color = MaterialTheme.colorScheme.error
                         )
                         TextButton(onClick = { viewModel.loadStickerPacks() }) {
@@ -214,7 +214,7 @@ private fun StickerPackManagerScreen(
                     ) {
                         if (uiState.error != null) {
                             Text(
-                                text = uiState.error ?: "",
+                                text = uiState.error,
                                 color = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                             )

@@ -5,6 +5,7 @@ import com.yhchat.canary.data.core.network.protobufBody
 import com.yhchat.canary.data.core.network.requireSuccess
 import com.yhchat.canary.data.core.session.AccountSession
 import com.yhchat.canary.data.model.SendMessagePayload
+import com.yhchat.canary.data.websocket.WebSocketService
 import com.yhchat.canary.proto.yh.Content
 import com.yhchat.canary.proto.yh.MediaInfo
 import com.yhchat.canary.proto.yh.MsgSendRequest
@@ -18,7 +19,10 @@ import retrofit2.http.Body
 import retrofit2.http.POST
 import retrofit2.http.Tag
 
-class SendMessage @Inject constructor(private val client: YhClient) {
+class SendMessage @Inject constructor(
+    private val client: YhClient,
+    private val webSocket: WebSocketService
+) {
     internal interface Api {
         @POST("v1/msg/send-message")
         suspend fun call(@Tag session: AccountSession, @Body body: RequestBody): Response<ResponseBody>
@@ -60,6 +64,7 @@ class SendMessage @Inject constructor(private val client: YhClient) {
     suspend fun sendWithId(chatId: String, chatType: Int, payload: SendMessagePayload): Result<String> {
         val id = messageId()
         return submit(id, chatId, chatType, payload) { id }
+            .onSuccess { webSocket.clearDraftAfterSend(version, chatId) }
     }
 
     internal suspend fun startCall(id: String, groupId: String, title: String): Result<String> =

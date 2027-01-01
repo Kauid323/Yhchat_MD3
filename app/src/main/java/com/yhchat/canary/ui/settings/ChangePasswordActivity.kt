@@ -40,6 +40,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -56,8 +57,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.ui.unit.dp
 import com.yhchat.canary.crash.CrashHandler
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
@@ -305,12 +305,11 @@ fun ChangePasswordScreen(
             )
             
             // 新密码输入            
-            OutlinedTextField(
-                value = uiState.newPassword,
-                onValueChange = { viewModel.updateNewPassword(it) },
+            OutlinedSecureTextField(
+                state = viewModel.newPassword,
                 label = { Text("新密码") },
                 modifier = Modifier.fillMaxWidth(),
-                visualTransformation = if (uiState.showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                textObfuscationMode = if (uiState.showPassword) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
                 trailingIcon = {
                     IconButton(onClick = viewModel::togglePasswordVisibility) {
                         Icon(
@@ -322,12 +321,11 @@ fun ChangePasswordScreen(
             )
             
             // 确认密码输入
-            OutlinedTextField(
-                value = uiState.confirmPassword,
-                onValueChange = { viewModel.updateConfirmPassword(it) },
+            OutlinedSecureTextField(
+                state = viewModel.confirmPassword,
                 label = { Text("确认密码") },
                 modifier = Modifier.fillMaxWidth(),
-                visualTransformation = if (uiState.showConfirmPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                textObfuscationMode = if (uiState.showConfirmPassword) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
                 trailingIcon = {
                     IconButton(onClick = viewModel::toggleConfirmPasswordVisibility) {
                         Icon(
@@ -361,8 +359,8 @@ fun ChangePasswordScreen(
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !uiState.isLoading &&
                     uiState.emailVerificationCode.isNotEmpty() &&
-                    uiState.newPassword.isNotEmpty() &&
-                    uiState.confirmPassword.isNotEmpty()
+                    viewModel.newPassword.text.isNotEmpty() &&
+                    viewModel.confirmPassword.text.isNotEmpty()
             ) {
                 if (uiState.isLoading) {
                     CircularProgressIndicator(

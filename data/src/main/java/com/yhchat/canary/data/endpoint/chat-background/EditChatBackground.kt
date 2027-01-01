@@ -36,6 +36,5 @@ class EditChatBackground @Inject constructor(
             api.call(session, SetChatBackgroundRequest(session.userId, chatId, key))
         }) { body ->
             if (body.code != 200) requireSuccess(body.code, body.message, "设置背景失败")
-            Unit
         }
 }

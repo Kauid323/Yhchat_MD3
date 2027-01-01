@@ -259,7 +259,7 @@ suspend fun saveVoiceToSavedAudios(context: Context, audioUrl: String): Boolean 
                     val req = Request.Builder().url(audioUrl).build()
                     client.newCall(req).execute().use { resp ->
                         if (!resp.isSuccessful) return@withContext false
-                        val body = resp.body ?: return@withContext false
+                        val body = resp.body
                         body.byteStream().use { input ->
                             input.copyTo(out)
                         }

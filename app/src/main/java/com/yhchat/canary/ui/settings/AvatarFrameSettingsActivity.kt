@@ -61,7 +61,7 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
+import com.yhchat.canary.ui.components.ControlledSlider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -381,7 +381,7 @@ private fun AvatarFrameSizeControl(
             }
             Text(if (selected == null) "先添加并选用一个头像框" else "每个资源单独保存 · 松手自动保存",
                 style = MaterialTheme.typography.bodySmall)
-            Slider(
+            ControlledSlider(
                 value = scale,
                 onValueChange = onScaleChange,
                 onValueChangeFinished = { selected?.let { onScaleFinished(it.id, scale) } },
@@ -474,11 +474,11 @@ private fun AvatarFrameTransformDialog(
                     }
                 }
                 Text("大小 · ${(scale * 100f).toInt()}%")
-                Slider(value = scale, onValueChange = { scale = it }, valueRange = AvatarFrameStore.MIN_SCALE..AvatarFrameStore.MAX_SCALE)
+                ControlledSlider(value = scale, onValueChange = { scale = it }, valueRange = AvatarFrameStore.MIN_SCALE..AvatarFrameStore.MAX_SCALE)
                 Text("旋转 · ${rotation.toInt()}°")
-                Slider(value = rotation, onValueChange = { rotation = it }, valueRange = -180f..180f)
+                ControlledSlider(value = rotation, onValueChange = { rotation = it }, valueRange = -180f..180f)
                 Text("边缘裁剪 · 每边 ${(crop * 100f).toInt()}%")
-                Slider(value = crop, onValueChange = { crop = it }, valueRange = 0f..AvatarFrameStore.MAX_CROP_INSET)
+                ControlledSlider(value = crop, onValueChange = { crop = it }, valueRange = 0f..AvatarFrameStore.MAX_CROP_INSET)
                 Text("裁去画布四周多余区域，保留原图，可随时恢复。", style = MaterialTheme.typography.bodySmall)
                 TextButton(onClick = { scale = AvatarFrameStore.DEFAULT_SCALE; x = 0f; y = 0f; rotation = 0f; crop = 0f }) {
                     Text("重置位置、大小、旋转和裁剪")

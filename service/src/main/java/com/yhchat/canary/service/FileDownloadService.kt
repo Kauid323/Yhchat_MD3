@@ -463,7 +463,7 @@ class FileDownloadService : Service() {
                 throw Exception("HTTP ${response.code}")
             }
 
-            val responseBody = response.body ?: throw Exception("Empty response body")
+            val responseBody = response.body
             val totalBytes = responseBody.contentLength().takeIf { it > 0 } ?: expectedSize
 
 
@@ -540,7 +540,7 @@ class FileDownloadService : Service() {
                 throw Exception("HTTP ${response.code}")
             }
             
-            val responseBody = response.body ?: throw Exception("Empty response body")
+            val responseBody = response.body
             val totalBytes = responseBody.contentLength().takeIf { it > 0 } ?: expectedSize
             
             

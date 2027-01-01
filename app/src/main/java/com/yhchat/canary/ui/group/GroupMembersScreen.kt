@@ -180,7 +180,7 @@ fun GroupMembersScreen(
                         isLoadingMembers = uiState.isLoadingMembers,
                         isLoadingMoreMembers = uiState.isLoadingMoreMembers,
                         hasMoreMembers = uiState.hasMoreMembers,
-                        currentUserPermission = uiState.groupInfo?.permissionLevel?.toInt() ?: 0,
+                        currentUserPermission = uiState.groupInfo?.permissionLevel ?: 0,
                         onLoadMore = { viewModel.loadMoreMembers(groupId) },
                         onRemoveMember = { userId -> viewModel.removeMember(groupId, userId) },
                         onGagMember = { userId, gagTime -> viewModel.gagMember(groupId, userId, gagTime) },

@@ -59,7 +59,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Slider
+import com.yhchat.canary.ui.components.ControlledSlider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -177,7 +177,6 @@ fun FloatingVoiceWindow(
                     Log.e("FloatingVoiceWindow", "无法打开设置", e2)
                 }
             }
-            Unit // 显式返回Unit
         }
     }
     
@@ -238,7 +237,7 @@ fun FloatingVoiceWindow(
         tts = if (!currentEngine.isNullOrBlank()) {
             try {
                 TextToSpeech(context, { status ->
-                    timeoutJob?.cancel()
+                    timeoutJob.cancel()
                     isInitializing = false
                     
                 
@@ -299,7 +298,7 @@ fun FloatingVoiceWindow(
         } else {
             try {
                 TextToSpeech(context) { status ->
-                    timeoutJob?.cancel()
+                    timeoutJob.cancel()
                     isInitializing = false
                     
                 
@@ -360,7 +359,7 @@ fun FloatingVoiceWindow(
         }
         
         onDispose {
-            timeoutJob?.cancel()
+            timeoutJob.cancel()
             tts?.shutdown()
             isInitializing = false
         }
@@ -1033,7 +1032,7 @@ fun TTSTab(
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
-                    Slider(
+                    ControlledSlider(
                         value = speechRate,
                         onValueChange = onSpeechRateChange,
                         valueRange = 0.5f..2.0f,
@@ -1058,7 +1057,7 @@ fun TTSTab(
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
-                    Slider(
+                    ControlledSlider(
                         value = pitch,
                         onValueChange = onPitchChange,
                         valueRange = 0.5f..2.0f,
@@ -1083,7 +1082,7 @@ fun TTSTab(
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
-                    Slider(
+                    ControlledSlider(
                         value = volume,
                         onValueChange = onVolumeChange,
                         valueRange = 0.0f..1.0f,

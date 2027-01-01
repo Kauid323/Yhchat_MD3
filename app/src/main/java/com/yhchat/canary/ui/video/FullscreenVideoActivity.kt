@@ -9,8 +9,9 @@ import android.media.MediaPlayer
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.view.View
-import android.view.WindowManager
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.yhchat.canary.ui.base.TransitionActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
@@ -62,7 +63,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
+import com.yhchat.canary.ui.components.ControlledSlider
 import androidx.compose.material3.Text
 import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 import kotlinx.coroutines.delay
@@ -105,15 +106,11 @@ class FullscreenVideoActivity : TransitionActivity() {
         
         // 设置全屏和横屏
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-        window.setFlags(
-            WindowManager.LayoutParams.FLAG_FULLSCREEN,
-            WindowManager.LayoutParams.FLAG_FULLSCREEN
-        )
-        window.decorView.systemUiVisibility = (
-            View.SYSTEM_UI_FLAG_FULLSCREEN
-            or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-            or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-        )
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
         
         val videoUrl = intent.getStringExtra(EXTRA_VIDEO_URL) ?: ""
         val currentPosition = intent.getLongExtra(EXTRA_CURRENT_POSITION, 0)
@@ -432,7 +429,7 @@ private fun FullscreenVideoPlayer(
                 ) {
                     val durationMs = uiState.durationMs
                     // Seek slider
-                    Slider(
+                    ControlledSlider(
                         value = if (durationMs > 0L) {
                             (uiState.currentPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
                         } else {
@@ -567,7 +564,7 @@ private fun FullscreenVideoPlayer(
                             tint = Color.White,
                             modifier = Modifier.size(20.dp)
                         )
-                        Slider(
+                        ControlledSlider(
                             value = uiState.volume,
                             onValueChange = { newVolume ->
                                 val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)

@@ -36,7 +36,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
+import com.yhchat.canary.ui.components.ControlledSlider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -219,7 +219,7 @@ internal fun A2UiAudioPlayer(
         Column(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Slider(
+            ControlledSlider(
                 value = if (duration > 0) (animatedProgress / duration).coerceIn(0f, 1f) else 0f,
                 onValueChange = { progress ->
                     if (duration > 0) {
@@ -731,7 +731,7 @@ internal fun A2UiVideoPlayer(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     // Seek slider
-                    Slider(
+                    ControlledSlider(
                         value = if (duration > 0) (currentPosition / duration).coerceIn(0f, 1f) else 0f,
                         onValueChange = { fraction ->
                             val newPosition = (fraction * duration).toInt()

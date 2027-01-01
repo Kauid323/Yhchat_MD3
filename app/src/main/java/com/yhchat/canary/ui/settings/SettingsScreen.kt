@@ -42,14 +42,13 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SecondaryTabRow
-import androidx.compose.material3.Slider
+import com.yhchat.canary.ui.components.ControlledSlider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -179,7 +178,7 @@ fun SettingsScreen(
         val profiles = EndpointAccess.from(appContext).profileSync()
         val profile = profiles.refresh().getOrNull() ?: profiles.cached()
         if (profiles.isCurrent() && profile?.userId == currentUserId) {
-            userEmail = profile?.email.orEmpty()
+            userEmail = profile.email.orEmpty()
         }
     }
 
@@ -1108,8 +1107,7 @@ private fun AccountSwitchBottomSheet(
     onSwitchAccount: (String) -> Unit
 ) {
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState()
+        onDismissRequest = onDismiss
     ) {
         val activity = LocalContext.current as? android.app.Activity
         val sheetColor = MaterialTheme.colorScheme.surface
@@ -1328,7 +1326,7 @@ private fun DisplaySettingsGroup(
                 Column(Modifier.fillMaxWidth().settingsSearchHighlight("会话消息预览行数").padding(16.dp)) {
                     Text("会话消息预览行数", style = MaterialTheme.typography.titleMedium)
                     Text("最多 ${previewLines.coerceIn(1, 10)} 行", style = MaterialTheme.typography.bodyMedium)
-                    Slider(
+                    ControlledSlider(
                         value = previewLines.coerceIn(1, 10).toFloat(),
                         onValueChange = { value ->
                             prefs.edit().putInt("conversation_preview_lines", (value + 0.5f).toInt().coerceIn(1, 10)).apply()
@@ -1512,7 +1510,7 @@ private fun TTSSpeechRateSettingItem(
             
             Spacer(modifier = Modifier.height(12.dp))
             
-            Slider(
+            ControlledSlider(
                 value = speechRate,
                 onValueChange = onSpeechRateChange,
                 valueRange = 0.5f..2.0f,
@@ -1586,7 +1584,7 @@ private fun TTSPitchSettingItem(
             
             Spacer(modifier = Modifier.height(12.dp))
             
-            Slider(
+            ControlledSlider(
                 value = pitch,
                 onValueChange = onPitchChange,
                 valueRange = 0.5f..2.0f,
@@ -1753,7 +1751,7 @@ private fun LongPressSendMarkdownSettingItem(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            Slider(
+            ControlledSlider(
                 value = seconds.toFloat(),
                 onValueChange = { seconds = it.toInt().coerceIn(1, 10) },
                 onValueChangeFinished = {
@@ -1865,7 +1863,7 @@ private fun FontSizeSettingItem(
             Spacer(modifier = Modifier.height(12.dp))
             
             // 滑动条
-            Slider(
+            ControlledSlider(
                 value = fontScale,
                 onValueChange = { newValue ->
                     fontScale = newValue
@@ -1963,7 +1961,7 @@ private fun GlobalScaleSettingItem(
 
                 Spacer(modifier = Modifier.width(8.dp))
 
-                Slider(
+                ControlledSlider(
                     value = scale,
                     onValueChange = { newValue ->
                         val clamped = newValue.coerceIn(0.5f, 1.5f)
@@ -2588,7 +2586,7 @@ private fun WebPQualitySettingItem(
             Spacer(modifier = Modifier.height(12.dp))
             
             // 滑动条
-            Slider(
+            ControlledSlider(
                 value = webpQuality,
                 onValueChange = { newValue ->
                     webpQuality = newValue

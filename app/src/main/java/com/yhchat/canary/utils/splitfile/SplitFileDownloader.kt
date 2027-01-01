@@ -133,10 +133,7 @@ object SplitFileDownloader {
                                 Exception("第 ${position + 1}/$totalChunks 块下载失败: HTTP ${response.code}")
                             )
                         }
-                        val body = response.body
-                            ?: return@withContext Result.failure(Exception("第 ${position + 1} 块响应为空"))
-
-                        body.byteStream().use { input ->
+                        response.body.byteStream().use { input ->
                             val buffer = ByteArray(64 * 1024)
                             var writtenThisChunk = 0L
                             while (true) {

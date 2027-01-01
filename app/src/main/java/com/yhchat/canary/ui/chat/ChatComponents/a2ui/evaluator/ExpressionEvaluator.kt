@@ -230,11 +230,11 @@ internal fun getValueAtPath(root: Any?, path: String): Any? {
     var current: Any? = root
     keys.forEach { key ->
         current = when (current) {
-            is Map<*, *> -> (current as Map<*, *>)[key]
+            is Map<*, *> -> current[key]
             is List<*> -> {
                 val index = key.toIntOrNull()
-                if (index != null && index >= 0 && index < (current as List<*>).size) {
-                    (current as List<*>)[index]
+                if (index != null && index >= 0 && index < current.size) {
+                    current[index]
                 } else {
                     null
                 }

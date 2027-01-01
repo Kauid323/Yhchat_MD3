@@ -90,7 +90,7 @@ class ComprehensiveSearchViewModel @Inject constructor(
             getPublicBotInfo(botId).fold(
                 onSuccess = { bot ->
                     _uiState.value = _uiState.value.copy(
-                        isLoading = false, botResult = bot.copy(isPrivate = bot.isPrivate ?: 0)
+                        isLoading = false, botResult = bot
                     )
                 },
                 onFailure = {

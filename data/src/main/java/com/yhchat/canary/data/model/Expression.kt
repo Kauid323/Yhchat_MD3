@@ -10,7 +10,7 @@ data class ExpressionListResponse(
     val code: Int,
     
     @SerializedName("data")
-    val data: ExpressionListData,
+    val data: ExpressionListData?,
     
     @SerializedName("msg")
     val msg: String

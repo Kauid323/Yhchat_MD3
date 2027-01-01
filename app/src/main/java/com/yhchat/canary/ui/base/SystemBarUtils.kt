@@ -7,7 +7,6 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.ui.graphics.toArgb
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.ui.graphics.Color as ComposeColor
@@ -61,128 +60,28 @@ object SystemBarUtils {
         transparentNavigationBar(activity.window)
     }
     
-    /**
-     * Compose 版本：设置系统导航栏颜色，让手势线自动适配应用主题
-     */
-    @Composable
-    @Suppress("DEPRECATION")
-    fun SetSystemNavigationBarColor(activity: Activity) {
-        // 导航栏背景设为透明，让手势条区域完全透明
-        val navigationBarColor = androidx.compose.ui.graphics.Color.Transparent
-        val isLightTheme = !isSystemInDarkTheme()
-        
-        SideEffect {
-            val window = activity.window
-            WindowCompat.setDecorFitsSystemWindows(window, false)
-            // 设置系统导航栏背景色
-            window.navigationBarColor = navigationBarColor.toArgb()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                window.navigationBarDividerColor = Color.TRANSPARENT
-            }
-
-            val insetsController = WindowCompat.getInsetsController(window, window.decorView)
-            insetsController?.apply {
-                isAppearanceLightNavigationBars = isLightTheme
-                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            }
-
-            // Android 8.0+ 旧版设备仍需要 systemUiVisibility 兜底
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                @Suppress("DEPRECATION")
-                window.decorView.systemUiVisibility = if (isLightTheme) {
-                    window.decorView.systemUiVisibility or
-                        android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-                } else {
-                    window.decorView.systemUiVisibility and
-                        android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR.inv()
-                }
-            }
-
-            // Android 10+ 禁用系统强制对比度，完全使用我们设置的颜色
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                window.isNavigationBarContrastEnforced = false
-            }
+    // AndroidX 按系统版本设置图标明暗；不要再混写旧版 systemUiVisibility。
+    private fun updateNavigationBar(activity: Activity, darkIcons: Boolean) {
+        val window = activity.window
+        transparentNavigationBar(window)
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightNavigationBars = darkIcons
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
     }
 
     @Composable
-    @Suppress("DEPRECATION")
+    fun SetSystemNavigationBarColor(activity: Activity) {
+        val darkIcons = !isSystemInDarkTheme()
+        SideEffect { updateNavigationBar(activity, darkIcons) }
+    }
+
+    @Composable
     fun ApplyNavigationBarColor(activity: Activity, color: ComposeColor, darkIcons: Boolean) {
-        val isLightTheme = !isSystemInDarkTheme()
-
-        SideEffect {
-            val window = activity.window
-            WindowCompat.setDecorFitsSystemWindows(window, false)
-            transparentNavigationBar(window)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                window.navigationBarDividerColor = Color.TRANSPARENT
-            }
-
-            val insetsController = WindowCompat.getInsetsController(window, window.decorView)
-            insetsController?.apply {
-                isAppearanceLightNavigationBars = darkIcons
-                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            }
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                @Suppress("DEPRECATION")
-                window.decorView.systemUiVisibility = if (darkIcons) {
-                    window.decorView.systemUiVisibility or
-                        android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-                } else {
-                    window.decorView.systemUiVisibility and
-                        android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR.inv()
-                }
-            }
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                window.isNavigationBarContrastEnforced = false
-            }
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                window.insetsController?.setSystemBarsAppearance(
-                    if (darkIcons)
-                        android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-                    else
-                        0,
-                    android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-                )
-            }
-        }
-
-        DisposableEffect(color, darkIcons) {
-            onDispose {
-                val window = activity.window
-                window.navigationBarColor = ComposeColor.Transparent.toArgb()
-
-                val insetsController = WindowCompat.getInsetsController(window, window.decorView)
-                insetsController?.isAppearanceLightNavigationBars = isLightTheme
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    @Suppress("DEPRECATION")
-                    window.decorView.systemUiVisibility = if (isLightTheme) {
-                        window.decorView.systemUiVisibility or
-                            android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-                    } else {
-                        window.decorView.systemUiVisibility and
-                            android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR.inv()
-                    }
-                }
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    window.isNavigationBarContrastEnforced = false
-                }
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    window.insetsController?.setSystemBarsAppearance(
-                        if (isLightTheme)
-                            android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-                        else
-                            0,
-                        android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-                    )
-                }
-            }
+        val defaultDarkIcons = !isSystemInDarkTheme()
+        SideEffect { updateNavigationBar(activity, darkIcons) }
+        DisposableEffect(activity, color, darkIcons, defaultDarkIcons) {
+            onDispose { updateNavigationBar(activity, defaultDarkIcons) }
         }
     }
 }

@@ -10,7 +10,7 @@ data class StickerPackListResponse(
     val code: Int,
     
     @SerializedName("data")
-    val data: StickerPackListData,
+    val data: StickerPackListData?,
     
     @SerializedName("msg")
     val msg: String

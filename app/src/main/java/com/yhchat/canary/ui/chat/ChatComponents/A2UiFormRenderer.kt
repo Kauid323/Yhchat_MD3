@@ -29,7 +29,7 @@ internal fun A2UiFormMessage(
     spec: A2UiSpec,
     modifier: Modifier = Modifier
 ) {
-    var dataModel by remember(spec) { mutableStateOf(spec.dataModel ?: emptyMap()) }
+    var dataModel by remember(spec) { mutableStateOf(spec.dataModel) }
     val rootComponentId = resolveRootComponentId(spec.components) ?: return
     val horizontalScrollState = rememberScrollState()
     val surfaceWidth = remember(spec) { spec.preferredSurfaceWidthDp() }

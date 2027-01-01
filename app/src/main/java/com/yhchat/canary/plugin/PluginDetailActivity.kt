@@ -143,7 +143,7 @@ internal fun PluginDetailScreen(manifest: PluginManifest, onDismiss: () -> Unit)
                         }
                     }
                 )
-                ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 8.dp) {
+                PrimaryScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 8.dp) {
                     titles.forEachIndexed { index, title ->
                         Tab(selected = selectedTab == index, onClick = { selectedTab = index }, text = { Text(title) })
                     }

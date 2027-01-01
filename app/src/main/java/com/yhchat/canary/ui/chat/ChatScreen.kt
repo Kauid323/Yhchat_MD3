@@ -1383,7 +1383,7 @@ fun ChatScreen(
                             // 使用 UnifiedLinkHandler 处理 yunhu://, yhfx 分享链接, yhchat.com 文章链接
                             com.yhchat.canary.utils.UnifiedLinkHandler.handleLink(context, buttonValue)
                         }
-                        (buttonValue as String).startsWith("http://") || (buttonValue as String).startsWith("https://") -> {
+                        buttonValue.startsWith("http://") || buttonValue.startsWith("https://") -> {
                             // 其他 HTTP/HTTPS 链接，使用系统浏览器打开
                             try {
                                 val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(buttonValue))
@@ -1582,7 +1582,13 @@ fun ChatScreen(
                             quoteVideoTime = quotedVideoTime,
                             commandId = selectedInstruction?.id,  // 传递指令ID
                             mentionedIds = if (mentionedIdsList.isNotEmpty()) mentionedIdsList else null,  // 传递@用户ID列表
-                            onSuccess = {
+                            onSuccess = sent@{
+                                // 回执前用户可能已开始输入下一条；空草稿包之后恢复新输入。
+                                if (messageToEdit != null) return@sent
+                                if (inputText != messageText) {
+                                    viewModel.sendDraftInput(chatId, chatType, inputText)
+                                    return@sent
+                                }
                                 inputText = ""
                                 // 清除@用户映射
                                 mentionedUsers = emptyMap()

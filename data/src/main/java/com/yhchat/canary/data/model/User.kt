@@ -764,7 +764,7 @@ data class SaveUserRemarkRequest(
  */
 data class QiniuHostsResponse(
     @SerializedName("hosts")
-    val hosts: List<QiniuHost>,
+    val hosts: List<QiniuHost>?,
     @SerializedName("ttl")
     val ttl: Long
 )
@@ -910,7 +910,7 @@ data class GroupInfoResponse(
     val code: Int,
     
     @SerializedName("data")
-    val data: GroupInfoData,
+    val data: GroupInfoData?,
     
     @SerializedName("msg")
     val msg: String
@@ -952,7 +952,7 @@ data class BotInfoResponse(
     val code: Int,
     
     @SerializedName("data")
-    val data: BotInfoData,
+    val data: BotInfoData?,
     
     @SerializedName("msg")
     val msg: String
@@ -1420,7 +1420,7 @@ data class UserHomepageResponse(
     val code: Int,
     
     @SerializedName("data")
-    val data: UserHomepageData,
+    val data: UserHomepageData?,
     
     @SerializedName("msg")
     val msg: String

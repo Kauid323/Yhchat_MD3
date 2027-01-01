@@ -24,7 +24,7 @@ data class ChatBackgroundListResponse(
     val code: Int,
     
     @SerializedName("data")
-    val data: ChatBackgroundListData,
+    val data: ChatBackgroundListData?,
     
     @SerializedName("msg")
     val msg: String

@@ -167,7 +167,7 @@ private fun LakesideGrid(
                     when {
                         uiState.isLoading -> CenteredFeedState("正在打捞湖畔内容…", loading = true)
                         uiState.error != null -> CenteredFeedState(
-                            uiState.error ?: "湖畔内容加载失败",
+                            uiState.error,
                             onRetry = viewModel::refresh
                         )
                         else -> CenteredFeedState("这里还没有内容，稍后再来看看")

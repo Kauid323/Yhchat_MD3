@@ -50,7 +50,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -82,7 +84,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -308,7 +311,8 @@ fun ConversationScreen(
     val layoutShowScan by rememberBooleanPreference("layout_settings", "add_menu_show_scan", true)
 
     // 顶部搜索栏状态
-    var searchQuery by rememberSaveable(userId) { mutableStateOf("") }
+    val searchField = rememberSaveable(userId, saver = TextFieldState.Saver) { TextFieldState() }
+    val searchQuery = searchField.text.toString()
     var isSearchActive by rememberSaveable(userId) { mutableStateOf(false) }
     val searchFocusRequester = remember { FocusRequester() }
     // 搜索栏"展开程度"：0 = 完全收起，1 = 完全展开。
@@ -349,6 +353,11 @@ fun ConversationScreen(
     val searchViewModel: SearchViewModel = androidx.lifecycle.viewmodel.compose.viewModel(key = "home_search:$userId")
     val searchUiState by searchViewModel.uiState.collectAsStateWithLifecycle()
     val searchResult by searchViewModel.searchResult.collectAsStateWithLifecycle()
+    LaunchedEffect(searchField, searchViewModel) {
+        snapshotFlow { searchField.text.toString() }.collect { query ->
+            if (query.isEmpty()) searchViewModel.clearSearch() else searchViewModel.search(query)
+        }
+    }
 
     // 本地会话过滤（按名称匹配）
     val filteredConversations = remember(conversations, searchQuery) {
@@ -359,8 +368,7 @@ fun ConversationScreen(
     // 搜索激活时拦截返回键
     BackHandler(enabled = isSearchActive) {
         if (searchQuery.isNotEmpty()) {
-            searchQuery = ""
-            searchViewModel.clearSearch()
+            searchField.clearText()
         } else {
             isSearchActive = false
             focusManager.clearFocus()
@@ -510,27 +518,13 @@ fun ConversationScreen(
         // 搜索栏：从顶栏下沿被裁剪着"抽"出来，整条只跟 searchReveal 一个进度走
         ConversationSearchBar(
             reveal = searchReveal,
-            query = searchQuery,
-            onQueryChange = { newValue ->
-                searchQuery = newValue
-                if (newValue.isNotEmpty()) {
-                    searchViewModel.search(newValue)
-                } else {
-                    searchViewModel.clearSearch()
-                }
-            },
+            field = searchField,
             onClose = {
-                if (searchQuery.isNotEmpty()) {
-                    searchQuery = ""
-                    searchViewModel.clearSearch()
-                }
+                searchField.clearText()
                 isSearchActive = false
                 focusManager.clearFocus()
             },
-            onClear = {
-                searchQuery = ""
-                searchViewModel.clearSearch()
-            },
+            onClear = { searchField.clearText() },
             onSearchAction = {
                 if (searchQuery.isNotEmpty()) searchViewModel.search(searchQuery)
                 focusManager.clearFocus()
@@ -945,7 +939,13 @@ fun ConversationScreen(
     } // end Scaffold
     ConversationActions(gestures)
     if (showSorting) {
-        ModalBottomSheet(onDismissRequest = { showSorting = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        ModalBottomSheet(
+            onDismissRequest = { showSorting = false },
+            sheetState = rememberBottomSheetState(
+                initialValue = SheetValue.Hidden,
+                enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+            )
+        ) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
                 ConversationSortSettings(quickAccess = true)
             }
@@ -989,8 +989,7 @@ fun ConversationScreen(
 
     if (showAddMenuBottomSheet) {
         ModalBottomSheet(
-            onDismissRequest = { showAddMenuBottomSheet = false },
-            sheetState = rememberModalBottomSheetState()
+            onDismissRequest = { showAddMenuBottomSheet = false }
         ) {
             val activity = context as? android.app.Activity
             val sheetColor = MaterialTheme.colorScheme.surface
@@ -1035,8 +1034,7 @@ fun ConversationScreen(
 @Composable
 private fun ConversationSearchBar(
     reveal: Animatable<Float, AnimationVector1D>,
-    query: String,
-    onQueryChange: (String) -> Unit,
+    field: TextFieldState,
     onClose: () -> Unit,
     onClear: () -> Unit,
     onSearchAction: () -> Unit,
@@ -1080,7 +1078,7 @@ private fun ConversationSearchBar(
                 modifier = Modifier.weight(1f),
                 contentAlignment = Alignment.CenterStart
             ) {
-                if (query.isEmpty()) {
+                if (field.text.isEmpty()) {
                     Text(
                         text = "搜索会话、联系人...",
                         style = MaterialTheme.typography.bodyMedium,
@@ -1089,21 +1087,20 @@ private fun ConversationSearchBar(
                     )
                 }
                 BasicTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
+                    state = field,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = contentColor),
                     modifier = Modifier
                         .fillMaxWidth()
                         .focusRequester(focusRequester),
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { onSearchAction() }),
-                    singleLine = true,
+                    onKeyboardAction = { onSearchAction() },
+                    lineLimits = TextFieldLineLimits.SingleLine,
                     enabled = enabled
                 )
             }
             AnimatedVisibility(
-                visible = query.isNotEmpty(),
+                visible = field.text.isNotEmpty(),
                 enter = fadeIn(animationSpec = tween(120)) +
                         scaleIn(initialScale = 0.85f, animationSpec = tween(140)),
                 exit = fadeOut(animationSpec = tween(90)) +
@@ -1166,7 +1163,7 @@ private fun AddMenuBottomSheetContent(
                 // 添加用户/群聊/机器人
                 if (showAddUser) {
                     ListItem(
-                        headlineContent = { Text("添加用户/群聊/机器人") },
+                        content = { Text("添加用户/群聊/机器人") },
                         supportingContent = { Text("通过ID搜索并添加好友、群聊或机器人") },
                         leadingContent = {
                             Icon(
@@ -1188,7 +1185,7 @@ private fun AddMenuBottomSheetContent(
                 // 创建群聊/机器人
                 if (showAddGroup) {
                     ListItem(
-                        headlineContent = { Text("创建群聊/机器人") },
+                        content = { Text("创建群聊/机器人") },
                         supportingContent = { Text("创建新的群聊或机器人") },
                         leadingContent = {
                             Icon(
@@ -1210,7 +1207,7 @@ private fun AddMenuBottomSheetContent(
                 // 扫一扫
                 if (showScan) {
                     ListItem(
-                        headlineContent = { Text("扫一扫") },
+                        content = { Text("扫一扫") },
                         supportingContent = { Text("扫描二维码添加好友或加入群聊") },
                         leadingContent = {
                             Icon(
@@ -1604,7 +1601,7 @@ fun StickyConversationCard(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     val certificationLevel = stickyItem.certificationLevel
-                    if (certificationLevel != null && certificationLevel > 0) {
+                    if (certificationLevel > 0) {
                         CertificationBadge(
                             level = certificationLevel,
                             size = 14.dp
@@ -1651,7 +1648,7 @@ fun StickyConversationCard(
 
                     // 认证标识
                     val certificationLevel = stickyItem.certificationLevel
-                    if (certificationLevel != null && certificationLevel > 0) {
+                    if (certificationLevel > 0) {
                         CertificationBadge(
                             level = certificationLevel,
                             size = 14.dp,
@@ -1704,7 +1701,7 @@ fun StickyConversationCard(
 
                     // 认证标识
                     val certificationLevel = stickyItem.certificationLevel
-                    if (certificationLevel != null && certificationLevel > 0) {
+                    if (certificationLevel > 0) {
                         CertificationBadge(
                             level = certificationLevel,
                             size = 14.dp,

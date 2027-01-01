@@ -23,6 +23,7 @@ import com.yhchat.canary.ui.chat.mappedWallpaperBlur
 import com.yhchat.canary.ui.chat.rememberChatBlurMap
 import com.yhchat.canary.ui.chat.saveChatBlurMap
 import com.yhchat.canary.ui.chat.validateBlurMapSource
+import com.yhchat.canary.ui.components.ControlledSlider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -41,10 +42,10 @@ private val draftSaver = listSaver<ChatBlurMap, Any>(
 
 @Composable
 fun ChatBlurMapEditor(target: String, title: String, enabled: Boolean) {
-    var open by rememberSaveable(target, enabled) { mutableStateOf(false) }
-    OutlinedButton(onClick = { open = true }, enabled = enabled,
+    var editorOpen by rememberSaveable(target, enabled) { mutableStateOf(false) }
+    OutlinedButton(onClick = { editorOpen = true }, enabled = enabled,
         modifier = Modifier.fillMaxWidth().settingsSearchHighlight(title)) { Text(title) }
-    if (!open || !enabled) return
+    if (!editorOpen || !enabled) return
 
     val context = LocalContext.current
     val saved = rememberChatBlurMap(target)
@@ -71,7 +72,7 @@ fun ChatBlurMapEditor(target: String, title: String, enabled: Boolean) {
     val canSave = !shader || (supportsShader && checked && error == null)
 
     AlertDialog(
-        onDismissRequest = { open = false },
+        onDismissRequest = { editorOpen = false },
         title = { Text(title) },
         text = {
             Column(
@@ -96,7 +97,7 @@ fun ChatBlurMapEditor(target: String, title: String, enabled: Boolean) {
                         else "起点清晰，终点最模糊。起点大于终点时，方向反转。")
                     if (draft.mode == "linear") {
                         Text("渐变方向　${draft.angle.roundToInt()}°")
-                        Slider(value = draft.angle, valueRange = 0f..360f,
+                        ControlledSlider(value = draft.angle, valueRange = 0f..360f,
                             onValueChange = { draft = draft.copy(angle = it) },
                             modifier = Modifier.semantics { contentDescription = "渐变方向" })
                     }
@@ -135,17 +136,17 @@ fun ChatBlurMapEditor(target: String, title: String, enabled: Boolean) {
         confirmButton = {
             TextButton(enabled = canSave, onClick = {
                 saveChatBlurMap(context, target, draft)
-                open = false
+                editorOpen = false
             }) { Text("保存") }
         },
-        dismissButton = { TextButton(onClick = { open = false }) { Text("取消") } }
+        dismissButton = { TextButton(onClick = { editorOpen = false }) { Text("取消") } }
     )
 }
 
 @Composable
 private fun BlurMapSlider(label: String, value: Float, onChange: (Float) -> Unit) {
     Text("$label　${(value * 100).roundToInt()}%")
-    Slider(value = value, onValueChange = onChange,
+    ControlledSlider(value = value, onValueChange = onChange,
         modifier = Modifier.semantics { contentDescription = label })
 }
 

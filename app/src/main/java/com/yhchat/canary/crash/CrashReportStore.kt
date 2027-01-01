@@ -2,6 +2,7 @@ package com.yhchat.canary.crash
 
 import android.content.Context
 import android.os.Build
+import androidx.core.content.pm.PackageInfoCompat
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
@@ -58,11 +59,10 @@ object CrashReportStore {
         return buildString {
             appendLine("Yhchat Canary Crash Report")
             appendLine("Time: $time")
-            appendLine("Thread: ${thread.name} (${thread.id})")
+            appendLine("Thread: ${thread.name} (${thread.state})")
             appendLine("Package: ${context.packageName}")
             appendLine("VersionName: ${packageInfo?.versionName ?: "unknown"}")
-            @Suppress("DEPRECATION")
-            appendLine("VersionCode: ${packageInfo?.versionCode ?: -1}")
+            appendLine("VersionCode: ${packageInfo?.let(PackageInfoCompat::getLongVersionCode) ?: -1L}")
             appendLine("Android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
             appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}")
             appendLine("Brand: ${Build.BRAND}")

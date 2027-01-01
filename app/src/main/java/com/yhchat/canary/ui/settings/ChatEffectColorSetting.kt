@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.yhchat.canary.ui.components.ControlledSlider
 import com.yhchat.canary.ui.components.rememberStringPreference
 import kotlin.math.roundToInt
 
@@ -90,14 +91,14 @@ private fun EffectColorDialog(title: String, initial: Color, onDismiss: () -> Un
                 drawCircle(Color.White, 5.dp.toPx(), point, style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
             }
             Text("色相 · ${hue.roundToInt()}°", style = MaterialTheme.typography.labelLarge)
-            Slider(hue, { update(h = it) }, valueRange = 0f..360f,
+            ControlledSlider(hue, { update(h = it) }, valueRange = 0f..360f,
                 modifier = Modifier.semantics { contentDescription = "色相" })
             Text("饱和度 · ${(saturation * 100).roundToInt()}%", style = MaterialTheme.typography.labelLarge)
-            Slider(saturation, { update(s = it) }, modifier = Modifier.semantics { contentDescription = "饱和度" })
+            ControlledSlider(saturation, { update(s = it) }, modifier = Modifier.semantics { contentDescription = "饱和度" })
             Text("明度 · ${(brightness * 100).roundToInt()}%", style = MaterialTheme.typography.labelLarge)
-            Slider(brightness, { update(v = it) }, modifier = Modifier.semantics { contentDescription = "明度" })
+            ControlledSlider(brightness, { update(v = it) }, modifier = Modifier.semantics { contentDescription = "明度" })
             Text("不透明度 · ${(alpha * 100).roundToInt()}%", style = MaterialTheme.typography.labelLarge)
-            Slider(alpha, { update(a = it) }, modifier = Modifier.semantics { contentDescription = "颜色不透明度" })
+            ControlledSlider(alpha, { update(a = it) }, modifier = Modifier.semantics { contentDescription = "颜色不透明度" })
             Box(Modifier.fillMaxWidth().height(40.dp).clip(MaterialTheme.shapes.small)
                 .background(MaterialTheme.colorScheme.surfaceVariant).background(current))
             OutlinedTextField(value = hex, onValueChange = { text ->

@@ -430,7 +430,7 @@ private fun WebDAVFileListPage(
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     Text(
-                        text = mountState.error ?: "加载失败",
+                        text = mountState.error,
                         color = MaterialTheme.colorScheme.error
                     )
                     Button(onClick = { 

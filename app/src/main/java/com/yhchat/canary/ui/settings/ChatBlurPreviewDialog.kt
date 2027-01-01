@@ -18,7 +18,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -34,6 +33,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
+import com.yhchat.canary.ui.components.ControlledSlider
 import com.yhchat.canary.ui.chat.chatWallpaperBlur
 
 @Composable
@@ -141,7 +141,7 @@ internal fun ChatBlurPreviewDialog(
                     )
                 }
                 Text("模糊起点：${(startFraction * 100).toInt()}%")
-                Slider(
+                ControlledSlider(
                     value = startFraction,
                     onValueChange = { startFraction = it },
                     valueRange = 0.02f..0.98f

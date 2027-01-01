@@ -30,6 +30,7 @@ import android.os.Looper
 import android.view.Surface
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -326,7 +327,7 @@ class LiveScreenCaptureService : Service() {
         when (intent?.action) {
             ACTION_START -> {
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
-                val data = intent.getParcelableExtra<Intent>(EXTRA_RESULT_DATA)
+                val data = IntentCompat.getParcelableExtra(intent, EXTRA_RESULT_DATA, Intent::class.java)
                 val options = ScreenCaptureOptions.parse(intent.getStringExtra(EXTRA_OPTIONS))
                 startForegroundCapture(options.audioMode != "none")
                 if (data == null) {
@@ -999,7 +1000,7 @@ class LiveScreenCaptureService : Service() {
         liveAudioPipe = null
         LiveScreenCaptureBus.closePipes()
         LiveScreenCaptureBus.emit("stopped")
-        runCatching { stopForeground(true) }
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
     }
 
     @Volatile private var liveVideoPipe: LiveScreenPipe? = null

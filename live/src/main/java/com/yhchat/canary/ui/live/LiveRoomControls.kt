@@ -38,9 +38,9 @@ import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.ScreenShare
+import androidx.compose.material.icons.automirrored.filled.ScreenShare
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.StopScreenShare
+import androidx.compose.material.icons.automirrored.filled.StopScreenShare
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material3.Button
@@ -59,7 +59,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -225,7 +226,7 @@ internal fun LiveNativeRoomControls(
                     state.connected && !state.micBusy, state.micOn, { onAction("microphone") })
                 NativeLiveAction(Icons.Filled.Videocam, Icons.Filled.VideocamOff, if (state.camOn) "已开" else "已关",
                     state.connected && !state.camBusy, state.camOn, { onAction("camera") })
-                NativeLiveAction(Icons.Filled.ScreenShare, Icons.Filled.StopScreenShare, if (state.screenSharing) "停止" else "共享",
+                NativeLiveAction(Icons.AutoMirrored.Filled.ScreenShare, Icons.AutoMirrored.Filled.StopScreenShare, if (state.screenSharing) "停止" else "共享",
                     state.connected, state.screenSharing, { onAction("screen") })
                 NativeLiveAction(Icons.Filled.Pause, Icons.Filled.PlayArrow, if (state.paused) "继续" else "暂停",
                     state.connected, state.paused, { onAction("playback") }, invertIconOnSelected = true)
@@ -621,7 +622,10 @@ internal fun LiveRoomSettingsSheet(
     onStopPush: () -> Unit,
     onMinimize: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+    )
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,

@@ -99,8 +99,7 @@ object RickkobeSplitDownloader {
                     var size = 0L
                     openResource(request).use { response ->
                         check(response.isSuccessful) { "分块下载失败：HTTP ${response.code}" }
-                        val body = response.body ?: error("分块响应为空")
-                        body.byteStream().use { input ->
+                        response.body.byteStream().use { input ->
                             val buffer = ByteArray(64 * 1024)
                             while (true) {
                                 coroutine.ensureActive()

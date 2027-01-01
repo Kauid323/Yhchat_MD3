@@ -81,7 +81,6 @@ internal fun SettingsSearchPanel(
     // 还是系统默认，深色主题下就压着一条灰。
     LaunchedEffect(lightStatusBarIcons) {
         val dialogWindow = (view.parent as? DialogWindowProvider)?.window ?: return@LaunchedEffect
-        dialogWindow.statusBarColor = android.graphics.Color.TRANSPARENT
         com.yhchat.canary.ui.base.SystemBarUtils.transparentNavigationBar(dialogWindow)
         WindowCompat.getInsetsController(dialogWindow, view).apply {
             isAppearanceLightStatusBars = lightStatusBarIcons

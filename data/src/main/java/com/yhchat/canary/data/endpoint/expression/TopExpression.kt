@@ -28,6 +28,5 @@ class TopExpression @Inject constructor(
             api.call(session, ExpressionActionRequest(id = expressionId))
         }) { body ->
             if (body.code != 200) requireSuccess(body.code, body.message, "置顶表情失败")
-            Unit
         }
 }

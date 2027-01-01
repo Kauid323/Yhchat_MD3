@@ -49,8 +49,15 @@ internal class ChatSocket(
     })
 
     fun draft(sender: SessionOwner, chatId: String, input: String): Boolean {
-        if (sender.version != owner.version || chatId.isBlank()) return false
-        val frame = realtimeFrame("inputInfo", JsonObject().apply {
+        if (sender.version != owner.version) return false
+        return sendDraftFrame("inputInfo", chatId, input)
+    }
+
+    fun clearDraft(chatId: String): Boolean = sendDraftFrame("draft_input", chatId, "")
+
+    private fun sendDraftFrame(command: String, chatId: String, input: String): Boolean {
+        if (chatId.isBlank()) return false
+        val frame = realtimeFrame(command, JsonObject().apply {
             addProperty("chatId", chatId)
             addProperty("input", input)
             addProperty("deviceId", deviceId)

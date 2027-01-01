@@ -28,6 +28,5 @@ class DeleteExpression @Inject constructor(
             api.call(session, ExpressionActionRequest(id = expressionId))
         }) { body ->
             if (body.code != 200) requireSuccess(body.code, body.message, "删除表情失败")
-            Unit
         }
 }

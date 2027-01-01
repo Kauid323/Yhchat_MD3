@@ -93,11 +93,11 @@ internal fun rememberNativeHtmlLayout(onBounds: ((Map<String, List<Double>>) -> 
         for (change in layout.changes) {
             withFrameNanos { }
             val bounds = layout.snapshot(density)
-            if (bounds != previous) { previous = bounds; callback.value?.invoke(bounds) }
+            if (bounds != previous) { previous = bounds; callback.value(bounds) }
         }
     }
     DisposableEffect(layout) {
-        onDispose { callback.value?.invoke(emptyMap()) }
+        onDispose { callback.value(emptyMap()) }
     }
     return layout
 }

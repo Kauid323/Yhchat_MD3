@@ -64,9 +64,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -170,10 +172,11 @@ internal fun EditorBottomBar(
                     ColorStrip(color = color, onColorChange = onColorChange)
                 }
                 if (tool != EditorTool.Text && tool != EditorTool.Crop) {
+                    val sliderState = remember { SliderState(strokeWidth, trackRange = 4f..64f) }
+                    sliderState.value = strokeWidth
                     Slider(
-                        value = strokeWidth,
+                        state = sliderState,
                         onValueChange = onWidthChange,
-                        valueRange = 4f..64f,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 28.dp)

@@ -48,7 +48,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
+import com.yhchat.canary.ui.components.ControlledSlider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -549,7 +549,7 @@ private fun SavedAudioCard(
 
             if ((isExpanded || isActive) && !selectionMode) {
                 Spacer(modifier = Modifier.height(8.dp))
-                Slider(
+                ControlledSlider(
                     value = sliderPosMs,
                     onValueChange = onSeek,
                     valueRange = 0f..(if (sliderMaxMs > 0) sliderMaxMs else maxOf(sliderPosMs, 60_000f) + 1_000f),

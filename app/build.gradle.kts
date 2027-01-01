@@ -101,9 +101,8 @@ android {
         buildConfig = true
     }
 
-    sourceSets.getByName("main").kotlin.srcDir(
+    sourceSets.getByName("main").kotlin.directories +=
         if (enableNativeJavaScript) "src/nativeJavaScript/kotlin" else "src/staticHtml/kotlin"
-    )
 
     packaging {
         resources {
@@ -225,9 +224,6 @@ dependencies {
     implementation(libs.room.ktx)
     implementation(libs.androidx.paging.common)
     implementation(libs.androidx.paging.compose)
-    
-    // Security - 使用Android官方的安全存储方案
-    implementation(libs.androidx.security.crypto)
     
     // Hilt
     implementation(libs.hilt.android)

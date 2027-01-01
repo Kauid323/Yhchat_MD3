@@ -111,7 +111,7 @@ internal fun HtmlRendererTestScreen(
         val maxY = viewportSize.height * (scale - 1f).coerceAtLeast(0f) / 2f
         return Offset(value.x.coerceIn(-maxX, maxX), value.y.coerceIn(-maxY, maxY))
     }
-    val transformState = rememberTransformableState { zoomChange, panChange, _ ->
+    val transformState = rememberTransformableState { _, zoomChange, panChange, _ ->
         if (zoomChange.isFinite() && zoomChange > 0f) {
             val nextZoom = (zoom * zoomChange).coerceIn(1f, 5f)
             pan = boundPan(pan * (nextZoom / zoom) + panChange, nextZoom)

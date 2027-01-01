@@ -3,8 +3,8 @@ package com.yhchat.canary.data.local
 import android.content.Context
 import android.content.SharedPreferences
 import com.yhchat.canary.data.core.session.AccountSession
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
+import dev.spght.encryptedprefs.EncryptedSharedPreferences
+import dev.spght.encryptedprefs.MasterKey
 
 /**
  * 安全的Token存储管理器
@@ -35,7 +35,6 @@ class SecureTokenStorage(context: Context) {
     }
     
     private val encryptedPrefs: SharedPreferences
-    private val isEncrypted: Boolean
 
     @Volatile
     private var memoryUserId: String? = null
@@ -80,7 +79,6 @@ class SecureTokenStorage(context: Context) {
     }
     
     init {
-        var encrypted = false
         encryptedPrefs = try {
             // 创建或获取主密钥
             val masterKey = MasterKey.Builder(context)
@@ -88,7 +86,6 @@ class SecureTokenStorage(context: Context) {
                 .build()
             
             // 创建加密的SharedPreferences
-            encrypted = true
             EncryptedSharedPreferences.create(
                 context,
                 PREFS_NAME,
@@ -100,10 +97,8 @@ class SecureTokenStorage(context: Context) {
             // 如果创建加密SharedPreferences失败，回退到普通SharedPreferences
             // 这种情况通常发生在较老的设备上（如Android 6.0/7.0或某些定制ROM）
             android.util.Log.w("SecureTokenStorage", "加密SharedPreferences创建失败，回退到普通存储: ${e.message}")
-            encrypted = false
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         }
-        isEncrypted = encrypted
 
         // 预热内存缓存，避免后续每次读取产生昂贵的硬件密钥加解密
         memoryUserId = encryptedPrefs.getString(KEY_USER_ID, null)

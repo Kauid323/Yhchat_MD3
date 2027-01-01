@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.yhchat.canary.ui.chat.migrateChatBlurSettings
 import com.yhchat.canary.ui.components.rememberBooleanPreference
+import com.yhchat.canary.ui.components.ControlledSlider
 import com.yhchat.canary.ui.components.rememberFloatPreference
 import com.yhchat.canary.ui.components.rememberStringPreference
 
@@ -196,26 +197,24 @@ internal fun EffectPreferenceRow(
     val supporting: (@Composable () -> Unit)? = if (summary != null) { { Text(summary) } } else null
     Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh) {
         ListItem(
-            headlineContent = { Text(title) },
             supportingContent = supporting,
             trailingContent = trailing,
             colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
             modifier = Modifier.fillMaxWidth().settingsSearchHighlight(title)
                 .clickable(enabled = enabled, onClick = onClick)
-        )
+        ) { Text(title) }
     }
 }
 
 @Composable
 internal fun EffectSwitch(title: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     ListItem(
-        headlineContent = { Text(title) },
         trailingContent = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) },
         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             headlineColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f)),
         modifier = Modifier.fillMaxWidth().settingsSearchHighlight(title)
             .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
-    )
+    ) { Text(title) }
 }
 
 @Composable
@@ -262,7 +261,7 @@ private fun PreferenceSlider(title: String, key: String, fallback: Float, max: F
             Column {
                 Text("${(draft / max * 100).toInt()}%", style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.primary)
-                Slider(value = draft, onValueChange = { draft = it }, valueRange = 0f..max)
+                ControlledSlider(value = draft, onValueChange = { draft = it }, valueRange = 0f..max)
             }
         },
         confirmButton = { TextButton(onClick = {

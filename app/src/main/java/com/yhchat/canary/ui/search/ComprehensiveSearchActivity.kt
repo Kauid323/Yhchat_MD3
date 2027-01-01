@@ -261,7 +261,7 @@ private fun ComprehensiveSearchScreen(
             bot = uiState.botResult,
             onDismiss = { viewModel.hideBotDialog() },
             onAdd = { bot ->
-                viewModel.addBot(bot.botId ?: "")
+                viewModel.addBot(bot.botId)
             },
             isAdding = uiState.isAdding
         )

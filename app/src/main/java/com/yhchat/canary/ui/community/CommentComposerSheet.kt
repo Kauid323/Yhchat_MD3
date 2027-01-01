@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -32,10 +33,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -68,11 +66,10 @@ internal fun CommentComposerSheet(
     onSend: (String) -> Unit
 ) {
     val sheetState = rememberBottomSheetState(
-            initialValue = SheetValue.Hidden,
-            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
-        )
-    var text by remember { mutableStateOf("") }
-    LaunchedEffect(replyTo) { text = "" }
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+    )
+    val textState = remember(replyTo) { TextFieldState() }
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
 
@@ -114,8 +111,7 @@ internal fun CommentComposerSheet(
                 color = MaterialTheme.colorScheme.surfaceContainer
             ) {
                 BasicTextField(
-                    value = text,
-                    onValueChange = { text = it },
+                    state = textState,
                     // 发送期间锁住输入：请求已经发出，这时改内容会跟已提交的正文对不上
                     enabled = !sending,
                     modifier = Modifier
@@ -127,8 +123,8 @@ internal fun CommentComposerSheet(
                         color = MaterialTheme.colorScheme.onSurface
                     ),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    decorationBox = { inner ->
-                        if (text.isEmpty()) {
+                    decorator = { inner ->
+                        if (textState.text.isEmpty()) {
                             Text(
                                 text = replyTo?.let { "回复 ${it.name}" } ?: "说点什么…",
                                 style = MaterialTheme.typography.bodyMedium,
@@ -149,7 +145,7 @@ internal fun CommentComposerSheet(
                 horizontalArrangement = Arrangement.End
             ) {
                 Text(
-                    text = "${text.length}",
+                    text = "${textState.text.length}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -157,12 +153,12 @@ internal fun CommentComposerSheet(
 
                 FilledIconButton(
                     onClick = {
-                        val content = text.trim()
+                        val content = textState.text.toString().trim()
                         if (content.isNotEmpty() && !sending) {
                             onSend(content)
                         }
                     },
-                    enabled = text.isNotBlank() && !sending,
+                    enabled = textState.text.isNotBlank() && !sending,
                     modifier = Modifier.size(44.dp),
                     shape = CircleShape,
                     colors = IconButtonDefaults.filledIconButtonColors(

@@ -934,7 +934,7 @@ internal fun buildHtmlInlineText(
                     ?.let { normalizeHtmlText(it, resolved.whiteSpace) }
                     ?.takeIf { it.isNotBlank() && '\n' !in it }
                 val box = label?.let { inlineBox?.invoke(node, it, resolved.toComposeTextStyle()) }
-                if (box != null && label != null) {
+                if (box != null) {
                     appendInlineContent(box, label)
                 } else withStyle(span) {
                     if (node.tag == "q") append('「')

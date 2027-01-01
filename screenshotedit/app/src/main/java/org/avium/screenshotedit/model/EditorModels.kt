@@ -161,10 +161,3 @@ fun Rect.withDrag(handle: DragHandle, imageDelta: Offset, imageWidth: Float, ima
     }
     return changed.translate(Offset(dx, dy)).coerceToImage(imageWidth, imageHeight)
 }
-
-private fun Rect.copy(
-    left: Float = this.left,
-    top: Float = this.top,
-    right: Float = this.right,
-    bottom: Float = this.bottom
-) = Rect(left, top, right, bottom)

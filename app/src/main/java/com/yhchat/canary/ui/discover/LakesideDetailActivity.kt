@@ -150,7 +150,7 @@ private fun LakesideDetailContent(card: LakesideCard) {
         items(descriptions) { text -> Text(text, style = MaterialTheme.typography.bodyLarge) }
         if (article != null) {
             item {
-                if (source?.contentType == 2) {
+                if (source.contentType == 2) {
                     MarkdownText(markdown = article, modifier = Modifier.fillMaxWidth(), onImageClick = { preview = it })
                 } else {
                     Text(article, style = MaterialTheme.typography.bodyLarge)

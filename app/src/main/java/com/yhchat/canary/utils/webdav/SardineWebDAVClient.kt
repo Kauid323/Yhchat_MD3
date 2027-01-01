@@ -288,8 +288,7 @@ object SardineWebDAVClient {
             if (response.code != 206) {
                 throw IOException("服务器不支持多线程下载 (code=${response.code})")
             }
-            val body = response.body ?: throw IOException("响应体为空")
-            body.byteStream().use { inputStream ->
+            response.body.byteStream().use { inputStream ->
                 val buffer = ByteArray(8192)
                 var offset = range.first
                 while (true) {
