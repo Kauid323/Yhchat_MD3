@@ -67,44 +67,10 @@ class CommunityViewModel @Inject constructor(
     private val _collectPostListState = MutableStateFlow(CollectPostListState())
     val collectPostListState: StateFlow<CollectPostListState> = _collectPostListState.asStateFlow()
     
-    private val _recommendPostListState = MutableStateFlow(RecommendPostListState())
-    val recommendPostListState: StateFlow<RecommendPostListState> = _recommendPostListState.asStateFlow()
+    private val feeds = CommunityFeed.entries.associateWith { MutableStateFlow(CommunityPostListState()) }
+    private val feedJobs = mutableMapOf<CommunityFeed, Job>()
 
-    private val _latestPostListState = MutableStateFlow(CommunityPostListState())
-    val latestPostListState: StateFlow<CommunityPostListState> = _latestPostListState.asStateFlow()
-    
-    private val _oldestPostListState = MutableStateFlow(CommunityPostListState())
-    val oldestPostListState: StateFlow<CommunityPostListState> = _oldestPostListState.asStateFlow()
-    private var oldestPostJob: Job? = null
-
-    fun loadOldestPostList(page: Int = 1, isRefresh: Boolean = false) {
-        val current = _oldestPostListState.value
-        if (page > 1 && (current.isLoading || current.isRefreshing || !current.hasMore)) return
-        oldestPostJob?.cancel()
-        _oldestPostListState.value = current.copy(
-            isLoading = !isRefresh, isRefreshing = isRefresh, error = null
-        )
-        oldestPostJob = viewModelScope.launch {
-            val result = getPostList(baId = 1, typ = 3, size = 20, page = page)
-            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            result.onSuccess { response ->
-                val posts = (if (page == 1) response.data.posts else current.posts + response.data.posts).distinctBy { it.id }
-                _oldestPostListState.value = current.copy(
-                    posts = posts, currentPage = page, total = response.data.total,
-                    hasMore = posts.size < response.data.total && response.data.posts.isNotEmpty(),
-                    isLoading = false, isRefreshing = false, error = null
-                )
-            }.onFailure { error ->
-                _oldestPostListState.value = _oldestPostListState.value.copy(
-                    isLoading = false, isRefreshing = false, error = error.message ?: "加载最旧文章失败"
-                )
-            }
-        }
-    }
-
-    fun loadMoreOldestPosts() {
-        loadOldestPostList(page = _oldestPostListState.value.currentPage + 1)
-    }
+    internal fun feedState(feed: CommunityFeed): StateFlow<CommunityPostListState> = feeds.getValue(feed)
 
     // One in-flight request per board tab; refreshing a tab replaces only its own request.
     private val boardJobs = mutableMapOf<Int, Job>()
@@ -131,116 +97,56 @@ class CommunityViewModel @Inject constructor(
     fun loadAllBoardList() = loadBoards(4, _allBoardListState)
     fun refreshAllBoardList() = loadBoards(4, _allBoardListState, refresh = true)
 
-    private var recommendPostJob: Job? = null
+    internal fun loadMorePosts(feed: CommunityFeed) {
+        val current = feedState(feed).value
+        if (current.isLoading || current.isRefreshing || !current.hasMore) return
+        loadFeed(feed, current.currentPage + 1, append = true)
+    }
 
-    fun loadRecommendPostList(page: Int = 1, isRefresh: Boolean = false) {
-        if (page > 1 && recommendPostJob?.isActive == true) return
-        recommendPostJob?.cancel()
-        recommendPostJob = viewModelScope.launch {
-            if (isRefresh) {
-                _recommendPostListState.value = _recommendPostListState.value.copy(isRefreshing = true, isLoading = false, error = null)
-            } else {
-                _recommendPostListState.value = _recommendPostListState.value.copy(isLoading = true, isRefreshing = false, error = null)
+    internal fun jumpToPage(feed: CommunityFeed, page: Int) {
+        if (page < 1) return
+        loadFeed(feed, page, append = false)
+    }
+
+    private fun loadFeed(feed: CommunityFeed, page: Int, append: Boolean) {
+        val state = feeds.getValue(feed)
+        val current = state.value
+        feedJobs[feed]?.cancel()
+        state.value = current.copy(isLoading = append, isRefreshing = !append, error = null)
+        feedJobs[feed] = viewModelScope.launch {
+            val result = when (feed) {
+                CommunityFeed.HOT -> getRecommendPostList(size = FEED_PAGE_SIZE, page = page)
+                CommunityFeed.LATEST -> getPostList(baId = 0, typ = 4, size = FEED_PAGE_SIZE, page = page)
+                CommunityFeed.OLDEST -> getPostList(baId = 1, typ = 3, size = FEED_PAGE_SIZE, page = page)
             }
-
-            getRecommendPostList(
-                size = 20,
-                page = page
-            ).fold(
+            coroutineContext.ensureActive()
+            state.value = result.fold(
                 onSuccess = { response ->
-                    val newPosts = if (page == 1) {
-                        response.data.posts
-                    } else {
-                        _recommendPostListState.value.posts + response.data.posts
+                    val data = response.data
+                    if (!append && page > 1 && data.posts.isEmpty()) {
+                        return@fold current.copy(
+                            isLoading = false, isRefreshing = false, total = data.total,
+                            error = "第 $page 页暂无文章，请选择其他页码"
+                        )
                     }
-                    _recommendPostListState.value = _recommendPostListState.value.copy(
-                        isLoading = false,
-                        isRefreshing = false,
-                        posts = newPosts,
-                        total = response.data.total,
+                    val posts = if (append) current.posts + data.posts else data.posts
+                    CommunityPostListState(
+                        posts = posts.distinctBy { it.id },
+                        total = data.total,
                         currentPage = page,
-                        hasMore = response.data.posts.isNotEmpty() && newPosts.size < response.data.total,
-                        error = null
+                        // 跳页后列表不含前面的文章，不能用列表长度判断是否还有下一页。
+                        hasMore = data.posts.isNotEmpty() && page.toLong() * FEED_PAGE_SIZE < data.total,
+                        listVersion = if (append) current.listVersion else current.listVersion + 1
                     )
                 },
                 onFailure = { error ->
-                    _recommendPostListState.value = _recommendPostListState.value.copy(
-                        isLoading = false,
-                        isRefreshing = false,
-                        error = error.message ?: "加载推荐文章失败"
+                    current.copy(
+                        isLoading = false, isRefreshing = false,
+                        error = error.message ?: "加载${feed.title}文章失败"
                     )
                 }
             )
         }
-    }
-
-    fun loadMoreRecommendPosts() {
-        val current = _recommendPostListState.value
-        if (current.isLoading || current.isRefreshing || !current.hasMore) return
-        loadRecommendPostList(page = current.currentPage + 1, isRefresh = false)
-    }
-
-    private var latestPostJob: Job? = null
-
-    fun loadLatestPostList(page: Int = 1, isRefresh: Boolean = false) {
-        if (page > 1 && latestPostJob?.isActive == true) return
-        latestPostJob?.cancel()
-        latestPostJob = viewModelScope.launch {
-            if (isRefresh) {
-                _latestPostListState.value = _latestPostListState.value.copy(
-                    isRefreshing = true,
-                    isLoading = false,
-                    error = null
-                )
-            } else {
-                _latestPostListState.value = _latestPostListState.value.copy(
-                    isLoading = true,
-                    isRefreshing = false,
-                    error = null
-                )
-            }
-
-            getPostList(
-                baId = 0,
-                typ = 4,
-                size = 20,
-                page = page
-            ).fold(
-                onSuccess = { response ->
-                    val newPosts = if (page == 1) {
-                        response.data.posts
-                    } else {
-                        _latestPostListState.value.posts + response.data.posts
-                    }
-                    _latestPostListState.value = _latestPostListState.value.copy(
-                        isLoading = false,
-                        isRefreshing = false,
-                        posts = newPosts,
-                        total = response.data.total,
-                        currentPage = page,
-                        hasMore = response.data.posts.isNotEmpty() && newPosts.size < response.data.total,
-                        error = null
-                    )
-                },
-                onFailure = { error ->
-                    _latestPostListState.value = _latestPostListState.value.copy(
-                        isLoading = false,
-                        isRefreshing = false,
-                        error = error.message ?: "加载最新文章失败"
-                    )
-                }
-            )
-        }
-    }
-
-    fun loadMoreLatestPosts() {
-        val current = _latestPostListState.value
-        if (current.isLoading || current.isRefreshing || !current.hasMore) return
-        loadLatestPostList(page = current.currentPage + 1, isRefresh = false)
-    }
-
-    fun refreshLatestPostList() {
-        loadLatestPostList(page = 1, isRefresh = true)
     }
 
     /**
@@ -486,20 +392,15 @@ class CommunityViewModel @Inject constructor(
         _createdBoardListState.value = _createdBoardListState.value.copy(error = null)
         _myPostListState.value = _myPostListState.value.copy(error = null)
         _collectPostListState.value = _collectPostListState.value.copy(error = null)
-        _recommendPostListState.value = _recommendPostListState.value.copy(error = null)
-        _latestPostListState.value = _latestPostListState.value.copy(error = null)
+        feeds.values.forEach { it.value = it.value.copy(error = null) }
     }
 }
 
-data class RecommendPostListState(
-    val isLoading: Boolean = false,
-    val isRefreshing: Boolean = false,
-    val posts: List<CommunityPost> = emptyList(),
-    val total: Int = 0,
-    val currentPage: Int = 1,
-    val hasMore: Boolean = false,
-    val error: String? = null
-)
+private const val FEED_PAGE_SIZE = 20
+
+internal enum class CommunityFeed(val title: String) {
+    HOT("热门"), LATEST("最新"), OLDEST("最旧")
+}
 
 data class CommunityPostListState(
     val isLoading: Boolean = false,
@@ -508,9 +409,11 @@ data class CommunityPostListState(
     val total: Int = 0,
     val currentPage: Int = 1,
     val hasMore: Boolean = false,
-    val boardId: Int? = null,
+    val listVersion: Int = 0,
     val error: String? = null
-)
+) {
+    val pageCount: Int get() = if (total > 0) (total - 1) / FEED_PAGE_SIZE + 1 else 0
+}
 
 /**
  * 分区列表状态

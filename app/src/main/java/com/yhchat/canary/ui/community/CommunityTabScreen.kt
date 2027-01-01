@@ -2,11 +2,14 @@
 package com.yhchat.canary.ui.community
 
 import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,8 +26,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Comment
 import androidx.compose.material.icons.filled.Add
@@ -48,6 +54,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Surface
@@ -63,6 +70,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -72,10 +80,14 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -138,11 +150,21 @@ fun CommunityTabScreen(
     val boardListState by viewModel.boardListState.collectAsState()
     val followingBoardListState by viewModel.followingBoardListState.collectAsState()
     val allBoardListState by viewModel.allBoardListState.collectAsState()
-    val hotPostListState by viewModel.recommendPostListState.collectAsState()
-    val latestPostListState by viewModel.latestPostListState.collectAsState()
-    val oldestPostListState by viewModel.oldestPostListState.collectAsState()
+    var selectedFeed by rememberSaveable { mutableStateOf(CommunityFeed.HOT) }
+    val feedState by key(selectedFeed) { viewModel.feedState(selectedFeed).collectAsState() }
+    var showPageDialog by rememberSaveable { mutableStateOf(false) }
 
-    var selectedFeed by rememberSaveable { mutableStateOf("热门") }
+    if (showPageDialog) {
+        FeedPageDialog(
+            feed = selectedFeed,
+            state = feedState,
+            onDismiss = { showPageDialog = false },
+            onJump = { page ->
+                showPageDialog = false
+                viewModel.jumpToPage(selectedFeed, page)
+            }
+        )
+    }
     
     // 根据布局设置过滤可见的Tab
     val allTabs = listOf(
@@ -324,61 +346,27 @@ fun CommunityTabScreen(
             modifier = modifier.fillMaxSize(),
             contentWindowInsets = mainScreenInsets(),
             topBar = {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = "社区",
-                            fontWeight = FontWeight.SemiBold
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val compact = maxWidth < 360.dp * density.fontScale.coerceAtLeast(1f)
+                    Column {
+                        CommunityTopBar(
+                            selectedFeed = selectedFeed,
+                            onFeedChange = { selectedFeed = it },
+                            compact = compact,
+                            onOpenDrawer = ::openDrawer,
+                            onJump = { showPageDialog = true },
+                            onSearch = { context.startActivity(Intent(context, SearchActivity::class.java)) }
                         )
-                    },
-                    navigationIcon = {
-                        // 这个按钮始终显示：两种模式下都能打开分区面板，
-                        // 只是承载方式不同（宽容器滑抽屉、窄容器开 Dialog）。
-                        IconButton(onClick = { openDrawer() }) {
-                            Icon(
-                                imageVector = Icons.Default.Menu,
-                                contentDescription = "打开侧边栏"
-                            )
-                        }
-                    },
-                    actions = {
-                        FeedToggleRow(
-                            selected = selectedFeed,
-                            onSelectedChange = { selectedFeed = it }
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        // 顶栏主操作（搜索）：MD3 Expressive 的填充按钮
-                        TopBarActionButton(
-                            icon = Icons.Default.Search,
-                            contentDescription = "全局搜索",
-                            onClick = {
-                                val intent = Intent(context, SearchActivity::class.java)
-                                context.startActivity(intent)
-                            }
-                        )
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background,
-                        scrolledContainerColor = MaterialTheme.colorScheme.background
-                    )
-                )
+                    }
+                }
             }
         ) { paddingValues ->
             CommunityFeedScreen(
-                feedType = selectedFeed,
-                hotState = hotPostListState,
-                latestState = if (selectedFeed == "最旧") oldestPostListState else latestPostListState,
+                feed = selectedFeed,
+                state = feedState,
                 navigationState = navigationState,
-                onRefreshHot = { viewModel.loadRecommendPostList(page = 1, isRefresh = true) },
-                onRefreshLatest = {
-                    if (selectedFeed == "最旧") viewModel.loadOldestPostList(isRefresh = true)
-                    else viewModel.refreshLatestPostList()
-                },
-                onLoadMoreHot = { viewModel.loadMoreRecommendPosts() },
-                onLoadMoreLatest = {
-                    if (selectedFeed == "最旧") viewModel.loadMoreOldestPosts()
-                    else viewModel.loadMoreLatestPosts()
-                },
+                onRefresh = { viewModel.jumpToPage(selectedFeed, 1) },
+                onLoadMore = { viewModel.loadMorePosts(selectedFeed) },
                 onPostClick = { post ->
                     if (onPostNavigate != null) {
                         onPostNavigate(post.id, post.title)
@@ -439,32 +427,111 @@ fun CommunityTabScreen(
 }
 
 @Composable
+private fun CommunityTopBar(
+    selectedFeed: CommunityFeed,
+    onFeedChange: (CommunityFeed) -> Unit,
+    compact: Boolean,
+    onOpenDrawer: () -> Unit,
+    onJump: () -> Unit,
+    onSearch: () -> Unit
+) {
+    TopAppBar(
+        title = { Text("社区", fontWeight = FontWeight.SemiBold, maxLines = 1) },
+        navigationIcon = {
+            IconButton(onClick = onOpenDrawer) {
+                Icon(Icons.Default.Menu, contentDescription = "打开侧边栏")
+            }
+        },
+        actions = {
+            if (!compact) {
+                FeedToggleRow(selectedFeed, onFeedChange)
+                TextButton(onClick = onJump) { Text("跳页") }
+            }
+            TopBarActionButton(
+                icon = Icons.Default.Search,
+                contentDescription = "全局搜索",
+                onClick = onSearch
+            )
+        },
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.colorScheme.background,
+            scrolledContainerColor = MaterialTheme.colorScheme.background
+        )
+    )
+    if (compact) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FeedToggleRow(
+                selectedFeed, onFeedChange,
+                Modifier.weight(1f).horizontalScroll(rememberScrollState())
+            )
+            TextButton(onClick = onJump) { Text("跳页") }
+        }
+    }
+}
+
+@Composable
+private fun FeedPageDialog(
+    feed: CommunityFeed,
+    state: CommunityPostListState,
+    onDismiss: () -> Unit,
+    onJump: (Int) -> Unit
+) {
+    var input by rememberSaveable { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    val pages = state.pageCount
+    val page = input.toIntOrNull()?.takeIf { it > 0 && (pages == 0 || it <= pages) }
+    val invalid = input.isNotEmpty() && page == null
+    val submit: () -> Unit = { if (page != null) onJump(page) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("${feed.title}文章 · 跳页") },
+        text = {
+            OutlinedTextField(
+                value = input,
+                onValueChange = { value -> if (value.all { it in '0'..'9' }) input = value },
+                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                label = { Text("页码") },
+                placeholder = { Text("请输入页码") },
+                supportingText = {
+                    Text(when {
+                        invalid && pages > 0 -> "请输入 1 到 $pages 之间的页码"
+                        invalid -> "请输入有效的正整数"
+                        pages > 0 -> "已加载至第 ${state.currentPage} 页，共 $pages 页"
+                        else -> "页码从 1 开始"
+                    })
+                },
+                isError = invalid,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(onGo = { submit() })
+            )
+            LaunchedEffect(focus) { focus.requestFocus() }
+        },
+        confirmButton = {
+            TextButton(onClick = submit, enabled = page != null) { Text("跳转") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+    )
+}
+
+@Composable
 private fun FeedToggleRow(
-    selected: String,
-    onSelectedChange: (String) -> Unit,
+    selected: CommunityFeed,
+    onSelectedChange: (CommunityFeed) -> Unit,
     modifier: Modifier = Modifier
 ) {
     Row(
         modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        FeedToggleChip(
-            text = "热门",
-            selected = selected == "热门",
-            onClick = { onSelectedChange("热门") }
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        FeedToggleChip(
-            text = "最新",
-            selected = selected == "最新",
-            onClick = { onSelectedChange("最新") }
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        FeedToggleChip(
-            text = "最旧",
-            selected = selected == "最旧",
-            onClick = { onSelectedChange("最旧") }
-        )
+        CommunityFeed.entries.forEach { feed ->
+            FeedToggleChip(feed.title, selected == feed, onClick = { onSelectedChange(feed) })
+        }
     }
 }
 
@@ -483,7 +550,7 @@ private fun FeedToggleChip(
     ) {
         Text(
             text = text,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
             style = MaterialTheme.typography.labelMedium,
             color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -492,74 +559,50 @@ private fun FeedToggleChip(
 
 @Composable
 private fun CommunityFeedScreen(
-    feedType: String,
-    hotState: RecommendPostListState,
-    latestState: CommunityPostListState,
+    feed: CommunityFeed,
+    state: CommunityPostListState,
     navigationState: ScrollAwareNavigationState? = null,
-    onRefreshHot: () -> Unit,
-    onRefreshLatest: () -> Unit,
-    onLoadMoreHot: () -> Unit,
-    onLoadMoreLatest: () -> Unit,
+    onRefresh: () -> Unit,
+    onLoadMore: () -> Unit,
     onPostClick: (CommunityPost) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val listState = rememberLazyListState()
-    if (navigationState != null) {
-        observeScrollForNavigation(listState, navigationState)
+    val context = LocalContext.current
+    LaunchedEffect(feed) {
+        if (state.posts.isEmpty() && !state.isLoading && !state.isRefreshing) onRefresh()
     }
-
-    LaunchedEffect(feedType) {
-        if (feedType != "热门") {
-            if (latestState.posts.isEmpty() && !latestState.isLoading) {
-                onRefreshLatest()
-            }
-        } else {
-            if (hotState.posts.isEmpty() && !hotState.isLoading) {
-                onRefreshHot()
-            }
+    LaunchedEffect(feed, state.error) {
+        if (state.posts.isNotEmpty() && state.error != null) {
+            Toast.makeText(context, state.error, Toast.LENGTH_SHORT).show()
         }
     }
 
-    if (feedType != "热门") {
-        LaunchedEffect(feedType, latestState.posts.size, latestState.hasMore, latestState.isLoading, latestState.isRefreshing, latestState.error) {
-            snapshotFlow {
-                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                val total = listState.layoutInfo.totalItemsCount
-                Triple(lastVisible, total, latestState.hasMore)
-            }.collect { (lastVisible, total, hasMore) ->
-                if (hasMore && !latestState.isLoading && !latestState.isRefreshing && latestState.error == null && total > 0 && lastVisible >= total - 3) {
-                    onLoadMoreLatest()
-                }
+    // 只在跳页或刷新成功后重置列表；追加、请求中和失败时保留浏览位置。
+    key(feed, state.listVersion) {
+        val listState = rememberLazyListState()
+        if (navigationState != null) observeScrollForNavigation(listState, navigationState)
+        if (state.hasMore && !state.isLoading && !state.isRefreshing && state.error == null) {
+            LaunchedEffect(listState, state.currentPage) {
+                snapshotFlow {
+                    val layout = listState.layoutInfo
+                    val last = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+                    // 等新一页和底部加载项完成布局，避免用上一页的末尾位置重复触发。
+                    layout.totalItemsCount == state.posts.size + 1 && last >= 0 && last >= layout.totalItemsCount - 3
+                }.collect { nearEnd -> if (nearEnd) onLoadMore() }
             }
         }
         PullToRefreshBox(
-            isRefreshing = latestState.isRefreshing,
-            onRefresh = { onRefreshLatest() },
+            isRefreshing = state.isRefreshing,
+            onRefresh = onRefresh,
             state = rememberPullToRefreshState(),
             modifier = modifier
         ) {
             when {
-                latestState.error != null -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = latestState.error,
-                            color = MaterialTheme.colorScheme.error
-                        )
+                state.posts.isEmpty() && state.error != null -> {
+                    TextButton(onClick = onRefresh, modifier = Modifier.align(Alignment.Center)) {
+                        Text("${state.error}，点击重试", color = MaterialTheme.colorScheme.error)
                     }
                 }
-
-                latestState.posts.isEmpty() && latestState.isLoading -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator()
-                    }
-                }
-
                 else -> {
                     LazyColumn(
                         state = listState,
@@ -567,17 +610,15 @@ private fun CommunityFeedScreen(
                         contentPadding = mainListPadding(vertical = 16.dp, horizontal = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(latestState.posts, key = { it.id }) { post ->
+                        items(state.posts, key = { it.id }) { post ->
                             CommunityPostCard(
                                 post = post,
                                 onClick = { onPostClick(post) },
-                                // 下拉刷新后列表整体换新，animateItem 让被替换掉的
-                                // 卡片滑走、新卡片滑进来，而不是整块闪一下
                                 modifier = Modifier.animateItem()
                             )
                         }
 
-                        if (latestState.posts.isNotEmpty() && latestState.hasMore) {
+                        if (state.posts.isNotEmpty() && state.hasMore) {
                             item {
                                 Box(
                                     modifier = Modifier
@@ -585,15 +626,16 @@ private fun CommunityFeedScreen(
                                         .padding(vertical = 12.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(24.dp),
-                                        strokeWidth = 2.dp
-                                    )
+                                    if (state.error != null) {
+                                        TextButton(onClick = onLoadMore) { Text("继续加载") }
+                                    } else {
+                                        CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                                    }
                                 }
                             }
                         }
 
-                        if (latestState.posts.isEmpty() && !latestState.isLoading) {
+                        if (state.posts.isEmpty() && !state.isRefreshing) {
                             item {
                                 Box(
                                     modifier = Modifier
@@ -602,98 +644,7 @@ private fun CommunityFeedScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        text = if (feedType == "最旧") "暂无最旧文章" else "暂无最新文章",
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    } else {
-        LaunchedEffect(hotState.posts.size, hotState.hasMore, hotState.isLoading) {
-            snapshotFlow {
-                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                val total = listState.layoutInfo.totalItemsCount
-                Triple(lastVisible, total, hotState.hasMore)
-            }.collect { (lastVisible, total, hasMore) ->
-                if (hasMore && !hotState.isLoading && total > 0 && lastVisible >= total - 3) {
-                    onLoadMoreHot()
-                }
-            }
-        }
-        PullToRefreshBox(
-            isRefreshing = hotState.isRefreshing,
-            onRefresh = { onRefreshHot() },
-            state = rememberPullToRefreshState(),
-            modifier = modifier
-        ) {
-            when {
-                hotState.error != null -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = hotState.error,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-                }
-
-                hotState.posts.isEmpty() && hotState.isLoading -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator()
-                    }
-                }
-
-                else -> {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = mainListPadding(vertical = 16.dp, horizontal = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(hotState.posts, key = { it.id }) { post ->
-                            CommunityPostCard(
-                                post = post,
-                                onClick = { onPostClick(post) },
-                                modifier = Modifier.animateItem()
-                            )
-                        }
-
-                        if (hotState.posts.isNotEmpty() && hotState.hasMore) {
-                            item {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 12.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(24.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                }
-                            }
-                        }
-
-                        if (hotState.posts.isEmpty() && !hotState.isLoading) {
-                            item {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 48.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "暂无热门文章",
+                                        text = "暂无${feed.title}文章",
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
