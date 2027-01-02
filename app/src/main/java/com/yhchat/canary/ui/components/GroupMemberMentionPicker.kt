@@ -55,7 +55,8 @@ fun GroupMemberMentionPicker(
     onMemberSelected: (GroupMemberInfo) -> Unit,
     onDismiss: () -> Unit,
     enableAnimations: Boolean = true,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    inSearchSheet: Boolean = false
 ) {
     val context = LocalContext.current
     val listGroupMembers = remember(context) { EndpointAccess.from(context).listGroupMembers() }
@@ -67,23 +68,28 @@ fun GroupMemberMentionPicker(
     val query = keyword ?: lastKeyword
     val loading = isLoading || query != lastKeyword
     val canSelect = keyword != null && !loading
+    var page by remember(groupId, keyword) { mutableStateOf(1) }
+    var hasMore by remember(groupId, keyword) { mutableStateOf(false) }
+    var retry by remember(groupId, keyword) { mutableStateOf(0) }
 
     BackHandler(enabled = keyword != null) { onDismiss() }
 
-    LaunchedEffect(groupId, keyword) {
+    LaunchedEffect(groupId, keyword, page, retry) {
         if (keyword == null) return@LaunchedEffect
         lastKeyword = keyword
         isLoading = true
         errorText = null
-        if (keyword.isNotEmpty()) delay(200)
-        val result = listGroupMembers(groupId = groupId, keywords = keyword, page = 1)
+        if (page == 1 && keyword.isNotEmpty()) delay(200)
+        val result = listGroupMembers(groupId = groupId, keywords = keyword, page = page)
         currentCoroutineContext().ensureActive()
         result.fold(
             onSuccess = { list ->
-                members = list.distinctBy { it.userId }
+                val previous = if (page == 1) emptyList() else members
+                members = (previous + list).distinctBy { it.userId }
+                hasMore = inSearchSheet && list.size >= 50 && members.size > previous.size
             },
             onFailure = { error ->
-                members = emptyList()
+                if (page == 1) members = emptyList()
                 errorText = error.message ?: "加载失败"
             }
         )
@@ -91,7 +97,7 @@ fun GroupMemberMentionPicker(
     }
 
     Surface(
-        modifier = modifier.fillMaxWidth().heightIn(max = 240.dp),
+        modifier = modifier.fillMaxWidth().heightIn(max = if (inSearchSheet) 480.dp else 240.dp),
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shadowElevation = 2.dp
@@ -109,7 +115,7 @@ fun GroupMemberMentionPicker(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (query.isEmpty()) "选择群成员 · 继续输入以筛选" else "选择群成员 · @$query",
+                        text = if (inSearchSheet) "选择群成员" else if (query.isEmpty()) "选择群成员 · 继续输入以筛选" else "选择群成员 · @$query",
                         modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.titleSmall,
                         maxLines = 1,
@@ -135,7 +141,7 @@ fun GroupMemberMentionPicker(
                         modifier = Modifier.padding(16.dp)
                     )
                 }
-                errorText != null -> item {
+                errorText != null && !inSearchSheet -> item {
                     Text(
                         text = errorText ?: "加载失败",
                         style = MaterialTheme.typography.bodySmall,
@@ -143,7 +149,7 @@ fun GroupMemberMentionPicker(
                         modifier = Modifier.padding(16.dp)
                     )
                 }
-                members.isEmpty() -> item {
+                members.isEmpty() && errorText == null -> item {
                     Text(
                         text = "没有匹配的群成员",
                         style = MaterialTheme.typography.bodySmall,
@@ -158,6 +164,17 @@ fun GroupMemberMentionPicker(
                         enabled = canSelect,
                         onSelected = onMemberSelected
                     )
+                }
+            }
+            if (inSearchSheet && !loading && (errorText != null || hasMore)) {
+                item {
+                    androidx.compose.material3.TextButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            isLoading = true
+                            if (errorText != null) retry++ else page++
+                        }
+                    ) { Text(if (errorText != null) "加载失败，点击重试" else "加载更多成员") }
                 }
             }
         }

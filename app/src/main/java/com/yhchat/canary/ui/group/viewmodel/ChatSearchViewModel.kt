@@ -3,6 +3,13 @@ package com.yhchat.canary.ui.group
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yhchat.canary.data.model.ChatMessage
+import android.content.Context
+import com.yhchat.canary.data.core.session.SessionOwner
+import com.yhchat.canary.data.local.AppDatabase
+import com.yhchat.canary.data.model.GroupMemberInfo
+import com.yhchat.canary.data.model.MessageContent
+import com.yhchat.canary.data.model.MessageSender
+import dagger.hilt.android.qualifiers.ApplicationContext
 import com.yhchat.canary.data.endpoint.msg.GetMessageById
 import com.yhchat.canary.data.endpoint.search.SearchChatMessages
 import com.yhchat.canary.data.model.ChatSearchRequest
@@ -22,6 +29,7 @@ data class ChatSearchState(
     val error: String? = null,
     val searchQuery: String = "",
     val messageTypes: Set<String> = emptySet(),
+    val member: GroupMemberInfo? = null,
     val isLoadingMore: Boolean = false,
     val hasMoreResults: Boolean = true,
     val currentPage: Int = 0,
@@ -33,7 +41,9 @@ data class ChatSearchState(
 @HiltViewModel
 class ChatSearchViewModel @Inject constructor(
     private val searchChatMessages: SearchChatMessages,
-    private val getMessageById: GetMessageById
+    private val getMessageById: GetMessageById,
+    @ApplicationContext private val context: Context,
+    private val owner: SessionOwner
 ) : ViewModel() {
     
     private val _state = MutableStateFlow(ChatSearchState())
@@ -69,20 +79,32 @@ class ChatSearchViewModel @Inject constructor(
         if (updated != selected) resetSearch(_state.value.searchQuery, updated)
     }
 
-    private fun resetSearch(query: String, types: Set<String>) {
+    fun selectMember(member: GroupMemberInfo?) {
+        val current = _state.value
+        if (current.searchQuery.isBlank() && current.messageTypes.isEmpty()) {
+            resetSearch(current.searchQuery, current.messageTypes, member)
+        } else {
+            // Keep the original pages and cursors when switching senders.
+            _state.value = current.copy(member = member)
+        }
+    }
+
+    private fun resetSearch(query: String, types: Set<String>, member: GroupMemberInfo? = _state.value.member) {
         searchJob?.cancel()
         sources = emptyList()
         _state.value = ChatSearchState(
             searchQuery = query,
             messageTypes = types,
-            isLoading = query.isNotBlank() || types.isNotEmpty()
+            member = member,
+            isLoading = query.isNotBlank() || types.isNotEmpty() || member != null
         )
     }
     
     fun searchMessages(chatId: String, chatType: Int, query: String, isLoadMore: Boolean = false) {
         
         val messageTypes = _state.value.messageTypes
-        if (query.isBlank() && messageTypes.isEmpty()) {
+        val localMember = _state.value.member?.takeIf { query.isBlank() && messageTypes.isEmpty() }
+        if (query.isBlank() && messageTypes.isEmpty() && localMember == null) {
             _state.value = _state.value.copy(
                 searchResults = emptyList(),
                 currentPage = 0,
@@ -109,6 +131,31 @@ class ChatSearchViewModel @Inject constructor(
             }
             
             try {
+                if (localMember != null) {
+                    val account = checkNotNull(owner.currentUserId()) { "请重新打开搜索页面" }
+                    val previous = _state.value.searchResults
+                    val last = previous.lastOrNull()
+                    val rows = AppDatabase.getDatabase(context, account).cachedMessageDao().senderPage(
+                        chatId, chatType, localMember.userId, last?.sendTime ?: Long.MAX_VALUE, last?.msgId.orEmpty()
+                    )
+                    ensureActive()
+                    check(owner.currentUserId() == account) { "账号已切换，请重新打开搜索页面" }
+                    val page = rows.take(30).map { row ->
+                        ChatMessage(
+                            msgId = row.msgId, chatId = chatId, chatType = chatType,
+                            sender = MessageSender(row.senderChatId, 1, row.senderName, row.senderAvatarUrl),
+                            direction = row.direction, contentType = row.contentType,
+                            content = MessageContent(text = row.contentText, imageUrl = row.contentImageUrl,
+                                fileName = row.contentFileName, fileUrl = row.contentFileUrl,
+                                quoteMsgText = row.quoteMsgText, quoteImageUrl = row.quoteImageUrl),
+                            sendTime = row.sendTime, msgSeq = row.msgSeq, editTime = row.editTime, quoteMsgId = row.quoteMsgId
+                        )
+                    }
+                    _state.value = _state.value.copy(isLoading = false, isLoadingMore = false,
+                        searchResults = previous + page, hasMoreResults = rows.size > 30,
+                        lastTimestamp = page.lastOrNull()?.sendTime ?: 0L, error = null)
+                    return@launch
+                }
                 // Work on copies: cancellation or a failed type request must not consume
                 // buffered messages or advance cursors before the merged page is published.
                 val requestSources = if (isLoadMore) {

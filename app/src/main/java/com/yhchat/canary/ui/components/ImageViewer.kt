@@ -40,7 +40,18 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.semantics.Role
 import com.yhchat.canary.ui.sticker.StickerPackDetailActivity
-import com.yhchat.canary.ui.theme.rememberAppColorScheme
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.key
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.core.graphics.ColorUtils
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
@@ -366,11 +377,18 @@ fun ImageViewer(
             AnimatedVisibility(showChrome, enter = fadeIn(), exit = fadeOut(),
                 modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 20.dp)) {
                 val compact = packId != null && LocalConfiguration.current.screenWidthDp < 370
+                val barPadding by androidx.compose.animation.core.animateDpAsState(
+                    if (compact) 4.dp else 8.dp, tween(250), label = "viewer padding")
+                val barSpacing by androidx.compose.animation.core.animateDpAsState(
+                    if (compact) 0.dp else 6.dp, tween(250), label = "viewer spacing")
+                val entry = packId?.let { PackEntry(it, currentKey, previews[currentKey], compact) }
+                var previousEntry by remember { mutableStateOf<PackEntry?>(null) }
+                SideEffect { if (entry != null) previousEntry = entry }
                 Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)) {
+                    horizontalArrangement = Arrangement.Start) {
                     Surface(modifier = Modifier.height(ViewerBarHeight), shape = CircleShape, color = Color(0xFF242424).copy(alpha = 0.92f), contentColor = Color.White) {
-                        Row(Modifier.padding(horizontal = if (compact) 4.dp else 8.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 6.dp)) {
+                        Row(Modifier.padding(horizontal = barPadding, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(barSpacing)) {
                             ViewerAction(Icons.Default.Refresh, "重载") {
                                 val pageKey = currentKey
                                 refreshKeys[pageKey] = (refreshKeys[pageKey] ?: 0) + 1
@@ -389,21 +407,18 @@ fun ImageViewer(
                             }
                         }
                     }
-                    if (packId != null) {
-                        val colors = rememberAppColorScheme()
-                        Row(
-                            modifier = Modifier.height(ViewerBarHeight).clip(CircleShape)
-                                .background(colors.primaryContainer)
-                                .clickable(role = Role.Button) {
-                                    StickerPackDetailActivity.start(context = context, stickerPackId = packId.toString())
-                                }.padding(horizontal = if (compact) 8.dp else 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text("进入表情包", modifier = Modifier.weight(1f, fill = false), maxLines = 1,
-                                color = colors.onPrimaryContainer, style = MaterialTheme.typography.labelLarge)
-                            Box(Modifier.size(if (compact) 24.dp else 28.dp)) { previews[currentKey]?.invoke() }
+                    // Animate the gap too: the centered row moves the toolbar as its width changes.
+                    AnimatedVisibility(
+                        visible = entry != null,
+                        enter = fadeIn(tween(180)) + expandHorizontally(tween(250), expandFrom = Alignment.Start),
+                        exit = fadeOut(tween(180)) + shrinkHorizontally(tween(250), shrinkTowards = Alignment.Start)
+                    ) {
+                        (entry ?: previousEntry)?.let { item ->
+                            StickerPackButton(item, enabled = entry != null && !pagerState.isScrollInProgress)
                         }
+                    }
+                    if (entry == null) {
+                        LaunchedEffect(Unit) { delay(300); previousEntry = null }
                     }
                 }
             }
@@ -412,6 +427,96 @@ fun ImageViewer(
             ImageQrSheet(bitmap, onDismiss = { scanBitmap = null })
         }
     }
+}
+
+private data class PackEntry(val id: Long, val page: String, val preview: StickerPreview?, val compact: Boolean)
+
+@Composable
+private fun StickerPackButton(item: PackEntry, enabled: Boolean) {
+    val context = LocalContext.current
+    val preview = item.preview
+    var tint by remember(item.page, preview) { mutableStateOf<Color?>(null) }
+    val background by animateColorAsState(tint ?: Color(0xFF383838), tween(210), label = "sticker tint")
+    Row(
+        modifier = Modifier.padding(start = if (item.compact) 4.dp else 8.dp)
+            .height(ViewerBarHeight).clip(CircleShape).background(background)
+            .clickable(enabled = enabled, role = Role.Button) {
+                StickerPackDetailActivity.start(context = context, stickerPackId = item.id.toString())
+            }.padding(horizontal = if (item.compact) 8.dp else 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text("进入表情包", Modifier.weight(1f, fill = false), maxLines = 1,
+            color = Color.White, style = MaterialTheme.typography.labelLarge)
+        key(item.page, preview) {
+            // Capture the rendered thumbnail, including animated drawables and TGS, without another download.
+            val layer = rememberGraphicsLayer()
+            val drawn = remember { CompletableDeferred<Unit>() }
+            Box(Modifier.size(if (item.compact) 24.dp else 28.dp).drawWithContent {
+                if (tint != null || preview == null) {
+                    drawContent()
+                } else {
+                    layer.record { this@drawWithContent.drawContent() }
+                    drawLayer(layer)
+                    drawn.complete(Unit)
+                }
+            }) { preview?.invoke() }
+            if (preview != null) {
+                LaunchedEffect(layer) {
+                    drawn.await()
+                    try {
+                        // The painter can be empty while Coil loads or fades in.
+                        for (pause in listOf(160L, 240L, 400L, 800L)) {
+                            delay(pause)
+                            val frame = layer.toImageBitmap()
+                            val color = withContext(Dispatchers.Default) { stickerTint(frame.asAndroidBitmap()) }
+                            if (color != null) {
+                                tint = color
+                                return@LaunchedEffect
+                            }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // Keep the neutral fallback if the platform cannot read the layer.
+                    }
+                    tint = Color(0xFF383838)
+                }
+            }
+        }
+    }
+}
+
+// Prefer a prominent chromatic hue over transparent padding, white backgrounds and ink outlines.
+private fun stickerTint(frame: android.graphics.Bitmap): Color? {
+    val bitmap = if (android.os.Build.VERSION.SDK_INT >= 26 && frame.config == android.graphics.Bitmap.Config.HARDWARE) {
+        frame.copy(android.graphics.Bitmap.Config.ARGB_8888, false) ?: return null
+    } else frame
+    val pixels = IntArray(bitmap.width * bitmap.height)
+    bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+    val weights = FloatArray(24)
+    val hsl = FloatArray(3)
+    var count = 0
+    var lightness = 0f
+    for (pixel in pixels) {
+        if (android.graphics.Color.alpha(pixel) < 96) continue
+        ColorUtils.colorToHSL(pixel, hsl)
+        count++
+        lightness += hsl[2]
+        if (hsl[1] > 0.12f && hsl[2] in 0.08f..0.94f) {
+            weights[(hsl[0] / 15f).roundToInt() % 24] += hsl[1]
+        }
+    }
+    if (count == 0) return null
+    val hue = weights.indices.maxBy { weights[it] }
+    val colored = weights[hue] > count * 0.005f
+    hsl[0] = hue * 15f
+    hsl[1] = if (colored) 0.55f else 0f
+    hsl[2] = if (colored) 0.46f else 0.16f + lightness / count * 0.26f
+    while (ColorUtils.calculateContrast(android.graphics.Color.WHITE, ColorUtils.HSLToColor(hsl)) < 4.5) {
+        hsl[2] -= 0.02f
+    }
+    return Color(ColorUtils.HSLToColor(hsl))
 }
 
 private val ViewerBarHeight = 44.dp
@@ -498,8 +603,8 @@ private fun ZoomableImagePage(
         model = imageRequest
     )
     val drawable = (painter.state as? AsyncImagePainter.State.Success)?.result?.drawable
-    if (onPreview != null && !isTgsUrl(imageUrl)) {
-        DisposableEffect(painter, imageUrl) {
+    if (onPreview != null && drawable != null && !isTgsUrl(imageUrl)) {
+        DisposableEffect(painter, imageUrl, drawable) {
             onPreview { androidx.compose.foundation.Image(painter, null, Modifier.fillMaxSize()) }
             onDispose { onPreview(null) }
         }

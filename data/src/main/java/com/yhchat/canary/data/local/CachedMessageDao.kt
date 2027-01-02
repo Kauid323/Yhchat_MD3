@@ -19,6 +19,13 @@ interface CachedMessageDao {
     
     @Query("SELECT * FROM cached_messages WHERE chatId = :chatId ORDER BY sendTime ASC")
     suspend fun getMessagesSync(chatId: String): List<CachedMessage>
+
+    @Query("""SELECT * FROM cached_messages
+        WHERE chatId = :chatId AND chatType = :chatType AND senderChatId = :senderId
+        AND COALESCE(msgDeleteTime, 0) = 0
+        AND (sendTime < :before OR (sendTime = :before AND msgId < :beforeId))
+        ORDER BY sendTime DESC, msgId DESC LIMIT 31""")
+    suspend fun senderPage(chatId: String, chatType: Int, senderId: String, before: Long, beforeId: String): List<CachedMessage>
     
     @Query("SELECT * FROM cached_messages WHERE chatId = :chatId AND msgSeq > :msgSeq ORDER BY sendTime ASC LIMIT :limit")
     suspend fun getMessagesBySeq(chatId: String, msgSeq: Long, limit: Int = 50): List<CachedMessage>

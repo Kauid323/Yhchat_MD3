@@ -46,6 +46,12 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import com.yhchat.canary.ui.components.GroupMemberMentionPicker
+import com.yhchat.canary.ui.components.ImageUtils
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -92,15 +98,49 @@ fun ChatSearchScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val searchQuery = state.searchQuery
     var typeMenuExpanded by remember { mutableStateOf(false) }
+    var showMembers by remember(chatId) { mutableStateOf(false) }
+    val member = state.member
+    val localOnly = searchQuery.isBlank() && state.messageTypes.isEmpty()
+    val visibleResults = remember(state.searchResults, member) {
+        if (member == null) state.searchResults else state.searchResults.filter { it.sender.chatId == member.userId }
+    }
+    val resultsScroll = rememberLazyListState()
+    LaunchedEffect(member?.userId, searchQuery, state.messageTypes) { resultsScroll.scrollToItem(0) }
     val messageTypes = remember {
         listOf("all" to "全部类型") + (1..11).map { it.toString() to getMessageTypeName(it.toString()) }
     }
 
     // 搜索词或类型改变时重新搜索；旧请求由 ViewModel 立即取消。
-    LaunchedEffect(searchQuery, state.messageTypes) {
-        if (searchQuery.isNotBlank() || state.messageTypes.isNotEmpty()) {
-            delay(500)
+    LaunchedEffect(searchQuery, state.messageTypes, if (localOnly) member?.userId else null) {
+        if (!localOnly || member != null) {
+            if (!localOnly) delay(500)
             viewModel.searchMessages(chatId, chatType, searchQuery)
+        }
+    }
+
+    if (showMembers) {
+        var keyword by remember { mutableStateOf("") }
+        ModalBottomSheet(
+            onDismissRequest = { showMembers = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("选择用户", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    TextButton(onClick = { viewModel.selectMember(null); showMembers = false }) {
+                        Text("全部用户")
+                    }
+                }
+                OutlinedTextField(value = keyword, onValueChange = { keyword = it }, singleLine = true,
+                    placeholder = { Text("搜索群成员名称") }, leadingIcon = { Icon(Icons.Default.Search, null) },
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
+                GroupMemberMentionPicker(
+                    groupId = chatId, keyword = keyword.trim(), inSearchSheet = true,
+                    selectedIds = setOfNotNull(member?.userId),
+                    onMemberSelected = { viewModel.selectMember(it); showMembers = false },
+                    onDismiss = { showMembers = false }
+                )
+            }
         }
     }
     
@@ -171,7 +211,9 @@ fun ChatSearchScreen(
             )
         }
         
-        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box {
             OutlinedButton(onClick = { typeMenuExpanded = true }) {
                 Text(
                     when (state.messageTypes.size) {
@@ -202,6 +244,26 @@ fun ChatSearchScreen(
                     )
                 }
             }
+        }
+
+            if (chatType == 2) {
+                OutlinedButton(onClick = { showMembers = true }, modifier = Modifier.weight(1f, fill = false),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+                    if (member != null) {
+                        AsyncImage(model = ImageUtils.createAvatarImageRequest(LocalContext.current, member.avatarUrl),
+                            contentDescription = null, modifier = Modifier.size(24.dp).clip(CircleShape),
+                            contentScale = ContentScale.Crop, error = painterResource(R.drawable.ic_person))
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(member?.name ?: "选择用户", Modifier.weight(1f, fill = false), maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = "选择发送者")
+                }
+            }
+        }
+        if (localOnly && member != null) {
+            Text("仅显示本机缓存的消息", Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
         // 搜索结果
@@ -253,7 +315,7 @@ fun ChatSearchScreen(
                             Button(
                                 onClick = { 
                                     viewModel.clearError()
-                                    if (searchQuery.isNotBlank() || state.messageTypes.isNotEmpty()) {
+                                    if (!localOnly || member != null) {
                                         viewModel.searchMessages(chatId, chatType, searchQuery)
                                     }
                                 }
@@ -264,7 +326,7 @@ fun ChatSearchScreen(
                     }
                 }
                 
-                searchQuery.isBlank() && state.messageTypes.isEmpty() -> {
+                localOnly && member == null -> {
                     Box(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
@@ -288,7 +350,7 @@ fun ChatSearchScreen(
                     }
                 }
                 
-                state.searchResults.isEmpty() -> {
+                visibleResults.isEmpty() && !state.hasMoreResults -> {
                     Box(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
@@ -303,7 +365,7 @@ fun ChatSearchScreen(
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = "尝试使用其他关键词",
+                                text = if (member == null) "尝试使用其他关键词" else "试试更换用户或选择全部用户",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -313,10 +375,11 @@ fun ChatSearchScreen(
                 
                 else -> {
                     LazyColumn(
+                        state = resultsScroll,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(vertical = 8.dp)
                     ) {
-                        items(state.searchResults) { message ->
+                        items(visibleResults) { message ->
                             SearchMessageItem(
                                 message = message,
                                 searchQuery = searchQuery,
@@ -345,10 +408,14 @@ fun ChatSearchScreen(
                                     ) {
                                         CircularProgressIndicator(modifier = Modifier.size(24.dp))
                                     }
+                                } else if (member != null && !localOnly) {
+                                    TextButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                                        viewModel.loadMoreResults(chatId, chatType, searchQuery)
+                                    }) {
+                                        Text(if (visibleResults.isEmpty()) "已加载的记录中暂无匹配，继续查找" else "加载更多记录")
+                                    }
                                 } else {
-                                    // 使用lastTimestamp作为key，当时间戳更新时触发加载更多
-                                    // 这样可以避免重复触发，也能在有新时间戳时继续加载
-                                    LaunchedEffect(state.lastTimestamp) {
+                                    LaunchedEffect(state.searchResults.lastOrNull()?.msgId) {
                                         viewModel.loadMoreResults(chatId, chatType, searchQuery)
                                     }
                                 }
