@@ -35,6 +35,9 @@ class AttachmentUploader @Inject constructor(
 ) {
     suspend fun image(uri: Uri, onProgress: (Float) -> Unit = {}) = uploads.image(uri, onProgress)
 
+    suspend fun image(uri: Uri, originalGif: Boolean, onProgress: (Float) -> Unit) =
+        uploads.image(uri, originalGif, onProgress)
+
     suspend fun video(uri: Uri, onProgress: (Float) -> Unit = {}) = uploads.video(uri, onProgress)
 
     suspend fun file(uri: Uri, onProgress: (Float) -> Unit = {}) = uploads.file(uri, onProgress)

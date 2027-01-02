@@ -62,8 +62,10 @@ class UploadSync @Inject constructor(
         return Destination(ticket, host)
     }
 
-    suspend fun image(uri: Uri, onProgress: (Float) -> Unit = {}): Result<QiniuUploadResponse> = execute {
-        withPreparedImage(context, uri) { destination(Bucket.IMAGE).send(it, onProgress) }
+    suspend fun image(uri: Uri, onProgress: (Float) -> Unit = {}) = image(uri, false, onProgress)
+
+    suspend fun image(uri: Uri, originalGif: Boolean, onProgress: (Float) -> Unit): Result<QiniuUploadResponse> = execute {
+        withPreparedImage(context, uri, originalGif) { destination(Bucket.IMAGE).send(it, onProgress) }
     }
 
     suspend fun avatar(uri: Uri): Result<String> = image(uri).map { "https://chat-img.jwznb.com/${it.key}" }

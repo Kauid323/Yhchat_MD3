@@ -21,11 +21,16 @@ import kotlinx.coroutines.withContext
 internal suspend fun <T> withPreparedImage(
     context: Context,
     uri: Uri,
+    originalGif: Boolean = false,
     use: suspend (UploadSource) -> T
 ): T = withContext(Dispatchers.IO) {
     val settings = context.getSharedPreferences("image_settings", Context.MODE_PRIVATE)
-    val original = settings.getBoolean("upload_original_image", false)
-    val mime = if (original) context.contentResolver.getType(uri) ?: "image/jpeg" else "image/webp"
+    val original = originalGif || settings.getBoolean("upload_original_image", false)
+    val mime = when {
+        originalGif -> "image/gif"
+        original -> context.contentResolver.getType(uri) ?: "image/jpeg"
+        else -> "image/webp"
+    }
     val extension = when (mime) {
         "image/webp" -> "webp"
         "image/png" -> "png"

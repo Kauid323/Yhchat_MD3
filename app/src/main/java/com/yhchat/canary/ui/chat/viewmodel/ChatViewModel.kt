@@ -1010,10 +1010,11 @@ class ChatViewModel @Inject constructor(
         quoteImageUrl: String? = null,
         quoteImageName: String? = null,
         quoteVideoUrl: String? = null,
-        quoteVideoTime: Long? = null
+        quoteVideoTime: Long? = null,
+        originalGif: Boolean = false
     ): Job {
         return startAttachmentUpload("发送图片失败") { attachment ->
-            val uploadResponse = uploads.image(imageUri) { attachment.report(it) }.getOrThrow()
+            val uploadResponse = uploads.image(imageUri, originalGif) { attachment.report(it) }.getOrThrow()
 
             val width = uploadResponse.avinfo?.video?.width ?: 1080
             val height = uploadResponse.avinfo?.video?.height ?: 1920

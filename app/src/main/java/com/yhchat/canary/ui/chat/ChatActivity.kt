@@ -2,15 +2,18 @@ package com.yhchat.canary.ui.chat
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -18,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.lifecycleScope
 import com.yhchat.canary.data.core.session.SessionOwner
 import com.yhchat.canary.ui.base.BaseActivity
 import com.yhchat.canary.ui.components.rememberBooleanPreference
@@ -25,6 +29,9 @@ import com.yhchat.canary.ui.theme.YhchatCanaryTheme
 import com.yhchat.canary.ui.user.UserDetailActivity
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @AndroidEntryPoint
 class ChatActivity : BaseActivity() {
@@ -42,16 +49,40 @@ class ChatActivity : BaseActivity() {
     private var searchTargetMsgSeq by mutableStateOf<Long?>(null)
     private var launchedFromBubble by mutableStateOf(false)
     
-    private var pendingImageUrisToSend by mutableStateOf<List<android.net.Uri>>(emptyList())
+    private data class PendingImage(val uri: Uri, val originalGif: Boolean = false)
+    private var pendingImages by mutableStateOf<List<PendingImage>>(emptyList())
+    private var gifToConfirm by mutableStateOf<Uri?>(null)
 
     private val imageEditorLauncher = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
     ) { result ->
         val editedUri = result.data?.data
         if (result.resultCode == RESULT_OK && editedUri != null) {
-            pendingImageUrisToSend = listOf(editedUri)
-            imageUriToSend = editedUri
+            pendingImages = listOf(PendingImage(editedUri))
         }
+    }
+
+    private fun editImage(uri: Uri, mimeType: String) {
+        val editIntent = Intent(this, org.avium.screenshotedit.MainActivity::class.java).apply {
+            action = Intent.ACTION_EDIT
+            setDataAndType(uri, mimeType)
+            putExtra(org.avium.screenshotedit.EXTRA_PRESERVE_SOURCE, true)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        imageEditorLauncher.launch(editIntent)
+    }
+
+    private fun pickedImageType(uri: Uri): String {
+        val mime = runCatching { contentResolver.getType(uri) }.getOrNull()
+        if (!mime.isNullOrBlank() && mime != "image/*" && mime != "application/octet-stream") return mime
+        val gif = runCatching {
+            contentResolver.openInputStream(uri)?.use { input ->
+                val signature = ByteArray(6)
+                java.io.DataInputStream(input).readFully(signature)
+                String(signature, Charsets.US_ASCII) in listOf("GIF87a", "GIF89a")
+            }
+        }.getOrNull()
+        return if (gif == true) "image/gif" else mime ?: "image/*"
     }
 
     // 图片选择器 - 系统选择器多选
@@ -62,17 +93,15 @@ class ChatActivity : BaseActivity() {
         if (selected.isNotEmpty()) {
             if (selected.size == 1) {
                 val uri = selected.single()
-                val mimeType = contentResolver.getType(uri) ?: "image/*"
-                val editIntent = Intent(this, org.avium.screenshotedit.MainActivity::class.java).apply {
-                    action = Intent.ACTION_EDIT
-                    setDataAndType(uri, mimeType)
-                    putExtra(org.avium.screenshotedit.EXTRA_PRESERVE_SOURCE, true)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                val target = chatId to chatType
+                lifecycleScope.launch {
+                    val mime = withContext(Dispatchers.IO) { pickedImageType(uri) }
+                    if (target != (chatId to chatType)) return@launch
+                    if (mime.equals("image/gif", ignoreCase = true)) gifToConfirm = uri
+                    else editImage(uri, mime)
                 }
-                imageEditorLauncher.launch(editIntent)
             } else {
-                pendingImageUrisToSend = selected
-                imageUriToSend = selected.firstOrNull()
+                pendingImages = selected.map { PendingImage(it) }
             }
         }
     }
@@ -102,12 +131,11 @@ class ChatActivity : BaseActivity() {
     ) { success ->
         if (success) {
             cameraImageUri?.let { uri ->
-                imageUriToSend = uri
+                pendingImages = listOf(PendingImage(uri))
             }
         }
     }
     
-    private var imageUriToSend by mutableStateOf<android.net.Uri?>(null)
     private var fileUriToSend by mutableStateOf<android.net.Uri?>(null)
     private var videoUriToSend by mutableStateOf<android.net.Uri?>(null)
     
@@ -161,6 +189,26 @@ class ChatActivity : BaseActivity() {
                             )
                         }
                     } else {
+                        gifToConfirm?.let { uri ->
+                            AlertDialog(
+                                onDismissRequest = { gifToConfirm = null },
+                                title = { Text("是否直接发送 GIF 原图？") },
+                                text = { Text("编辑后发送会变成静态图片，直接发送原图可保留动画。") },
+                                confirmButton = {
+                                    TextButton(onClick = {
+                                        gifToConfirm = null
+                                        pendingImages = listOf(PendingImage(uri, originalGif = true))
+                                    }) { Text("发送原图") }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = {
+                                        gifToConfirm = null
+                                        editImage(uri, "image/gif")
+                                    }) { Text("继续编辑") }
+                                }
+                            )
+                        }
+                        val image = pendingImages.firstOrNull()
                         ChatScreen(
                             chatId = chatId,
                             chatType = chatType,
@@ -199,20 +247,13 @@ class ChatActivity : BaseActivity() {
                             onVideoPickerClick = {
                                 videoPickerLauncher.launch("video/*")
                             },
-                            imageUriToSend = imageUriToSend,
+                            imageUriToSend = image?.uri,
+                            originalGif = image?.originalGif == true,
                             fileUriToSend = fileUriToSend,
                             videoUriToSend = videoUriToSend,
                             onImageSent = {
-                                val current = imageUriToSend
-                                val remaining = if (current == null) {
-                                    pendingImageUrisToSend
-                                } else {
-                                    pendingImageUrisToSend.drop(1)
-                                }
-                                pendingImageUrisToSend = remaining
-                                imageUriToSend = remaining.firstOrNull()
-
-                                if (imageUriToSend == null) {
+                                pendingImages = pendingImages.drop(1)
+                                if (pendingImages.isEmpty()) {
                                     cameraImageUri = null
                                 }
                             },
@@ -252,6 +293,7 @@ class ChatActivity : BaseActivity() {
         }
         
         
+        if (chatId != newChatId || chatType != newChatType) gifToConfirm = null
         chatId = newChatId
         chatType = newChatType
         chatName = newChatName

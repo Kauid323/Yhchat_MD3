@@ -101,6 +101,7 @@ fun ChatScreen(
     onFilePickerClick: () -> Unit = {},  // 文件选择器点击回调
     onVideoPickerClick: () -> Unit = {},  // 视频选择器点击回调
     imageUriToSend: android.net.Uri? = null,  // 待发送的图片URI
+    originalGif: Boolean = false,
     fileUriToSend: android.net.Uri? = null,  // 待发送的文件URI
     videoUriToSend: android.net.Uri? = null,  // 待发送的视频URI
     onImageSent: () -> Unit = {},  // 图片发送完成回调
@@ -510,10 +511,11 @@ fun ChatScreen(
     }
 
     // 处理图片发送
-    LaunchedEffect(imageUriToSend) {
+    LaunchedEffect(imageUriToSend, originalGif) {
         imageUriToSend?.let { uri ->
             val imageSendJob = viewModel.uploadAndSendImage(
                 imageUri = uri,
+                originalGif = originalGif,
                 quoteMsgId = quotedMessageId,
                 quoteMsgText = quotedMessageText,
                 quoteImageUrl = quotedImageUrl,
