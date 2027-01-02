@@ -39,8 +39,10 @@ import org.intellij.markdown.flavours.gfm.GFMTokenTypes
 /** Keep the divider inside the anchor so it follows both heading syntaxes and search mode. */
 @Composable
 internal fun MarkdownSectionHeading(model: MarkdownComponentModel, delegate: MarkdownComponent, style: TextStyle) {
-    val child = if (model.node.type == MarkdownElementTypes.SETEXT_2) MarkdownTokenTypes.SETEXT_CONTENT
-        else MarkdownTokenTypes.ATX_CONTENT
+    val child = when (model.node.type) {
+        MarkdownElementTypes.SETEXT_1, MarkdownElementTypes.SETEXT_2 -> MarkdownTokenTypes.SETEXT_CONTENT
+        else -> MarkdownTokenTypes.ATX_CONTENT
+    }
     MarkdownAnchorHeading(model) {
         Column(Modifier.fillMaxWidth()) {
             MarkdownSearchComponent(it, delegate, style, isHeading = true, childType = child)

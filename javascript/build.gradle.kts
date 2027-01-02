@@ -23,6 +23,29 @@ android {
 
 kotlin { jvmToolchain(21) }
 
+// Rhino references desktop-only JDK classes (notably jdk.dynalink). Compile it
+// against the JDK, not android.jar, then let the Android plugin package the jar.
+val compileRhino by tasks.registering(JavaCompile::class) {
+    source(fileTree("rhino/src/main/java") { include("**/*.java") })
+    classpath = files()
+    sourceCompatibility = "17"
+    targetCompatibility = "17"
+    options.release.set(17)
+    options.encoding = "UTF-8"
+    destinationDirectory.set(layout.buildDirectory.dir("rhino/classes"))
+}
+
+val rhinoJar by tasks.registering(Jar::class) {
+    archiveFileName.set("rhino.jar")
+    destinationDirectory.set(layout.buildDirectory.dir("rhino/libs"))
+    from(compileRhino.flatMap { it.destinationDirectory })
+    from("rhino/src/main/resources")
+    manifest {
+        attributes("Implementation-Title" to "Mozilla Rhino",
+            "Implementation-Version" to "e549e6c7-android")
+    }
+}
+
 tasks.withType<Test>().configureEach {
     testLogging {
         events("passed", "failed")
@@ -33,7 +56,7 @@ tasks.withType<Test>().configureEach {
 dependencies {
     coreLibraryDesugaring(libs.desugar.jdk.libs)
     implementation(project(":htmltext"))
-    implementation(project(":rhino-android"))
+    implementation(files(rhinoJar))
     implementation(libs.gson)
     implementation(libs.okhttp)
     implementation(libs.jsoup)

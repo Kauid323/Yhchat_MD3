@@ -36,6 +36,11 @@ import kotlinx.coroutines.delay
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.semantics.Role
+import com.yhchat.canary.ui.sticker.StickerPackDetailActivity
+import com.yhchat.canary.ui.theme.rememberAppColorScheme
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
@@ -55,6 +60,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.CircularProgressIndicator
@@ -134,7 +140,8 @@ fun ImageViewer(
     onPageSettled: ((Int) -> Unit)? = null,
     isLoadingMore: Boolean = false,
     loadMoreError: String? = null,
-    onRetryLoadMore: (() -> Unit)? = null
+    onRetryLoadMore: (() -> Unit)? = null,
+    stickerPackIds: Map<String, Long> = emptyMap()
 ) {
     // Keep duplicate URLs: two messages can contain the same picture; pager keys use the index.
     val validIndices = remember(imageUrls) { imageUrls.indices.filter { imageUrls[it].isNotBlank() } }
@@ -176,9 +183,13 @@ fun ImageViewer(
     val currentPicture = closingPicture ?: (if (opening) openingPicture else currentPages.getOrNull(pagerState.currentPage))
         ?: openingPicture
     val currentKey = currentPicture.first
+    val packId = stickerPackIds[currentKey]
+    val previews = remember { mutableStateMapOf<String, StickerPreview>() }
     val zoomed = zoomedPages[currentKey] == true
     val locked = gestureLockedPages[currentKey] == true
     val currentImageUrl = currentPicture.second
+    val pageBitmaps = remember { mutableMapOf<String, android.graphics.Bitmap>() }
+    var scanBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     val dragFraction = (drag.y / viewerHeight.coerceAtLeast(1f)).coerceIn(0f, 1f)
     val dragScale = 1f - dragFraction * 0.45f
     val backdrop = progress.value * (1f - (dragFraction * 2).coerceIn(0f, 1f))
@@ -293,6 +304,12 @@ fun ImageViewer(
                         imageUrl = picture.second,
                         reloadKey = refreshKeys[pageKey] ?: 0,
                         active = page == pagerState.currentPage,
+                        onPreview = if (pageKey in stickerPackIds) { preview ->
+                            if (preview == null) previews.remove(pageKey) else previews[pageKey] = preview
+                        } else null,
+                        onBitmapChange = { bitmap ->
+                            if (bitmap == null) pageBitmaps.remove(pageKey) else pageBitmaps[pageKey] = bitmap
+                        },
                         onToggleControls = { close() },
                         onZoomStateChange = { zoomedPages[pageKey] = it },
                         onDisplayedRect = { displayedRects[pageKey] = it },
@@ -334,7 +351,8 @@ fun ImageViewer(
             }
             if (loadMoreError != null && showChrome) {
                 Surface(
-                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 24.dp, vertical = 88.dp),
+                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+                        .padding(horizontal = 24.dp, vertical = 88.dp),
                     shape = RoundedCornerShape(16.dp), color = Color(0xFF242424), contentColor = Color.White
                 ) {
                     Row(Modifier.padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -347,25 +365,57 @@ fun ImageViewer(
             }
             AnimatedVisibility(showChrome, enter = fadeIn(), exit = fadeOut(),
                 modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 20.dp)) {
-                Surface(shape = CircleShape, color = Color(0xFF242424).copy(alpha = 0.92f), contentColor = Color.White) {
-                    Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ViewerAction(Icons.Default.Refresh, "重载") {
-                            val pageKey = currentKey
-                            refreshKeys[pageKey] = (refreshKeys[pageKey] ?: 0) + 1
+                val compact = packId != null && LocalConfiguration.current.screenWidthDp < 370
+                Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)) {
+                    Surface(modifier = Modifier.height(ViewerBarHeight), shape = CircleShape, color = Color(0xFF242424).copy(alpha = 0.92f), contentColor = Color.White) {
+                        Row(Modifier.padding(horizontal = if (compact) 4.dp else 8.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 6.dp)) {
+                            ViewerAction(Icons.Default.Refresh, "重载") {
+                                val pageKey = currentKey
+                                refreshKeys[pageKey] = (refreshKeys[pageKey] ?: 0) + 1
+                            }
+                            ViewerAction(Icons.Default.QrCodeScanner, "识别二维码") {
+                                val bitmap = pageBitmaps[currentKey]
+                                if (bitmap != null) scanBitmap = bitmap
+                                else Toast.makeText(context, "当前图片尚未加载或不支持识别", Toast.LENGTH_SHORT).show()
+                            }
+                            ViewerAction(Icons.Default.Download, "保存") { downloadImageToGallery(context, currentImageUrl) }
+                            ViewerAction(Icons.Default.Share, "分享") { shareImage(context, currentImageUrl) }
+                            ViewerAction(Icons.Default.ContentCopy, "复制链接") {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("图片链接", currentImageUrl))
+                                Toast.makeText(context, "已复制图片链接", Toast.LENGTH_SHORT).show()
+                            }
                         }
-                        ViewerAction(Icons.Default.Download, "保存") { downloadImageToGallery(context, currentImageUrl) }
-                        ViewerAction(Icons.Default.Share, "分享") { shareImage(context, currentImageUrl) }
-                        ViewerAction(Icons.Default.ContentCopy, "复制链接") {
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("图片链接", currentImageUrl))
-                            Toast.makeText(context, "已复制图片链接", Toast.LENGTH_SHORT).show()
+                    }
+                    if (packId != null) {
+                        val colors = rememberAppColorScheme()
+                        Row(
+                            modifier = Modifier.height(ViewerBarHeight).clip(CircleShape)
+                                .background(colors.primaryContainer)
+                                .clickable(role = Role.Button) {
+                                    StickerPackDetailActivity.start(context = context, stickerPackId = packId.toString())
+                                }.padding(horizontal = if (compact) 8.dp else 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text("进入表情包", modifier = Modifier.weight(1f, fill = false), maxLines = 1,
+                                color = colors.onPrimaryContainer, style = MaterialTheme.typography.labelLarge)
+                            Box(Modifier.size(if (compact) 24.dp else 28.dp)) { previews[currentKey]?.invoke() }
                         }
                     }
                 }
             }
         }
+        scanBitmap?.let { bitmap ->
+            ImageQrSheet(bitmap, onDismiss = { scanBitmap = null })
+        }
     }
 }
+
+private val ViewerBarHeight = 44.dp
+private typealias StickerPreview = @Composable () -> Unit
 
 @Composable
 private fun ViewerAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
@@ -415,6 +465,8 @@ private fun ZoomableImagePage(
     imageUrl: String,
     reloadKey: Int = 0,
     active: Boolean = true,
+    onPreview: ((StickerPreview?) -> Unit)?,
+    onBitmapChange: (android.graphics.Bitmap?) -> Unit,
     onToggleControls: () -> Unit,
     onZoomStateChange: (Boolean) -> Unit,
     onGestureLockChange: (Boolean) -> Unit,
@@ -445,6 +497,17 @@ private fun ZoomableImagePage(
     val painter = rememberAsyncImagePainter(
         model = imageRequest
     )
+    val drawable = (painter.state as? AsyncImagePainter.State.Success)?.result?.drawable
+    if (onPreview != null && !isTgsUrl(imageUrl)) {
+        DisposableEffect(painter, imageUrl) {
+            onPreview { androidx.compose.foundation.Image(painter, null, Modifier.fillMaxSize()) }
+            onDispose { onPreview(null) }
+        }
+    }
+    DisposableEffect(imageUrl, drawable) {
+        onBitmapChange((drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap)
+        onDispose { onBitmapChange(null) }
+    }
 
     // 扫描图片文件字节，异步检测与提取实况照片 (Live Photo / Motion Photo) 内嵌视频
     val liveVideoFileState = produceState<File?>(initialValue = null, imageUrl, reloadKey) {
@@ -549,6 +612,7 @@ private fun ZoomableImagePage(
             TgsImagePage(
                 imageUrl = imageUrl,
                 reloadKey = reloadKey,
+                onPreview = onPreview,
                 onToggleControls = onToggleControls
             )
             return@Box
@@ -799,6 +863,7 @@ private fun LivePhotoVideoPlayer(
 private fun TgsImagePage(
     imageUrl: String,
     reloadKey: Int = 0,
+    onPreview: ((StickerPreview?) -> Unit)?,
     onToggleControls: () -> Unit
 ) {
     val context = LocalContext.current
@@ -834,6 +899,13 @@ private fun TgsImagePage(
     if (composition == null) {
         CircularProgressIndicator()
         return
+    }
+
+    if (onPreview != null) {
+        DisposableEffect(composition) {
+            onPreview { LottieAnimation(composition, modifier = Modifier.fillMaxSize(), iterations = LottieConstants.IterateForever) }
+            onDispose { onPreview(null) }
+        }
     }
 
     Box(

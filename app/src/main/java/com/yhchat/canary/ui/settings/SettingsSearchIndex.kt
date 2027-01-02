@@ -131,6 +131,11 @@ internal val SettingsSearchIndex: List<SettingsEntry> = buildList {
         keywords = listOf("插件", "Lua", "Murexide", "扩展", "plugin", "ZIP")
     ))
     // ==================== 一级页：界面 ====================
+    add(SettingsEntry(
+        title = "MTSX 管理", section = SettingsCategory.Appearance.title,
+        category = SettingsCategory.Appearance, page = null, highlightSection = "Markdown",
+        keywords = listOf("MT管理器", "语法高亮", "代码块", "Markdown", "mtsx", "syntax")
+    ))
     add(
         SettingsEntry(
             title = "布局设置",

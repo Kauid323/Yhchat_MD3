@@ -10,15 +10,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MarkdownDocumentTest {
-    @Test fun softLineBreaksStayVisibleWithoutBreakingMarkdownBlocks() {
-        assertEquals("**粗体**  \n普通正文", normalizeMarkdownSoftLineBreaks("**粗体**\n普通正文"))
-        assertEquals("- 第一项\n- 第二项", normalizeMarkdownSoftLineBreaks("- 第一项\n- 第二项"))
-        assertEquals("标题\n---", normalizeMarkdownSoftLineBreaks("标题\n---"))
-        assertEquals("|列一|列二|\n|---|---|", normalizeMarkdownSoftLineBreaks("|列一|列二|\n|---|---|"))
-        assertEquals("```text\n原样\n保留\n```", normalizeMarkdownSoftLineBreaks("```text\n原样\n保留\n```"))
-        assertEquals("第一行  \n第二行", normalizeMarkdownSoftLineBreaks("第一行  \n第二行"))
-    }
-
     private fun nodes(source: String): List<ASTNode> {
         val root = MarkdownParser(GFMFlavourDescriptor(), cancellationToken = CancellationToken.NonCancellable)
             .buildMarkdownTreeFromString(source as CharSequence)
@@ -34,23 +25,22 @@ class MarkdownDocumentTest {
     @Test fun namedAndInlineNotesAreNumberedByFirstUseAndShareAnchors() {
         val input = "正文[^乙][^甲]，再见[^乙]。^[行内说明]\n\n[^甲]: 甲\n[^乙]：乙\n    第二行"
         val result = normalizeMarkdownFootnotes(input)
-        assertTrue(result.startsWith("正文[1](footnote://n1_"))
-        assertTrue(result.contains("[2](footnote://n2_"))
-        assertTrue(!result.contains("###### 脚注"))
-        assertTrue(markdownFootnotePopup(result.substringAfter("(footnote://").substringBefore(")").let { "footnote://$it" })?.second?.contains("乙") == true)
+        assertTrue(result.startsWith("正文[1](#fn-1)[2](#fn-2)，再见[1](#fn-1)。[3](#fn-3)"))
+        assertTrue(result.contains("乙\n第二行"))
+        assertEquals(listOf("fn-1", "fn-2", "fn-3"), markdownHeadingIndex(result).map { it.explicitId })
         assertEquals(listOf("1", "2", "1", "3"), nodes(result).mapNotNull { markdownFootnoteNumber(result, it) })
     }
 
     @Test fun codeEscapesAndOrdinaryLinksAreNotFootnotes() {
         val body = "`[^n]` \\[^n] [1](https://example.org) [^unknown]\n\n```md\n[^n]: 示例\n```"
         val result = normalizeMarkdownFootnotes("$body\n\n正文[^n]\n\n[^n]: 说明")
-        assertTrue(result.startsWith(body.substringBefore("\n\n正文")))
+        assertTrue(result.startsWith(body))
         assertEquals(listOf("1"), nodes(result).mapNotNull { markdownFootnoteNumber(result, it) })
-        assertTrue(!result.contains("###### 脚注"))
+        assertTrue(result.endsWith("说明"))
     }
 
-    @Test fun standaloneDefinitionIsNotAppendedToTheArticle() {
-        assertTrue(normalizeMarkdownFootnotes("正文\n\n[^1]: 单独显示").trim() == "正文")
+    @Test fun standaloneDefinitionDoesNotDisappear() {
+        assertTrue(normalizeMarkdownFootnotes("[^1]: 单独显示").endsWith("单独显示"))
     }
 
     @Test fun tableImagesStayInTheirCellsWhileOutsideImagesAreExtracted() {

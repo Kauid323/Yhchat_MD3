@@ -63,35 +63,6 @@ class HtmlFlexLayoutTest {
         assertEquals(0f to 0f, htmlFlexPacking("space-between", -20f, 2))
     }
 
-    @Test fun minContentFallbackKeepsWordsButAllowsWhitespaceAndCjkBreaks() {
-        val font = 16f
-        assertEquals(
-            estimateHtmlFlexContentWidth(HtmlNode.Text("unbreakable"), font),
-            estimateHtmlFlexMinContentWidth(HtmlNode.Text("short unbreakable"), font),
-            .01f
-        )
-        assertEquals(
-            estimateHtmlFlexContentWidth(HtmlNode.Text("群"), font),
-            estimateHtmlFlexMinContentWidth(HtmlNode.Text("群聊信息"), font),
-            .01f
-        )
-        assertEquals(0f, estimateHtmlFlexMinContentWidth(HtmlNode.Element("span", attrs = mapOf("hidden" to ""))), .01f)
-        val children: MutableList<HtmlNode> = mutableListOf(
-            HtmlNode.Element("span", children = mutableListOf(HtmlNode.Text("one two"))),
-            HtmlNode.Element("span", children = mutableListOf(HtmlNode.Text("three four")))
-        )
-        val nowrap = HtmlNode.Element("div", style = CssStyle(display = "flex"), children = children)
-        val wrap = HtmlNode.Element("div", style = CssStyle(display = "flex", flexWrap = "wrap"), children = children)
-        assertEquals(
-            estimateHtmlFlexMinContentWidth(children[0]) + estimateHtmlFlexMinContentWidth(children[1]),
-            estimateHtmlFlexMinContentWidth(nowrap), .01f
-        )
-        assertEquals(
-            maxOf(estimateHtmlFlexMinContentWidth(children[0]), estimateHtmlFlexMinContentWidth(children[1])),
-            estimateHtmlFlexMinContentWidth(wrap), .01f
-        )
-    }
-
     @Test fun unsupportedIntrinsicFallbackUsesIconAttributeRatherThanEqualRowShare() {
         assertEquals(24f, estimateHtmlFlexContentWidth(HtmlNode.Element("svg", attrs = mapOf("width" to "24"))), .01f)
         assertEquals(32f, estimateHtmlFlexContentWidth(HtmlNode.Text("菜单"), 16f), .01f)
@@ -124,14 +95,5 @@ class HtmlFlexLayoutTest {
         assertEquals(57.6f, estimated, .01f)
         assertTrue(estimateHtmlFlexContentHeight(HtmlNode.Text("A long heading that wraps"), 48f, 16f) > 19.2f)
         assertEquals(0f, estimateHtmlFlexContentHeight(HtmlNode.Element("div", attrs = mapOf("hidden" to "")), 240f), .01f)
-    }
-
-    @Test fun complexFlexChildrenSkipRecursiveIntrinsicQueries() {
-        val nested = HtmlNode.Element("div", style = CssStyle(display = "flex"), children = mutableListOf(
-            HtmlNode.Element("img", attrs = mapOf("src" to "https://example.invalid/avatar.gif")),
-            HtmlNode.Element("details", children = mutableListOf(HtmlNode.Text("summary")))
-        ))
-        assertFalse(canUseHtmlFlexIntrinsic(nested))
-        assertTrue(canUseHtmlFlexIntrinsic(HtmlNode.Element("span", children = mutableListOf(HtmlNode.Text("name")))))
     }
 }

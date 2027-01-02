@@ -32,7 +32,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
@@ -48,6 +48,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -57,6 +58,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,8 +76,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
@@ -273,7 +276,6 @@ fun MarkdownContent(
     val context = LocalContext.current
     val host = LocalMarkdownHost.current
     var previewImageUrl by remember { mutableStateOf<String?>(null) }
-    var footnotePopup by remember { mutableStateOf<Pair<String, String>?>(null) }
     val latexEnabled = remember { Build.VERSION.SDK_INT >= Build.VERSION_CODES.M }
     val applicationContext = context.applicationContext
     val displayMarkdown = if (persistRenderState) {
@@ -339,10 +341,7 @@ fun MarkdownContent(
     val anchors = inheritedAnchors ?: instanceAnchors ?: remember { MarkdownAnchorRegistry("") }
     val anchorScope = rememberCoroutineScope()
     val openLink: (String) -> Unit = { url ->
-        val footnote = markdownFootnotePopup(url)
-        if (footnote != null) {
-            footnotePopup = footnote
-        } else if (url.startsWith('#')) anchorScope.launch {
+        if (url.startsWith('#')) anchorScope.launch {
             if (!anchors.scrollTo(url)) Toast.makeText(context, "未找到标题，或目标位于尚未展开的内容中", Toast.LENGTH_SHORT).show()
         }
         else host.openLink(context, url)
@@ -586,22 +585,6 @@ fun MarkdownContent(
             onDismiss = { previewImageUrl = null }
         )
     }
-    footnotePopup?.let { (number, content) ->
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { footnotePopup = null },
-            title = { Text("脚注 $number") },
-            text = {
-                SelectionContainer {
-                    Text(content, color = textColor, style = MaterialTheme.typography.bodyMedium)
-                }
-            },
-            confirmButton = {
-                androidx.compose.material3.TextButton(onClick = { footnotePopup = null }) {
-                    Text("关闭")
-                }
-            }
-        )
-    }
 }
 
 @Composable
@@ -812,11 +795,17 @@ private fun MikepenzMarkdownText(
         config = com.mikepenz.markdown.model.markdownAnnotatorConfig(eolAsNewLine = true),
         annotate = { source, child ->
             val strong = child.type == MarkdownElementTypes.STRONG
-            val prose = child.type == org.intellij.markdown.MarkdownTokenTypes.TEXT ||
-                child.type == org.intellij.markdown.MarkdownTokenTypes.WHITE_SPACE
+            val whitespace = child.type == org.intellij.markdown.MarkdownTokenTypes.WHITE_SPACE
+            val prose = child.type == org.intellij.markdown.MarkdownTokenTypes.TEXT || whitespace
+            // Skip only the heading separator, keeping source offsets and inline spacing intact.
+            val leadingHeadingSpace = whitespace && length == 0 && when (child.parent?.type) {
+                org.intellij.markdown.MarkdownTokenTypes.ATX_CONTENT,
+                org.intellij.markdown.MarkdownTokenTypes.SETEXT_CONTENT -> true
+                else -> false
+            }
             val hiddenHeadingAttribute = headingAttributes.any { child.startOffset >= it.first && child.endOffset <= it.last + 1 }
             val footnote = markdownFootnoteNumber(source, child)
-            if (hiddenHeadingAttribute) true else if (footnote != null) {
+            if (leadingHeadingSpace || hiddenHeadingAttribute) true else if (footnote != null) {
                 val start = length
                 val target = "#fn-$footnote"
                 append("[$footnote]")
@@ -868,13 +857,13 @@ private fun MikepenzMarkdownText(
     val components = markdownComponents(
         text = { MarkdownSearchComponent(it, defaults.text, it.typography.text) },
         paragraph = { MarkdownSearchComponent(it, defaults.paragraph, it.typography.paragraph) },
-        heading1 = { model -> MarkdownAnchorHeading(model) { MarkdownSearchComponent(it, defaults.heading1, it.typography.h1, true, org.intellij.markdown.MarkdownTokenTypes.ATX_CONTENT) } },
+        heading1 = { MarkdownSectionHeading(it, defaults.heading1, it.typography.h1) },
         heading2 = { MarkdownSectionHeading(it, defaults.heading2, it.typography.h2) },
         heading3 = { MarkdownSectionHeading(it, defaults.heading3, it.typography.h3) },
         heading4 = { model -> MarkdownAnchorHeading(model) { MarkdownSearchComponent(it, defaults.heading4, it.typography.h4, true, org.intellij.markdown.MarkdownTokenTypes.ATX_CONTENT) } },
         heading5 = { model -> MarkdownAnchorHeading(model) { MarkdownSearchComponent(it, defaults.heading5, it.typography.h5, true, org.intellij.markdown.MarkdownTokenTypes.ATX_CONTENT) } },
         heading6 = { model -> MarkdownAnchorHeading(model) { MarkdownSearchComponent(it, defaults.heading6, it.typography.h6, true, org.intellij.markdown.MarkdownTokenTypes.ATX_CONTENT) } },
-        setextHeading1 = { model -> MarkdownAnchorHeading(model) { MarkdownSearchComponent(it, defaults.setextHeading1, it.typography.h1, true, org.intellij.markdown.MarkdownTokenTypes.SETEXT_CONTENT) } },
+        setextHeading1 = { MarkdownSectionHeading(it, defaults.setextHeading1, it.typography.h1) },
         setextHeading2 = { MarkdownSectionHeading(it, defaults.setextHeading2, it.typography.h2) },
         table = { model ->
             com.mikepenz.markdown.compose.elements.MarkdownTable(
@@ -999,7 +988,7 @@ private fun InlineMarkdownWithLatex(
     }
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         lines.forEach { line ->
             if (line.isEmpty()) {
@@ -1117,7 +1106,7 @@ private fun LatexInlineText(
     )
 }
 
-private val markdownBodyLineHeight = 24.sp
+private val markdownBodyLineHeight = 22.sp
 
 @Composable
 private fun MarkdownTaskIcon(checked: Boolean) {
@@ -1144,7 +1133,6 @@ private fun MarkdownInlineImage(
     onClick: (String) -> Unit
 ) {
     val context = LocalContext.current
-    val maxImageHeight = (LocalConfiguration.current.screenHeightDp.dp * 0.72f).coerceAtLeast(320.dp)
     val cleanUrl = remember(url) {
         url.trim().removeSurrounding("<", ">").trim()
     }
@@ -1169,10 +1157,9 @@ private fun MarkdownInlineImage(
         contentDescription = alt ?: "Markdown图片",
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = maxImageHeight)
             .clip(RoundedCornerShape(12.dp))
             .clickable { onClick(cleanUrl) },
-        contentScale = ContentScale.Fit
+        contentScale = ContentScale.FillWidth
     )
 }
 
@@ -1194,18 +1181,52 @@ private fun CodeBlockComponent(
     val codeOptions = remember(language) { parseMarkdownCodeOptions(language) }
     val codeLines = remember(code) { markdownCodeLines(code) }
     val darkCodeTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val syntaxCode = remember(codeLines, codeOptions.language, darkCodeTheme) {
-        highlightMarkdownCode(codeLines.joinToString("\n") { it.text }, codeOptions.language, darkCodeTheme)
+    val sourceText = remember(codeLines) { codeLines.joinToString("\n") { it.text } }
+    val syntaxes by MtsxStore.entries.collectAsState()
+    val syntaxLanguage = codeOptions.language.orEmpty()
+    LaunchedEffect(syntaxLanguage) {
+        if (syntaxLanguage.isNotBlank()) {
+            try {
+                MtsxStore.load(context.applicationContext)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // The management page reports storage errors. Keep built-in highlighting here.
+            }
+        }
+    }
+    val rules = syntaxes
+    val custom = remember(rules, syntaxLanguage) { rules.resolveSyntax(syntaxLanguage) }
+    var rendered by remember(sourceText, rules, custom, darkCodeTheme) { mutableStateOf<AnnotatedString?>(null) }
+    LaunchedEffect(sourceText, rules, custom, darkCodeTheme) {
+        if (custom != null) {
+            rendered = withContext(Dispatchers.Default) {
+                try {
+                    custom.highlight(sourceText, darkCodeTheme, rules::resolveSyntax)
+                } catch (_: Exception) { null }
+            }
+        }
+    }
+    val syntaxCode = rendered ?: remember(sourceText, codeOptions.language, darkCodeTheme) {
+        highlightMarkdownCode(sourceText, codeOptions.language, darkCodeTheme)
     }
     val hasHorizontalOverflow by remember(scrollState) { computedStateOf { scrollState.maxValue > 0 } }
     var expanded by remember(code, language) { mutableStateOf(false) }
     val visibleLines = if (!expanded && codeOptions.collapsedLines != null) codeLines.take(codeOptions.collapsedLines) else codeLines
     val languageLabel = codeOptions.title ?: codeOptions.language ?: "代码"
+    var blockLayout by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var preview by remember(code, language) { mutableStateOf(false) }
+    val copyCode = {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("code", code))
+        copied = true
+    }
     val lineCount = remember(code) { if (code.isEmpty()) 0 else code.count { it == '\n' } + 1 }
     val shape = RoundedCornerShape(16.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .onGloballyPositioned { blockLayout = it }
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), shape)
@@ -1213,11 +1234,13 @@ private fun CodeBlockComponent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .height(36.dp)
                 .background(MaterialTheme.colorScheme.surfaceContainer)
                 .padding(start = 16.dp, end = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            CodeLanguageIcon(codeOptions.language)
             Text(
                 text = languageLabel,
                 modifier = Modifier.weight(1f),
@@ -1233,20 +1256,15 @@ private fun CodeBlockComponent(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
             )
-            androidx.compose.material3.TextButton(
-                onClick = {
-                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("code", code))
-                    copied = true
-                }
-            ) {
+            IconButton(onClick = { preview = true }, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Default.Fullscreen, contentDescription = "全屏查看代码", modifier = Modifier.size(20.dp))
+            }
+            IconButton(onClick = copyCode, modifier = Modifier.size(36.dp)) {
                 Icon(
                     imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
+                    contentDescription = if (copied) "已复制" else "复制全部代码",
+                    modifier = Modifier.size(20.dp)
                 )
-                Spacer(Modifier.width(6.dp))
-                Text(if (copied) "已复制" else "复制", style = MaterialTheme.typography.labelMedium)
             }
         }
         androidx.compose.material3.HorizontalDivider(
@@ -1255,11 +1273,11 @@ private fun CodeBlockComponent(
         val lineHighlightColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
         val errorColor = MaterialTheme.colorScheme.errorContainer
         val textColor = MaterialTheme.colorScheme.onSurface
-        val annotatedCode = remember(visibleLines, codeLines, syntaxCode, codeOptions, lineHighlightColor, errorColor, textColor) {
+        fun styledCode(lines: List<MarkdownCodeLine>) =
             androidx.compose.ui.text.buildAnnotatedString {
                 val focus = codeLines.any { "focus" in it.notation }
                 var sourceOffset = 0
-                visibleLines.forEachIndexed { index, line ->
+                lines.forEachIndexed { index, line ->
                     if (index > 0) append('\n')
                     val start = length
                     if (codeOptions.lineNumbers) append("${index + codeOptions.lineStart}  ")
@@ -1278,6 +1296,18 @@ private fun CodeBlockComponent(
                     ), start, length)
                 }
             }
+        val annotatedCode = remember(visibleLines, codeLines, syntaxCode, codeOptions, lineHighlightColor, errorColor, textColor) {
+            styledCode(visibleLines)
+        }
+        if (preview) {
+            val fullCode = if (visibleLines === codeLines) annotatedCode else remember(
+                codeLines, syntaxCode, codeOptions, lineHighlightColor, errorColor, textColor
+            ) { styledCode(codeLines) }
+            CodePreviewScreen(
+                source = blockLayout, title = languageLabel, language = codeOptions.language,
+                content = fullCode, selectable = enableTextSelection, copied = copied,
+                onCopy = copyCode, onClosed = { preview = false }
+            )
         }
         val codeText: @Composable () -> Unit = {
             val searchBinding = rememberRenderedTextSearchBinding()
@@ -1627,7 +1657,7 @@ private fun parseMarkdownSegments(markdown: String): List<MarkdownSegment> {
     }
     
     if (segments.isEmpty()) {
-        segments += MarkdownSegment.Text(normalizeMarkdownSoftLineBreaks(markdown))
+        segments += MarkdownSegment.Text(processLineBreaks(markdown))
     }
     
     return segments
@@ -1670,7 +1700,6 @@ private fun MarkdownDetailsBlock(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth()
-                .heightIn(min = 56.dp)
                 .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
                 .clickable(role = Role.Button) {
                     expanded = !expanded
@@ -1693,10 +1722,7 @@ private fun MarkdownDetailsBlock(
                     modifier = Modifier.size(21.dp).rotate(arrowRotation)
                 )
             }
-            Box(
-                modifier = Modifier.weight(1f).heightIn(min = 24.dp),
-                contentAlignment = Alignment.CenterStart
-            ) {
+            Box(modifier = Modifier.weight(1f)) {
                 if (summaryMarkdown.isBlank()) {
                     Text(
                         text = "详情",
@@ -1760,7 +1786,7 @@ private fun extractMarkdownEmbeds(content: String, segments: MutableList<Markdow
     for (embed in markdownEmbeds(content)) {
         if (embed.start < lastIndex) continue
         val before = content.substring(lastIndex, embed.start)
-        if (before.isNotBlank()) segments += MarkdownSegment.Text(normalizeMarkdownSoftLineBreaks(before))
+        if (before.isNotBlank()) segments += MarkdownSegment.Text(processLineBreaks(before))
         segments += when (embed) {
             is MarkdownEmbed.Image -> MarkdownSegment.Image(embed.url, embed.alt, embed.link)
             is MarkdownEmbed.Quote -> MarkdownSegment.Quote(embed.body)
@@ -1768,7 +1794,7 @@ private fun extractMarkdownEmbeds(content: String, segments: MutableList<Markdow
         lastIndex = embed.end
     }
     val tail = content.substring(lastIndex)
-    if (tail.isNotBlank()) segments += MarkdownSegment.Text(normalizeMarkdownSoftLineBreaks(tail))
+    if (tail.isNotBlank()) segments += MarkdownSegment.Text(processLineBreaks(tail))
 }
 
 /**
@@ -1776,50 +1802,62 @@ private fun extractMarkdownEmbeds(content: String, segments: MutableList<Markdow
  * 将单个换行符转换为 Markdown 硬换行（行尾加两个空格）
  * 这样即使不按照严格的 Markdown 格式（双换行或行尾两空格），也能正确显示换行
  */
-internal fun normalizeMarkdownSoftLineBreaks(text: String): String {
+private fun processLineBreaks(text: String): String {
     val lines = text.lines()
-    if (lines.size < 2) return text
-    val result = ArrayList<String>(lines.size)
-    var fenceChar: Char? = null
-    var fenceLength = 0
-    val heading = Regex("^ {0,3}#{1,6}(?:[ \\t]+|$).*")
-    val listItem = Regex("^ {0,3}(?:[-+*][ \\t]+|[0-9]{1,9}[.)][ \\t]+).*")
-    val quote = Regex("^ {0,3}>.*")
-    val setextOrRule = Regex("^ {0,3}(?:=+|-{3,})[ \t]*$")
-    val fenceOpening = Regex("^ {0,3}(`{3,}|~{3,}).*")
-    val fenceClosing = Regex("^ {0,3}(`{3,}|~{3,})[ \\t]*$")
-
-    fun isBlockLine(line: String): Boolean =
-        heading.matches(line) || listItem.matches(line) || quote.matches(line) ||
-            setextOrRule.matches(line) || line.trimStart().startsWith("|")
-
-    for (index in lines.indices) {
-        val line = lines[index]
-        val opening = fenceOpening.matchEntire(line)?.groupValues?.get(1)
-        if (fenceChar != null) {
-            result += line
-            val closing = fenceClosing.matchEntire(line)?.groupValues?.get(1)
-            if (closing != null && closing.first() == fenceChar && closing.length >= fenceLength) {
-                fenceChar = null
-                fenceLength = 0
-            }
+    val result = mutableListOf<String>()
+    
+    var i = 0
+    while (i < lines.size) {
+        val line = lines[i]
+        val trimmedLine = line.trim()
+        
+        // 空行保持原样，作为段落分隔
+        if (trimmedLine.isEmpty()) {
+            result.add(line)
+            i++
             continue
         }
-        if (opening != null) {
-            result += line
-            fenceChar = opening.first()
-            fenceLength = opening.length
-            continue
+        
+        // 检查是否是特殊 Markdown 语法行
+        val isSpecialLine = trimmedLine.startsWith("#") ||           // 标题
+                           trimmedLine.startsWith("-") ||            // 列表
+                           trimmedLine.startsWith("*") ||            // 列表或强调
+                           trimmedLine.startsWith("+") ||            // 列表
+                           trimmedLine.startsWith(">") ||            // 引用
+                           trimmedLine.startsWith("|") ||            // 表格
+                           trimmedLine.startsWith("```") ||          // 代码块
+                           trimmedLine.matches(Regex("^\\d+\\..*")) || // 有序列表
+                           line.endsWith("  ")                       // 已有硬换行标记
+        
+        // 检查下一行是否是特殊语法行或空行
+        val nextLineIsSpecial = if (i + 1 < lines.size) {
+            val nextTrimmed = lines[i + 1].trim()
+            nextTrimmed.isEmpty() ||
+            nextTrimmed.startsWith("#") ||
+            nextTrimmed.startsWith("-") ||
+            nextTrimmed.startsWith("*") ||
+            nextTrimmed.startsWith("+") ||
+            nextTrimmed.startsWith(">") ||
+            nextTrimmed.startsWith("|") ||
+            nextTrimmed.startsWith("```") ||
+            nextTrimmed.matches(Regex("^\\d+\\..*"))
+        } else {
+            true // 最后一行
         }
-
-        val next = lines.getOrNull(index + 1)
-        val alreadyHardBreak = line.endsWith("  ") || line.trimEnd().endsWith('\\')
-        val appendHardBreak = line.isNotBlank() && next?.isNotBlank() == true &&
-            !isBlockLine(line) && !isBlockLine(next) && !alreadyHardBreak
-        result += if (appendHardBreak) "$line  " else line
+        
+        // 如果当前行不是特殊语法，且下一行也不是特殊语法或空行，添加硬换行标记
+        if (!isSpecialLine && !nextLineIsSpecial) {
+            result.add("$line  ")
+        } else {
+            result.add(line)
+        }
+        
+        i++
     }
+    
     return result.joinToString("\n")
 }
+
 private fun splitInlineSegmentsByLine(
     segments: List<MarkdownInlineSegment>
 ): List<List<MarkdownInlineSegment>> {

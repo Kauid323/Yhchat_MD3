@@ -713,7 +713,9 @@ fun MessageItem(
 
             if (speechTranscript != null || isSpeechTranscriptionLoading || speechTranscriptionError != null) {
                 Surface(
-                    modifier = Modifier.padding(top = 4.dp).widthIn(max = 320.dp),
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .widthIn(max = 320.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.82f),
                     shape = RoundedCornerShape(12.dp)
                 ) {

@@ -245,73 +245,73 @@ fun GroupInfoScreenRoot(
                 }
             }
         }
-    }
 
-    LaunchedEffect(uiState.successMessage) {
-        uiState.successMessage?.let { message ->
-            android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
-            viewModel.clearSuccessMessage()
-        }
-    }
-
-    LaunchedEffect(uiState.error) {
-        uiState.error?.let { error ->
-            android.widget.Toast.makeText(context, error, android.widget.Toast.LENGTH_SHORT).show()
-            viewModel.clearError()
-        }
-    }
-
-    if (showShareDialog) {
-        com.yhchat.canary.ui.components.ShareDialog(
-            chatId = groupId,
-            chatType = 2,
-            chatName = groupName,
-            onDismiss = { showShareDialog = false }
-        )
-    }
-
-    if (showReportDialog) {
-        com.yhchat.canary.ui.components.ReportDialog(
-            chatId = groupId,
-            chatType = 2,
-            chatName = groupName,
-            onDismiss = { showReportDialog = false },
-            onSuccess = {
-                android.widget.Toast.makeText(context, "举报已提交", android.widget.Toast.LENGTH_SHORT).show()
+        LaunchedEffect(uiState.successMessage) {
+            uiState.successMessage?.let { message ->
+                android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+                viewModel.clearSuccessMessage()
             }
-        )
-    }
+        }
 
-    if (showInviteDialog) {
-        com.yhchat.canary.ui.components.InviteToGroupDialog(
-            groupId = groupId,
-            groupName = groupName,
-            onDismiss = { showInviteDialog = false },
-            onSuccess = {
-                android.widget.Toast.makeText(context, "邀请已发送", android.widget.Toast.LENGTH_SHORT).show()
+        LaunchedEffect(uiState.error) {
+            uiState.error?.let { error ->
+                android.widget.Toast.makeText(context, error, android.widget.Toast.LENGTH_SHORT).show()
+                viewModel.clearError()
             }
-        )
-    }
+        }
 
-    if (showExitGroupDialog) {
-        ExitGroupDialog(
-            groupName = groupName,
-            onConfirm = {
-                scope.launch {
-                    contacts.delete(groupId, 2).fold(
-                        onSuccess = {
-                            android.widget.Toast.makeText(context, "已退出群聊", android.widget.Toast.LENGTH_SHORT).show()
-                            onBackClick()
-                        },
-                        onFailure = { error ->
-                            android.widget.Toast.makeText(context, "退出失败：${error.message}", android.widget.Toast.LENGTH_SHORT).show()
-                        }
-                    )
+        if (showShareDialog) {
+            com.yhchat.canary.ui.components.ShareDialog(
+                chatId = groupId,
+                chatType = 2,
+                chatName = groupName,
+                onDismiss = { showShareDialog = false }
+            )
+        }
+
+        if (showReportDialog) {
+            com.yhchat.canary.ui.components.ReportDialog(
+                chatId = groupId,
+                chatType = 2,
+                chatName = groupName,
+                onDismiss = { showReportDialog = false },
+                onSuccess = {
+                    android.widget.Toast.makeText(context, "举报已提交", android.widget.Toast.LENGTH_SHORT).show()
                 }
-                showExitGroupDialog = false
-            },
-            onDismiss = { showExitGroupDialog = false }
-        )
+            )
+        }
+
+        if (showInviteDialog) {
+            com.yhchat.canary.ui.components.InviteToGroupDialog(
+                groupId = groupId,
+                groupName = groupName,
+                onDismiss = { showInviteDialog = false },
+                onSuccess = {
+                    android.widget.Toast.makeText(context, "邀请已发送", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            )
+        }
+
+        if (showExitGroupDialog) {
+            ExitGroupDialog(
+                groupName = groupName,
+                onConfirm = {
+                    scope.launch {
+                        contacts.delete(groupId, 2).fold(
+                            onSuccess = {
+                                android.widget.Toast.makeText(context, "已退出群聊", android.widget.Toast.LENGTH_SHORT).show()
+                                onBackClick()
+                            },
+                            onFailure = { error ->
+                                android.widget.Toast.makeText(context, "退出失败：${error.message}", android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        )
+                    }
+                    showExitGroupDialog = false
+                },
+                onDismiss = { showExitGroupDialog = false }
+            )
+        }
     }
 }
 

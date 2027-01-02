@@ -110,12 +110,13 @@ internal class LiveRecordingStore(
         }
         val displayName = sanitizeLabel(session.label) + "_" +
             SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".webm"
+        val relativeDir = "${Environment.DIRECTORY_MOVIES}/Yhchat直播"
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val values = ContentValues().apply {
                     put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
                     put(MediaStore.Video.Media.MIME_TYPE, "video/webm")
-                    put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/Yhchat直播")
+                    put(MediaStore.Video.Media.RELATIVE_PATH, relativeDir)
                     put(MediaStore.Video.Media.IS_PENDING, 1)
                 }
                 val resolver = context.contentResolver
@@ -129,15 +130,17 @@ internal class LiveRecordingStore(
                     val done = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
                     resolver.update(uri, done, null, null)
                     success = true
+                    val fullPath = "/storage/emulated/0/$relativeDir/$displayName"
                     emit(
                         JSONObject().put("id", session.id).put("state", "saved")
-                            .put("message", "已保存到相册：$displayName")
-                            .put("name", displayName).put("uri", uri.toString())
+                            .put("message", "已保存到相册：$fullPath")
+                            .put("name", displayName).put("uri", uri.toString()).put("path", fullPath)
                     )
                 } finally {
                     if (!success) runCatching { resolver.delete(uri, null, null) }
                 }
             } else {
+
                 val directory = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
                     ?: File(context.filesDir, "recordings")
                 if (!directory.exists()) directory.mkdirs()

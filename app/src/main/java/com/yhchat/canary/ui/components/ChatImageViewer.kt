@@ -6,7 +6,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
-internal data class GalleryPicture(val id: String, val url: String, val seq: Long)
+internal data class GalleryPicture(val id: String, val url: String, val seq: Long, val stickerPackId: Long? = null)
 
 /** Chat APIs may return a bare key or a host without its URL scheme. */
 internal fun normalizeChatImageViewerUrl(value: String): String {
@@ -30,7 +30,8 @@ internal fun ChatMessage.galleryPicture(): GalleryPicture? {
         } ?: return null
     val seq = msgSeq ?: 0L
     val id = msgId.takeIf { it.isNotBlank() }?.let { "msg:$it" } ?: "seq:$seq:$url"
-    return GalleryPicture(id, url, seq)
+    val packId = content.stickerPackId?.takeIf { contentType == 7 && it > 0L }
+    return GalleryPicture(id, url, seq, packId)
 }
 
 /** Independent viewer pagination: does not prepend messages to the visible chat list. */
@@ -124,6 +125,7 @@ fun ChatImageViewer(
         imageUrls = pictures.map { it.url },
         initialIndex = initialIndex,
         imageKeys = pictures.map { it.id },
+        stickerPackIds = pictures.mapNotNull { picture -> picture.stickerPackId?.let { picture.id to it } }.toMap(),
         onPageSettled = { index ->
             if (index == 0) load(older = true)
             if (index == pictures.lastIndex) load(older = false)

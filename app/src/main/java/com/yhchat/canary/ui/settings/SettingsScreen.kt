@@ -243,6 +243,17 @@ fun SettingsScreen(
         ) {
             if (category == SettingsCategory.Appearance) {
                 SettingsGroup(
+                    title = "Markdown",
+                    items = listOf({
+                        SettingsItemCell(
+                            icon = Icons.Default.Code,
+                            title = "MTSX 管理",
+                            subtitle = "自定义代码块语法高亮",
+                            onClick = { context.startActivity(Intent(context, MtsxActivity::class.java)) }
+                        )
+                    })
+                )
+                SettingsGroup(
                     title = "布局与导航",
                     items = listOf(
                         {

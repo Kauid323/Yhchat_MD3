@@ -621,22 +621,16 @@ fun MessageContentView(
                 )
             }
             7 -> {
-                val pack = content.stickerPackId?.takeIf { it != 0L }
                 val personal = content.expressionId?.let { it != "0" } == true
-                val url = content.imageUrl?.takeIf { it.isNotBlank() } ?: content.stickerUrl?.let {
-                    if (it.startsWith("http")) it else "https://chat-img.jwznb.com/$it"
-                }
+                val url = (content.imageUrl?.takeIf { it.isNotBlank() } ?: content.stickerUrl)
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { com.yhchat.canary.ui.components.normalizeChatImageViewerUrl(it) }
                 if (url != null) {
                     MessageThumbnail(
                         url = url, kind = ImageKind.STICKER, bytes = content.fileSize,
                         modifier = Modifier.size(120.dp), description = if (personal) "个人收藏表情" else "表情",
                         enableHardware = enableHardware, onLongClick = onLongClick,
-                        onOpen = {
-                            if (personal || pack == null) onImageClick(url)
-                            else com.yhchat.canary.ui.sticker.StickerPackDetailActivity.start(
-                                context = context, stickerPackId = pack.toString()
-                            )
-                        }
+                        onOpen = { onImageClick(url) }
                     )
                 }
             }

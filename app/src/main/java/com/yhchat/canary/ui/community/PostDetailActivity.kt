@@ -3292,16 +3292,16 @@ fun ArticleLinkText(
                 }
             )
             withLink(link) { append(url) }
-
+            
             lastEnd = end
         }
-
+        
         // 添加剩余的普通文本
         if (lastEnd < text.length) {
             append(text.substring(lastEnd))
         }
     }
-
+    
     Text(
         text = annotatedString,
         style = style.copy(color = MaterialTheme.colorScheme.onSurface),

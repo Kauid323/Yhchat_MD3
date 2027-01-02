@@ -137,7 +137,7 @@ private fun flexIntrinsic(measurable: Measurable, width: Boolean, minimum: Boole
         if (minimum) measurable.minIntrinsicWidth(other) else measurable.maxIntrinsicWidth(other)
     } else {
         if (minimum) measurable.minIntrinsicHeight(other) else measurable.maxIntrinsicHeight(other)
-    }).takeIf { it in 1 until FLEX_MAX_INTRINSIC && it <= MAX_REASONABLE_INTRINSIC }
+    }).coerceIn(0, FLEX_MAX_INTRINSIC)
 } catch (_: IllegalStateException) {
     // Existing media/Grid content uses SubcomposeLayout, whose intrinsic API is unsupported.
     null
@@ -146,87 +146,11 @@ private fun flexIntrinsic(measurable: Measurable, width: Boolean, minimum: Boole
 }
 
 private const val FLEX_MAX_INTRINSIC = Constraints.Infinity - 1
-// A real phone layout cannot use a multi-million-pixel flex item. Values this
-// large are Compose's unbounded-intrinsic sentinel leaking through a wrapper.
-private const val MAX_REASONABLE_INTRINSIC = 1_000_000
 
 /**
- * Compose's default intrinsic policy walks the whole descendant tree.  That is
- * a poor fit for an HTML flex item: a nested flex/grid or media node can start
- * another intrinsic pass (and SubcomposeLayout-backed images reject it).  The
- * tree estimate below is bounded and is already used as the fallback for those
- * nodes, so only query Compose for genuinely simple text/inline subtrees.
- */
-internal fun canUseHtmlFlexIntrinsic(node: HtmlNode): Boolean = when (node) {
-    is HtmlNode.Text -> true
-    is HtmlNode.Element -> {
-        if (node.tag in setOf("img", "picture", "object", "embed", "canvas", "video", "audio", "iframe", "details", "table")) {
-            false
-        } else if (node.style.display?.lowercase() in setOf("flex", "inline-flex", "grid", "inline-grid")) {
-            false
-        } else {
-            node.children.all(::canUseHtmlFlexIntrinsic)
-        }
-    }
-}
-
-/**
- * Approximate the CSS min-content contribution for complex descendants whose
- * Compose intrinsic API is unavailable. Blink computes this from its inline
- * layout tree; here we preserve the key invariant: break at whitespace (and
- * between CJK characters), but never shrink an unbreakable word below its width.
- */
-internal fun estimateHtmlFlexMinContentWidth(node: HtmlNode, inheritedFont: Float = 16f): Float {
-    if (node is HtmlNode.Text) {
-        var run = 0f
-        var widest = 0f
-        var index = 0
-        while (index < node.text.length) {
-            val codePoint = Character.codePointAt(node.text, index)
-            val charCount = Character.charCount(codePoint)
-            val glyph = node.text.substring(index, index + charCount)
-            val glyphWidth = estimateHtmlFlexContentWidth(HtmlNode.Text(glyph), inheritedFont)
-            val cjkBreak = codePoint in 0x2e80..0xa4cf || codePoint in 0xac00..0xd7af || codePoint in 0xf900..0xfaff
-            if (Character.isWhitespace(codePoint)) {
-                widest = maxOf(widest, run)
-                run = 0f
-            } else if (cjkBreak) {
-                widest = maxOf(widest, run, glyphWidth)
-                run = 0f
-            } else {
-                run += glyphWidth
-            }
-            index += charCount
-        }
-        return maxOf(widest, run)
-    }
-    node as HtmlNode.Element
-    if (node.isHiddenHtmlNode()) return 0f
-    node.style.width?.let { return it.value }
-    node.attrs["width"]?.removeSuffix("px")?.toFloatOrNull()?.let { if (it.isFinite() && it >= 0f) return it }
-    val font = node.style.fontSize?.value ?: inheritedFont
-    val children = node.children.filterNot { it is HtmlNode.Element && it.isHiddenHtmlNode() }
-    val widths = children.map { estimateHtmlFlexMinContentWidth(it, font) }
-    val row = node.style.display in setOf("flex", "inline-flex") &&
-        node.style.flexDirection !in setOf("column", "column-reverse")
-    val wraps = node.style.flexWrap in setOf("wrap", "wrap-reverse")
-    val inline = children.all { it is HtmlNode.Text || (it is HtmlNode.Element && isInlineTag(it.tag)) }
-    val content = when {
-        node.tag in setOf("svg", "img", "input") && children.isEmpty() -> font
-        row && !wraps -> widths.sum() + (node.style.columnGap ?: node.style.gap)?.value.orZero() * (widths.size - 1).coerceAtLeast(0)
-        row || !inline -> widths.maxOrNull() ?: 0f
-        else -> widths.sum()
-    }
-    val horizontal = (node.style.paddingLeft ?: node.style.padding)?.value.orZero() +
-        (node.style.paddingRight ?: node.style.padding)?.value.orZero() +
-        (node.style.marginLeft ?: node.style.margin)?.value.orZero() +
-        (node.style.marginRight ?: node.style.margin)?.value.orZero()
-    return (content + horizontal).coerceAtLeast(node.style.minWidth?.value ?: 0f)
-}
-
-/**
- * Last-resort max-content contribution for SubcomposeLayout-backed descendants.
- * Prefer real intrinsics; this avoids assigning every small icon an equal row share.
+ * Last-resort content contribution for SubcomposeLayout-backed descendants. Prefer
+ * real intrinsics; this estimate only avoids assigning every small icon an equal
+ * share of the entire row when a descendant has no intrinsic measurement API.
  */
 internal fun estimateHtmlFlexContentWidth(node: HtmlNode, inheritedFont: Float = 16f): Float {
     if (node is HtmlNode.Text) return node.text.sumOf { character ->
@@ -366,36 +290,19 @@ internal fun HtmlFlexLayout(
             val mainName = if (row) "width" else "height"
             val explicit = dimension(child.declarations[mainName], boundedMain) ?: stylePixels(if (row) style?.width else style?.height)
                 ?: (if (row) style?.widthPercent else style?.heightPercent)?.let { percent -> boundedMain?.let { (it * percent).roundToInt() } }
+            val intrinsic = flexIntrinsic(measurables[index], row, false, boundedCross ?: Constraints.Infinity)
+            val contentMinimum = flexIntrinsic(measurables[index], row, true, boundedCross ?: Constraints.Infinity)
             val basisDeclaration = flexBasisDeclaration(child.declarations)
-            val declaredBasis = dimension(basisDeclaration, boundedMain)
-                ?: explicit?.takeUnless { basisDeclaration == "content" }
-            // A resolved CSS basis/size needs no intrinsic query. These queries can recurse
-            // through nested flex layouts and SubcomposeLayout-backed media.
-            val safeIntrinsic = canUseHtmlFlexIntrinsic(child.node)
-            val intrinsic = if (declaredBasis == null && safeIntrinsic) {
-                flexIntrinsic(measurables[index], row, false, boundedCross ?: Constraints.Infinity)
-            } else null
-            val contentMinimum = if (safeIntrinsic) {
-                flexIntrinsic(measurables[index], row, true, boundedCross ?: Constraints.Infinity)
-            } else null
-            val knownBasis = declaredBasis ?: intrinsic
-            // Fallback tree walking is expensive for nested cards; only do it when Compose
-            // cannot provide an intrinsic and CSS did not already specify the basis.
-            val basis = knownBasis ?: ((if (row) {
-                estimateHtmlFlexContentWidth(child.node, node.style.fontSize?.value ?: 16f)
-            } else {
-                estimateHtmlFlexContentHeight(child.node, boundedCross?.div(density), node.style.fontSize?.value ?: 16f)
-            }) * density).roundToInt()
+            val knownBasis = dimension(basisDeclaration, boundedMain) ?: explicit?.takeUnless { basisDeclaration == "content" } ?: intrinsic
+            val fallbackBasis = if (row) estimateHtmlFlexContentWidth(child.node, node.style.fontSize?.value ?: 16f)
+                else estimateHtmlFlexContentHeight(child.node, boundedCross?.div(density), node.style.fontSize?.value ?: 16f)
+            val basis = knownBasis ?: (fallbackBasis * density).roundToInt()
             val minimumRaw = child.declarations["min-$mainName"]
             val styleMinimum = stylePixels(if (row) style?.minWidth else style?.minHeight)
             // The CSS automatic minimum protects unbreakable content, unless explicitly zeroed
             // or the flex item has scrolling/clipped overflow.
-            val minContentFallback = if (contentMinimum == null) {
-                ((estimateHtmlFlexMinContentWidth(child.node, node.style.fontSize?.value ?: 16f) * density)
-                    .roundToInt().coerceIn(0, FLEX_MAX_INTRINSIC))
-            } else contentMinimum
             val automaticMinimum = if (child.declarations["overflow"] in setOf("hidden", "scroll", "auto")) 0
-                else minOf(minContentFallback, explicit ?: Int.MAX_VALUE)
+                else minOf(contentMinimum ?: 0, explicit ?: Int.MAX_VALUE)
             val minimum = dimension(minimumRaw, boundedMain) ?: styleMinimum ?: automaticMinimum
             val maximum = (dimension(child.declarations["max-$mainName"], boundedMain)
                 ?: stylePixels(if (row) style?.maxWidth else style?.maxHeight) ?: FLEX_MAX_INTRINSIC).coerceAtLeast(minimum)
@@ -437,9 +344,7 @@ internal fun HtmlFlexLayout(
             val style = (child.node as? HtmlNode.Element)?.style
             dimension(child.declarations[if (row) "height" else "width"], boundedCross)
                 ?: stylePixels(if (row) style?.height else style?.width)
-                ?: if (canUseHtmlFlexIntrinsic(child.node)) {
-                    flexIntrinsic(measurables[index], !row, false, childMain[index]) ?: 0
-                } else 0
+                ?: flexIntrinsic(measurables[index], !row, false, childMain[index]) ?: 0
         }
         val lineCross = lines.map { indices -> indices.maxOfOrNull { crossEstimates[it] } ?: 0 }.toMutableList()
         // A single line occupies the definite cross size; align-content distributes multiline
